@@ -15198,9 +15198,21 @@ body {
   width: 440px;
   max-width: 92vw;
   box-sizing: border-box;
+  /* 本地分支 + 远程分支两段列表会超出视口，整体限制高度后由各列表内部滚动 */
+  display: flex;
+  flex-direction: column;
+  max-height: calc(100vh - 32px);
+}
+
+.git-branch-manage-dialog .modal-title,
+.git-branch-manage-dialog .git-branch-section-title,
+.git-branch-manage-dialog .modal-actions {
+  flex-shrink: 0;
 }
 
 .git-branch-manage-list {
+  flex: 0 1 auto;
+  min-height: 0;
   max-height: 340px;
   margin-top: 8px;
   overflow-y: auto;
@@ -15256,10 +15268,64 @@ body {
 
 .git-branch-manage-actions {
   display: flex;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
   justify-content: flex-end;
+  align-items: center;
   gap: 4px;
   max-width: 58%;
+}
+
+.git-branch-manage-more {
+  flex-shrink: 0;
+  padding: 3px 6px;
+  border: 1px solid var(--border-default);
+  border-radius: 4px;
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 12px;
+  line-height: 1;
+  font-family: inherit;
+  cursor: pointer;
+}
+
+.git-branch-manage-more:hover {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}
+
+/* 行内「⋯」下拉菜单：绝对定位在弹窗遮罩内，避免被滚动列表裁切 */
+.git-branch-more-menu {
+  position: absolute;
+  z-index: 20;
+  display: flex;
+  flex-direction: column;
+  min-width: 128px;
+  padding: 4px;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-default);
+  border-radius: 6px;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.18);
+}
+
+.git-branch-more-item {
+  width: 100%;
+  padding: 5px 8px;
+  border: none;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--text-primary);
+  font-size: 12px;
+  text-align: left;
+  font-family: inherit;
+  cursor: pointer;
+}
+
+.git-branch-more-item:hover {
+  background: var(--bg-hover);
+}
+
+.git-branch-more-item.danger {
+  color: var(--danger-500);
 }
 
 .git-branch-manage-name {

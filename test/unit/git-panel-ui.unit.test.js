@@ -919,6 +919,16 @@ describe('git-panel 渲染与 diff 预览', () => {
       document.getElementById('gitManageBranchesBtn').dispatchEvent(new MouseEvent('click', { bubbles: true }));
       await flush();
     };
+    // 行内操作已收进「⋯」菜单，点击动作前先展开
+    const pickAction = async (dialogEl, branch, action) => {
+      dialogEl.querySelector(`[data-branch="${branch}"] [data-manage-more]`)
+        .dispatchEvent(new MouseEvent('click', { bubbles: true }));
+      await flush();
+      const item = document.querySelector(`.git-branch-more-menu [data-manage-action="${action}"]`);
+      expect(item).toBeTruthy();
+      item.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+      await flush();
+    };
 
     await showGitView();
 
@@ -927,9 +937,7 @@ describe('git-panel 渲染与 diff 预览', () => {
     let dialog = document.querySelector('.git-branch-manage-dialog');
     expect(dialog).toBeTruthy();
     expect(dialog.querySelectorAll('.git-branch-manage-row')).toHaveLength(2);
-    dialog.querySelector('[data-branch="dev"] [data-manage-action="merge"]')
-      .dispatchEvent(new MouseEvent('click', { bubbles: true }));
-    await flush();
+    await pickAction(dialog, 'dev', 'merge');
     document.querySelector('.modal-overlay .modal-btn-confirm')
       .dispatchEvent(new MouseEvent('click', { bubbles: true }));
     await flush();
@@ -938,9 +946,7 @@ describe('git-panel 渲染与 diff 预览', () => {
     // 重命名
     await openManage();
     dialog = document.querySelector('.git-branch-manage-dialog');
-    dialog.querySelector('[data-branch="dev"] [data-manage-action="rename"]')
-      .dispatchEvent(new MouseEvent('click', { bubbles: true }));
-    await flush();
+    await pickAction(dialog, 'dev', 'rename');
     const input = document.querySelector('.modal-overlay .modal-input');
     input.value = 'dev2';
     document.querySelector('.modal-overlay .modal-btn-confirm')
@@ -951,9 +957,7 @@ describe('git-panel 渲染与 diff 预览', () => {
     // 删除：未合并时二次确认强制删除
     await openManage();
     dialog = document.querySelector('.git-branch-manage-dialog');
-    dialog.querySelector('[data-branch="dev"] [data-manage-action="delete"]')
-      .dispatchEvent(new MouseEvent('click', { bubbles: true }));
-    await flush();
+    await pickAction(dialog, 'dev', 'delete');
     document.querySelector('.modal-overlay .modal-btn-confirm')
       .dispatchEvent(new MouseEvent('click', { bubbles: true }));
     await flush();

@@ -100,6 +100,7 @@ registerTranslations('zh', {
     branchActionMerge: '合并到当前',
     branchActionRename: '重命名',
     branchActionDelete: '删除',
+    branchMoreActions: '更多操作',
     branchUpstream: '上游',
     branchUpstreamTitle: '设置分支上游',
     branchUpstreamNone: '取消上游',
@@ -432,6 +433,7 @@ registerTranslations('en', {
     branchActionMerge: 'Merge into current',
     branchActionRename: 'Rename',
     branchActionDelete: 'Delete',
+    branchMoreActions: 'More actions',
     branchUpstream: 'Upstream',
     branchUpstreamTitle: 'Set branch upstream',
     branchUpstreamNone: 'Unset upstream',
@@ -2089,13 +2091,8 @@ async function showBranchManageDialog() {
               ${item.upstream ? `<div class="git-branch-manage-sub">↗ ${escapeHtml(item.upstream)}</div>` : ''}
             </div>
             <div class="git-branch-manage-actions">
-              ${isCurrent ? '' : `
-                <button class="git-branch-manage-action" data-manage-action="checkout" type="button">${escapeHtml(t('gitView.branchActionCheckout'))}</button>
-                <button class="git-branch-manage-action" data-manage-action="merge" type="button">${escapeHtml(t('gitView.branchActionMerge'))}</button>
-                <button class="git-branch-manage-action" data-manage-action="compare" type="button">${escapeHtml(t('gitView.compareBranch'))}</button>`}
-              <button class="git-branch-manage-action" data-manage-action="upstream" type="button">${escapeHtml(t('gitView.branchUpstream'))}</button>
-              <button class="git-branch-manage-action" data-manage-action="rename" type="button">${escapeHtml(t('gitView.branchActionRename'))}</button>
-              ${isCurrent ? '' : `<button class="git-branch-manage-action danger" data-manage-action="delete" type="button">${escapeHtml(t('gitView.branchActionDelete'))}</button>`}
+              ${isCurrent ? '' : `<button class="git-branch-manage-action" data-manage-action="checkout" type="button">${escapeHtml(t('gitView.branchActionCheckout'))}</button>`}
+              <button class="git-branch-manage-more" data-manage-more type="button" title="${escapeHtml(t('gitView.branchMoreActions'))}" aria-label="${escapeHtml(t('gitView.branchMoreActions'))}">⋯</button>
             </div>
           </div>`;
         }).join('')}
@@ -2118,14 +2115,79 @@ async function showBranchManageDialog() {
     </div>`;
   document.body.appendChild(overlay);
   const close = () => overlay.remove();
-  overlay.querySelector('.modal-btn-cancel').addEventListener('click', close);
+
+  // 行内「⋯」下拉：合并/比较/上游/重命名/删除都收进菜单，避免每行铺满按钮
+  let rowMenu = null;
+  const closeRowMenu = () => {
+    if (!rowMenu) return;
+    rowMenu.remove();
+    rowMenu = null;
+  };
+  const toggleRowMenu = (btn) => {
+    const row = btn.closest('[data-branch]');
+    const branch = row && row.dataset.branch;
+    if (!branch) return;
+    if (rowMenu && rowMenu.dataset.branch === branch) {
+      closeRowMenu();
+      return;
+    }
+    closeRowMenu();
+    const isCurrent = branch === current;
+    const items = [];
+    if (!isCurrent) {
+      items.push(['merge', t('gitView.branchActionMerge'), '']);
+      items.push(['compare', t('gitView.compareBranch'), '']);
+    }
+    items.push(['upstream', t('gitView.branchUpstream'), '']);
+    items.push(['rename', t('gitView.branchActionRename'), '']);
+    if (!isCurrent) items.push(['delete', t('gitView.branchActionDelete'), 'danger']);
+
+    const menu = document.createElement('div');
+    menu.className = 'git-branch-more-menu';
+    menu.dataset.branch = branch;
+    menu.innerHTML = items.map(([action, label, cls]) => `
+      <button class="git-branch-more-item${cls ? ` ${cls}` : ''}" type="button" data-manage-action="${action}" data-branch="${escapeHtml(branch)}">${escapeHtml(label)}</button>
+    `).join('');
+    overlay.appendChild(menu);
+    rowMenu = menu;
+
+    const overlayRect = overlay.getBoundingClientRect();
+    const btnRect = btn.getBoundingClientRect();
+    const menuRect = menu.getBoundingClientRect();
+    let left = btnRect.right - overlayRect.left - menuRect.width;
+    left = Math.max(8, Math.min(left, overlayRect.width - menuRect.width - 8));
+    let top = btnRect.bottom - overlayRect.top + 4;
+    if (top + menuRect.height > overlayRect.height - 8) {
+      top = Math.max(8, btnRect.top - overlayRect.top - menuRect.height - 4);
+    }
+    menu.style.left = `${left}px`;
+    menu.style.top = `${top}px`;
+  };
+
+  overlay.querySelectorAll('.git-branch-manage-list').forEach((el) => {
+    el.addEventListener('scroll', closeRowMenu);
+  });
+
+  overlay.querySelector('.modal-btn-cancel').addEventListener('click', () => {
+    closeRowMenu();
+    close();
+  });
   overlay.addEventListener('click', async (event) => {
     if (event.target === overlay) {
+      closeRowMenu();
       close();
       return;
     }
+    const moreBtn = event.target.closest('[data-manage-more]');
+    if (moreBtn) {
+      event.stopPropagation();
+      toggleRowMenu(moreBtn);
+      return;
+    }
+    if (rowMenu && !rowMenu.contains(event.target)) closeRowMenu();
     const remoteBtn = event.target.closest('[data-remote-delete]');
     if (remoteBtn) {
+      closeRowMenu();
       const fullName = remoteBtn.dataset.remoteDelete;
       if (!fullName) return;
       close();
@@ -2141,9 +2203,10 @@ async function showBranchManageDialog() {
     const btn = event.target.closest('[data-manage-action]');
     if (!btn) return;
     const row = btn.closest('[data-branch]');
-    const branch = row && row.dataset.branch;
+    const branch = (row && row.dataset.branch) || btn.dataset.branch;
     if (!branch) return;
     const action = btn.dataset.manageAction;
+    closeRowMenu();
 
     if (action === 'checkout') {
       close();
