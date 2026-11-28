@@ -1,26 +1,6 @@
 // Git 状态解析单测：porcelain v1 -z 的边界（空格路径、重命名、未跟踪、冲突）
 import { describe, expect, it } from 'vitest';
-import { classifyChange, getScopePrefix, normalizeScopedPath, parseBlamePorcelain, parseBranchOutput, parseGraphLogOutput, parseLogOutput, parsePorcelainZ, parseReflogOutput, parseRemoteBranchOutput, parseStashOutput, parseTagOutput, parseWorktreePorcelain } from '../../agent/src/git.js';
-
-describe('parseGraphLogOutput', () => {
-  it('保留提交前的拓扑连接线与图形前缀', () => {
-    const output = [
-      '* \x1faaa\x1f1111111\x1fAlice\x1f1700000000\x1fmerge\x1fHEAD -> main\x1e',
-      '|\\\n| * \x1fbbb\x1f2222222\x1fBob\x1f1700000001\x1ffeat: x\x1f\x1e',
-      '|/\n* \x1fccc\x1f3333333\x1fAlice\x1f1700000002\x1finit\x1f\x1e',
-    ].join('');
-    const commits = parseGraphLogOutput(output);
-    expect(commits).toHaveLength(3);
-    expect(commits[0]).toMatchObject({ hash: 'aaa', graph: '*', graphAbove: [] });
-    expect(commits[1]).toMatchObject({ hash: 'bbb', graph: '| *', graphAbove: ['|\\'] });
-    expect(commits[2]).toMatchObject({ hash: 'ccc', graph: '*', graphAbove: ['|/'] });
-    expect(commits[0].author).toBe('Alice');
-  });
-
-  it('忽略不完整记录', () => {
-    expect(parseGraphLogOutput('\x1fonly-prefix\x1e')).toEqual([]);
-  });
-});
+import { classifyChange, getScopePrefix, normalizeScopedPath, parseBlamePorcelain, parseBranchOutput, parseLogOutput, parsePorcelainZ, parseReflogOutput, parseRemoteBranchOutput, parseStashOutput, parseTagOutput, parseWorktreePorcelain } from '../../agent/src/git.js';
 
 describe('parseReflogOutput', () => {
   it('解析 hash、选择器与操作说明', () => {

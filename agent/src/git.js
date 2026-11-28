@@ -5,7 +5,7 @@
 //   - 所有命令都以 argv 形式 spawn，不经过 shell，避免路径/引号注入。
 //   - 仓库路径不接受客户端任意指定，必须能在 discoverRepos(workdir) 的结果中命中。
 import { spawn } from 'child_process';
-import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, statSync, writeFileSync } from 'fs';
+import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, statSync, unlinkSync, writeFileSync } from 'fs';
 import { basename, delimiter, dirname, isAbsolute, join, relative, resolve, sep } from 'path';
 import { moveToTrash } from './trash.js';
 
@@ -933,39 +933,6 @@ export function parseLogOutput(output) {
 }
 
 /**
- * 解析 `git log --graph --pretty=format:%x1f%H%x1f%h...` 的输出
- * 每个提交记录由 \x1e 分隔；记录内最后一行为「图形前缀 + 字段」，
- * 之前的行是纯拓扑连接线（如 |\、|/），保留给前端逐行绘制。
- * @param {string} output
- */
-export function parseGraphLogOutput(output) {
-  return String(output || '')
-    .split('\x1e')
-    .map(record => record.replace(/^\n+/, ''))
-    .filter(Boolean)
-    .map((record) => {
-      const lines = record.split('\n');
-      const last = lines.pop() || '';
-      const parts = last.split('\x1f');
-      const graph = parts.shift() || '';
-      const [hash, shortHash, author, timestamp, subject, refs, parents] = parts;
-      if (!hash || !shortHash) return null;
-      return {
-        hash,
-        shortHash,
-        author: author || '',
-        timestamp: Number(timestamp) || 0,
-        subject: subject || '',
-        refs: refs || '',
-        parents: parents ? parents.split(' ').filter(Boolean) : [],
-        graph: graph.replace(/\s+$/, ''),
-        graphAbove: lines.map(line => line.replace(/\s+$/, '')).filter(Boolean),
-      };
-    })
-    .filter(Boolean);
-}
-
-/**
  * 转义正则表达式中的特殊字符（用于 --author 精确匹配）
  * @param {string} value
  */
@@ -1237,9 +1204,17 @@ export async function saveGitignore(repoRoot, content) {
     return { ok: false, code: 'invalid_content', error: 'invalid content' };
   }
   const filePath = join(repoRoot, '.gitignore');
+  // 先写临时文件再 rename，避免写入中断把 .gitignore 截断成空文件
+  const tempPath = `${filePath}.tmp-${process.pid}-${Date.now()}`;
   try {
-    writeFileSync(filePath, content, 'utf8');
+    writeFileSync(tempPath, content, 'utf8');
+    renameSync(tempPath, filePath);
   } catch (err) {
+    try {
+      if (existsSync(tempPath)) unlinkSync(tempPath);
+    } catch {
+      // 清理临时文件失败不影响错误返回
+    }
     return { ok: false, code: 'failed', error: err.message };
   }
   return { ok: true };
@@ -1487,6 +1462,8 @@ export async function removeWorktree(repoRoot, targetPath, force = false) {
   if (target.locked && !force) return { ok: false, code: 'locked', error: 'worktree is locked' };
   const args = ['worktree', 'remove'];
   if (force) args.push('--force');
+  // Git 要求移除锁定的工作区时必须给两次 --force
+  if (force && target.locked) args.push('--force');
   args.push(target.path);
   const res = await runGit(args, repoRoot, { timeoutMs: 60000 });
   if (!res.ok) {

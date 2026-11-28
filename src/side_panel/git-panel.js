@@ -950,7 +950,7 @@ function renderChangeRow(change, group, options = {}) {
     </div>`;
 }
 
-function renderGroup(group, title, changes) {
+function renderGroup(group, title, changes, extraHtml = '') {
   if (changes.length === 0) return '';
   const allAction = group === 'staged'
     ? `<button class="git-group-btn" data-action="unstage-all" title="${t('gitView.unstageAll')}">−</button>`
@@ -964,6 +964,7 @@ function renderGroup(group, title, changes) {
         <span class="git-group-title">${escapeHtml(title)}</span>
         <span class="git-group-count">${changes.length}</span>
         <span class="git-group-actions">${allAction}</span>
+        ${extraHtml ? `<span class="git-group-extra">${extraHtml}</span>` : ''}
       </div>
       ${rows}
     </section>`;
@@ -1043,18 +1044,17 @@ function renderChangesView() {
     }))}</div>`
     : '';
   const viewToggle = `
-    <div class="git-changes-head">
-      <div class="git-changes-view-toggle">
-        <button class="git-view-mode${state.changesView === 'list' ? ' active' : ''}" type="button" data-changes-view="list">${escapeHtml(t('gitView.changesViewList'))}</button>
-        <button class="git-view-mode${state.changesView === 'tree' ? ' active' : ''}" type="button" data-changes-view="tree">${escapeHtml(t('gitView.changesViewTree'))}</button>
-      </div>
+    <div class="git-changes-view-toggle">
+      <button class="git-view-mode${state.changesView === 'list' ? ' active' : ''}" type="button" data-changes-view="list">${escapeHtml(t('gitView.changesViewList'))}</button>
+      <button class="git-view-mode${state.changesView === 'tree' ? ' active' : ''}" type="button" data-changes-view="tree">${escapeHtml(t('gitView.changesViewTree'))}</button>
     </div>`;
+  // 视图切换放在第一个分组标题行，避免单独占一行留下空白带
+  const toggleGroup = staged.length > 0 ? 'staged' : 'unstaged';
   content.innerHTML = `
     <div class="git-changes">
-      ${viewToggle}
       ${truncatedNote}
-      ${renderGroup('staged', t('gitView.staged'), staged)}
-      ${renderGroup('unstaged', t('gitView.changes'), unstaged)}
+      ${renderGroup('staged', t('gitView.staged'), staged, toggleGroup === 'staged' ? viewToggle : '')}
+      ${renderGroup('unstaged', t('gitView.changes'), unstaged, toggleGroup === 'unstaged' ? viewToggle : '')}
     </div>`;
 }
 
@@ -1266,10 +1266,11 @@ function highlightQuery(text, query) {
 function signatureBadgeHtml(signature) {
   const code = String(signature || 'N');
   if (code === 'N') return '';
-  if (code === 'G' || code === 'U') {
+  if (code === 'G') {
     return `<span class="git-sign-badge good">${escapeHtml(t('gitView.signGood'))}</span>`;
   }
-  if (code === 'E') {
+  // U：签名本身有效但信任未知；E：无法检查，都归为未验证
+  if (code === 'U' || code === 'E') {
     return `<span class="git-sign-badge unknown">${escapeHtml(t('gitView.signUnknown'))}</span>`;
   }
   return `<span class="git-sign-badge bad">${escapeHtml(t('gitView.signBad'))}</span>`;

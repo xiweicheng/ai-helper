@@ -16570,17 +16570,18 @@ body {
 }
 
 /* 变更视图：列表 / 目录树切换 */
-.git-changes-head {
-  display: flex;
-  justify-content: flex-end;
-  padding: 2px 6px 4px;
-}
-
 .git-changes-view-toggle {
   display: inline-flex;
+  flex-shrink: 0;
   border: 1px solid var(--border-default);
   border-radius: 5px;
   overflow: hidden;
+}
+
+.git-group-extra {
+  display: inline-flex;
+  flex-shrink: 0;
+  margin-left: 4px;
 }
 
 .git-view-mode {
