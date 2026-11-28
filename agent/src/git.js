@@ -5,8 +5,9 @@
 //   - 所有命令都以 argv 形式 spawn，不经过 shell，避免路径/引号注入。
 //   - 仓库路径不接受客户端任意指定，必须能在 discoverRepos(workdir) 的结果中命中。
 import { spawn } from 'child_process';
-import { existsSync, readFileSync, readdirSync, realpathSync, statSync } from 'fs';
-import { basename, isAbsolute, join, relative, resolve, sep } from 'path';
+import { existsSync, lstatSync, readFileSync, readdirSync, realpathSync, statSync, writeFileSync } from 'fs';
+import { basename, delimiter, isAbsolute, join, relative, resolve, sep } from 'path';
+import { moveToTrash } from './trash.js';
 
 const GIT_TIMEOUT_MS = 20000;
 const MAX_OUTPUT_BYTES = 8 * 1024 * 1024;
@@ -19,6 +20,16 @@ const MAX_SCAN_DEPTH = 2;
 // 单个工作目录最多检查的目录数：防止误选 Home 等超大目录时卡住
 const MAX_SCAN_DIRS = 300;
 const MAX_PATHS_PER_ACTION = 500;
+// 单次状态查询最多渲染的变更数：超大仓库只展示前面一部分，避免面板卡死
+const MAX_CHANGES = 2000;
+const DEFAULT_LOG_LIMIT = 50;
+const MAX_LOG_LIMIT = 300;
+const REMOTE_TIMEOUT_MS = 120000;
+const REMOTE_BRANCH_LIMIT = 200;
+// 提交搜索最多扫描的条数：只在需要按关键字过滤时使用
+const SEARCH_SCAN_LIMIT = 200;
+const TAG_LIMIT = 200;
+const BLAME_LINE_LIMIT = 2000;
 
 // 扫描子仓库时跳过的重型/生成目录，避免在大仓库或 home 目录下做无意义遍历
 const SKIP_DIRS = new Set([
@@ -31,24 +42,66 @@ const SKIP_DIRS = new Set([
 const UNMERGED_PAIRS = new Set(['DD', 'AU', 'UD', 'UA', 'DU', 'AA', 'UU']);
 
 let gitAvailableCache = null;
+// 实际使用的 git 可执行文件：PATH 找不到时回落到常见安装位置
+let gitBinCache = null;
 
 /**
- * 执行 git 命令（argv 形式，永不经过 shell）
+ * git 子进程环境：禁用凭据交互/分页器，并补全 GUI 进程常缺失的 PATH 目录
+ */
+function buildGitEnv() {
+  const env = {
+    ...process.env,
+    GIT_TERMINAL_PROMPT: '0',
+    GIT_PAGER: 'cat',
+    LC_ALL: 'C',
+    // 远程操作不可交互：HTTPS 凭据弹窗直接失败，SSH 用 BatchMode 避免卡在密码输入
+    GCM_INTERACTIVE: 'never',
+    GIT_SSH_COMMAND: process.env.GIT_SSH_COMMAND || 'ssh -o BatchMode=yes',
+  };
+  const extra = process.platform === 'win32'
+    ? [
+        join(process.env.ProgramFiles || 'C:\\Program Files', 'Git', 'cmd'),
+        join(process.env['ProgramFiles(x86)'] || 'C:\\Program Files (x86)', 'Git', 'cmd'),
+        join(process.env.LOCALAPPDATA || '', 'Programs', 'Git', 'cmd'),
+      ]
+    : ['/opt/homebrew/bin', '/usr/local/bin', '/usr/bin', '/bin'];
+  const pathKey = Object.keys(process.env).find(name => name.toLowerCase() === 'path') || 'PATH';
+  env[pathKey] = [env[pathKey], ...extra].filter(Boolean).join(delimiter);
+  return env;
+}
+
+function gitCandidateBins() {
+  const candidates = ['git'];
+  const paths = process.platform === 'win32'
+    ? [
+        join(process.env.ProgramFiles || 'C:\\Program Files', 'Git', 'cmd', 'git.exe'),
+        join(process.env['ProgramFiles(x86)'] || 'C:\\Program Files (x86)', 'Git', 'cmd', 'git.exe'),
+        join(process.env.LOCALAPPDATA || '', 'Programs', 'Git', 'cmd', 'git.exe'),
+      ]
+    : ['/opt/homebrew/bin/git', '/usr/local/bin/git', '/usr/bin/git'];
+  for (const candidate of paths) {
+    if (candidate && existsSync(candidate)) candidates.push(candidate);
+  }
+  return candidates;
+}
+
+/**
+ * 执行指定可执行文件的 git 命令（argv 形式，永不经过 shell）
+ * @param {string} bin
  * @param {string[]} args
  * @param {string} cwd
  * @param {{ timeoutMs?: number }} [options]
  * @returns {Promise<{ ok: boolean, code: number, stdout: string, stderr: string, truncated: boolean }>}
  */
-export function runGit(args, cwd, options = {}) {
+function executeGit(bin, args, cwd, options = {}) {
   const timeoutMs = options.timeoutMs || GIT_TIMEOUT_MS;
   return new Promise((done) => {
     let child;
     try {
-      child = spawn('git', args, {
+      child = spawn(bin, args, {
         cwd,
         windowsHide: true,
-        // 禁止凭据交互与分页器：后台进程没有终端，任何等待都会把请求挂死
-        env: { ...process.env, GIT_TERMINAL_PROMPT: '0', GIT_PAGER: 'cat', LC_ALL: 'C' },
+        env: buildGitEnv(),
         stdio: ['ignore', 'pipe', 'pipe'],
       });
     } catch (err) {
@@ -59,9 +112,11 @@ export function runGit(args, cwd, options = {}) {
     let stdout = '';
     let stderr = '';
     let truncated = false;
+    let timedOut = false;
     let finished = false;
 
     const timer = setTimeout(() => {
+      timedOut = true;
       truncated = true;
       try { child.kill('SIGKILL'); } catch { /* 进程可能已退出 */ }
     }, timeoutMs);
@@ -92,6 +147,7 @@ export function runGit(args, cwd, options = {}) {
         stdout,
         stderr: err ? err.message : stderr,
         truncated,
+        timedOut,
       });
     };
 
@@ -101,13 +157,28 @@ export function runGit(args, cwd, options = {}) {
 }
 
 /**
+ * 执行 git 命令（对外统一入口）
+ */
+export function runGit(args, cwd, options = {}) {
+  return executeGit(gitBinCache || 'git', args, cwd, options);
+}
+
+/**
  * 本机是否可用 git（结果缓存；安装/卸载后重启 Agent 生效）
+ * 依次尝试 PATH 与常见安装路径，兼容 GUI 启动时 PATH 不完整的情况。
  */
 export async function isGitAvailable() {
   if (gitAvailableCache !== null) return gitAvailableCache;
-  const result = await runGit(['--version'], process.cwd(), { timeoutMs: 5000 });
-  gitAvailableCache = result.ok && /git version/i.test(result.stdout);
-  return gitAvailableCache;
+  for (const bin of gitCandidateBins()) {
+    const result = await executeGit(bin, ['--version'], process.cwd(), { timeoutMs: 5000 });
+    if (result.ok && /git version/i.test(result.stdout)) {
+      gitBinCache = bin;
+      gitAvailableCache = true;
+      return true;
+    }
+  }
+  gitAvailableCache = false;
+  return false;
 }
 
 function safeRealpath(p) {
@@ -296,6 +367,115 @@ export function classifyChange(entry) {
 }
 
 /**
+ * 读取仓库进行中的 Git 操作（合并 / 变基 / cherry-pick / revert）
+ * 只看 .git 目录里的状态文件，避免额外启动多个 git 进程
+ * @param {string} repoRoot
+ * @returns {Promise<{ type: '' | 'merge' | 'rebase' | 'cherry-pick' | 'revert' }>}
+ */
+export async function getOperationState(repoRoot) {
+  const res = await runGit(['rev-parse', '--absolute-git-dir'], repoRoot, { timeoutMs: 5000 });
+  if (!res.ok) return { type: '' };
+  const gitDir = res.stdout.trim();
+  if (!gitDir) return { type: '' };
+  const has = name => existsSync(join(gitDir, name));
+  // 变基过程中的冲突也会留下 CHERRY_PICK_HEAD，必须优先判断
+  if (has('rebase-merge') || has('rebase-apply')) return { type: 'rebase' };
+  if (has('MERGE_HEAD')) return { type: 'merge' };
+  if (has('CHERRY_PICK_HEAD')) return { type: 'cherry-pick' };
+  if (has('REVERT_HEAD')) return { type: 'revert' };
+  return { type: '' };
+}
+
+/**
+ * 列出仓库中仍未合并的文件（不受工作目录范围限制）
+ * @param {string} repoRoot
+ */
+async function listUnmergedPaths(repoRoot) {
+  const res = await runGit(['--no-optional-locks', 'status', '--porcelain=v1', '-z', '-uall'], repoRoot);
+  if (!res.ok) return { error: res.stderr || 'git status failed' };
+  const paths = parsePorcelainZ(res.stdout)
+    .filter(entry => UNMERGED_PAIRS.has(`${entry.x}${entry.y}`))
+    .map(entry => entry.path);
+  return { paths };
+}
+
+/**
+ * 冲突文件按一侧解决并标记为已暂存
+ * @param {string} repoRoot
+ * @param {string} rawPath
+ * @param {'ours' | 'theirs'} strategy
+ */
+export async function resolveConflict(repoRoot, rawPath, strategy) {
+  const side = strategy === 'ours' ? '--ours' : (strategy === 'theirs' ? '--theirs' : '');
+  if (!side) return { ok: false, code: 'invalid_strategy', error: 'invalid strategy' };
+  const normalized = normalizeRelPath(repoRoot, rawPath);
+  if (normalized.error) return { ok: false, code: 'invalid_path', error: normalized.error };
+  const rel = normalized.rel;
+
+  const unmerged = await listUnmergedPaths(repoRoot);
+  if (unmerged.error) return { ok: false, code: 'failed', error: unmerged.error };
+  if (!unmerged.paths.includes(rel)) {
+    return { ok: false, code: 'not_conflicted', error: 'file is not conflicted' };
+  }
+
+  const checkout = await runGit(['checkout', side, '--', rel], repoRoot, { timeoutMs: 30000 });
+  if (!checkout.ok) {
+    return { ok: false, code: 'failed', error: checkout.stderr || checkout.stdout || 'git checkout failed' };
+  }
+  const add = await runGit(['add', '--', rel], repoRoot, { timeoutMs: 30000 });
+  if (!add.ok) {
+    return { ok: false, code: 'failed', error: add.stderr || add.stdout || 'git add failed' };
+  }
+  return { ok: true, path: rel, strategy };
+}
+
+function operationArgs(type, flag) {
+  if (type === 'merge') return ['merge', flag];
+  if (type === 'rebase') return ['rebase', flag];
+  if (type === 'cherry-pick') return ['cherry-pick', flag];
+  if (type === 'revert') return ['revert', flag];
+  return null;
+}
+
+/**
+ * 继续当前 Git 操作（要求冲突已全部解决）
+ * @param {string} repoRoot
+ */
+export async function continueOperation(repoRoot) {
+  const state = await getOperationState(repoRoot);
+  if (!state.type) return { ok: false, code: 'no_operation', error: 'no operation in progress' };
+
+  const unmerged = await listUnmergedPaths(repoRoot);
+  if (unmerged.error) return { ok: false, code: 'failed', error: unmerged.error };
+  if (unmerged.paths.length > 0) {
+    return { ok: false, code: 'unresolved', count: unmerged.paths.length, error: 'conflicts unresolved' };
+  }
+
+  const args = operationArgs(state.type, '--continue');
+  // core.editor=true 防止弹出编辑器卡住侧边栏
+  const res = await runGit(['-c', 'core.editor=true', ...args], repoRoot, { timeoutMs: 60000 });
+  if (!res.ok) {
+    return { ok: false, code: 'failed', type: state.type, error: res.stderr || res.stdout || 'git continue failed' };
+  }
+  return { ok: true, type: state.type };
+}
+
+/**
+ * 中止当前 Git 操作，恢复到操作前状态
+ * @param {string} repoRoot
+ */
+export async function abortOperation(repoRoot) {
+  const state = await getOperationState(repoRoot);
+  if (!state.type) return { ok: false, code: 'no_operation', error: 'no operation in progress' };
+  const args = operationArgs(state.type, '--abort');
+  const res = await runGit(['-c', 'core.editor=true', ...args], repoRoot, { timeoutMs: 60000 });
+  if (!res.ok) {
+    return { ok: false, code: 'failed', type: state.type, error: res.stderr || res.stdout || 'git abort failed' };
+  }
+  return { ok: true, type: state.type };
+}
+
+/**
  * 读取仓库分支信息（无提交 / detached HEAD 都按可用信息降级返回）
  */
 async function getBranchInfo(repoRoot) {
@@ -370,15 +550,25 @@ export async function getStatus(repo, workdir) {
     return { error: statusRes.stderr || statusRes.stdout || 'git status failed' };
   }
 
-  const changes = parsePorcelainZ(statusRes.stdout).map((entry) => ({
+  const allChanges = parsePorcelainZ(statusRes.stdout).map((entry) => ({
     path: entry.path,
     oldPath: entry.oldPath || null,
     x: entry.x,
     y: entry.y,
     ...classifyChange(entry),
   }));
+  const totalChanges = allChanges.length;
+  const truncatedChanges = totalChanges > MAX_CHANGES;
+  const changes = truncatedChanges ? allChanges.slice(0, MAX_CHANGES) : allChanges;
 
   const branchInfo = await getBranchInfo(repo.root);
+  const operationState = await getOperationState(repo.root);
+  // 冲突文件数按仓库统计（不受工作目录范围限制），供冲突横幅判断是否可继续
+  let conflictCount = 0;
+  if (operationState.type) {
+    const unmerged = await listUnmergedPaths(repo.root);
+    if (!unmerged.error) conflictCount = unmerged.paths.length;
+  }
 
   return {
     root: repo.root,
@@ -387,7 +577,11 @@ export async function getStatus(repo, workdir) {
     scope: scoped,
     scopeLimited: !!scoped,
     ...branchInfo,
+    operation: operationState.type,
+    conflictCount,
     changes,
+    totalChanges,
+    truncatedChanges,
     truncated: statusRes.truncated,
   };
 }
@@ -432,9 +626,9 @@ function normalizeRelPaths(repoRoot, rawPaths) {
   return rels;
 }
 
-async function isUntracked(repoRoot, relPath) {
+async function isTracked(repoRoot, relPath) {
   const res = await runGit(['ls-files', '--error-unmatch', '--', relPath], repoRoot, { timeoutMs: 5000 });
-  return !res.ok;
+  return res.ok;
 }
 
 /**
@@ -462,7 +656,7 @@ export async function getDiff(repoRoot, rawPath, options = {}) {
   let truncated = res.truncated;
 
   if (!diff && !options.staged) {
-    const untracked = await isUntracked(repoRoot, relPath);
+    const untracked = !(await isTracked(repoRoot, relPath));
     if (untracked) {
       const absPath = resolve(repoRoot, relPath);
       let size = 0;
@@ -519,13 +713,37 @@ export async function unstagePaths(repoRoot, rawPaths) {
 }
 
 /**
- * 撤销工作区改动（仅已跟踪文件；未跟踪/新文件不在这里删除）
- * @returns {Promise<{ ok: boolean, failed: Array<{path: string, error: string}> }>}
+ * 撤销改动：
+ * - 已跟踪文件：恢复到 HEAD 的工作区版本
+ * - 未跟踪文件：移入回收站（可恢复），不做不可逆删除
+ * @param {string} repoRoot
+ * @param {string[]} rawPaths
+ * @param {Function} [tFn] 回收站错误文案的翻译函数
+ * @returns {Promise<{ ok: boolean, failed: Array<{path: string, error: string}>, trashed: string[] }>}
  */
-export async function discardPaths(repoRoot, rawPaths) {
+export async function discardPaths(repoRoot, rawPaths, tFn) {
   const rels = normalizeRelPaths(repoRoot, rawPaths);
   const failed = [];
+  const trashed = [];
   for (const rel of rels) {
+    if (!(await isTracked(repoRoot, rel))) {
+      const absPath = resolve(repoRoot, rel);
+      let stat;
+      try {
+        stat = lstatSync(absPath);
+      } catch (err) {
+        failed.push({ path: rel, error: err.message });
+        continue;
+      }
+      if (!stat.isFile() && !stat.isSymbolicLink()) {
+        failed.push({ path: rel, error: 'not_a_file' });
+        continue;
+      }
+      const result = await moveToTrash(absPath, tFn);
+      if (result.success) trashed.push(rel);
+      else failed.push({ path: rel, error: result.error || 'trash_failed' });
+      continue;
+    }
     const res = await runGit(['checkout', '--', rel], repoRoot);
     if (res.ok) continue;
     // 新版 git 推荐 restore；checkout 失败时再试一次（例如 sparse checkout 场景）
@@ -534,21 +752,1519 @@ export async function discardPaths(repoRoot, rawPaths) {
       failed.push({ path: rel, error: fallback.stderr || res.stderr });
     }
   }
-  return { ok: failed.length === 0, failed };
+  return { ok: failed.length === 0, failed, trashed };
 }
 
 /**
  * 提交已暂存改动
+ * @param {string} repoRoot
+ * @param {string} message
+ * @param {{ amend?: boolean }} [options]
  */
-export async function commitChanges(repoRoot, message) {
+export async function commitChanges(repoRoot, message, options = {}) {
   const msg = String(message || '').trim();
   if (!msg) return { ok: false, error: 'empty_message' };
   if (msg.length > 5000) return { ok: false, error: 'message_too_long' };
-  const res = await runGit(['commit', '-m', msg], repoRoot, { timeoutMs: 60000 });
+  const args = options.amend ? ['commit', '--amend', '-m', msg] : ['commit', '-m', msg];
+  const res = await runGit(args, repoRoot, { timeoutMs: 60000 });
   return {
     ok: res.ok,
     stdout: res.stdout,
     stderr: res.stderr,
     error: res.ok ? null : (res.stderr || res.stdout || 'git commit failed'),
   };
+}
+
+/**
+ * 保存当前改动到 stash（包含未跟踪文件）
+ * @param {string} repoRoot
+ * @param {string} [message]
+ */
+export async function stashSave(repoRoot, message) {
+  const msg = String(message || '').trim();
+  const args = ['stash', 'push', '-u'];
+  if (msg) args.push('-m', msg);
+  const res = await runGit(args, repoRoot, { timeoutMs: 60000 });
+  return {
+    ok: res.ok,
+    stdout: res.stdout,
+    stderr: res.stderr,
+    error: res.ok ? null : (res.stderr || res.stdout || 'git stash failed'),
+  };
+}
+
+/**
+ * 解析 stash list 输出（0x1F 分隔）
+ * @param {string} output
+ */
+export function parseStashOutput(output) {
+  return String(output || '')
+    .split('\n')
+    .filter(Boolean)
+    .map((line) => {
+      const [ref, timestamp, subject] = line.split('\x1f');
+      return {
+        ref: ref || '',
+        timestamp: Number(timestamp) || 0,
+        subject: subject || '',
+      };
+    })
+    .filter(item => /^stash@\{\d+\}$/.test(item.ref));
+}
+
+/**
+ * stash 列表
+ */
+export async function getStashes(repoRoot) {
+  const res = await runGit(['stash', 'list', '--format=%gd\x1f%ct\x1f%gs'], repoRoot);
+  if (!res.ok) return { error: res.stderr || 'git stash list failed' };
+  return { stashes: parseStashOutput(res.stdout) };
+}
+
+function isValidStashRef(ref) {
+  return typeof ref === 'string' && /^stash@\{\d+\}$/.test(ref);
+}
+
+/**
+ * 应用 / 弹出 / 删除指定 stash
+ * @param {string} repoRoot
+ * @param {'apply'|'pop'|'drop'} action
+ * @param {string} ref
+ */
+export async function runStashAction(repoRoot, action, ref) {
+  if (!['apply', 'pop', 'drop'].includes(action) || !isValidStashRef(ref)) {
+    return { ok: false, code: 'invalid_stash', error: 'invalid stash reference' };
+  }
+  const res = await runGit(['stash', action, ref], repoRoot, { timeoutMs: 60000 });
+  return {
+    ok: res.ok,
+    stdout: res.stdout,
+    stderr: res.stderr,
+    error: res.ok ? null : (res.stderr || res.stdout || `git stash ${action} failed`),
+  };
+}
+
+/**
+ * 撤销上一次提交（保留改动到工作区/暂存区）
+ */
+export async function undoLastCommit(repoRoot) {
+  const head = await runGit(['rev-parse', '--verify', 'HEAD'], repoRoot);
+  if (!head.ok) return { ok: false, code: 'no_commit', error: 'no commit to undo' };
+  const parent = await runGit(['rev-parse', '--verify', 'HEAD~1'], repoRoot);
+  if (!parent.ok) return { ok: false, code: 'no_parent', error: 'commit has no parent' };
+  const res = await runGit(['reset', '--soft', 'HEAD~1'], repoRoot, { timeoutMs: 30000 });
+  return {
+    ok: res.ok,
+    stderr: res.stderr,
+    error: res.ok ? null : (res.stderr || res.stdout || 'git reset failed'),
+  };
+}
+
+/**
+ * 丢弃所有已跟踪文件的改动（暂存 + 未暂存）
+ */
+export async function discardAllChanges(repoRoot) {
+  const head = await runGit(['rev-parse', '--verify', 'HEAD'], repoRoot);
+  if (!head.ok) return { ok: false, code: 'no_commit', error: 'no commit yet' };
+  const res = await runGit(['reset', '--hard', 'HEAD'], repoRoot, { timeoutMs: 30000 });
+  return {
+    ok: res.ok,
+    stderr: res.stderr,
+    error: res.ok ? null : (res.stderr || res.stdout || 'git reset --hard failed'),
+  };
+}
+
+/**
+ * 清理未跟踪文件（移入回收站，不直接删除）
+ */
+export async function cleanUntrackedFiles(repoRoot, tFn) {
+  const res = await runGit(['status', '--porcelain=v1', '-z', '-uall'], repoRoot);
+  if (!res.ok) return { ok: false, error: res.stderr || 'git status failed' };
+  const untracked = parsePorcelainZ(res.stdout)
+    .filter(entry => entry.x === '?' && entry.y === '?')
+    .map(entry => entry.path);
+  const paths = untracked.slice(0, MAX_PATHS_PER_ACTION);
+  const result = await discardPaths(repoRoot, paths, tFn);
+  return {
+    ...result,
+    total: untracked.length,
+    truncated: untracked.length > paths.length,
+  };
+}
+
+/**
+ * 解析 `git log --pretty=format:%H%x1f%h%x1f%an%x1f%at%x1f%s%x1f%D%x1e` 的输出
+ * @param {string} output
+ */
+export function parseLogOutput(output) {
+  return String(output || '')
+    .split('\x1e')
+    .map(record => record.replace(/^\n+/, ''))
+    .filter(Boolean)
+    .map((record) => {
+      const [hash, shortHash, author, timestamp, subject, refs] = record.split('\x1f');
+      if (!hash || !shortHash) return null;
+      return {
+        hash,
+        shortHash,
+        author: author || '',
+        timestamp: Number(timestamp) || 0,
+        subject: subject || '',
+        refs: refs || '',
+      };
+    })
+    .filter(Boolean);
+}
+
+/**
+ * 解析 `git log --graph --pretty=format:%x1f%H%x1f%h...` 的输出
+ * 每个提交记录由 \x1e 分隔；记录内最后一行为「图形前缀 + 字段」，
+ * 之前的行是纯拓扑连接线（如 |\、|/），保留给前端逐行绘制。
+ * @param {string} output
+ */
+export function parseGraphLogOutput(output) {
+  return String(output || '')
+    .split('\x1e')
+    .map(record => record.replace(/^\n+/, ''))
+    .filter(Boolean)
+    .map((record) => {
+      const lines = record.split('\n');
+      const last = lines.pop() || '';
+      const parts = last.split('\x1f');
+      const graph = parts.shift() || '';
+      const [hash, shortHash, author, timestamp, subject, refs] = parts;
+      if (!hash || !shortHash) return null;
+      return {
+        hash,
+        shortHash,
+        author: author || '',
+        timestamp: Number(timestamp) || 0,
+        subject: subject || '',
+        refs: refs || '',
+        graph: graph.replace(/\s+$/, ''),
+        graphAbove: lines.map(line => line.replace(/\s+$/, '')).filter(Boolean),
+      };
+    })
+    .filter(Boolean);
+}
+
+/**
+ * 转义正则表达式中的特殊字符（用于 --author 精确匹配）
+ * @param {string} value
+ */
+function escapeRegExp(value) {
+  return String(value).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+/**
+ * 读取提交历史（仓库级，不做工作目录范围过滤，与常见 IDE 行为一致）
+ * @param {string} repoRoot
+ * @param {number} [limit]
+ * @param {{ query?: string, branch?: string, since?: string, until?: string, author?: string, graph?: boolean }} [options]
+ *   query 非空时按提交信息/作者/哈希过滤（最多扫描 SEARCH_SCAN_LIMIT 条，此时不绘制拓扑图）
+ */
+export async function getLog(repoRoot, limit, options = {}) {
+  const max = Math.max(1, Math.min(MAX_LOG_LIMIT, Number(limit) || DEFAULT_LOG_LIMIT));
+  const query = String(options.query || '').trim();
+  const branch = String(options.branch || '').trim();
+  const since = String(options.since || '').trim();
+  const until = String(options.until || '').trim();
+  const author = String(options.author || '').trim();
+  // 关键字过滤是取出后再筛，拓扑线会错位，因此搜索时不画图
+  const withGraph = options.graph !== false && !query;
+  // 非搜索场景多取一条用于判断是否还有更早的提交
+  const scanLimit = query
+    ? Math.max(max, SEARCH_SCAN_LIMIT)
+    : Math.min(MAX_LOG_LIMIT, max + 1);
+  const format = withGraph
+    ? `%x1f${['%H', '%h', '%an', '%at', '%s', '%D'].join('%x1f')}%x1e`
+    : `${['%H', '%h', '%an', '%at', '%s', '%D'].join('%x1f')}%x1e`;
+  const args = [
+    '--no-optional-locks', '-c', 'core.quotepath=false',
+    'log', `--max-count=${scanLimit}`, `--pretty=format:${format}`,
+  ];
+  if (withGraph) args.push('--graph');
+  if (since) args.push(`--since=${since}`);
+  if (until) args.push(`--until=${until}`);
+  if (author) {
+    if (author.length > 200 || /[\r\n]/.test(author)) {
+      return { error: 'invalid author' };
+    }
+    // 作者行格式为 "Name <email>"；git 使用基础正则，锚定开头并带上空格避免子串误匹配
+    args.push(`--author=^${escapeRegExp(author)} <`);
+  }
+  if (branch) {
+    if (!/^[A-Za-z0-9._/-]+$/.test(branch)) {
+      return { error: 'invalid branch name' };
+    }
+    args.push(branch);
+  }
+  args.push('--');
+  const res = await runGit(args, repoRoot);
+  if (!res.ok) {
+    // 尚无提交的空仓库不是错误
+    if (/does not have any commits yet|unknown revision|bad revision/i.test(res.stderr)) {
+      return { commits: [], truncated: false, graph: false, hasMore: false };
+    }
+    return { error: res.stderr || res.stdout || 'git log failed' };
+  }
+  let commits = withGraph ? parseGraphLogOutput(res.stdout) : parseLogOutput(res.stdout);
+  let hasMore = false;
+  if (query) {
+    const needle = query.toLowerCase();
+    commits = commits
+      .filter(commit => `${commit.subject}\n${commit.author}\n${commit.shortHash}\n${commit.hash}`.toLowerCase().includes(needle))
+      .slice(0, max);
+  } else if (commits.length > max) {
+    commits = commits.slice(0, max);
+    hasMore = true;
+  }
+  return { commits, truncated: res.truncated, graph: withGraph, hasMore };
+}
+
+/**
+ * 历史中出现过的作者（去重，最多 50 个）
+ * @param {string} repoRoot
+ */
+export async function getLogAuthors(repoRoot) {
+  const res = await runGit([
+    '--no-optional-locks', '-c', 'core.quotepath=false',
+    'log', '--format=%an', '--max-count=2000',
+  ], repoRoot);
+  if (!res.ok) {
+    if (/does not have any commits yet|bad revision/i.test(res.stderr)) {
+      return { authors: [] };
+    }
+    return { error: res.stderr || 'git log failed' };
+  }
+  const seen = new Set();
+  const authors = [];
+  for (const raw of res.stdout.split('\n')) {
+    const name = raw.trim();
+    if (!name || seen.has(name)) continue;
+    seen.add(name);
+    authors.push(name);
+    if (authors.length >= 50) break;
+  }
+  return { authors };
+}
+
+/**
+ * 解析 `git reflog --format=%H%x1f%h%x1f%gd%x1f%gs` 输出
+ * @param {string} output
+ */
+export function parseReflogOutput(output) {
+  return String(output || '')
+    .split('\n')
+    .filter(Boolean)
+    .map((line) => {
+      const [hash, shortHash, selector, subject] = line.split('\x1f');
+      if (!hash) return null;
+      return {
+        hash,
+        shortHash: shortHash || hash.slice(0, 7),
+        selector: selector || '',
+        subject: subject || '',
+      };
+    })
+    .filter(Boolean);
+}
+
+/**
+ * 读取 reflog（HEAD 的最近操作记录），用于误操作后的找回
+ * @param {string} repoRoot
+ * @param {number} [limit]
+ */
+export async function getReflog(repoRoot, limit = 50) {
+  const max = Math.max(1, Math.min(200, Number(limit) || 50));
+  const res = await runGit([
+    '--no-optional-locks', '-c', 'core.quotepath=false',
+    'reflog', `--max-count=${max}`, '--format=%H%x1f%h%x1f%gd%x1f%gs',
+  ], repoRoot);
+  if (!res.ok) {
+    if (/does not have any commits yet|not a git repository|bad revision/i.test(res.stderr)) {
+      return { entries: [] };
+    }
+    return { error: res.stderr || 'git reflog failed' };
+  }
+  return { entries: parseReflogOutput(res.stdout) };
+}
+
+/**
+ * 单个文件的提交历史（跟随重命名）
+ * @param {string} repoRoot
+ * @param {string} rawPath 仓库内相对路径
+ * @param {number} [limit]
+ */
+export async function getFileHistory(repoRoot, rawPath, limit = DEFAULT_LOG_LIMIT) {
+  const normalized = normalizeRelPath(repoRoot, rawPath);
+  if (normalized.error) return { error: 'invalid path', code: 'invalid_path' };
+  const max = Math.max(1, Math.min(MAX_LOG_LIMIT, Number(limit) || DEFAULT_LOG_LIMIT));
+  const format = ['%H', '%h', '%an', '%at', '%s', '%D'].join('%x1f') + '%x1e';
+  const res = await runGit([
+    '--no-optional-locks', '-c', 'core.quotepath=false',
+    'log', `--max-count=${max}`, `--pretty=format:${format}`, '--follow', '--', normalized.rel,
+  ], repoRoot);
+  if (!res.ok) return { error: res.stderr || 'git log failed' };
+  return { commits: parseLogOutput(res.stdout), truncated: res.truncated };
+}
+
+/**
+ * 解析 git blame --line-porcelain 输出
+ * @param {string} output
+ */
+export function parseBlamePorcelain(output) {
+  const lines = String(output || '').split('\n');
+  const result = [];
+  let current = null;
+  for (const line of lines) {
+    const header = /^([0-9a-f]{4,40}) \d+ (\d+)(?: \d+)?$/.exec(line);
+    if (header) {
+      current = { hash: header[1], line: Number(header[2]), author: '', timestamp: 0, content: '' };
+      result.push(current);
+      continue;
+    }
+    if (!current) continue;
+    if (line.startsWith('author ')) current.author = line.slice(7);
+    else if (line.startsWith('author-time ')) current.timestamp = Number(line.slice(12)) || 0;
+    else if (line.startsWith('\t')) current.content = line.slice(1);
+  }
+  return result;
+}
+
+/**
+ * 逐行作者（blame），最多返回 BLAME_LINE_LIMIT 行
+ * @param {string} repoRoot
+ * @param {string} rawPath
+ */
+export async function getBlame(repoRoot, rawPath) {
+  const normalized = normalizeRelPath(repoRoot, rawPath);
+  if (normalized.error) return { error: 'invalid path', code: 'invalid_path' };
+  const res = await runGit(['blame', '--line-porcelain', '--', normalized.rel], repoRoot, { timeoutMs: 30000 });
+  if (!res.ok) return { error: res.stderr || 'git blame failed' };
+  const all = parseBlamePorcelain(res.stdout);
+  return {
+    lines: all.slice(0, BLAME_LINE_LIMIT),
+    truncated: res.truncated || all.length > BLAME_LINE_LIMIT,
+  };
+}
+
+/**
+ * 把忽略规则追加到仓库根目录的 .gitignore（已存在则不重复写入）
+ * @param {string} repoRoot
+ * @param {string} pattern
+ */
+export async function addToGitignore(repoRoot, pattern) {
+  const value = typeof pattern === 'string' ? pattern.trim() : '';
+  if (!value || value.length > 500 || /[\r\n]/.test(value)) {
+    return { ok: false, code: 'invalid_pattern', error: 'invalid pattern' };
+  }
+  const filePath = join(repoRoot, '.gitignore');
+  let existing = '';
+  try {
+    existing = readFileSync(filePath, 'utf8');
+  } catch {
+    existing = '';
+  }
+  const lines = existing.split(/\r?\n/).map(line => line.trim());
+  if (lines.includes(value)) return { ok: true, added: false, pattern: value };
+  const prefix = existing && !existing.endsWith('\n') ? '\n' : '';
+  try {
+    writeFileSync(filePath, `${existing}${prefix}${value}\n`, 'utf8');
+  } catch (err) {
+    return { ok: false, code: 'failed', error: err.message };
+  }
+  return { ok: true, added: true, pattern: value };
+}
+
+/**
+ * 仓库配置的远程名称列表
+ * @param {string} repoRoot
+ */
+export async function getRemotes(repoRoot) {
+  const res = await runGit(['remote'], repoRoot, { timeoutMs: 5000 });
+  if (!res.ok) return { error: res.stderr || 'git remote failed' };
+  return { remotes: res.stdout.split('\n').map(item => item.trim()).filter(Boolean) };
+}
+
+/**
+ * 读取仓库根目录 .gitignore 的规则（跳过空行与注释）
+ * @param {string} repoRoot
+ */
+export async function getGitignore(repoRoot) {
+  const filePath = join(repoRoot, '.gitignore');
+  let text = '';
+  let exists = false;
+  try {
+    text = readFileSync(filePath, 'utf8');
+    exists = true;
+  } catch {
+    exists = false;
+  }
+  const rules = text.split(/\r?\n/)
+    .map((line, index) => ({ line: index + 1, text: line }))
+    .filter(item => item.text.trim() && !item.text.trim().startsWith('#'));
+  return { exists, rules, content: text };
+}
+
+/**
+ * 整体保存 .gitignore 内容（原始文本编辑）
+ * @param {string} repoRoot
+ * @param {string} content
+ */
+export async function saveGitignore(repoRoot, content) {
+  if (typeof content !== 'string' || content.length > 1024 * 1024 || content.includes('\0')) {
+    return { ok: false, code: 'invalid_content', error: 'invalid content' };
+  }
+  const filePath = join(repoRoot, '.gitignore');
+  try {
+    writeFileSync(filePath, content, 'utf8');
+  } catch (err) {
+    return { ok: false, code: 'failed', error: err.message };
+  }
+  return { ok: true };
+}
+
+/**
+ * 删除 .gitignore 中指定行号的规则
+ * @param {string} repoRoot
+ * @param {number} lineNumber 1 基行号
+ */
+export async function removeGitignoreRule(repoRoot, lineNumber) {
+  const target = Number(lineNumber);
+  if (!Number.isInteger(target) || target < 1 || target > 100000) {
+    return { ok: false, code: 'invalid_line', error: 'invalid line' };
+  }
+  const filePath = join(repoRoot, '.gitignore');
+  let existing = '';
+  try {
+    existing = readFileSync(filePath, 'utf8');
+  } catch {
+    return { ok: false, code: 'not_found', error: 'not found' };
+  }
+  const lines = existing.split(/\r?\n/);
+  if (target > lines.length) {
+    return { ok: false, code: 'invalid_line', error: 'invalid line' };
+  }
+  const removed = lines[target - 1];
+  lines.splice(target - 1, 1);
+  let next = lines.join('\n');
+  // 保留原文件结尾换行习惯
+  if (existing.endsWith('\n') && !next.endsWith('\n')) next += '\n';
+  try {
+    writeFileSync(filePath, next, 'utf8');
+  } catch (err) {
+    return { ok: false, code: 'failed', error: err.message };
+  }
+  return { ok: true, removed };
+}
+
+/**
+ * 解析 `git worktree list --porcelain` 输出
+ * @param {string} output
+ */
+export function parseWorktreePorcelain(output) {
+  const blocks = String(output || '').split(/\n\s*\n/);
+  const result = [];
+  for (const block of blocks) {
+    const lines = block.split('\n').filter(Boolean);
+    if (lines.length === 0) continue;
+    const item = {
+      path: '',
+      head: '',
+      branch: '',
+      detached: false,
+      bare: false,
+      locked: false,
+      lockReason: '',
+      prunable: false,
+    };
+    for (const line of lines) {
+      const [key, ...rest] = line.split(' ');
+      const value = rest.join(' ');
+      if (key === 'worktree') item.path = value;
+      else if (key === 'HEAD') item.head = value;
+      else if (key === 'branch') item.branch = value.replace(/^refs\/heads\//, '');
+      else if (key === 'detached') item.detached = true;
+      else if (key === 'bare') item.bare = true;
+      else if (key === 'locked') {
+        item.locked = true;
+        item.lockReason = value || '';
+      } else if (key === 'prunable') item.prunable = true;
+    }
+    if (!item.path) continue;
+    item.name = basename(item.path) || item.path;
+    result.push(item);
+  }
+  // 第一个条目是主工作区
+  result.forEach((item, index) => { item.main = index === 0; });
+  return result;
+}
+
+/**
+ * 工作区列表
+ * @param {string} repoRoot
+ */
+export async function getWorktrees(repoRoot) {
+  const res = await runGit(['worktree', 'list', '--porcelain'], repoRoot, { timeoutMs: 10000 });
+  if (!res.ok) return { error: res.stderr || 'git worktree list failed' };
+  return { worktrees: parseWorktreePorcelain(res.stdout) };
+}
+
+/**
+ * 在已注册的工作区中查找目标路径
+ * @param {string} repoRoot
+ * @param {string} rawPath
+ */
+async function resolveWorktree(repoRoot, rawPath) {
+  const checked = validateWorktreePath(repoRoot, rawPath);
+  if (checked.code) return { code: checked.code };
+  const list = await getWorktrees(repoRoot);
+  if (list.error) return { code: 'failed', error: list.error };
+  const target = list.worktrees.find(item => samePath(safeRealpath(item.path), safeRealpath(checked.path)));
+  if (!target) return { code: 'not_found' };
+  return { target };
+}
+
+/**
+ * 锁定 / 解锁工作区
+ * @param {string} repoRoot
+ * @param {string} rawPath
+ * @param {boolean} locked
+ * @param {string} [reason] 锁定原因（仅锁定时使用）
+ */
+export async function setWorktreeLocked(repoRoot, rawPath, locked, reason) {
+  const resolved = await resolveWorktree(repoRoot, rawPath);
+  if (resolved.code) return { ok: false, code: resolved.code, error: resolved.error };
+  const target = resolved.target;
+  if (target.main) return { ok: false, code: 'main' };
+  if (locked && target.locked) return { ok: false, code: 'already_locked' };
+  if (!locked && !target.locked) return { ok: false, code: 'not_locked' };
+  const args = ['worktree', locked ? 'lock' : 'unlock'];
+  if (locked) {
+    const text = typeof reason === 'string' ? reason.trim() : '';
+    if (text.length > 200 || /[\r\n\0]/.test(text)) {
+      return { ok: false, code: 'invalid_reason', error: 'invalid reason' };
+    }
+    if (text) args.push('--reason', text);
+  }
+  args.push(target.path);
+  const res = await runGit(args, repoRoot, { timeoutMs: 10000 });
+  if (!res.ok) {
+    return { ok: false, code: 'failed', error: res.stderr || res.stdout || 'git worktree lock failed' };
+  }
+  return { ok: true, path: target.path, locked: !!locked };
+}
+
+/**
+ * 校验工作区路径：必须为绝对路径，且不能位于主仓库内部
+ * @param {string} repoRoot
+ * @param {string} rawPath
+ */
+function validateWorktreePath(repoRoot, rawPath) {
+  const value = typeof rawPath === 'string' ? rawPath.trim() : '';
+  if (!value || value.length > 4000 || /[\r\n\0]/.test(value) || !isAbsolute(value)) {
+    return { code: 'invalid_path' };
+  }
+  const resolved = resolve(value);
+  if (isInside(repoRoot, resolved)) return { code: 'inside_repo' };
+  return { path: resolved };
+}
+
+/**
+ * 新增工作区
+ * @param {string} repoRoot
+ * @param {string} targetPath 工作区绝对路径
+ * @param {{ ref?: string, branch?: string }} [options] branch 非空时创建并检出该分支
+ */
+export async function addWorktree(repoRoot, targetPath, options = {}) {
+  const checked = validateWorktreePath(repoRoot, targetPath);
+  if (checked.code) return { ok: false, code: checked.code };
+  const ref = typeof options.ref === 'string' ? options.ref.trim() : '';
+  const branch = typeof options.branch === 'string' ? options.branch.trim() : '';
+  if (ref && (ref.length > 200 || /[\r\n\0]/.test(ref) || ref.startsWith('-'))) {
+    return { ok: false, code: 'invalid_ref' };
+  }
+  if (branch && !/^[A-Za-z0-9._/-]+$/.test(branch)) {
+    return { ok: false, code: 'invalid_name' };
+  }
+  if (existsSync(checked.path)) {
+    let empty = false;
+    try {
+      empty = statSync(checked.path).isDirectory() && readdirSync(checked.path).length === 0;
+    } catch {
+      empty = false;
+    }
+    if (!empty) return { ok: false, code: 'exists' };
+  }
+  const args = ['worktree', 'add'];
+  if (branch) args.push('-b', branch);
+  args.push(checked.path);
+  if (ref) args.push(ref);
+  const res = await runGit(args, repoRoot, { timeoutMs: 60000 });
+  if (!res.ok) {
+    return { ok: false, code: 'failed', error: res.stderr || res.stdout || 'git worktree add failed' };
+  }
+  return { ok: true, path: checked.path, branch: branch || '', stdout: res.stdout, stderr: res.stderr };
+}
+
+/**
+ * 移除工作区（必须已在 worktree list 中，且不是主工作区）
+ * @param {string} repoRoot
+ * @param {string} targetPath
+ * @param {boolean} [force]
+ */
+export async function removeWorktree(repoRoot, targetPath, force = false) {
+  const resolved = await resolveWorktree(repoRoot, targetPath);
+  if (resolved.code) return { ok: false, code: resolved.code, error: resolved.error };
+  const target = resolved.target;
+  if (target.main) return { ok: false, code: 'main' };
+  if (target.locked && !force) return { ok: false, code: 'locked', error: 'worktree is locked' };
+  const args = ['worktree', 'remove'];
+  if (force) args.push('--force');
+  args.push(target.path);
+  const res = await runGit(args, repoRoot, { timeoutMs: 60000 });
+  if (!res.ok) {
+    return { ok: false, code: 'failed', error: res.stderr || res.stdout || 'git worktree remove failed' };
+  }
+  return { ok: true, path: target.path };
+}
+
+/**
+ * 清理已失效的工作区记录
+ * @param {string} repoRoot
+ */
+export async function pruneWorktrees(repoRoot) {
+  const res = await runGit(['worktree', 'prune'], repoRoot, { timeoutMs: 30000 });
+  if (!res.ok) return { ok: false, error: res.stderr || 'git worktree prune failed' };
+  return { ok: true, stdout: res.stdout, stderr: res.stderr };
+}
+
+/**
+ * 读取单次提交详情（元信息 + 完整 patch）
+ * @param {string} repoRoot
+ * @param {string} hash
+ */
+export async function getCommitDetail(repoRoot, hash) {
+  if (!/^[0-9a-f]{4,40}$/i.test(String(hash || ''))) {
+    return { error: 'invalid_hash' };
+  }
+  const metaRes = await runGit([
+    '--no-optional-locks', '-c', 'core.quotepath=false',
+    'show', '--no-patch', '--format=%H%x1f%h%x1f%an%x1f%at%x1f%s%x1f%b', hash,
+  ], repoRoot);
+  if (!metaRes.ok) return { error: metaRes.stderr || 'commit_not_found' };
+
+  const [fullHash, shortHash, author, timestamp, subject, ...bodyParts] = metaRes.stdout.split('\x1f');
+  const body = bodyParts.join('\x1f').trim();
+
+  const diffRes = await runGit([
+    '--no-optional-locks', '-c', 'core.quotepath=false',
+    'show', '--no-color', '--no-ext-diff', '--format=', '--patch', '--stat', hash,
+  ], repoRoot);
+  if (!diffRes.ok) return { error: diffRes.stderr || 'git show failed' };
+
+  let diff = diffRes.stdout;
+  let truncated = diffRes.truncated;
+  if (diff.length > MAX_DIFF_BYTES) {
+    diff = diff.slice(0, MAX_DIFF_BYTES);
+    truncated = true;
+  }
+
+  return {
+    hash: fullHash,
+    shortHash,
+    author: author || '',
+    timestamp: Number(timestamp) || 0,
+    subject: subject || '',
+    body,
+    diff,
+    truncated,
+  };
+}
+
+/**
+ * 解析 for-each-ref 的分支输出（用 0x1F 分隔字段，避免提交说明里的制表符干扰）
+ * @param {string} output
+ */
+export function parseBranchOutput(output) {
+  return String(output || '')
+    .split('\n')
+    .filter(Boolean)
+    .map((line) => {
+      const [name, sha, upstream, updatedAt, author, subject] = line.split('\x1f');
+      return {
+        name: name || '',
+        sha: sha || '',
+        upstream: upstream || '',
+        updatedAt: Number(updatedAt) || 0,
+        author: author || '',
+        subject: subject || '',
+      };
+    })
+    .filter(branch => branch.name);
+}
+
+/**
+ * 本地分支列表
+ * @param {string} repoRoot
+ */
+export async function getBranches(repoRoot) {
+  const headRes = await runGit(['symbolic-ref', '-q', '--short', 'HEAD'], repoRoot);
+  const detached = !headRes.ok;
+  const current = detached ? '' : headRes.stdout.trim();
+
+  let headSha = '';
+  const shaRes = await runGit(['rev-parse', '--short', 'HEAD'], repoRoot);
+  if (shaRes.ok) headSha = shaRes.stdout.trim();
+
+  // 用真实 0x1F 字符分隔；for-each-ref 不支持 %x1f 转义
+  const branchFormat = [
+    '%(refname:short)',
+    '%(objectname:short)',
+    '%(upstream:short)',
+    '%(committerdate:unix)',
+    '%(authorname)',
+    '%(subject)',
+  ].join('\x1f');
+  const refsRes = await runGit([
+    'for-each-ref',
+    `--format=${branchFormat}`,
+    'refs/heads',
+  ], repoRoot);
+  if (!refsRes.ok) return { error: refsRes.stderr || 'git for-each-ref failed' };
+
+  const branches = parseBranchOutput(refsRes.stdout);
+
+  const remoteInfo = await getRemoteBranches(repoRoot);
+
+  return {
+    current,
+    detached,
+    headSha,
+    branches,
+    remotes: remoteInfo.remotes || [],
+    remotesError: remoteInfo.error || '',
+  };
+}
+
+/**
+ * 解析远程分支输出（字段同本地分支，额外过滤 symbolic refs 如 origin/HEAD）
+ * @param {string} output
+ */
+export function parseRemoteBranchOutput(output) {
+  return String(output || '')
+    .split('\n')
+    .filter(Boolean)
+    .map((line) => {
+      const [name, sha, updatedAt, author, subject] = line.split('\x1f');
+      return {
+        name: name || '',
+        sha: sha || '',
+        updatedAt: Number(updatedAt) || 0,
+        author: author || '',
+        subject: subject || '',
+      };
+    })
+    .filter(item => item.name && !item.name.endsWith('/HEAD'));
+}
+
+/**
+ * 远程分支列表（refs/remotes）
+ * @param {string} repoRoot
+ */
+export async function getRemoteBranches(repoRoot) {
+  const format = [
+    '%(refname:short)',
+    '%(objectname:short)',
+    '%(committerdate:unix)',
+    '%(authorname)',
+    '%(subject)',
+  ].join('\x1f');
+  const res = await runGit([
+    'for-each-ref',
+    '--sort=-committerdate',
+    `--format=${format}`,
+    'refs/remotes',
+  ], repoRoot);
+  if (!res.ok) return { error: res.stderr || 'git for-each-ref failed' };
+  const all = parseRemoteBranchOutput(res.stdout);
+  return {
+    remotes: all.slice(0, REMOTE_BRANCH_LIMIT),
+    truncated: all.length > REMOTE_BRANCH_LIMIT,
+  };
+}
+
+/**
+ * 远程操作：fetch / pull / push
+ * - fetch：抓取全部远程并清理失效引用
+ * - pull：支持 ff-only（默认）/ merge / rebase
+ * - push：支持 force-with-lease、指定远程与分支、设置上游；没有上游时自动 Publish
+ * @param {string} repoRoot
+ * @param {'fetch'|'pull'|'push'} action
+ * @param {{ strategy?: 'ff-only'|'merge'|'rebase', forceWithLease?: boolean, remote?: string, branch?: string, setUpstream?: boolean }} [options]
+ */
+export async function runRemoteGit(repoRoot, action, options = {}) {
+  if (!['fetch', 'pull', 'push'].includes(action)) {
+    return { ok: false, code: 'unsupported', stderr: `unsupported action: ${action}` };
+  }
+
+  let args;
+  let published = false;
+
+  if (action === 'fetch') {
+    args = ['fetch', '--all', '--prune'];
+  } else {
+    const upstream = await runGit(
+      ['rev-parse', '--abbrev-ref', '--symbolic-full-name', '@{u}'],
+      repoRoot,
+    );
+
+    if (action === 'pull') {
+      if (!upstream.ok) return { ok: false, code: 'no_upstream', stderr: upstream.stderr.trim() };
+      const strategy = options.strategy === 'merge'
+        ? 'merge'
+        : (options.strategy === 'rebase' ? 'rebase' : 'ff-only');
+      args = ['pull', strategy === 'merge' ? '--no-rebase' : `--${strategy}`];
+    } else if (options.remote) {
+      // 推送到指定远程/分支（可选设置上游）
+      const remote = String(options.remote).trim();
+      if (!/^[A-Za-z0-9._-]+$/.test(remote)) {
+        return { ok: false, code: 'invalid_remote', stderr: '' };
+      }
+      const branchRes = await runGit(['symbolic-ref', '--short', 'HEAD'], repoRoot);
+      const local = branchRes.ok ? branchRes.stdout.trim() : '';
+      const remoteBranch = String(options.branch || local).trim();
+      if (!local || !remoteBranch) {
+        return { ok: false, code: 'detached_head', stderr: '' };
+      }
+      if (!/^[A-Za-z0-9._/-]+$/.test(remoteBranch)) {
+        return { ok: false, code: 'invalid_branch', stderr: '' };
+      }
+      args = ['push'];
+      if (options.setUpstream) args.push('-u');
+      if (options.forceWithLease) args.push('--force-with-lease');
+      args.push(remote, `${local}:${remoteBranch}`);
+    } else if (upstream.ok) {
+      args = options.forceWithLease ? ['push', '--force-with-lease'] : ['push'];
+    } else {
+      // 新分支还没有上游：推送到默认远程并建立追踪关系（等价于 IDE 的 Publish Branch）
+      const branchRes = await runGit(['symbolic-ref', '--short', 'HEAD'], repoRoot);
+      const branch = branchRes.ok ? branchRes.stdout.trim() : '';
+      if (!branch) return { ok: false, code: 'detached_head', stderr: '' };
+      const remoteRes = await runGit(['remote'], repoRoot);
+      if (!remoteRes.ok) return { ok: false, code: 'no_remote', stderr: '' };
+      const remotes = remoteRes.stdout.split('\n').map(item => item.trim()).filter(Boolean);
+      const remote = remotes.includes('origin') ? 'origin' : remotes[0];
+      if (!remote || !/^[A-Za-z0-9._-]+$/.test(remote)) {
+        return { ok: false, code: 'no_remote', stderr: '' };
+      }
+      args = ['push'];
+      if (options.forceWithLease) args.push('--force-with-lease');
+      args.push('-u', remote, branch);
+      published = true;
+    }
+  }
+
+  const result = await runGit(args, repoRoot, { timeoutMs: REMOTE_TIMEOUT_MS });
+  if (result.timedOut) {
+    return { ok: false, code: 'timeout', stderr: result.stderr };
+  }
+  return {
+    ok: result.ok,
+    code: result.ok ? 0 : result.code,
+    stdout: result.stdout,
+    stderr: result.stderr,
+    published,
+  };
+}
+
+/**
+ * 切换到本地分支（只允许本地已有分支，绝不强制覆盖工作区）
+ * @param {string} repoRoot
+ * @param {string} branch
+ */
+export async function checkoutBranch(repoRoot, branch) {
+  if (!branch || typeof branch !== 'string' || branch.startsWith('-')) {
+    return { ok: false, code: 'branch_not_found', error: 'branch_not_found' };
+  }
+  const info = await getBranches(repoRoot);
+  if (info.error) return { ok: false, error: info.error };
+  const target = info.branches.find(item => item.name === branch);
+  if (!target) return { ok: false, code: 'branch_not_found', error: 'branch_not_found' };
+  if (!info.detached && info.current === branch) return { ok: true, branch };
+
+  const res = await runGit(['checkout', '--no-guess', target.name], repoRoot, { timeoutMs: 30000 });
+  if (!res.ok) {
+    return { ok: false, code: 'checkout_failed', error: res.stderr || res.stdout || 'git checkout failed' };
+  }
+  return { ok: true, branch: target.name };
+}
+
+/**
+ * 从当前 HEAD 创建并切换到新分支
+ * @param {string} repoRoot
+ * @param {string} name
+ */
+export async function createBranch(repoRoot, name) {
+  const branch = typeof name === 'string' ? name.trim() : '';
+  if (!branch || branch.startsWith('-')) {
+    return { ok: false, code: 'invalid_name', error: 'invalid branch name' };
+  }
+  const check = await runGit(['check-ref-format', '--branch', branch], repoRoot);
+  if (!check.ok) {
+    return { ok: false, code: 'invalid_name', error: check.stderr.trim() || check.stdout.trim() };
+  }
+  const exists = await runGit(['show-ref', '--verify', '--quiet', `refs/heads/${branch}`], repoRoot);
+  if (exists.ok) {
+    return { ok: false, code: 'exists', error: 'branch already exists' };
+  }
+  const res = await runGit(['checkout', '-b', branch], repoRoot, { timeoutMs: 30000 });
+  if (!res.ok) {
+    return { ok: false, code: 'create_failed', error: res.stderr || res.stdout || 'git checkout -b failed' };
+  }
+  return { ok: true, branch };
+}
+
+/**
+ * 签出远程分支：本地已存在同名分支则直接切换，否则创建本地跟踪分支
+ * @param {string} repoRoot
+ * @param {string} remoteRef 形如 origin/feature-x
+ */
+export async function checkoutRemoteBranch(repoRoot, remoteRef) {
+  const ref = typeof remoteRef === 'string' ? remoteRef.trim() : '';
+  if (!ref || ref.startsWith('-') || /\s/.test(ref)) {
+    return { ok: false, code: 'not_found', error: 'invalid remote ref' };
+  }
+  const remoteRes = await runGit(['remote'], repoRoot);
+  const remotes = remoteRes.ok
+    ? remoteRes.stdout.split('\n').map(item => item.trim()).filter(Boolean)
+    : [];
+  const remote = remotes.find(item => ref.startsWith(`${item}/`));
+  if (!remote) return { ok: false, code: 'not_found', error: 'remote branch not found' };
+
+  const verify = await runGit(['rev-parse', '--verify', '--quiet', `refs/remotes/${ref}`], repoRoot);
+  if (!verify.ok) return { ok: false, code: 'not_found', error: 'remote branch not found' };
+
+  const local = ref.slice(remote.length + 1);
+  if (!local || local.startsWith('-')) {
+    return { ok: false, code: 'invalid_name', error: 'invalid branch name' };
+  }
+  const check = await runGit(['check-ref-format', '--branch', local], repoRoot);
+  if (!check.ok) {
+    return { ok: false, code: 'invalid_name', error: check.stderr.trim() || check.stdout.trim() };
+  }
+
+  const existing = await runGit(['show-ref', '--verify', '--quiet', `refs/heads/${local}`], repoRoot);
+  if (existing.ok) return checkoutBranch(repoRoot, local);
+
+  const res = await runGit(['checkout', '-b', local, '--track', ref], repoRoot, { timeoutMs: 30000 });
+  if (!res.ok) {
+    return { ok: false, code: 'checkout_failed', error: res.stderr || res.stdout || 'git checkout failed' };
+  }
+  return { ok: true, branch: local };
+}
+
+/**
+ * 校验新分支名是否合法
+ * @param {string} repoRoot
+ * @param {string} name
+ */
+async function validateBranchName(repoRoot, name) {
+  const branch = typeof name === 'string' ? name.trim() : '';
+  if (!branch || branch.startsWith('-') || /\s/.test(branch)) {
+    return { ok: false, error: 'invalid branch name' };
+  }
+  const res = await runGit(['check-ref-format', '--branch', branch], repoRoot);
+  return { ok: res.ok, error: res.stderr.trim() || res.stdout.trim() };
+}
+
+/**
+ * 删除本地分支（默认 -d，force 时 -D）
+ * @param {string} repoRoot
+ * @param {string} name
+ * @param {{ force?: boolean }} [options]
+ */
+export async function deleteBranch(repoRoot, name, options = {}) {
+  const branch = typeof name === 'string' ? name.trim() : '';
+  if (!branch || branch.startsWith('-')) {
+    return { ok: false, code: 'invalid_name', error: 'invalid branch name' };
+  }
+  const info = await getBranches(repoRoot);
+  if (info.error) return { ok: false, code: 'failed', error: info.error };
+  if (!info.detached && info.current === branch) {
+    return { ok: false, code: 'current_branch', error: 'cannot delete current branch' };
+  }
+  if (!info.branches.some(item => item.name === branch)) {
+    return { ok: false, code: 'not_found', error: 'branch not found' };
+  }
+  const res = await runGit(['branch', options.force ? '-D' : '-d', branch], repoRoot, { timeoutMs: 30000 });
+  if (!res.ok) {
+    const text = `${res.stderr}\n${res.stdout}`.trim();
+    const notMerged = /not fully merged/i.test(text);
+    return { ok: false, code: notMerged ? 'not_merged' : 'failed', error: text || 'git branch -d failed' };
+  }
+  return { ok: true, branch };
+}
+
+/**
+ * 重命名本地分支
+ * @param {string} repoRoot
+ * @param {string} name 旧分支名
+ * @param {string} newName 新分支名
+ */
+export async function renameBranch(repoRoot, name, newName) {
+  const branch = typeof name === 'string' ? name.trim() : '';
+  if (!branch || branch.startsWith('-')) {
+    return { ok: false, code: 'invalid_name', error: 'invalid branch name' };
+  }
+  const check = await validateBranchName(repoRoot, newName);
+  if (!check.ok) return { ok: false, code: 'invalid_name', error: check.error };
+  const target = newName.trim();
+
+  const info = await getBranches(repoRoot);
+  if (info.error) return { ok: false, code: 'failed', error: info.error };
+  if (!info.branches.some(item => item.name === branch)) {
+    return { ok: false, code: 'not_found', error: 'branch not found' };
+  }
+  if (info.branches.some(item => item.name === target)) {
+    return { ok: false, code: 'exists', error: 'branch already exists' };
+  }
+  const res = await runGit(['branch', '-m', branch, target], repoRoot, { timeoutMs: 30000 });
+  if (!res.ok) {
+    return { ok: false, code: 'failed', error: res.stderr || res.stdout || 'git branch -m failed' };
+  }
+  return { ok: true, branch: target, oldName: branch };
+}
+
+/**
+ * 把指定分支合并到当前分支
+ * @param {string} repoRoot
+ * @param {string} name
+ */
+export async function mergeBranch(repoRoot, name) {
+  const branch = typeof name === 'string' ? name.trim() : '';
+  if (!branch || branch.startsWith('-')) {
+    return { ok: false, code: 'invalid_name', error: 'invalid branch name' };
+  }
+  const info = await getBranches(repoRoot);
+  if (info.error) return { ok: false, code: 'failed', error: info.error };
+  if (!info.branches.some(item => item.name === branch)) {
+    return { ok: false, code: 'not_found', error: 'branch not found' };
+  }
+  if (info.detached) return { ok: false, code: 'detached_head', error: 'detached head' };
+  if (info.current === branch) {
+    return { ok: false, code: 'same_branch', error: 'cannot merge current branch' };
+  }
+  const res = await runGit(['merge', '--no-edit', branch], repoRoot, { timeoutMs: 60000 });
+  const text = `${res.stdout}\n${res.stderr}`.trim();
+  if (!res.ok) {
+    const conflict = /CONFLICT|conflict/i.test(text);
+    return {
+      ok: false,
+      code: conflict ? 'conflict' : 'failed',
+      error: text || 'git merge failed',
+      stdout: res.stdout,
+      stderr: res.stderr,
+    };
+  }
+  return { ok: true, stdout: res.stdout, stderr: res.stderr };
+}
+
+/**
+ * 解析 tag 列表输出（0x1F 分隔）
+ * @param {string} output
+ */
+export function parseTagOutput(output) {
+  return String(output || '')
+    .split('\n')
+    .filter(Boolean)
+    .map((line) => {
+      const [name, timestamp, subject] = line.split('\x1f');
+      return {
+        name: name || '',
+        timestamp: Number(timestamp) || 0,
+        subject: subject || '',
+      };
+    })
+    .filter(tag => tag.name);
+}
+
+/**
+ * 标签列表
+ * @param {string} repoRoot
+ */
+export async function getTags(repoRoot) {
+  const format = ['%(refname:short)', '%(creatordate:unix)', '%(subject)'].join('\x1f');
+  const res = await runGit([
+    'for-each-ref',
+    '--sort=-creatordate',
+    `--format=${format}`,
+    'refs/tags',
+  ], repoRoot);
+  if (!res.ok) return { error: res.stderr || 'git for-each-ref failed' };
+  const all = parseTagOutput(res.stdout);
+  return { tags: all.slice(0, TAG_LIMIT), truncated: all.length > TAG_LIMIT };
+}
+
+/**
+ * 创建标签（message 非空时创建附注标签）
+ * @param {string} repoRoot
+ * @param {string} name
+ * @param {string} [message]
+ */
+export async function createTag(repoRoot, name, message) {
+  const tag = typeof name === 'string' ? name.trim() : '';
+  if (!tag || tag.startsWith('-')) {
+    return { ok: false, code: 'invalid_name', error: 'invalid tag name' };
+  }
+  const check = await runGit(['check-ref-format', `refs/tags/${tag}`], repoRoot);
+  if (!check.ok) {
+    return { ok: false, code: 'invalid_name', error: check.stderr.trim() || check.stdout.trim() };
+  }
+  const exists = await runGit(['show-ref', '--verify', '--quiet', `refs/tags/${tag}`], repoRoot);
+  if (exists.ok) return { ok: false, code: 'exists', error: 'tag already exists' };
+
+  const msg = String(message || '').trim();
+  const args = msg ? ['tag', '-a', tag, '-m', msg] : ['tag', tag];
+  const res = await runGit(args, repoRoot, { timeoutMs: 30000 });
+  if (!res.ok) {
+    return { ok: false, code: 'failed', error: res.stderr || res.stdout || 'git tag failed' };
+  }
+  return { ok: true, tag };
+}
+
+/**
+ * 删除本地标签
+ * @param {string} repoRoot
+ * @param {string} name
+ */
+export async function deleteTag(repoRoot, name) {
+  const tag = typeof name === 'string' ? name.trim() : '';
+  if (!tag || tag.startsWith('-')) {
+    return { ok: false, code: 'invalid_name', error: 'invalid tag name' };
+  }
+  const exists = await runGit(['show-ref', '--verify', '--quiet', `refs/tags/${tag}`], repoRoot);
+  if (!exists.ok) return { ok: false, code: 'not_found', error: 'tag not found' };
+  const res = await runGit(['tag', '-d', tag], repoRoot, { timeoutMs: 30000 });
+  if (!res.ok) {
+    return { ok: false, code: 'failed', error: res.stderr || res.stdout || 'git tag -d failed' };
+  }
+  return { ok: true, tag };
+}
+
+/**
+ * 推送单个标签到远程
+ * @param {string} repoRoot
+ * @param {string} name
+ */
+export async function pushTag(repoRoot, name) {
+  const tag = typeof name === 'string' ? name.trim() : '';
+  if (!tag || tag.startsWith('-')) {
+    return { ok: false, code: 'invalid_name', error: 'invalid tag name' };
+  }
+  const exists = await runGit(['show-ref', '--verify', '--quiet', `refs/tags/${tag}`], repoRoot);
+  if (!exists.ok) return { ok: false, code: 'not_found', error: 'tag not found' };
+
+  const remoteRes = await runGit(['remote'], repoRoot);
+  const remotes = remoteRes.ok
+    ? remoteRes.stdout.split('\n').map(item => item.trim()).filter(Boolean)
+    : [];
+  const remote = remotes.includes('origin') ? 'origin' : remotes[0];
+  if (!remote || !/^[A-Za-z0-9._-]+$/.test(remote)) {
+    return { ok: false, code: 'no_remote', error: 'no remote configured' };
+  }
+  const res = await runGit(['push', remote, `refs/tags/${tag}`], repoRoot, { timeoutMs: REMOTE_TIMEOUT_MS });
+  if (res.timedOut) return { ok: false, code: 'timeout', error: res.stderr };
+  if (!res.ok) {
+    return { ok: false, code: 'failed', error: res.stderr || res.stdout || 'git push tag failed' };
+  }
+  return { ok: true, tag, remote };
+}
+
+function isValidCommitHash(hash) {
+  return /^[0-9a-f]{4,40}$/i.test(String(hash || ''));
+}
+
+/**
+ * 撤销指定提交（生成一个反向提交）
+ * @param {string} repoRoot
+ * @param {string} hash
+ */
+export async function revertCommit(repoRoot, hash) {
+  if (!isValidCommitHash(hash)) return { ok: false, code: 'invalid_hash', error: 'invalid commit hash' };
+  const res = await runGit(['revert', '--no-edit', hash], repoRoot, { timeoutMs: 60000 });
+  const text = `${res.stdout}\n${res.stderr}`.trim();
+  if (!res.ok) {
+    const conflict = /CONFLICT|conflict/i.test(text);
+    return { ok: false, code: conflict ? 'conflict' : 'failed', error: text || 'git revert failed' };
+  }
+  return { ok: true, stdout: res.stdout, stderr: res.stderr };
+}
+
+/**
+ * 把指定提交 cherry-pick 到当前分支
+ * @param {string} repoRoot
+ * @param {string} hash
+ */
+export async function cherryPickCommit(repoRoot, hash) {
+  if (!isValidCommitHash(hash)) return { ok: false, code: 'invalid_hash', error: 'invalid commit hash' };
+  const res = await runGit(['cherry-pick', hash], repoRoot, { timeoutMs: 60000 });
+  const text = `${res.stdout}\n${res.stderr}`.trim();
+  if (!res.ok) {
+    const conflict = /CONFLICT|conflict/i.test(text);
+    return { ok: false, code: conflict ? 'conflict' : 'failed', error: text || 'git cherry-pick failed' };
+  }
+  return { ok: true, stdout: res.stdout, stderr: res.stderr };
+}
+
+const RESET_MODES = new Set(['soft', 'mixed', 'hard']);
+const REF_PATTERN = /^[A-Za-z0-9._/-]{1,120}$/;
+
+function isValidRef(value) {
+  const ref = String(value || '').trim();
+  return !!ref && REF_PATTERN.test(ref) && !ref.startsWith('-');
+}
+
+/**
+ * 重置当前分支到指定提交
+ * @param {string} repoRoot
+ * @param {'soft'|'mixed'|'hard'} mode
+ * @param {string} [target]
+ */
+export async function resetTo(repoRoot, mode, target = 'HEAD') {
+  if (!RESET_MODES.has(mode)) return { ok: false, code: 'invalid_mode', error: 'invalid reset mode' };
+  const ref = String(target || 'HEAD').trim();
+  if (!isValidRef(ref)) return { ok: false, code: 'invalid_ref', error: 'invalid ref' };
+  const verify = await runGit(['rev-parse', '--verify', '--quiet', `${ref}^{commit}`], repoRoot);
+  if (!verify.ok) return { ok: false, code: 'invalid_ref', error: 'ref not found' };
+  const res = await runGit(['reset', `--${mode}`, ref], repoRoot, { timeoutMs: 60000 });
+  if (!res.ok) {
+    return { ok: false, code: 'failed', error: res.stderr || res.stdout || 'git reset failed' };
+  }
+  const head = await runGit(['rev-parse', '--short', 'HEAD'], repoRoot);
+  return { ok: true, mode, target: ref, head: head.ok ? head.stdout.trim() : '' };
+}
+
+/**
+ * 检出指定提交或标签（分离 HEAD）
+ * @param {string} repoRoot
+ * @param {string} ref
+ */
+export async function checkoutDetached(repoRoot, ref) {
+  const value = String(ref || '').trim();
+  if (!isValidRef(value)) return { ok: false, code: 'invalid_ref', error: 'invalid ref' };
+  const verify = await runGit(['rev-parse', '--verify', '--quiet', `${value}^{commit}`], repoRoot);
+  if (!verify.ok) return { ok: false, code: 'invalid_ref', error: 'ref not found' };
+  const res = await runGit(['checkout', '--detach', value], repoRoot, { timeoutMs: 30000 });
+  if (!res.ok) {
+    return { ok: false, code: 'failed', error: res.stderr || res.stdout || 'git checkout failed' };
+  }
+  const head = await runGit(['rev-parse', '--short', 'HEAD'], repoRoot);
+  return { ok: true, ref: value, head: head.ok ? head.stdout.trim() : '' };
+}
+
+/**
+ * 比较两个引用（提交 / 分支 / 标签）的差异
+ * @param {string} repoRoot
+ * @param {string} baseRef
+ * @param {string} headRef
+ */
+export async function compareRefs(repoRoot, baseRef, headRef) {
+  const base = String(baseRef || 'HEAD').trim();
+  const head = String(headRef || 'HEAD').trim();
+  for (const ref of [base, head]) {
+    if (!isValidRef(ref)) return { ok: false, code: 'invalid_ref', error: 'invalid ref' };
+    const verify = await runGit(['rev-parse', '--verify', '--quiet', `${ref}^{commit}`], repoRoot);
+    if (!verify.ok) return { ok: false, code: 'invalid_ref', error: `ref not found: ${ref}` };
+  }
+  const res = await runGit(
+    ['--no-optional-locks', '-c', 'core.quotepath=false', 'diff', base, head, '--'],
+    repoRoot,
+    { timeoutMs: 30000 },
+  );
+  if (!res.ok) {
+    return { ok: false, code: 'failed', error: res.stderr || res.stdout || 'git diff failed' };
+  }
+  return { ok: true, diff: res.stdout, truncated: res.truncated };
+}
+
+/**
+ * 把最近 N 个提交压缩成一个（squash）
+ * @param {string} repoRoot
+ * @param {number} count
+ * @param {string} message
+ */
+export async function squashCommits(repoRoot, count, message) {
+  const n = Number(count);
+  if (!Number.isInteger(n) || n < 2 || n > 100) {
+    return { ok: false, code: 'invalid_count', error: 'invalid commit count' };
+  }
+  const msg = String(message || '').trim();
+  if (!msg) return { ok: false, code: 'empty_message', error: 'empty commit message' };
+
+  const status = await runGit(['--no-optional-locks', 'status', '--porcelain=v1', '-uall'], repoRoot);
+  if (!status.ok) return { ok: false, code: 'failed', error: status.stderr || 'git status failed' };
+  if (status.stdout.trim()) return { ok: false, code: 'dirty', error: 'working tree not clean' };
+
+  const countRes = await runGit(['rev-list', '--count', 'HEAD'], repoRoot);
+  const total = Number(countRes.stdout.trim()) || 0;
+  if (!countRes.ok || total <= n) {
+    return { ok: false, code: 'not_enough', error: 'not enough commits' };
+  }
+
+  const reset = await runGit(['reset', '--soft', `HEAD~${n}`], repoRoot, { timeoutMs: 30000 });
+  if (!reset.ok) {
+    return { ok: false, code: 'failed', error: reset.stderr || reset.stdout || 'git reset failed' };
+  }
+  const commit = await runGit(['commit', '-m', msg], repoRoot, { timeoutMs: 30000 });
+  if (!commit.ok) {
+    return {
+      ok: false,
+      code: 'failed',
+      resetDone: true,
+      error: commit.stderr || commit.stdout || 'git commit failed',
+    };
+  }
+  return { ok: true, count: n };
+}
+
+/**
+ * 基于指定提交创建分支（不切换）
+ * @param {string} repoRoot
+ * @param {string} name
+ * @param {string} ref
+ */
+export async function createBranchAt(repoRoot, name, ref) {
+  const branch = typeof name === 'string' ? name.trim() : '';
+  const target = String(ref || 'HEAD').trim();
+  const check = await validateBranchName(repoRoot, branch);
+  if (!check.ok) return { ok: false, code: 'invalid_name', error: check.error };
+  if (!isValidRef(target)) return { ok: false, code: 'invalid_ref', error: 'invalid ref' };
+
+  const verify = await runGit(['rev-parse', '--verify', '--quiet', `${target}^{commit}`], repoRoot);
+  if (!verify.ok) return { ok: false, code: 'invalid_ref', error: 'ref not found' };
+  const info = await getBranches(repoRoot);
+  if (!info.error && info.branches.some(item => item.name === branch)) {
+    return { ok: false, code: 'exists', error: 'branch already exists' };
+  }
+  const res = await runGit(['branch', branch, target], repoRoot, { timeoutMs: 30000 });
+  if (!res.ok) {
+    return { ok: false, code: 'failed', error: res.stderr || res.stdout || 'git branch failed' };
+  }
+  return { ok: true, branch };
+}
+
+/**
+ * 新增远程
+ * @param {string} repoRoot
+ * @param {string} name
+ * @param {string} url
+ */
+export async function addRemote(repoRoot, name, url) {
+  const remote = String(name || '').trim();
+  const address = String(url || '').trim();
+  if (!/^[A-Za-z0-9._-]{1,100}$/.test(remote)) {
+    return { ok: false, code: 'invalid_name', error: 'invalid remote name' };
+  }
+  if (!address || address.length > 500 || /[\r\n]/.test(address)) {
+    return { ok: false, code: 'invalid_url', error: 'invalid remote url' };
+  }
+  const list = await runGit(['remote'], repoRoot);
+  if (!list.ok) return { ok: false, code: 'failed', error: list.stderr || 'git remote failed' };
+  if (list.stdout.split('\n').map(item => item.trim()).includes(remote)) {
+    return { ok: false, code: 'exists', error: 'remote already exists' };
+  }
+  const res = await runGit(['remote', 'add', remote, address], repoRoot, { timeoutMs: 30000 });
+  if (!res.ok) {
+    return { ok: false, code: 'failed', error: res.stderr || res.stdout || 'git remote add failed' };
+  }
+  return { ok: true, name: remote };
+}
+
+/**
+ * 删除远程
+ * @param {string} repoRoot
+ * @param {string} name
+ */
+export async function removeRemote(repoRoot, name) {
+  const remote = String(name || '').trim();
+  if (!/^[A-Za-z0-9._-]{1,100}$/.test(remote)) {
+    return { ok: false, code: 'invalid_name', error: 'invalid remote name' };
+  }
+  const res = await runGit(['remote', 'remove', remote], repoRoot, { timeoutMs: 30000 });
+  if (!res.ok) {
+    return { ok: false, code: 'failed', error: res.stderr || res.stdout || 'git remote remove failed' };
+  }
+  return { ok: true, name: remote };
+}
+
+/**
+ * 重命名远程
+ * @param {string} repoRoot
+ * @param {string} oldName
+ * @param {string} newName
+ */
+export async function renameRemote(repoRoot, oldName, newName) {
+  const from = String(oldName || '').trim();
+  const to = String(newName || '').trim();
+  if (!/^[A-Za-z0-9._-]{1,100}$/.test(from) || !/^[A-Za-z0-9._-]{1,100}$/.test(to)) {
+    return { ok: false, code: 'invalid_name', error: 'invalid remote name' };
+  }
+  if (from === to) return { ok: true, name: to };
+  const list = await runGit(['remote'], repoRoot);
+  if (!list.ok) return { ok: false, code: 'failed', error: list.stderr || 'git remote failed' };
+  const names = list.stdout.split('\n').map(item => item.trim()).filter(Boolean);
+  if (!names.includes(from)) return { ok: false, code: 'not_found', error: 'remote not found' };
+  if (names.includes(to)) return { ok: false, code: 'exists', error: 'remote already exists' };
+  const res = await runGit(['remote', 'rename', from, to], repoRoot, { timeoutMs: 30000 });
+  if (!res.ok) {
+    return { ok: false, code: 'failed', error: res.stderr || res.stdout || 'git remote rename failed' };
+  }
+  return { ok: true, name: to };
+}
+
+/**
+ * 把远程地址转换为网页地址
+ * @param {string} url
+ * @returns {{ url: string, kind: 'github'|'gitlab'|'bitbucket'|'other'|'' }}
+ */
+export function remoteUrlToWeb(url) {
+  const raw = String(url || '').trim();
+  if (!raw) return { url: '', kind: '' };
+  let host = '';
+  let repoPath = '';
+  const scpLike = /^[^@\s]+@([^:\s]+):(.+)$/.exec(raw);
+  if (scpLike) {
+    host = scpLike[1];
+    repoPath = scpLike[2];
+  } else {
+    const withScheme = /^(?:ssh|git|https?):\/\/(?:[^@/]+@)?([^/]+)\/(.+)$/.exec(raw);
+    if (withScheme) {
+      host = withScheme[1];
+      repoPath = withScheme[2];
+    }
+  }
+  if (!host || !repoPath) return { url: '', kind: '' };
+  repoPath = repoPath.replace(/\.git$/i, '').replace(/\/+$/, '');
+  let kind = 'other';
+  if (/^github\.com$/i.test(host)) kind = 'github';
+  else if (/gitlab/i.test(host)) kind = 'gitlab';
+  else if (/bitbucket/i.test(host)) kind = 'bitbucket';
+  return { url: `https://${host}/${repoPath}`, kind };
+}
+
+/**
+ * 读取仓库默认远程对应的网页地址
+ * @param {string} repoRoot
+ */
+export async function getWebUrl(repoRoot) {
+  const list = await runGit(['remote'], repoRoot, { timeoutMs: 5000 });
+  if (!list.ok) return { url: '', kind: '' };
+  const remotes = list.stdout.split('\n').map(item => item.trim()).filter(Boolean);
+  const remote = remotes.includes('origin') ? 'origin' : remotes[0];
+  if (!remote) return { url: '', kind: '' };
+  const res = await runGit(['remote', 'get-url', remote], repoRoot, { timeoutMs: 5000 });
+  if (!res.ok) return { url: '', kind: '' };
+  return remoteUrlToWeb(res.stdout.trim());
 }

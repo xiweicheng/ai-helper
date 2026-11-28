@@ -85,6 +85,54 @@ import {
   unstagePaths,
   discardPaths,
   commitChanges,
+  getLog as getGitLog,
+  getLogAuthors,
+  getFileHistory,
+  getBlame,
+  addToGitignore,
+  getGitignore,
+  removeGitignoreRule,
+  saveGitignore,
+  getReflog,
+  getRemotes,
+  getWorktrees,
+  addWorktree,
+  removeWorktree,
+  pruneWorktrees,
+  setWorktreeLocked,
+  getCommitDetail,
+  getBranches as getGitBranches,
+  checkoutBranch,
+  createBranch as createGitBranch,
+  checkoutRemoteBranch,
+  deleteBranch,
+  renameBranch,
+  mergeBranch,
+  getTags,
+  createTag,
+  deleteTag,
+  pushTag,
+  revertCommit,
+  cherryPickCommit,
+  runRemoteGit,
+  stashSave,
+  getStashes,
+  runStashAction,
+  undoLastCommit,
+  discardAllChanges,
+  cleanUntrackedFiles,
+  resolveConflict,
+  continueOperation,
+  abortOperation,
+  resetTo,
+  checkoutDetached,
+  compareRefs,
+  squashCommits,
+  createBranchAt,
+  addRemote as addGitRemote,
+  removeRemote as removeGitRemote,
+  renameRemote as renameGitRemote,
+  getWebUrl,
 } from './git.js';
 
 // 目录浏览频控：按配对扩展（extId）限速，防止被刷成目录枚举器
@@ -1722,22 +1770,522 @@ export function startServer() {
               return jsonResponse(res, 500, { success: false, error: t('git.unstageFailed', { message: result.error }) });
             }
           } else {
-            const result = await discardPaths(repo.root, paths);
+            const result = await discardPaths(repo.root, paths, t);
             if (!result.ok) {
               const first = result.failed[0] || {};
               return jsonResponse(res, 200, {
                 success: false,
                 failed: result.failed,
+                trashed: result.trashed,
                 error: t('git.discardFailed', { message: first.error || 'unknown' }),
               });
             }
+            clearRepoDiscoveryCache(scope.workdir);
+            return jsonResponse(res, 200, { success: true, trashed: result.trashed });
           }
           clearRepoDiscoveryCache(scope.workdir);
           return jsonResponse(res, 200, { success: true });
         }
 
+        if (action === 'log') {
+          const result = await getGitLog(repo.root, body.limit, {
+            query: body.query,
+            branch: body.branch,
+            since: body.since,
+            until: body.until,
+            author: body.author,
+            graph: body.graph,
+          });
+          if (result.error) {
+            return jsonResponse(res, 500, { success: false, error: t('git.logFailed', { message: result.error }) });
+          }
+          return jsonResponse(res, 200, { success: true, ...result });
+        }
+
+        if (action === 'log-authors') {
+          const result = await getLogAuthors(repo.root);
+          if (result.error) {
+            return jsonResponse(res, 500, { success: false, error: t('git.logFailed', { message: result.error }) });
+          }
+          return jsonResponse(res, 200, { success: true, authors: result.authors });
+        }
+
+        if (action === 'reflog') {
+          const result = await getReflog(repo.root, body.limit);
+          if (result.error) {
+            return jsonResponse(res, 500, { success: false, error: t('git.reflogFailed', { message: result.error }) });
+          }
+          return jsonResponse(res, 200, { success: true, entries: result.entries });
+        }
+
+        if (action === 'file-history') {
+          const result = await getFileHistory(repo.root, body.path, body.limit);
+          if (result.error) {
+            if (result.code === 'invalid_path') {
+              return jsonResponse(res, 400, { success: false, error: t('git.invalidPath') });
+            }
+            return jsonResponse(res, 500, {
+              success: false,
+              error: t('git.fileHistoryFailed', { message: result.error }),
+            });
+          }
+          return jsonResponse(res, 200, { success: true, ...result });
+        }
+
+        if (action === 'blame') {
+          const result = await getBlame(repo.root, body.path);
+          if (result.error) {
+            if (result.code === 'invalid_path') {
+              return jsonResponse(res, 400, { success: false, error: t('git.invalidPath') });
+            }
+            return jsonResponse(res, 500, {
+              success: false,
+              error: t('git.blameFailed', { message: result.error }),
+            });
+          }
+          return jsonResponse(res, 200, { success: true, ...result });
+        }
+
+        if (action === 'ignore-add') {
+          const result = await addToGitignore(repo.root, body.pattern);
+          if (!result.ok) {
+            if (result.code === 'invalid_pattern') {
+              return jsonResponse(res, 400, { success: false, error: t('git.invalidPattern') });
+            }
+            return jsonResponse(res, 500, {
+              success: false,
+              error: t('git.ignoreFailed', { message: result.error }),
+            });
+          }
+          return jsonResponse(res, 200, { success: true, added: !!result.added, pattern: result.pattern });
+        }
+
+        if (action === 'ignore-list') {
+          const result = await getGitignore(repo.root);
+          return jsonResponse(res, 200, {
+            success: true,
+            exists: result.exists,
+            rules: result.rules,
+            content: result.content,
+          });
+        }
+
+        if (action === 'ignore-save') {
+          const result = await saveGitignore(repo.root, body.content);
+          if (!result.ok) {
+            if (result.code === 'invalid_content') {
+              return jsonResponse(res, 400, { success: false, error: t('git.invalidIgnoreContent') });
+            }
+            return jsonResponse(res, 500, {
+              success: false,
+              error: t('git.ignoreFailed', { message: result.error }),
+            });
+          }
+          return jsonResponse(res, 200, { success: true });
+        }
+
+        if (action === 'ignore-remove') {
+          const result = await removeGitignoreRule(repo.root, body.line);
+          if (!result.ok) {
+            if (result.code === 'invalid_line') {
+              return jsonResponse(res, 400, { success: false, error: t('git.invalidIgnoreLine') });
+            }
+            if (result.code === 'not_found') {
+              return jsonResponse(res, 404, { success: false, error: t('git.ignoreNotFound') });
+            }
+            return jsonResponse(res, 500, {
+              success: false,
+              error: t('git.ignoreFailed', { message: result.error }),
+            });
+          }
+          return jsonResponse(res, 200, { success: true, removed: result.removed });
+        }
+
+        if (action === 'worktrees') {
+          const result = await getWorktrees(repo.root);
+          if (result.error) {
+            return jsonResponse(res, 500, {
+              success: false,
+              error: t('git.worktreeFailed', { message: result.error }),
+            });
+          }
+          return jsonResponse(res, 200, { success: true, worktrees: result.worktrees });
+        }
+
+        if (action === 'worktree-add') {
+          const result = await addWorktree(repo.root, body.path, { ref: body.ref, branch: body.branch });
+          if (!result.ok) {
+            if (result.code === 'invalid_path') {
+              return jsonResponse(res, 400, { success: false, error: t('git.worktreePathInvalid') });
+            }
+            if (result.code === 'inside_repo') {
+              return jsonResponse(res, 400, { success: false, error: t('git.worktreeInsideRepo') });
+            }
+            if (result.code === 'invalid_ref') {
+              return jsonResponse(res, 400, { success: false, error: t('git.invalidRef') });
+            }
+            if (result.code === 'invalid_name') {
+              return jsonResponse(res, 400, { success: false, error: t('git.invalidBranchName') });
+            }
+            if (result.code === 'exists') {
+              return jsonResponse(res, 409, { success: false, error: t('git.worktreeExists') });
+            }
+            return jsonResponse(res, 409, {
+              success: false,
+              error: t('git.worktreeAddFailed', { message: (result.error || '').split('\n')[0] }),
+            });
+          }
+          return jsonResponse(res, 200, { success: true, path: result.path, branch: result.branch });
+        }
+
+        if (action === 'worktree-remove') {
+          const result = await removeWorktree(repo.root, body.path, !!body.force);
+          if (!result.ok) {
+            if (result.code === 'invalid_path') {
+              return jsonResponse(res, 400, { success: false, error: t('git.worktreePathInvalid') });
+            }
+            if (result.code === 'not_found') {
+              return jsonResponse(res, 404, { success: false, error: t('git.worktreeNotFound') });
+            }
+            if (result.code === 'main') {
+              return jsonResponse(res, 409, { success: false, error: t('git.worktreeMain') });
+            }
+            if (result.code === 'locked') {
+              return jsonResponse(res, 409, { success: false, error: t('git.worktreeLockedRemoveHint') });
+            }
+            return jsonResponse(res, 409, {
+              success: false,
+              error: t('git.worktreeRemoveFailed', { message: (result.error || '').split('\n')[0] }),
+            });
+          }
+          return jsonResponse(res, 200, { success: true, path: result.path });
+        }
+
+        if (action === 'worktree-prune') {
+          const result = await pruneWorktrees(repo.root);
+          if (!result.ok) {
+            return jsonResponse(res, 500, {
+              success: false,
+              error: t('git.worktreeFailed', { message: result.error }),
+            });
+          }
+          return jsonResponse(res, 200, { success: true });
+        }
+
+        if (action === 'worktree-lock' || action === 'worktree-unlock') {
+          const locked = action === 'worktree-lock';
+          const result = await setWorktreeLocked(repo.root, body.path, locked, body.reason);
+          if (!result.ok) {
+            if (result.code === 'invalid_path') {
+              return jsonResponse(res, 400, { success: false, error: t('git.worktreePathInvalid') });
+            }
+            if (result.code === 'not_found') {
+              return jsonResponse(res, 404, { success: false, error: t('git.worktreeNotFound') });
+            }
+            if (result.code === 'main') {
+              return jsonResponse(res, 409, { success: false, error: t('git.worktreeMain') });
+            }
+            if (result.code === 'already_locked') {
+              return jsonResponse(res, 409, { success: false, error: t('git.worktreeAlreadyLocked') });
+            }
+            if (result.code === 'not_locked') {
+              return jsonResponse(res, 409, { success: false, error: t('git.worktreeNotLocked') });
+            }
+            return jsonResponse(res, 409, {
+              success: false,
+              error: t('git.worktreeLockFailed', { message: (result.error || '').split('\n')[0] }),
+            });
+          }
+          return jsonResponse(res, 200, { success: true, path: result.path, locked: result.locked });
+        }
+
+        if (action === 'remotes') {
+          const result = await getRemotes(repo.root);
+          if (result.error) {
+            return jsonResponse(res, 500, {
+              success: false,
+              error: t('git.remoteFailed', { message: result.error }),
+            });
+          }
+          return jsonResponse(res, 200, { success: true, remotes: result.remotes });
+        }
+
+        if (action === 'show') {
+          if (typeof body.hash !== 'string' || !/^[0-9a-f]{4,40}$/i.test(body.hash)) {
+            return jsonResponse(res, 400, { success: false, error: t('git.invalidCommit') });
+          }
+          const result = await getCommitDetail(repo.root, body.hash);
+          if (result.error) {
+            return jsonResponse(res, 500, { success: false, error: t('git.showFailed', { message: result.error }) });
+          }
+          return jsonResponse(res, 200, { success: true, ...result });
+        }
+
+        if (action === 'branches') {
+          const result = await getGitBranches(repo.root);
+          if (result.error) {
+            return jsonResponse(res, 500, { success: false, error: t('git.branchesFailed', { message: result.error }) });
+          }
+          return jsonResponse(res, 200, { success: true, ...result });
+        }
+
+        if (action === 'checkout') {
+          const branch = typeof body.branch === 'string' ? body.branch : '';
+          if (!branch) {
+            return jsonResponse(res, 400, { success: false, error: t('git.branchNotFound') });
+          }
+          const result = await checkoutBranch(repo.root, branch);
+          if (!result.ok) {
+            if (result.code === 'branch_not_found') {
+              return jsonResponse(res, 400, { success: false, error: t('git.branchNotFound') });
+            }
+            return jsonResponse(res, 409, {
+              success: false,
+              error: t('git.checkoutFailed', { message: (result.error || '').split('\n')[0] }),
+            });
+          }
+          clearRepoDiscoveryCache(scope.workdir);
+          return jsonResponse(res, 200, { success: true, branch: result.branch });
+        }
+
+        if (action === 'create-branch') {
+          const result = await createGitBranch(repo.root, body.name);
+          if (!result.ok) {
+            if (result.code === 'invalid_name') {
+              return jsonResponse(res, 400, { success: false, error: t('git.invalidBranchName') });
+            }
+            if (result.code === 'exists') {
+              return jsonResponse(res, 409, { success: false, error: t('git.branchExists') });
+            }
+            return jsonResponse(res, 409, {
+              success: false,
+              error: t('git.createBranchFailed', { message: (result.error || '').split('\n')[0] }),
+            });
+          }
+          clearRepoDiscoveryCache(scope.workdir);
+          return jsonResponse(res, 200, { success: true, branch: result.branch });
+        }
+
+        if (action === 'checkout-remote') {
+          const result = await checkoutRemoteBranch(repo.root, body.ref);
+          if (!result.ok) {
+            if (result.code === 'not_found') {
+              return jsonResponse(res, 404, { success: false, error: t('git.remoteBranchNotFound') });
+            }
+            if (result.code === 'invalid_name') {
+              return jsonResponse(res, 400, { success: false, error: t('git.invalidBranchName') });
+            }
+            return jsonResponse(res, 409, {
+              success: false,
+              error: t('git.checkoutFailed', { message: (result.error || '').split('\n')[0] }),
+            });
+          }
+          clearRepoDiscoveryCache(scope.workdir);
+          return jsonResponse(res, 200, { success: true, branch: result.branch });
+        }
+
+        if (action === 'branches-delete') {
+          const result = await deleteBranch(repo.root, body.branch, { force: !!body.force });
+          if (!result.ok) {
+            if (result.code === 'invalid_name') {
+              return jsonResponse(res, 400, { success: false, error: t('git.invalidBranchName') });
+            }
+            if (result.code === 'not_found') {
+              return jsonResponse(res, 404, { success: false, error: t('git.branchNotFound') });
+            }
+            if (result.code === 'current_branch') {
+              return jsonResponse(res, 409, { success: false, error: t('git.currentBranch') });
+            }
+            if (result.code === 'not_merged') {
+              return jsonResponse(res, 409, {
+                success: false,
+                code: 'not_merged',
+                error: t('git.branchNotMerged'),
+              });
+            }
+            return jsonResponse(res, 409, {
+              success: false,
+              error: t('git.deleteBranchFailed', { message: (result.error || '').split('\n')[0] }),
+            });
+          }
+          clearRepoDiscoveryCache(scope.workdir);
+          return jsonResponse(res, 200, { success: true, branch: result.branch });
+        }
+
+        if (action === 'branches-rename') {
+          const result = await renameBranch(repo.root, body.branch, body.newName);
+          if (!result.ok) {
+            if (result.code === 'invalid_name') {
+              return jsonResponse(res, 400, { success: false, error: t('git.invalidBranchName') });
+            }
+            if (result.code === 'not_found') {
+              return jsonResponse(res, 404, { success: false, error: t('git.branchNotFound') });
+            }
+            if (result.code === 'exists') {
+              return jsonResponse(res, 409, { success: false, error: t('git.branchExists') });
+            }
+            return jsonResponse(res, 409, {
+              success: false,
+              error: t('git.renameBranchFailed', { message: (result.error || '').split('\n')[0] }),
+            });
+          }
+          clearRepoDiscoveryCache(scope.workdir);
+          return jsonResponse(res, 200, { success: true, branch: result.branch, oldName: result.oldName });
+        }
+
+        if (action === 'branches-merge') {
+          const result = await mergeBranch(repo.root, body.branch);
+          if (!result.ok) {
+            if (result.code === 'invalid_name') {
+              return jsonResponse(res, 400, { success: false, error: t('git.invalidBranchName') });
+            }
+            if (result.code === 'not_found') {
+              return jsonResponse(res, 404, { success: false, error: t('git.branchNotFound') });
+            }
+            if (result.code === 'same_branch') {
+              return jsonResponse(res, 409, { success: false, error: t('git.mergeSameBranch') });
+            }
+            if (result.code === 'detached_head') {
+              return jsonResponse(res, 409, { success: false, error: t('git.detachedHead') });
+            }
+            if (result.code === 'conflict') {
+              return jsonResponse(res, 409, { success: false, code: 'conflict', error: t('git.mergeConflict') });
+            }
+            return jsonResponse(res, 409, {
+              success: false,
+              error: t('git.mergeFailed', { message: (result.error || '').split('\n')[0] }),
+            });
+          }
+          clearRepoDiscoveryCache(scope.workdir);
+          return jsonResponse(res, 200, { success: true, stdout: result.stdout, stderr: result.stderr });
+        }
+
+        if (action === 'tags') {
+          const result = await getTags(repo.root);
+          if (result.error) {
+            return jsonResponse(res, 500, { success: false, error: t('git.tagFailed', { message: result.error }) });
+          }
+          return jsonResponse(res, 200, { success: true, ...result });
+        }
+
+        if (action === 'tags-create') {
+          const result = await createTag(repo.root, body.name, body.message);
+          if (!result.ok) {
+            if (result.code === 'invalid_name') {
+              return jsonResponse(res, 400, { success: false, error: t('git.tagInvalidName') });
+            }
+            if (result.code === 'exists') {
+              return jsonResponse(res, 409, { success: false, error: t('git.tagExists') });
+            }
+            return jsonResponse(res, 409, {
+              success: false,
+              error: t('git.createTagFailed', { message: (result.error || '').split('\n')[0] }),
+            });
+          }
+          return jsonResponse(res, 200, { success: true, tag: result.tag });
+        }
+
+        if (action === 'tags-delete') {
+          const result = await deleteTag(repo.root, body.name);
+          if (!result.ok) {
+            if (result.code === 'invalid_name') {
+              return jsonResponse(res, 400, { success: false, error: t('git.tagInvalidName') });
+            }
+            if (result.code === 'not_found') {
+              return jsonResponse(res, 404, { success: false, error: t('git.tagNotFound') });
+            }
+            return jsonResponse(res, 409, {
+              success: false,
+              error: t('git.deleteTagFailed', { message: (result.error || '').split('\n')[0] }),
+            });
+          }
+          return jsonResponse(res, 200, { success: true, tag: result.tag });
+        }
+
+        if (action === 'tags-push') {
+          const result = await pushTag(repo.root, body.name);
+          if (!result.ok) {
+            if (result.code === 'invalid_name') {
+              return jsonResponse(res, 400, { success: false, error: t('git.tagInvalidName') });
+            }
+            if (result.code === 'not_found') {
+              return jsonResponse(res, 404, { success: false, error: t('git.tagNotFound') });
+            }
+            if (result.code === 'no_remote') {
+              return jsonResponse(res, 400, { success: false, error: t('git.noRemote') });
+            }
+            if (result.code === 'timeout') {
+              return jsonResponse(res, 200, { success: false, code: 'timeout', error: t('git.remoteTimeout') });
+            }
+            return jsonResponse(res, 409, {
+              success: false,
+              error: t('git.pushTagFailed', { message: (result.error || '').split('\n')[0] }),
+            });
+          }
+          return jsonResponse(res, 200, { success: true, tag: result.tag, remote: result.remote });
+        }
+
+        if (action === 'revert' || action === 'cherry-pick') {
+          const isRevert = action === 'revert';
+          const result = isRevert
+            ? await revertCommit(repo.root, body.hash)
+            : await cherryPickCommit(repo.root, body.hash);
+          if (!result.ok) {
+            if (result.code === 'invalid_hash') {
+              return jsonResponse(res, 400, { success: false, error: t('git.invalidCommit') });
+            }
+            if (result.code === 'conflict') {
+              return jsonResponse(res, 409, {
+                success: false,
+                code: 'conflict',
+                error: t(isRevert ? 'git.revertConflict' : 'git.cherryPickConflict'),
+              });
+            }
+            return jsonResponse(res, 409, {
+              success: false,
+              error: t(isRevert ? 'git.revertFailed' : 'git.cherryPickFailed', {
+                message: (result.error || '').split('\n')[0],
+              }),
+            });
+          }
+          clearRepoDiscoveryCache(scope.workdir);
+          return jsonResponse(res, 200, { success: true });
+        }
+
+        if (action === 'fetch' || action === 'pull' || action === 'push') {
+          const result = await runRemoteGit(repo.root, action, {
+            strategy: body.strategy,
+            forceWithLease: !!body.forceWithLease,
+            remote: body.remote,
+            branch: body.branch,
+            setUpstream: !!body.setUpstream,
+          });
+          if (!result.ok) {
+            const errorKey = result.code === 'timeout'
+              ? 'git.remoteTimeout'
+              : result.code === 'no_upstream'
+                ? 'git.noUpstream'
+                : result.code === 'no_remote'
+                  ? 'git.noRemote'
+                  : result.code === 'detached_head'
+                    ? 'git.detachedHead'
+                    : result.code === 'invalid_remote'
+                      ? 'git.invalidRemote'
+                      : result.code === 'invalid_branch'
+                        ? 'git.invalidBranchName'
+                        : 'git.remoteFailed';
+            return jsonResponse(res, 200, {
+              success: false,
+              code: result.code,
+              error: t(errorKey, { message: (result.stderr || '').split('\n')[0] }),
+            });
+          }
+          clearRepoDiscoveryCache(scope.workdir);
+          return jsonResponse(res, 200, { success: true, published: !!result.published });
+        }
+
         if (action === 'commit') {
-          const result = await commitChanges(repo.root, body.message);
+          const result = await commitChanges(repo.root, body.message, { amend: !!body.amend });
           if (!result.ok) {
             const message = result.error === 'empty_message'
               ? t('git.emptyMessage')
@@ -1748,6 +2296,255 @@ export function startServer() {
           }
           clearRepoDiscoveryCache(scope.workdir);
           return jsonResponse(res, 200, { success: true, stdout: result.stdout, stderr: result.stderr });
+        }
+
+        if (action === 'stash-list') {
+          const result = await getStashes(repo.root);
+          if (result.error) {
+            return jsonResponse(res, 500, { success: false, error: t('git.stashFailed', { message: result.error }) });
+          }
+          return jsonResponse(res, 200, { success: true, stashes: result.stashes });
+        }
+
+        if (action === 'stash-save') {
+          const result = await stashSave(repo.root, body.message);
+          if (!result.ok) {
+            return jsonResponse(res, 500, { success: false, error: t('git.stashFailed', { message: result.error }) });
+          }
+          clearRepoDiscoveryCache(scope.workdir);
+          return jsonResponse(res, 200, { success: true });
+        }
+
+        if (action === 'stash-apply' || action === 'stash-pop' || action === 'stash-drop') {
+          const stashAction = action.slice('stash-'.length);
+          const result = await runStashAction(repo.root, stashAction, body.ref);
+          if (!result.ok) {
+            const errorKey = stashAction === 'apply'
+              ? 'git.stashApplyFailed'
+              : stashAction === 'pop'
+                ? 'git.stashPopFailed'
+                : 'git.stashDropFailed';
+            return jsonResponse(res, 500, { success: false, error: t(errorKey, { message: result.error }) });
+          }
+          clearRepoDiscoveryCache(scope.workdir);
+          return jsonResponse(res, 200, { success: true });
+        }
+
+        if (action === 'undo-commit') {
+          const result = await undoLastCommit(repo.root);
+          if (!result.ok) {
+            const errorKey = result.code === 'no_parent' ? 'git.noParentCommit' : 'git.undoCommitFailed';
+            return jsonResponse(res, 409, { success: false, error: t(errorKey, { message: result.error }) });
+          }
+          clearRepoDiscoveryCache(scope.workdir);
+          return jsonResponse(res, 200, { success: true });
+        }
+
+        if (action === 'discard-all') {
+          const result = await discardAllChanges(repo.root);
+          if (!result.ok) {
+            const errorKey = result.code === 'no_commit' ? 'git.noCommit' : 'git.discardAllFailed';
+            return jsonResponse(res, 409, { success: false, error: t(errorKey, { message: result.error }) });
+          }
+          clearRepoDiscoveryCache(scope.workdir);
+          return jsonResponse(res, 200, { success: true });
+        }
+
+        if (action === 'clean-untracked') {
+          const result = await cleanUntrackedFiles(repo.root, t);
+          if (!result.ok) {
+            const first = result.failed && result.failed[0];
+            return jsonResponse(res, 200, {
+              success: false,
+              failed: result.failed || [],
+              trashed: result.trashed || [],
+              error: t('git.cleanFailed', { message: (first && first.error) || 'unknown' }),
+            });
+          }
+          clearRepoDiscoveryCache(scope.workdir);
+          return jsonResponse(res, 200, {
+            success: true,
+            trashed: result.trashed || [],
+            total: result.total || 0,
+            truncated: !!result.truncated,
+          });
+        }
+
+        if (action === 'resolve-conflict') {
+          const result = await resolveConflict(repo.root, body.path, body.strategy);
+          if (!result.ok) {
+            if (result.code === 'invalid_path') {
+              return jsonResponse(res, 400, { success: false, error: t('git.invalidPath') });
+            }
+            if (result.code === 'not_conflicted') {
+              return jsonResponse(res, 409, { success: false, error: t('git.notConflicted') });
+            }
+            return jsonResponse(res, 409, {
+              success: false,
+              error: t('git.resolveConflictFailed', { message: (result.error || '').split('\n')[0] }),
+            });
+          }
+          return jsonResponse(res, 200, { success: true, path: result.path, strategy: result.strategy });
+        }
+
+        if (action === 'continue-op') {
+          const result = await continueOperation(repo.root);
+          if (!result.ok) {
+            if (result.code === 'no_operation') {
+              return jsonResponse(res, 409, { success: false, error: t('git.noOperationInProgress') });
+            }
+            if (result.code === 'unresolved') {
+              return jsonResponse(res, 409, {
+                success: false,
+                code: 'unresolved',
+                error: t('git.conflictUnresolved', { count: result.count || 0 }),
+              });
+            }
+            return jsonResponse(res, 409, {
+              success: false,
+              error: t('git.conflictContinueFailed', { message: (result.error || '').split('\n')[0] }),
+            });
+          }
+          clearRepoDiscoveryCache(scope.workdir);
+          return jsonResponse(res, 200, { success: true, type: result.type });
+        }
+
+        if (action === 'abort-op') {
+          const result = await abortOperation(repo.root);
+          if (!result.ok) {
+            if (result.code === 'no_operation') {
+              return jsonResponse(res, 409, { success: false, error: t('git.noOperationInProgress') });
+            }
+            return jsonResponse(res, 409, {
+              success: false,
+              error: t('git.conflictAbortFailed', { message: (result.error || '').split('\n')[0] }),
+            });
+          }
+          clearRepoDiscoveryCache(scope.workdir);
+          return jsonResponse(res, 200, { success: true, type: result.type });
+        }
+
+        if (action === 'reset') {
+          const result = await resetTo(repo.root, body.mode, body.target);
+          if (!result.ok) {
+            const key = result.code === 'invalid_mode'
+              ? 'git.invalidResetMode'
+              : result.code === 'invalid_ref'
+                ? 'git.invalidRef'
+                : 'git.resetFailed';
+            return jsonResponse(res, 409, {
+              success: false,
+              error: t(key, { message: (result.error || '').split('\n')[0] }),
+            });
+          }
+          clearRepoDiscoveryCache(scope.workdir);
+          return jsonResponse(res, 200, { success: true, mode: result.mode, head: result.head });
+        }
+
+        if (action === 'checkout-detached') {
+          const result = await checkoutDetached(repo.root, body.ref);
+          if (!result.ok) {
+            const key = result.code === 'invalid_ref' ? 'git.invalidRef' : 'git.checkoutDetachedFailed';
+            return jsonResponse(res, 409, {
+              success: false,
+              error: t(key, { message: (result.error || '').split('\n')[0] }),
+            });
+          }
+          clearRepoDiscoveryCache(scope.workdir);
+          return jsonResponse(res, 200, { success: true, ref: result.ref, head: result.head });
+        }
+
+        if (action === 'compare') {
+          const result = await compareRefs(repo.root, body.base, body.head);
+          if (!result.ok) {
+            const key = result.code === 'invalid_ref' ? 'git.invalidRef' : 'git.compareFailed';
+            return jsonResponse(res, 409, {
+              success: false,
+              error: t(key, { message: (result.error || '').split('\n')[0] }),
+            });
+          }
+          return jsonResponse(res, 200, {
+            success: true,
+            diff: result.diff,
+            truncated: !!result.truncated,
+          });
+        }
+
+        if (action === 'squash') {
+          const result = await squashCommits(repo.root, body.count, body.message);
+          if (!result.ok) {
+            const key = result.code === 'invalid_count'
+              ? 'git.invalidCount'
+              : result.code === 'not_enough'
+                ? 'git.notEnoughCommits'
+                : result.code === 'dirty'
+                  ? 'git.dirtyWorktree'
+                  : result.code === 'empty_message'
+                    ? 'git.commitMessageRequired'
+                    : 'git.squashFailed';
+            return jsonResponse(res, 409, {
+              success: false,
+              error: t(key, { message: (result.error || '').split('\n')[0] }),
+            });
+          }
+          clearRepoDiscoveryCache(scope.workdir);
+          return jsonResponse(res, 200, { success: true, count: result.count });
+        }
+
+        if (action === 'branch-at') {
+          const result = await createBranchAt(repo.root, body.name, body.ref);
+          if (!result.ok) {
+            const key = result.code === 'invalid_name'
+              ? 'git.invalidBranchName'
+              : result.code === 'exists'
+                ? 'git.branchExists'
+                : result.code === 'invalid_ref'
+                  ? 'git.invalidRef'
+                  : 'git.branchAtFailed';
+            return jsonResponse(res, 409, {
+              success: false,
+              error: t(key, { message: (result.error || '').split('\n')[0] }),
+            });
+          }
+          clearRepoDiscoveryCache(scope.workdir);
+          return jsonResponse(res, 200, { success: true, branch: result.branch });
+        }
+
+        if (action === 'remote-add' || action === 'remote-remove' || action === 'remote-rename') {
+          let result;
+          if (action === 'remote-add') {
+            result = await addGitRemote(repo.root, body.name, body.url);
+          } else if (action === 'remote-remove') {
+            result = await removeGitRemote(repo.root, body.name);
+          } else {
+            result = await renameGitRemote(repo.root, body.oldName, body.newName);
+          }
+          if (!result.ok) {
+            const key = result.code === 'invalid_name'
+              ? 'git.invalidRemote'
+              : result.code === 'invalid_url'
+                ? 'git.invalidRemoteUrl'
+                : result.code === 'exists'
+                  ? 'git.remoteAlreadyExists'
+                  : result.code === 'not_found'
+                    ? 'git.remoteNotExists'
+                    : action === 'remote-add'
+                      ? 'git.remoteAddFailed'
+                      : action === 'remote-remove'
+                        ? 'git.remoteRemoveFailed'
+                        : 'git.remoteRenameFailed';
+            return jsonResponse(res, 409, {
+              success: false,
+              error: t(key, { message: (result.error || '').split('\n')[0] }),
+            });
+          }
+          clearRepoDiscoveryCache(scope.workdir);
+          return jsonResponse(res, 200, { success: true, name: result.name });
+        }
+
+        if (action === 'web-url') {
+          const result = await getWebUrl(repo.root);
+          return jsonResponse(res, 200, { success: true, url: result.url, kind: result.kind });
         }
 
         return jsonResponse(res, 404, { success: false, error: 'unknown git action' });

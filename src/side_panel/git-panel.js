@@ -5,6 +5,7 @@
 import { t, registerTranslations } from '../shared/i18n.js';
 import { showToast, escapeHtml } from './utils.js';
 import { formatFileSize } from './workspace-manager.js';
+import { resolveHistoryNav } from './input-history-nav.js';
 import {
   gitStatus,
   gitDiff,
@@ -12,7 +13,56 @@ import {
   gitUnstage,
   gitDiscard,
   gitCommit,
+  gitLog,
+  gitLogAuthors,
+  gitReflog,
+  gitShow,
+  gitBranches,
+  gitCheckout,
+  gitRemote,
+  gitCreateBranch,
+  gitCheckoutRemote,
+  gitDeleteBranch,
+  gitRenameBranch,
+  gitMergeBranch,
+  gitTags,
+  gitCreateTag,
+  gitDeleteTag,
+  gitPushTag,
+  gitRevert,
+  gitCherryPick,
+  gitResolveConflict,
+  gitContinueOperation,
+  gitAbortOperation,
+  gitFileHistory,
+  gitBlame,
+  gitAddIgnore,
+  gitIgnoreList,
+  gitIgnoreRemove,
+  gitIgnoreSave,
+  gitRemotes,
+  gitWorktrees,
+  gitWorktreeAdd,
+  gitWorktreeRemove,
+  gitWorktreePrune,
+  gitWorktreeSetLock,
+  gitReset,
+  gitCheckoutDetached,
+  gitCompare,
+  gitSquash,
+  gitCreateBranchAt,
+  gitRemoteAdd,
+  gitRemoteRemove,
+  gitRemoteRename,
+  gitWebUrl,
+  gitStashList,
+  gitStashSave,
+  gitStashAction,
+  gitUndoCommit,
+  gitDiscardAll,
+  gitCleanUntracked,
 } from './workspace-manager.js';
+import { showInputDialog } from './input-dialog.js';
 
 registerTranslations('zh', {
   gitView: {
@@ -22,7 +72,251 @@ registerTranslations('zh', {
     unstageAll: '取消全部暂存',
     staged: '已暂存',
     changes: '更改',
+    changesTab: '更改',
+    historyTab: '历史',
     branch: '当前分支',
+    switchBranch: '切换分支',
+    switchRepo: '切换仓库',
+    branchSearchPlaceholder: '搜索分支',
+    branchBadge: '分支',
+    branchNoMatch: '没有匹配的分支',
+    localBranches: '本地分支',
+    remoteBranches: '远程分支',
+    remoteBadge: '远程',
+    createBranch: '创建新分支',
+    createBranchTitle: '创建并切换到新分支',
+    createBranchPlaceholder: '输入新分支名称',
+    createBranchDone: '已创建并切换到 {branch}',
+    createBranchFailed: '创建分支失败',
+    manageBranches: '管理',
+    manageBranchesTitle: '分支管理',
+    branchCurrentBadge: '当前',
+    branchActionCheckout: '切换',
+    branchActionMerge: '合并到当前',
+    branchActionRename: '重命名',
+    branchActionDelete: '删除',
+    deleteBranchTitle: '删除分支',
+    deleteBranchConfirm: '确定删除本地分支 {branch}？',
+    deleteBranchDone: '已删除分支 {branch}',
+    forceDeleteTitle: '分支未完全合并',
+    forceDeleteMessage: '分支 {branch} 还有未合并的提交，仍要强制删除吗？',
+    forceDeleteConfirm: '强制删除',
+    renameBranchTitle: '重命名分支',
+    renameBranchPlaceholder: '输入新的分支名称',
+    renameBranchDone: '已重命名为 {branch}',
+    mergeBranchTitle: '合并分支',
+    mergeConfirm: '把 {branch} 合并到当前分支 {current}？',
+    mergeAction: '合并',
+    mergeDone: '已合并 {branch}',
+    historySearchPlaceholder: '搜索提交信息、作者或哈希',
+    historySearchEmpty: '没有匹配的提交',
+    authorFilterAll: '全部作者',
+    changesViewList: '列表',
+    changesViewTree: '目录',
+    treeEmpty: '没有目录内容',
+    ignoreManage: '忽略规则…',
+    ignoreManageTitle: '.gitignore 规则',
+    ignoreAddPlaceholder: '输入要忽略的路径或规则，例如 dist/',
+    ignoreAdd: '添加规则',
+    ignoreRemove: '删除',
+    ignoreEmpty: '暂无忽略规则',
+    ignoreAddDone: '已添加忽略规则',
+    ignoreExists: '该规则已存在',
+    ignoreRemoved: '已删除规则 {pattern}',
+    ignoreLoadFailed: '读取 .gitignore 失败',
+    ignoreEditRaw: '编辑原文',
+    ignoreSave: '保存',
+    ignoreBack: '返回列表',
+    ignoreSaved: '已保存 .gitignore',
+    historyLoadMore: '加载更多',
+    historyClearFilters: '清空',
+    reflogMenu: 'Reflog 恢复…',
+    reflogTitle: '操作记录（reflog）',
+    reflogEmpty: '暂无操作记录',
+    reflogLoadFailed: '读取操作记录失败',
+    reflogResetHere: '重置到此处',
+    reflogBranchHere: '建分支',
+    reflogView: '查看',
+    worktreeManage: '工作区（Worktree）…',
+    worktreeManageTitle: '工作区管理',
+    worktreeMainBadge: '主',
+    worktreeDetached: '分离 HEAD',
+    worktreeEmpty: '暂无工作区',
+    worktreePathPlaceholder: '/绝对路径/工作区目录',
+    worktreeRefPlaceholder: '基于分支或提交，留空为当前 HEAD',
+    worktreeBranchPlaceholder: '新分支名（可选）',
+    worktreeAdd: '新增',
+    worktreeRemove: '移除',
+    worktreeRemoveTitle: '移除工作区',
+    worktreeRemoveConfirm: '确定移除工作区 {path}？其中未提交的改动会一并丢失。',
+    worktreeRemoveForceTitle: '工作区有未提交改动',
+    worktreeRemoveForceConfirm: '工作区 {path} 还有改动，仍要强制移除吗？',
+    worktreeRemoveForce: '强制移除',
+    worktreeAdded: '已新增工作区',
+    worktreeRemoved: '已移除工作区',
+    worktreePrune: '清理失效记录',
+    worktreePruned: '已清理失效的工作区记录',
+    worktreeLoadFailed: '读取工作区失败',
+    worktreeLock: '锁定',
+    worktreeUnlock: '解锁',
+    worktreeLockedBadge: '已锁定',
+    worktreeLockTitle: '锁定工作区',
+    worktreeLockPlaceholder: '锁定原因，例如：临时保留',
+    worktreeLocked: '已锁定工作区',
+    worktreeUnlocked: '已解锁工作区',
+    worktreeUnlockConfirm: '确定解锁工作区 {path}？',
+    worktreeLockedRemoveHint: '工作区已锁定，请先解锁再移除',
+    revertCommit: '撤销此提交',
+    cherryPickCommit: 'Cherry-pick 到当前分支',
+    revertTitle: '撤销提交',
+    revertConfirm: '将生成一个反向提交来撤销 {hash}，确定继续？',
+    revertAction: '撤销',
+    revertDone: '已撤销提交 {hash}',
+    cherryPickTitle: 'Cherry-pick 提交',
+    cherryPickConfirm: '将把提交 {hash} 应用到当前分支，确定继续？',
+    cherryPickAction: 'Cherry-pick',
+    cherryPickDone: '已 Cherry-pick 提交 {hash}',
+    tagsMenu: '标签…',
+    tagsTitle: '标签',
+    tagCreate: '新建标签',
+    tagCreateTitle: '新建标签（基于当前提交）',
+    tagNamePlaceholder: '输入标签名，例如 v1.0.0',
+    tagCreated: '已创建标签 {tag}',
+    tagPush: '推送',
+    tagDelete: '删除',
+    tagPushed: '已推送标签 {tag}',
+    tagDeleted: '已删除标签 {tag}',
+    tagEmpty: '暂无标签',
+    tagDeleteConfirm: '确定删除标签 {tag}？',
+    tagFailed: '操作标签失败',
+    operationMerge: '合并',
+    operationRebase: '变基',
+    operationCherryPick: 'Cherry-pick',
+    operationRevert: '撤销提交',
+    conflictInProgress: '{operation}进行中',
+    conflictFiles: '{count} 个文件存在冲突',
+    conflictResolved: '冲突已解决，可继续',
+    conflictContinue: '继续',
+    conflictAbort: '中止',
+    conflictAbortTitle: '中止操作',
+    conflictAbortConfirm: '将中止当前{operation}，并恢复到操作前的状态。确定继续？',
+    conflictContinueDone: '已继续{operation}',
+    conflictAbortDone: '已中止{operation}',
+    useOurs: '使用我的版本',
+    useTheirs: '使用对方版本',
+    useOursShort: '我',
+    useTheirsShort: '对',
+    resolvedWithOurs: '已使用我的版本解决冲突',
+    resolvedWithTheirs: '已使用对方版本解决冲突',
+    pullRebase: '拉取并变基',
+    pullFfOnly: '拉取（仅快进）',
+    pushForce: '强制推送（--force-with-lease）',
+    pushTo: '推送到指定远程…',
+    pushToTitle: '推送到远程',
+    pushRemoteLabel: '远程',
+    pushRemotePlaceholder: '远程名称，例如 origin',
+    pushBranchLabel: '远程分支',
+    pushBranchPlaceholder: '留空则与本地分支同名',
+    pushSetUpstream: '设置为上游分支',
+    pushToDone: '已推送到 {remote}/{branch}',
+    forcePushTitle: '强制推送',
+    forcePushConfirm: '将使用 --force-with-lease 覆盖远程分支，确定继续？',
+    forcePushAction: '强制推送',
+    pullRebaseDone: '已用变基方式拉取',
+    pullFfDone: '已快进拉取',
+    allBranches: '全部分支',
+    sinceDate: '起始日期',
+    untilDate: '结束日期',
+    dateRangeSep: '至',
+    fileHistory: '查看文件历史',
+    fileHistoryTitle: '文件历史',
+    fileHistoryEmpty: '该文件暂无提交记录',
+    fileHistoryFailed: '读取文件历史失败',
+    blame: '查看 Blame',
+    blameTitle: 'Blame',
+    blameFailed: '读取 blame 失败',
+    blameTruncated: '文件较长，仅显示前 {count} 行',
+    ignoreFile: '忽略此文件',
+    ignoreExt: '忽略此扩展名（{ext}）',
+    ignoreAdded: '已写入 .gitignore：{pattern}',
+    ignoreExists: '该规则已在 .gitignore 中',
+    resetTitle: '重置到 {ref}',
+    resetSoft: 'Soft · 改动保留在暂存区',
+    resetMixed: 'Mixed · 改动保留在工作区',
+    resetHard: 'Hard · 丢弃所有改动',
+    resetDone: '已重置到 {ref}（{mode}）',
+    checkoutCommit: '检出此提交',
+    checkoutCommitTitle: '检出提交',
+    checkoutCommitConfirm: '将进入分离 HEAD 状态，之后的提交不属于任何分支。确定检出 {ref}？',
+    checkoutCommitAction: '检出',
+    checkoutCommitDone: '已检出 {ref}',
+    createBranchAt: '在此提交创建分支',
+    createBranchAtTitle: '基于 {ref} 创建分支',
+    createBranchAtDone: '已基于 {ref} 创建分支 {branch}',
+    compareWithHead: '与当前分支比较',
+    compareTitle: '提交对比',
+    compareBranch: '比较',
+    squashMenu: '合并最近提交…',
+    squashTitle: '合并最近提交',
+    squashCount: '合并数量',
+    squashCountHint: '把最近 N 个提交压缩成一个（至少 2 个）',
+    squashMessage: '合并后的提交信息',
+    squashDone: '已合并最近 {count} 个提交',
+    remoteManage: '远程管理…',
+    remoteManageTitle: '远程管理',
+    remoteNamePlaceholder: '远程名称，例如 upstream',
+    remoteUrlPlaceholder: '远程地址，例如 git@github.com:owner/repo.git',
+    remoteAdd: '新增',
+    remoteRename: '重命名',
+    remoteRemove: '删除',
+    remoteEmpty: '暂无远程',
+    remoteAdded: '已新增远程 {name}',
+    remoteRemoved: '已删除远程 {name}',
+    remoteRenamed: '已重命名为 {name}',
+    remoteRemoveConfirm: '删除远程 {name}？对应的远程分支引用会一并移除，确定继续？',
+    copyHash: '复制哈希',
+    hashCopied: '已复制提交哈希',
+    openInWeb: '在网页中打开',
+    hashMissing: '缺少提交哈希',
+    compareFailed: '比较失败',
+    commitMessageRequired: '请填写提交信息',
+    amend: '修改上次提交',
+    amendNoCommit: '没有可修改的提交',
+    moreActions: '更多 Git 操作',
+    stashSave: '暂存当前改动…',
+    stashList: '暂存列表…',
+    stashMessageTitle: '暂存当前改动',
+    stashMessagePlaceholder: '填写暂存说明（可选）',
+    stashDefaultMessage: 'WIP on {branch}',
+    stashSaved: '已暂存当前改动',
+    stashEmpty: '暂无暂存记录',
+    stashApply: '应用',
+    stashPop: '弹出',
+    stashDrop: '删除',
+    stashApplied: '已应用暂存',
+    stashPopped: '已弹出暂存',
+    stashDropped: '已删除暂存',
+    undoCommit: '撤销上次提交…',
+    undoCommitTitle: '撤销上次提交',
+    undoCommitConfirm: '将撤销上一次提交，改动会保留在暂存区。确定继续？',
+    undoCommitDone: '已撤销上次提交，改动已保留',
+    discardAll: '丢弃全部更改…',
+    discardAllTitle: '丢弃全部更改',
+    discardAllConfirm: '将丢弃所有已跟踪文件的改动（包括已暂存），未跟踪文件不受影响。此操作不可恢复，确定继续？',
+    discardAllDone: '已丢弃全部更改',
+    cleanUntracked: '清理未跟踪文件…',
+    cleanUntrackedTitle: '清理未跟踪文件',
+    cleanUntrackedConfirm: '未跟踪文件将被移入回收站。确定继续？',
+    cleanUntrackedDone: '已清理 {count} 个未跟踪文件',
+    cleanUntrackedTruncated: '仅清理前 {count} 个文件，共 {total} 个',
+    fetch: '抓取',
+    pull: '拉取',
+    push: '推送',
+    fetchDone: '已抓取远程更新',
+    pullDone: '已拉取最新代码',
+    pushDone: '已推送提交',
+    publishDone: '已推送并设置上游分支',
+    remoteFailed: '远程操作失败',
     detached: '分离 HEAD',
     scopeNote: '仅显示 {scope} 内的变更；提交作用于整个仓库',
     noChanges: '没有变更',
@@ -40,6 +334,7 @@ registerTranslations('zh', {
     discard: '撤销更改',
     discardTitle: '撤销更改',
     discardMessage: '将丢弃 {count} 个文件的未暂存改动，且无法恢复。',
+    discardUntrackedMessage: '将把 {count} 个未跟踪文件移入回收站。',
     discardConfirm: '撤销',
     cancel: '取消',
     diffEmpty: '没有可显示的差异',
@@ -47,9 +342,27 @@ registerTranslations('zh', {
     binaryDiff: '二进制文件，无法显示文本差异',
     untrackedTooLarge: '文件过大，无法预览（{size}）',
     loading: '正在读取 Git 状态…',
+    loadingDiff: '正在读取差异…',
+    loadingHistory: '正在读取提交历史…',
+    loadingCommit: '正在读取提交详情…',
     renamedFrom: '原路径: {path}',
     operationFailed: '操作失败: {message}',
-    loadingDiff: '正在读取差异…',
+    changesTruncated: '变更过多，仅显示前 {shown} 个（共 {total} 个）',
+    installGit: '前往下载 Git',
+    trashed: '已移入回收站',
+    historyEmpty: '暂无提交记录',
+    historyLoadFailed: '读取提交历史失败',
+    commitDetailFailed: '读取提交详情失败',
+    branchMenuEmpty: '没有本地分支',
+    branchLoadFailed: '读取分支列表失败',
+    checkoutTitle: '切换分支',
+    checkoutDirtyMessage: '当前有未提交改动，切换后改动会保留在工作区。确定切换到 {branch} 吗？',
+    checkoutConfirm: '切换',
+    checkoutSuccess: '已切换到 {branch}',
+    justNow: '刚刚',
+    minutesAgo: '{count} 分钟前',
+    hoursAgo: '{count} 小时前',
+    daysAgo: '{count} 天前',
   },
 });
 
@@ -61,7 +374,251 @@ registerTranslations('en', {
     unstageAll: 'Unstage all',
     staged: 'Staged',
     changes: 'Changes',
+    changesTab: 'Changes',
+    historyTab: 'History',
     branch: 'Branch',
+    switchBranch: 'Switch branch',
+    switchRepo: 'Switch repository',
+    branchSearchPlaceholder: 'Search branches',
+    branchBadge: 'Branch',
+    branchNoMatch: 'No matching branches',
+    localBranches: 'Local branches',
+    remoteBranches: 'Remote branches',
+    remoteBadge: 'remote',
+    createBranch: 'Create new branch',
+    createBranchTitle: 'Create and checkout a new branch',
+    createBranchPlaceholder: 'Enter a branch name',
+    createBranchDone: 'Created and checked out {branch}',
+    createBranchFailed: 'Failed to create branch',
+    manageBranches: 'Manage',
+    manageBranchesTitle: 'Manage branches',
+    branchCurrentBadge: 'current',
+    branchActionCheckout: 'Checkout',
+    branchActionMerge: 'Merge into current',
+    branchActionRename: 'Rename',
+    branchActionDelete: 'Delete',
+    deleteBranchTitle: 'Delete branch',
+    deleteBranchConfirm: 'Delete local branch {branch}?',
+    deleteBranchDone: 'Deleted branch {branch}',
+    forceDeleteTitle: 'Branch not fully merged',
+    forceDeleteMessage: 'Branch {branch} has commits that are not merged. Force delete anyway?',
+    forceDeleteConfirm: 'Force delete',
+    renameBranchTitle: 'Rename branch',
+    renameBranchPlaceholder: 'Enter a new branch name',
+    renameBranchDone: 'Renamed to {branch}',
+    mergeBranchTitle: 'Merge branch',
+    mergeConfirm: 'Merge {branch} into the current branch {current}?',
+    mergeAction: 'Merge',
+    mergeDone: 'Merged {branch}',
+    historySearchPlaceholder: 'Search commit message, author or hash',
+    historySearchEmpty: 'No matching commits',
+    authorFilterAll: 'All authors',
+    changesViewList: 'List',
+    changesViewTree: 'Tree',
+    treeEmpty: 'Nothing in this folder',
+    ignoreManage: 'Ignore rules…',
+    ignoreManageTitle: '.gitignore rules',
+    ignoreAddPlaceholder: 'Path or pattern to ignore, e.g. dist/',
+    ignoreAdd: 'Add rule',
+    ignoreRemove: 'Remove',
+    ignoreEmpty: 'No ignore rules',
+    ignoreAddDone: 'Ignore rule added',
+    ignoreExists: 'This rule already exists',
+    ignoreRemoved: 'Removed rule {pattern}',
+    ignoreLoadFailed: 'Failed to read .gitignore',
+    ignoreEditRaw: 'Edit raw',
+    ignoreSave: 'Save',
+    ignoreBack: 'Back to rules',
+    ignoreSaved: '.gitignore saved',
+    historyLoadMore: 'Load more',
+    historyClearFilters: 'Clear',
+    reflogMenu: 'Recover with reflog…',
+    reflogTitle: 'Reflog (recent operations)',
+    reflogEmpty: 'No reflog entries',
+    reflogLoadFailed: 'Failed to load reflog',
+    reflogResetHere: 'Reset to here',
+    reflogBranchHere: 'New branch',
+    reflogView: 'View',
+    worktreeManage: 'Worktrees…',
+    worktreeManageTitle: 'Worktrees',
+    worktreeMainBadge: 'Main',
+    worktreeDetached: 'Detached HEAD',
+    worktreeEmpty: 'No worktrees',
+    worktreePathPlaceholder: '/absolute/path/to/worktree',
+    worktreeRefPlaceholder: 'Base branch or commit; defaults to HEAD',
+    worktreeBranchPlaceholder: 'New branch name (optional)',
+    worktreeAdd: 'Add',
+    worktreeRemove: 'Remove',
+    worktreeRemoveTitle: 'Remove worktree',
+    worktreeRemoveConfirm: 'Remove worktree {path}? Uncommitted changes there will be lost.',
+    worktreeRemoveForceTitle: 'Worktree has changes',
+    worktreeRemoveForceConfirm: 'Worktree {path} still has changes. Force remove it?',
+    worktreeRemoveForce: 'Force remove',
+    worktreeAdded: 'Worktree added',
+    worktreeRemoved: 'Worktree removed',
+    worktreePrune: 'Prune stale entries',
+    worktreePruned: 'Stale worktree entries pruned',
+    worktreeLoadFailed: 'Failed to load worktrees',
+    worktreeLock: 'Lock',
+    worktreeUnlock: 'Unlock',
+    worktreeLockedBadge: 'Locked',
+    worktreeLockTitle: 'Lock worktree',
+    worktreeLockPlaceholder: 'Lock reason, e.g. keep temporarily',
+    worktreeLocked: 'Worktree locked',
+    worktreeUnlocked: 'Worktree unlocked',
+    worktreeUnlockConfirm: 'Unlock worktree {path}?',
+    worktreeLockedRemoveHint: 'Unlock this worktree before removing it',
+    revertCommit: 'Revert this commit',
+    cherryPickCommit: 'Cherry-pick to current branch',
+    revertTitle: 'Revert commit',
+    revertConfirm: 'A new commit will be created to revert {hash}. Continue?',
+    revertAction: 'Revert',
+    revertDone: 'Reverted commit {hash}',
+    cherryPickTitle: 'Cherry-pick commit',
+    cherryPickConfirm: 'Apply commit {hash} to the current branch?',
+    cherryPickAction: 'Cherry-pick',
+    cherryPickDone: 'Cherry-picked commit {hash}',
+    tagsMenu: 'Tags…',
+    tagsTitle: 'Tags',
+    tagCreate: 'New tag',
+    tagCreateTitle: 'New tag (at current commit)',
+    tagNamePlaceholder: 'Enter a tag name, e.g. v1.0.0',
+    tagCreated: 'Created tag {tag}',
+    tagPush: 'Push',
+    tagDelete: 'Delete',
+    tagPushed: 'Pushed tag {tag}',
+    tagDeleted: 'Deleted tag {tag}',
+    tagEmpty: 'No tags yet',
+    tagDeleteConfirm: 'Delete tag {tag}?',
+    tagFailed: 'Tag operation failed',
+    operationMerge: 'Merge',
+    operationRebase: 'Rebase',
+    operationCherryPick: 'Cherry-pick',
+    operationRevert: 'Revert',
+    conflictInProgress: '{operation} in progress',
+    conflictFiles: '{count} file(s) with conflicts',
+    conflictResolved: 'Conflicts resolved — you can continue',
+    conflictContinue: 'Continue',
+    conflictAbort: 'Abort',
+    conflictAbortTitle: 'Abort operation',
+    conflictAbortConfirm: 'This will abort the current {operation} and restore the previous state. Continue?',
+    conflictContinueDone: 'Continued {operation}',
+    conflictAbortDone: 'Aborted {operation}',
+    useOurs: 'Use my version',
+    useTheirs: 'Use their version',
+    useOursShort: 'O',
+    useTheirsShort: 'T',
+    resolvedWithOurs: 'Resolved conflict using my version',
+    resolvedWithTheirs: 'Resolved conflict using their version',
+    pullRebase: 'Pull with rebase',
+    pullFfOnly: 'Pull (fast-forward only)',
+    pushForce: 'Force push (--force-with-lease)',
+    pushTo: 'Push to remote…',
+    pushToTitle: 'Push to remote',
+    pushRemoteLabel: 'Remote',
+    pushRemotePlaceholder: 'Remote name, e.g. origin',
+    pushBranchLabel: 'Remote branch',
+    pushBranchPlaceholder: 'Leave empty to use the same name',
+    pushSetUpstream: 'Set as upstream',
+    pushToDone: 'Pushed to {remote}/{branch}',
+    forcePushTitle: 'Force push',
+    forcePushConfirm: 'This will overwrite the remote branch using --force-with-lease. Continue?',
+    forcePushAction: 'Force push',
+    pullRebaseDone: 'Pulled with rebase',
+    pullFfDone: 'Pulled (fast-forward only)',
+    allBranches: 'All branches',
+    sinceDate: 'Start date',
+    untilDate: 'End date',
+    dateRangeSep: 'to',
+    fileHistory: 'View file history',
+    fileHistoryTitle: 'File history',
+    fileHistoryEmpty: 'No commits for this file yet',
+    fileHistoryFailed: 'Failed to load file history',
+    blame: 'View blame',
+    blameTitle: 'Blame',
+    blameFailed: 'Failed to load blame',
+    blameTruncated: 'File is large; showing first {count} lines',
+    ignoreFile: 'Ignore this file',
+    ignoreExt: 'Ignore this extension ({ext})',
+    ignoreAdded: 'Added to .gitignore: {pattern}',
+    ignoreExists: 'This rule is already in .gitignore',
+    resetTitle: 'Reset to {ref}',
+    resetSoft: 'Soft · keep changes staged',
+    resetMixed: 'Mixed · keep changes in working tree',
+    resetHard: 'Hard · discard all changes',
+    resetDone: 'Reset to {ref} ({mode})',
+    checkoutCommit: 'Checkout this commit',
+    checkoutCommitTitle: 'Checkout commit',
+    checkoutCommitConfirm: 'This will enter detached HEAD state; new commits will not belong to any branch. Checkout {ref}?',
+    checkoutCommitAction: 'Checkout',
+    checkoutCommitDone: 'Checked out {ref}',
+    createBranchAt: 'Create branch here',
+    createBranchAtTitle: 'Create branch at {ref}',
+    createBranchAtDone: 'Created branch {branch} at {ref}',
+    compareWithHead: 'Compare with current branch',
+    compareTitle: 'Commit comparison',
+    compareBranch: 'Compare',
+    squashMenu: 'Squash recent commits…',
+    squashTitle: 'Squash recent commits',
+    squashCount: 'Commit count',
+    squashCountHint: 'Squash the last N commits into one (at least 2)',
+    squashMessage: 'Squashed commit message',
+    squashDone: 'Squashed the last {count} commits',
+    remoteManage: 'Manage remotes…',
+    remoteManageTitle: 'Manage remotes',
+    remoteNamePlaceholder: 'Remote name, e.g. upstream',
+    remoteUrlPlaceholder: 'Remote URL, e.g. git@github.com:owner/repo.git',
+    remoteAdd: 'Add',
+    remoteRename: 'Rename',
+    remoteRemove: 'Remove',
+    remoteEmpty: 'No remotes',
+    remoteAdded: 'Added remote {name}',
+    remoteRemoved: 'Removed remote {name}',
+    remoteRenamed: 'Renamed to {name}',
+    remoteRemoveConfirm: 'Remove remote {name}? Its remote-tracking refs will be removed too. Continue?',
+    copyHash: 'Copy hash',
+    hashCopied: 'Commit hash copied',
+    openInWeb: 'Open in browser',
+    hashMissing: 'Missing commit hash',
+    compareFailed: 'Compare failed',
+    commitMessageRequired: 'Commit message is required',
+    amend: 'Amend last commit',
+    amendNoCommit: 'No commit to amend',
+    moreActions: 'More Git actions',
+    stashSave: 'Stash changes…',
+    stashList: 'Stash list…',
+    stashMessageTitle: 'Stash changes',
+    stashMessagePlaceholder: 'Optional stash message',
+    stashDefaultMessage: 'WIP on {branch}',
+    stashSaved: 'Changes stashed',
+    stashEmpty: 'No stashes yet',
+    stashApply: 'Apply',
+    stashPop: 'Pop',
+    stashDrop: 'Drop',
+    stashApplied: 'Stash applied',
+    stashPopped: 'Stash popped',
+    stashDropped: 'Stash dropped',
+    undoCommit: 'Undo last commit…',
+    undoCommitTitle: 'Undo last commit',
+    undoCommitConfirm: 'The last commit will be undone and its changes kept in the index. Continue?',
+    undoCommitDone: 'Last commit undone, changes kept',
+    discardAll: 'Discard all changes…',
+    discardAllTitle: 'Discard all changes',
+    discardAllConfirm: 'All tracked changes (staged and unstaged) will be discarded. Untracked files are kept. This cannot be undone. Continue?',
+    discardAllDone: 'All changes discarded',
+    cleanUntracked: 'Clean untracked files…',
+    cleanUntrackedTitle: 'Clean untracked files',
+    cleanUntrackedConfirm: 'Untracked files will be moved to the trash. Continue?',
+    cleanUntrackedDone: 'Cleaned {count} untracked file(s)',
+    cleanUntrackedTruncated: 'Only the first {count} of {total} files were cleaned',
+    fetch: 'Fetch',
+    pull: 'Pull',
+    push: 'Push',
+    fetchDone: 'Fetched from remote',
+    pullDone: 'Pulled latest changes',
+    pushDone: 'Pushed commits',
+    publishDone: 'Pushed and set upstream',
+    remoteFailed: 'Remote operation failed',
     detached: 'Detached HEAD',
     scopeNote: 'Showing changes under {scope}; commit applies to the whole repository',
     noChanges: 'No changes',
@@ -79,6 +636,7 @@ registerTranslations('en', {
     discard: 'Discard changes',
     discardTitle: 'Discard changes',
     discardMessage: 'Discard unstaged changes in {count} file(s)? This cannot be undone.',
+    discardUntrackedMessage: 'Move {count} untracked file(s) to the trash?',
     discardConfirm: 'Discard',
     cancel: 'Cancel',
     diffEmpty: 'No diff to display',
@@ -86,23 +644,79 @@ registerTranslations('en', {
     binaryDiff: 'Binary file — text diff is not available',
     untrackedTooLarge: 'File is too large to preview ({size})',
     loading: 'Reading Git status…',
+    loadingDiff: 'Reading diff…',
+    loadingHistory: 'Reading commit history…',
+    loadingCommit: 'Reading commit details…',
     renamedFrom: 'Original path: {path}',
     operationFailed: 'Operation failed: {message}',
-    loadingDiff: 'Reading diff…',
+    changesTruncated: 'Too many changes; showing first {shown} of {total}',
+    installGit: 'Download Git',
+    trashed: 'Moved to trash',
+    historyEmpty: 'No commits yet',
+    historyLoadFailed: 'Failed to load commit history',
+    commitDetailFailed: 'Failed to load commit details',
+    branchMenuEmpty: 'No local branches',
+    branchLoadFailed: 'Failed to load branches',
+    checkoutTitle: 'Switch branch',
+    checkoutDirtyMessage: 'There are uncommitted changes. They will be kept in the working tree. Switch to {branch}?',
+    checkoutConfirm: 'Switch',
+    checkoutSuccess: 'Switched to {branch}',
+    justNow: 'just now',
+    minutesAgo: '{count}m ago',
+    hoursAgo: '{count}h ago',
+    daysAgo: '{count}d ago',
   },
 });
 
 const MAX_DIFF_LINES = 4000;
+const HISTORY_LIMIT = 50;
+const HISTORY_MAX = 300;
+const COMMIT_HISTORY_KEY = 'gitCommitHistory';
+const COMMIT_HISTORY_LIMIT = 20;
 
 const state = {
   initialized: false,
   loading: false,
+  loadingHistory: false,
   busy: false,
   repoRoot: '',
   repos: [],
   repo: null,
   changes: [],
   gitAvailable: true,
+  view: 'changes',
+  history: [],
+  historyLoaded: false,
+  historyQuery: '',
+  historySearchTimer: null,
+  historyBranch: '',
+  historyAuthor: '',
+  historyAuthors: [],
+  historyAuthorsRepo: '',
+  historyGraph: false,
+  historyLimit: HISTORY_LIMIT,
+  historyHasMore: false,
+  historySince: '',
+  historyUntil: '',
+  historyBranchesRepo: '',
+  changesView: 'list',
+  collapsedDirs: {},
+  contextMenu: null,
+  branches: [],
+  branchesRemotes: [],
+  branchCurrent: '',
+  branchDetached: false,
+  branchesOpen: false,
+  branchQuery: '',
+  reposOpen: false,
+  moreOpen: false,
+  amend: false,
+  autoRefreshTimer: null,
+  lastStatusSignature: '',
+  commitHistoryMap: {},
+  commitHistory: [],
+  commitHistoryIndex: -1,
+  commitHistoryRepo: '',
 };
 
 function $(id) {
@@ -112,6 +726,66 @@ function $(id) {
 function isGitMode() {
   const panel = $('workspacePanel');
   return !!panel && panel.classList.contains('git-mode');
+}
+
+/**
+ * 切换当前仓库的提交信息记忆列表
+ */
+function setCommitHistoryRepo(repoRoot) {
+  const next = repoRoot || '';
+  if (state.commitHistoryRepo === next) return;
+  state.commitHistoryRepo = next;
+  state.commitHistory = next && Array.isArray(state.commitHistoryMap[next])
+    ? state.commitHistoryMap[next]
+    : [];
+  state.commitHistoryIndex = -1;
+}
+
+/**
+ * 读取提交信息记忆（按仓库保存，最多 20 条）
+ */
+function loadCommitHistory() {
+  try {
+    const storage = globalThis.chrome?.storage?.local;
+    if (!storage) return;
+    storage.get([COMMIT_HISTORY_KEY], (result) => {
+      const map = result && result[COMMIT_HISTORY_KEY];
+      if (!map || typeof map !== 'object') return;
+      state.commitHistoryMap = map;
+      const root = state.repo ? state.repo.root : '';
+      if (!root) return;
+      state.commitHistoryRepo = root;
+      state.commitHistory = Array.isArray(map[root]) ? map[root] : [];
+      state.commitHistoryIndex = -1;
+    });
+  } catch {
+    // 存储不可用时只是没有记忆，不影响提交
+  }
+}
+
+/**
+ * 提交成功后记住这条提交信息（去重、最新在末尾）
+ */
+function rememberCommitMessage(repoRoot, message) {
+  const text = String(message || '').trim();
+  if (!repoRoot || !text) return;
+  const list = Array.isArray(state.commitHistoryMap[repoRoot])
+    ? [...state.commitHistoryMap[repoRoot]]
+    : [];
+  const existing = list.indexOf(text);
+  if (existing !== -1) list.splice(existing, 1);
+  list.push(text);
+  while (list.length > COMMIT_HISTORY_LIMIT) list.shift();
+  state.commitHistoryMap[repoRoot] = list;
+  if (state.commitHistoryRepo === repoRoot) {
+    state.commitHistory = list;
+    state.commitHistoryIndex = -1;
+  }
+  try {
+    globalThis.chrome?.storage?.local?.set({ [COMMIT_HISTORY_KEY]: state.commitHistoryMap });
+  } catch {
+    // 忽略存储失败
+  }
 }
 
 function displayPath(repoRelativePath) {
@@ -147,39 +821,60 @@ function setBusy(busy) {
   const refreshBtn = $('gitRefreshBtn');
   const stageAllBtn = $('gitStageAllBtn');
   const commitBtn = $('gitCommitBtn');
+  const branchBtn = $('gitBranchBtn');
   if (refreshBtn) refreshBtn.disabled = busy;
-  if (stageAllBtn) stageAllBtn.disabled = busy;
+  if (stageAllBtn) stageAllBtn.disabled = busy || !state.repo || state.view !== 'changes';
   if (commitBtn) commitBtn.disabled = busy || !canCommit();
+  if (branchBtn) branchBtn.disabled = busy || !state.repo;
+  const repoBtn = $('gitRepoBtn');
+  if (repoBtn) repoBtn.disabled = busy || !state.repo;
+  ['gitFetchBtn', 'gitPullBtn', 'gitPushBtn', 'gitMoreBtn'].forEach((id) => {
+    const btn = $(id);
+    if (btn) btn.disabled = busy || !state.repo;
+  });
+  updateConflictBanner();
 }
 
 function canCommit() {
   const message = ($('gitCommitMessage')?.value || '').trim();
   const { staged } = changeGroups();
-  return !!state.repo && staged.length > 0 && !!message;
+  return !!state.repo && state.view === 'changes' && (staged.length > 0 || state.amend) && !!message;
 }
 
 /**
  * 渲染一条变更
+ * @param {object} change
+ * @param {'staged'|'unstaged'} group
+ * @param {{ depth?: number }} [options] depth > 0 时用于目录树缩进
  */
-function renderChangeRow(change, group) {
-  const label = displayPath(change.path);
+function renderChangeRow(change, group, options = {}) {
+  const label = options.label !== undefined ? options.label : displayPath(change.path);
   const title = change.oldPath
-    ? `${label}\n${t('gitView.renamedFrom', { path: change.oldPath })}`
-    : label;
+    ? `${displayPath(change.path)}\n${t('gitView.renamedFrom', { path: change.oldPath })}`
+    : displayPath(change.path);
   const rowClass = group === 'staged' ? 'staged' : 'unstaged';
+  const depth = Number(options.depth) || 0;
+  const indent = depth > 0 ? ` style="padding-left:${depth * 14}px"` : '';
   const action = group === 'staged'
     ? `<button class="git-change-action" data-action="unstage" title="${t('gitView.unstage')}">−</button>`
     : `<button class="git-change-action" data-action="stage" title="${t('gitView.stage')}">+</button>`;
 
-  const discard = (group === 'unstaged' && change.kind === 'tracked')
+  const canDiscard = group === 'unstaged'
+    && (change.kind === 'tracked' || change.kind === 'untracked');
+  const discard = canDiscard
     ? `<button class="git-change-action" data-action="discard" title="${t('gitView.discard')}">↺</button>`
+    : '';
+  const conflictActions = change.conflicted
+    ? `<button class="git-change-action conflict" data-action="ours" title="${t('gitView.useOurs')}">${escapeHtml(t('gitView.useOursShort'))}</button>`
+      + `<button class="git-change-action conflict" data-action="theirs" title="${t('gitView.useTheirs')}">${escapeHtml(t('gitView.useTheirsShort'))}</button>`
     : '';
 
   return `
-    <div class="git-change-item ${rowClass}" data-path="${escapeHtml(change.path)}" data-group="${group}" title="${escapeHtml(title)}">
+    <div class="git-change-item ${rowClass}" data-path="${escapeHtml(change.path)}" data-group="${group}" title="${escapeHtml(title)}"${indent}>
       <span class="git-status-badge ${statusClass(change.code)}">${escapeHtml(change.code)}</span>
       <span class="git-change-name">${escapeHtml(label)}</span>
       <span class="git-change-actions">
+        ${conflictActions}
         ${action}
         ${discard}
       </span>
@@ -191,6 +886,9 @@ function renderGroup(group, title, changes) {
   const allAction = group === 'staged'
     ? `<button class="git-group-btn" data-action="unstage-all" title="${t('gitView.unstageAll')}">−</button>`
     : `<button class="git-group-btn" data-action="stage-all" title="${t('gitView.stageAll')}">+</button>`;
+  const rows = state.changesView === 'tree'
+    ? renderTreeNodes(buildChangeTree(changes), group, 0, '')
+    : changes.map(change => renderChangeRow(change, group)).join('');
   return `
     <section class="git-group" data-group="${group}">
       <div class="git-group-header">
@@ -198,48 +896,162 @@ function renderGroup(group, title, changes) {
         <span class="git-group-count">${changes.length}</span>
         <span class="git-group-actions">${allAction}</span>
       </div>
-      ${changes.map(change => renderChangeRow(change, group)).join('')}
+      ${rows}
     </section>`;
+}
+
+/**
+ * 把变更列表构建成目录树（目录在前，文件在后）
+ * @param {Array<object>} changes
+ */
+function buildChangeTree(changes) {
+  const root = { dirs: new Map(), files: [] };
+  for (const change of changes) {
+    const parts = displayPath(change.path).split('/').filter(Boolean);
+    const fileName = parts.pop();
+    if (!fileName) continue;
+    let node = root;
+    for (const part of parts) {
+      if (!node.dirs.has(part)) node.dirs.set(part, { name: part, dirs: new Map(), files: [] });
+      node = node.dirs.get(part);
+    }
+    node.files.push({ change, label: fileName });
+  }
+  return root;
+}
+
+function countTreeFiles(node) {
+  let count = node.files.length;
+  for (const child of node.dirs.values()) count += countTreeFiles(child);
+  return count;
+}
+
+/**
+ * 递归渲染目录树节点
+ * @param {{ dirs: Map<string, object>, files: Array<object> }} node
+ * @param {'staged'|'unstaged'} group
+ * @param {number} depth
+ * @param {string} basePath
+ */
+function renderTreeNodes(node, group, depth, basePath) {
+  const dirs = Array.from(node.dirs.values()).sort((a, b) => a.name.localeCompare(b.name));
+  const files = node.files.slice().sort((a, b) => a.label.localeCompare(b.label));
+  let html = '';
+  for (const dir of dirs) {
+    const dirPath = basePath ? `${basePath}/${dir.name}` : dir.name;
+    const key = `${group}:${dirPath}`;
+    const collapsed = !!state.collapsedDirs[key];
+    html += `
+      <div class="git-tree-dir" data-tree-dir="${escapeHtml(key)}" data-group="${group}" style="padding-left:${depth * 14}px">
+        <span class="git-tree-caret">${collapsed ? '▸' : '▾'}</span>
+        <span class="git-tree-name">${escapeHtml(dir.name)}</span>
+        <span class="git-tree-count">${countTreeFiles(dir)}</span>
+      </div>`;
+    if (!collapsed) html += renderTreeNodes(dir, group, depth + 1, dirPath);
+  }
+  for (const file of files) {
+    html += renderChangeRow(file.change, group, { depth, label: file.label });
+  }
+  return html;
+}
+
+/**
+ * 渲染变更列表（列表 / 目录树两种视图）
+ */
+function renderChangesView() {
+  if (!state.repo) return;
+  const { staged, unstaged } = changeGroups();
+  if (staged.length === 0 && unstaged.length === 0) {
+    renderEmpty(t('gitView.noChanges'));
+    return;
+  }
+  const content = $('workspacePanelContent');
+  if (!content) return;
+  const truncatedNote = state.repo.truncatedChanges
+    ? `<div class="git-changes-note">${escapeHtml(t('gitView.changesTruncated', {
+      shown: state.changes.length,
+      total: state.repo.totalChanges,
+    }))}</div>`
+    : '';
+  const viewToggle = `
+    <div class="git-changes-head">
+      <div class="git-changes-view-toggle">
+        <button class="git-view-mode${state.changesView === 'list' ? ' active' : ''}" type="button" data-changes-view="list">${escapeHtml(t('gitView.changesViewList'))}</button>
+        <button class="git-view-mode${state.changesView === 'tree' ? ' active' : ''}" type="button" data-changes-view="tree">${escapeHtml(t('gitView.changesViewTree'))}</button>
+      </div>
+    </div>`;
+  content.innerHTML = `
+    <div class="git-changes">
+      ${viewToggle}
+      ${truncatedNote}
+      ${renderGroup('staged', t('gitView.staged'), staged)}
+      ${renderGroup('unstaged', t('gitView.changes'), unstaged)}
+    </div>`;
+}
+
+function renderLoading(message) {
+  const content = $('workspacePanelContent');
+  if (content) content.innerHTML = `<div class="workspace-panel-loading">${escapeHtml(message)}</div>`;
 }
 
 /**
  * 渲染空状态/错误
  */
-function renderEmpty(message) {
+function renderEmpty(message, options = {}) {
   const content = $('workspacePanelContent');
   if (!content) return;
-  content.innerHTML = `<div class="workspace-panel-empty git-empty">${escapeHtml(message)}</div>`;
+  content.innerHTML = `
+    <div class="workspace-panel-empty git-empty">
+      <div>${escapeHtml(message)}</div>
+      ${options.install ? `<button class="git-empty-action" id="gitInstallBtn">${escapeHtml(t('gitView.installGit'))}</button>` : ''}
+    </div>`;
+  if (options.install) {
+    const btn = $('gitInstallBtn');
+    if (btn) {
+      btn.addEventListener('click', () => {
+        const url = 'https://git-scm.com/downloads';
+        if (globalThis.chrome?.tabs?.create) globalThis.chrome.tabs.create({ url });
+        else window.open(url, '_blank');
+      });
+    }
+  }
 }
 
 function updateToolbar() {
-  const repoSelect = $('gitRepoSelect');
-  if (!repoSelect) return;
+  const repoWrap = $('gitRepoWrap');
+  if (!repoWrap) return;
 
   if (state.repos.length > 1) {
-    repoSelect.style.display = '';
-    repoSelect.innerHTML = state.repos.map((repo) => {
-      const selected = state.repo && repo.root === state.repo.root ? ' selected' : '';
-      return `<option value="${escapeHtml(repo.root)}"${selected}>${escapeHtml(repo.name)}</option>`;
-    }).join('');
+    repoWrap.style.display = '';
+    const repoName = $('gitRepoName');
+    if (repoName) repoName.textContent = state.repo ? state.repo.name : '';
+    renderRepoMenu();
   } else {
-    repoSelect.style.display = 'none';
-    repoSelect.innerHTML = '';
+    repoWrap.style.display = 'none';
+    closeRepoMenu();
   }
+  const repoBtn = $('gitRepoBtn');
+  if (repoBtn) repoBtn.disabled = state.busy || !state.repo;
 
-  const branchEl = $('gitBranch');
-  if (branchEl) {
+  const branchWrap = $('gitBranchWrap');
+  const branchName = $('gitBranchName');
+  if (branchWrap) branchWrap.style.display = state.repo ? '' : 'none';
+  if (branchName) {
     const repo = state.repo;
     if (!repo) {
-      branchEl.textContent = '';
-      branchEl.removeAttribute('title');
+      branchName.textContent = '';
     } else {
       const parts = [];
       if (repo.branch) parts.push(repo.detached ? t('gitView.detached') : repo.branch);
       if (repo.ahead) parts.push(`↑${repo.ahead}`);
       if (repo.behind) parts.push(`↓${repo.behind}`);
-      branchEl.textContent = parts.join(' ');
-      branchEl.title = repo.root;
+      branchName.textContent = parts.join(' ');
     }
+  }
+  const branchBtn = $('gitBranchBtn');
+  if (branchBtn) {
+    branchBtn.title = state.repo ? t('gitView.switchBranch') : '';
+    branchBtn.disabled = state.busy || !state.repo;
   }
 
   const scopeNote = $('gitScopeNote');
@@ -253,12 +1065,26 @@ function updateToolbar() {
     }
   }
 
+  const subtabs = $('gitSubtabs');
+  if (subtabs) subtabs.style.display = state.repo ? '' : 'none';
+  const historySearchWrap = $('gitHistorySearchWrap');
+  if (historySearchWrap) {
+    historySearchWrap.style.display = state.repo && state.view === 'history' ? '' : 'none';
+  }
+  const changesTab = $('gitTabChanges');
+  const historyTab = $('gitTabHistory');
+  if (changesTab) changesTab.classList.toggle('active', state.view === 'changes');
+  if (historyTab) historyTab.classList.toggle('active', state.view === 'history');
+
   const commitBox = $('workspaceGitCommit');
-  if (commitBox) commitBox.style.display = state.repo ? '' : 'none';
+  if (commitBox) commitBox.style.display = state.repo && state.view === 'changes' ? '' : 'none';
 
   const { unstaged } = changeGroups();
   const stageAllBtn = $('gitStageAllBtn');
-  if (stageAllBtn) stageAllBtn.disabled = state.busy || unstaged.length === 0;
+  if (stageAllBtn) {
+    stageAllBtn.style.display = state.view === 'changes' ? '' : 'none';
+    stageAllBtn.disabled = state.busy || unstaged.length === 0;
+  }
   const commitBtn = $('gitCommitBtn');
   if (commitBtn) commitBtn.disabled = state.busy || !canCommit();
 }
@@ -269,9 +1095,8 @@ function updateToolbar() {
 export async function loadGitStatus(options = {}) {
   if (state.loading) return;
   state.loading = true;
-  const content = $('workspacePanelContent');
-  if (content && !options.silent) {
-    content.innerHTML = `<div class="workspace-panel-loading">${t('gitView.loading')}</div>`;
+  if (state.view === 'changes' && !options.silent) {
+    renderLoading(t('gitView.loading'));
   }
 
   try {
@@ -291,11 +1116,19 @@ export async function loadGitStatus(options = {}) {
     state.repo = result.repo || null;
     state.changes = state.repo && Array.isArray(state.repo.changes) ? state.repo.changes : [];
     if (state.repo) state.repoRoot = state.repo.root;
+    state.branchesRemotes = Array.isArray(result.remotes) ? result.remotes : [];
+    setCommitHistoryRepo(state.repo ? state.repo.root : '');
+
+    // 自动刷新：状态没有任何变化时跳过渲染，避免列表闪烁和滚动位置跳动
+    const signature = buildStatusSignature(state.repo, state.repos);
+    if (options.auto && signature === state.lastStatusSignature) return;
+    state.lastStatusSignature = signature;
 
     updateToolbar();
+    updateConflictBanner();
 
     if (!state.gitAvailable) {
-      renderEmpty(t('gitView.gitMissing'));
+      renderEmpty(t('gitView.gitMissing'), { install: true });
       return;
     }
     if (!state.repo) {
@@ -303,49 +1136,201 @@ export async function loadGitStatus(options = {}) {
       return;
     }
 
-    const { staged, unstaged } = changeGroups();
-    if (staged.length === 0 && unstaged.length === 0) {
-      renderEmpty(t('gitView.noChanges'));
+    if (state.view === 'history') {
+      await loadHistory();
       return;
     }
 
-    if (content) {
-      content.innerHTML = `
-        <div class="git-changes">
-          ${renderGroup('staged', t('gitView.staged'), staged)}
-          ${renderGroup('unstaged', t('gitView.changes'), unstaged)}
-        </div>`;
-    }
+    renderChangesView();
   } finally {
     state.loading = false;
   }
 }
 
+function formatCommitTime(timestamp) {
+  if (!timestamp) return '';
+  const date = new Date(timestamp * 1000);
+  const seconds = Math.max(0, Math.floor((Date.now() - date.getTime()) / 1000));
+  if (seconds < 60) return t('gitView.justNow');
+  if (seconds < 3600) return t('gitView.minutesAgo', { count: Math.floor(seconds / 60) });
+  if (seconds < 86400) return t('gitView.hoursAgo', { count: Math.floor(seconds / 3600) });
+  if (seconds < 86400 * 7) return t('gitView.daysAgo', { count: Math.floor(seconds / 86400) });
+  return date.toLocaleDateString();
+}
+
+function commitRefsHtml(refs) {
+  return String(refs || '')
+    .split(',')
+    .map(ref => ref.trim())
+    .filter(ref => ref && !ref.startsWith('HEAD ->') && !ref.startsWith('HEAD,'))
+    .slice(0, 3)
+    .map(ref => `<span class="git-commit-ref">${escapeHtml(ref.replace(/^tag:\s*/, ''))}</span>`)
+    .join('');
+}
+
+function hasHistoryFilters() {
+  return !!(
+    (state.historyQuery || '').trim()
+    || state.historyBranch
+    || state.historyAuthor
+    || state.historySince
+    || state.historyUntil
+  );
+}
+
 /**
- * 打开差异预览（复用工作目录面板的预览浮层）
+ * 给拓扑图字符按泳道着色：git graph 每 2 列为一个泳道，字符列即可推断泳道
+ * @param {string[]} lines
  */
-async function openDiff(change, group) {
+function renderGraphLines(lines) {
+  return lines.map(line => {
+    let html = '';
+    for (let i = 0; i < line.length; i += 1) {
+      const ch = line[i];
+      if (ch === ' ') {
+        html += ' ';
+        continue;
+      }
+      const lane = Math.floor(i / 2) % 6;
+      html += `<span class="git-graph-c git-graph-c${lane}">${escapeHtml(ch)}</span>`;
+    }
+    return html;
+  }).join('\n');
+}
+
+function renderHistory() {
+  if (!state.repo) return;
+  if (state.history.length === 0) {
+    renderEmpty(t(hasHistoryFilters() ? 'gitView.historySearchEmpty' : 'gitView.historyEmpty'));
+    return;
+  }
+  const content = $('workspacePanelContent');
+  if (!content) return;
+  const showGraph = state.historyGraph;
+  const moreBtn = state.historyHasMore
+    ? `<button class="git-history-more" type="button" data-history-more="1">${escapeHtml(t('gitView.historyLoadMore'))}</button>`
+    : '';
+  content.innerHTML = `
+    <div class="git-history${showGraph ? ' with-graph' : ''}">
+      ${state.history.map((commit) => {
+        const subject = commit.subject || commit.shortHash;
+        const graphLines = showGraph
+          ? [...(Array.isArray(commit.graphAbove) ? commit.graphAbove : []), commit.graph || '']
+          : [];
+        const graphHtml = showGraph
+          ? `<pre class="git-commit-graph">${renderGraphLines(graphLines)}</pre>`
+          : '';
+        return `
+        <div class="git-commit-item" data-hash="${escapeHtml(commit.hash)}" title="${escapeHtml(subject)}">
+          ${graphHtml}
+          <div class="git-commit-body">
+            <div class="git-commit-row">
+              <span class="git-commit-subject">${escapeHtml(subject)}</span>
+              ${commitRefsHtml(commit.refs)}
+            </div>
+            <div class="git-commit-meta">
+              <code>${escapeHtml(commit.shortHash)}</code>
+              <span>${escapeHtml(commit.author)}</span>
+              <span>${escapeHtml(formatCommitTime(commit.timestamp))}</span>
+            </div>
+          </div>
+        </div>`;
+      }).join('')}
+      ${moreBtn}
+    </div>`;
+}
+
+function currentHistoryFilters() {
+  return {
+    query: (state.historyQuery || '').trim(),
+    branch: state.historyBranch,
+    author: state.historyAuthor,
+    since: state.historySince,
+    until: state.historyUntil,
+  };
+}
+
+async function loadHistory(options = {}) {
+  if (!state.repo || state.loadingHistory) return;
+  if (state.historyLoaded && !options.force) {
+    renderHistory();
+    return;
+  }
+  state.loadingHistory = true;
+  renderLoading(t('gitView.loadingHistory'));
+  try {
+    const filters = currentHistoryFilters();
+    const hasFilters = !!(filters.query || filters.branch || filters.author || filters.since || filters.until);
+    const result = hasFilters
+      ? await gitLog(state.repo.root, state.historyLimit, filters)
+      : await gitLog(state.repo.root, state.historyLimit);
+    if (!result || !result.success) {
+      renderEmpty((result && result.error) || t('gitView.historyLoadFailed'));
+      return;
+    }
+    state.history = Array.isArray(result.commits) ? result.commits : [];
+    state.historyGraph = !!result.graph;
+    state.historyHasMore = !!result.hasMore;
+    state.historyLoaded = true;
+    renderHistory();
+  } finally {
+    state.loadingHistory = false;
+  }
+}
+
+/**
+ * 追加更早的历史提交（重新取更大 limit，保持滚动位置）
+ */
+async function loadMoreHistory() {
+  if (!state.repo || state.loadingHistory || !state.historyHasMore) return;
+  if (state.historyLimit >= HISTORY_MAX) return;
+  const nextLimit = Math.min(HISTORY_MAX, state.historyLimit + HISTORY_LIMIT);
+  state.loadingHistory = true;
+  try {
+    const filters = currentHistoryFilters();
+    const hasFilters = !!(filters.query || filters.branch || filters.author || filters.since || filters.until);
+    const result = hasFilters
+      ? await gitLog(state.repo.root, nextLimit, filters)
+      : await gitLog(state.repo.root, nextLimit);
+    if (!result || !result.success) {
+      showToast((result && result.error) || t('gitView.historyLoadFailed'), 'error');
+      return;
+    }
+    state.historyLimit = nextLimit;
+    state.history = Array.isArray(result.commits) ? result.commits : [];
+    state.historyGraph = !!result.graph;
+    state.historyHasMore = !!result.hasMore;
+    const content = $('workspacePanelContent');
+    const scrollTop = content ? content.scrollTop : 0;
+    renderHistory();
+    if (content) content.scrollTop = scrollTop;
+  } finally {
+    state.loadingHistory = false;
+  }
+}
+
+/**
+ * 预览浮层公共部分：显示、清空、隐藏文件操作按钮
+ */
+function preparePreview({ fileName, subtitle, path }) {
   const overlay = $('workspacePreviewArea');
   const content = $('workspacePreviewContent');
-  if (!overlay || !content || !state.repo) return;
+  if (!overlay || !content) return null;
 
-  const staged = group === 'staged';
-  const fileName = displayPath(change.path);
   overlay.style.display = 'flex';
   content.classList.remove('markdown-rendered', 'xlsx-mode');
-  content.innerHTML = `<div class="workspace-panel-loading">${t('gitView.loadingDiff')}</div>`;
+  content.innerHTML = '';
   $('workspacePreviewFilename').textContent = fileName;
-  $('workspacePreviewLineCount').textContent = staged ? t('gitView.staged') : t('gitView.changes');
+  $('workspacePreviewLineCount').textContent = subtitle || '';
   overlay.dataset.gitDiff = 'true';
-  overlay.dataset.previewPath = `${state.repo.root}/${change.path}`;
+  overlay.dataset.previewPath = path || '';
   overlay.dataset.previewName = fileName;
 
-  // 隐藏文件预览专属按钮，只保留关闭
+  // 隐藏文件预览专属按钮，只保留全屏与关闭
   [
     'workspacePreviewCopyBtn',
     'workspacePreviewDownloadBtn',
     'workspacePreviewOpenBrowserBtn',
-    'workspacePreviewFullscreenBtn',
     'workspacePreviewMdToggleBtn',
     'workspacePreviewEditBtn',
     'workspacePreviewSaveBtn',
@@ -354,8 +1339,29 @@ async function openDiff(change, group) {
     const el = $(id);
     if (el) el.style.display = 'none';
   });
+  // diff / commit 预览同样支持全屏
+  const fullscreenBtn = $('workspacePreviewFullscreenBtn');
+  if (fullscreenBtn) fullscreenBtn.style.display = '';
   const exportMenu = $('workspacePreviewExportMenu');
   if (exportMenu) exportMenu.style.display = 'none';
+
+  return content;
+}
+
+/**
+ * 打开差异预览
+ */
+async function openDiff(change, group) {
+  if (!state.repo) return;
+  const staged = group === 'staged';
+  const fileName = displayPath(change.path);
+  const content = preparePreview({
+    fileName,
+    subtitle: staged ? t('gitView.staged') : t('gitView.changes'),
+    path: `${state.repo.root}/${change.path}`,
+  });
+  if (!content) return;
+  content.innerHTML = `<div class="workspace-panel-loading">${t('gitView.loadingDiff')}</div>`;
 
   const result = await gitDiff(state.repo.root, change.path, staged);
   if (!result || !result.success) {
@@ -383,6 +1389,49 @@ async function openDiff(change, group) {
   }
 
   content.innerHTML = renderDiffHtml(result.diff, { truncated: !!result.truncated });
+}
+
+/**
+ * 打开单次提交详情
+ */
+async function openCommit(hash) {
+  if (!state.repo) return;
+  const commit = state.history.find(item => item.hash === hash);
+  const content = preparePreview({
+    fileName: commit ? commit.shortHash : hash.slice(0, 7),
+    subtitle: commit ? `${commit.author} · ${formatCommitTime(commit.timestamp)}` : '',
+    path: state.repo.root,
+  });
+  if (!content) return;
+  content.innerHTML = `<div class="workspace-panel-loading">${t('gitView.loadingCommit')}</div>`;
+
+  const result = await gitShow(state.repo.root, hash);
+  if (!result || !result.success) {
+    content.innerHTML = `<div class="workspace-panel-error">${escapeHtml((result && result.error) || t('gitView.commitDetailFailed'))}</div>`;
+    return;
+  }
+
+  if (result.subject) {
+    $('workspacePreviewFilename').textContent = result.shortHash;
+    $('workspacePreviewLineCount').textContent = `${result.author} · ${formatCommitTime(result.timestamp)}`;
+  }
+
+  const header = `
+    <div class="git-commit-detail">
+      <div class="git-commit-detail-subject">${escapeHtml(result.subject || '')}</div>
+      ${result.body ? `<div class="git-commit-detail-body">${escapeHtml(result.body)}</div>` : ''}
+      <div class="git-commit-detail-actions">
+        <button class="git-commit-detail-btn" type="button" data-commit-action="revert" data-hash="${escapeHtml(result.hash)}">${escapeHtml(t('gitView.revertCommit'))}</button>
+        <button class="git-commit-detail-btn" type="button" data-commit-action="cherry-pick" data-hash="${escapeHtml(result.hash)}">${escapeHtml(t('gitView.cherryPickCommit'))}</button>
+        <button class="git-commit-detail-btn" type="button" data-commit-action="branch-at" data-hash="${escapeHtml(result.hash)}">${escapeHtml(t('gitView.createBranchAt'))}</button>
+        <button class="git-commit-detail-btn" type="button" data-commit-action="checkout" data-hash="${escapeHtml(result.hash)}">${escapeHtml(t('gitView.checkoutCommit'))}</button>
+        <button class="git-commit-detail-btn" type="button" data-commit-action="reset" data-hash="${escapeHtml(result.hash)}">${escapeHtml(t('gitView.resetTitle', { ref: result.shortHash }))}</button>
+        <button class="git-commit-detail-btn" type="button" data-commit-action="compare" data-hash="${escapeHtml(result.hash)}">${escapeHtml(t('gitView.compareWithHead'))}</button>
+        <button class="git-commit-detail-btn" type="button" data-commit-action="copy-hash" data-hash="${escapeHtml(result.hash)}">${escapeHtml(t('gitView.copyHash'))}</button>
+        <button class="git-commit-detail-btn" type="button" data-commit-action="open-web" data-hash="${escapeHtml(result.hash)}">${escapeHtml(t('gitView.openInWeb'))}</button>
+      </div>
+    </div>`;
+  content.innerHTML = header + renderDiffHtml(result.diff || '', { truncated: !!result.truncated });
 }
 
 /**
@@ -422,18 +1471,18 @@ function renderDiffHtml(text, options = {}) {
 /**
  * 自定义确认弹窗（不使用浏览器原生 confirm）
  */
-function confirmDiscard(count, onConfirm) {
+function confirmModal({ title, message, confirmText, danger = false, onConfirm }) {
   const overlay = document.createElement('div');
   overlay.className = 'modal-overlay show';
   overlay.innerHTML = `
     <div class="modal-container" style="max-width:360px;width:90%;box-sizing:border-box;">
-      <div class="modal-title">${escapeHtml(t('gitView.discardTitle'))}</div>
+      <div class="modal-title">${escapeHtml(title)}</div>
       <div style="font-size:13px;color:var(--text-secondary);line-height:1.6;margin:8px 0 16px;">
-        ${escapeHtml(t('gitView.discardMessage', { count }))}
+        ${escapeHtml(message)}
       </div>
       <div class="modal-actions" style="display:flex;justify-content:flex-end;gap:8px;">
         <button class="modal-btn-cancel" style="padding:6px 16px;border:1px solid var(--border-default);border-radius:6px;background:var(--bg-surface);cursor:pointer;">${escapeHtml(t('gitView.cancel'))}</button>
-        <button class="modal-btn-confirm" style="padding:6px 16px;border:none;border-radius:6px;background:var(--danger-500, #e8463a);color:#fff;cursor:pointer;">${escapeHtml(t('gitView.discardConfirm'))}</button>
+        <button class="modal-btn-confirm" style="padding:6px 16px;border:none;border-radius:6px;background:${danger ? 'var(--danger-500, #e8463a)' : 'var(--brand-fill, #2878ff)'};color:#fff;cursor:pointer;">${escapeHtml(confirmText)}</button>
       </div>
     </div>`;
   document.body.appendChild(overlay);
@@ -508,6 +1557,9 @@ async function runDiscard(paths) {
       showToast(result.error || t('gitView.operationFailed', { message: '' }), 'error');
       return;
     }
+    if (Array.isArray(result.trashed) && result.trashed.length > 0) {
+      showToast(t('gitView.trashed'), 'success');
+    }
     await loadGitStatus({ silent: true });
   } finally {
     setBusy(false);
@@ -524,13 +1576,21 @@ async function runCommit() {
   }
   setBusy(true);
   try {
-    const result = await gitCommit(state.repo.root, message);
+    const amend = !!state.amend;
+    const result = await gitCommit(state.repo.root, message, { amend });
     if (!result.success) {
       showToast(result.error || t('gitView.operationFailed', { message: '' }), 'error');
       return;
     }
     if (input) input.value = '';
+    if (amend) {
+      state.amend = false;
+      const checkbox = $('gitAmendCheckbox');
+      if (checkbox) checkbox.checked = false;
+    }
+    rememberCommitMessage(state.repo.root, message);
     showToast(t('gitView.commitSuccess'), 'success');
+    state.historyLoaded = false;
     await loadGitStatus({ silent: true });
   } finally {
     setBusy(false);
@@ -543,7 +1603,2168 @@ function findChange(path, group) {
   return list.find(change => change.path === path) || null;
 }
 
+function closeRepoMenu() {
+  state.reposOpen = false;
+  const menu = $('gitRepoMenu');
+  if (menu) menu.style.display = 'none';
+}
+
+function renderRepoMenu() {
+  const menu = $('gitRepoMenu');
+  if (!menu) return;
+  menu.innerHTML = state.repos.map((repo) => {
+    const isCurrent = !!state.repo && repo.root === state.repo.root;
+    return `
+      <button class="git-repo-item${isCurrent ? ' current' : ''}" data-repo="${escapeHtml(repo.root)}" title="${escapeHtml(repo.root)}">
+        <span class="git-repo-item-name">${escapeHtml(repo.name)}</span>
+        ${isCurrent ? '<span class="git-repo-item-check">✓</span>' : ''}
+      </button>`;
+  }).join('');
+}
+
+function toggleRepoMenu() {
+  if (state.busy || state.repos.length === 0) return;
+  if (state.reposOpen) {
+    closeRepoMenu();
+    return;
+  }
+  closeBranchMenu();
+  renderRepoMenu();
+  const menu = $('gitRepoMenu');
+  if (!menu) return;
+  menu.style.display = '';
+  state.reposOpen = true;
+}
+
+function selectRepo(repoRoot) {
+  closeRepoMenu();
+  if (!repoRoot || (state.repo && repoRoot === state.repo.root)) return;
+  state.repoRoot = repoRoot;
+  state.historyLoaded = false;
+  state.history = [];
+  state.historyGraph = false;
+  state.collapsedDirs = {};
+  clearHistorySearch();
+  closeBranchMenu();
+  loadGitStatus();
+}
+
+function closeBranchMenu() {
+  state.branchesOpen = false;
+  state.branchQuery = '';
+  const menu = $('gitBranchMenu');
+  if (menu) menu.style.display = 'none';
+  const search = $('gitBranchSearch');
+  if (search) search.value = '';
+}
+
+const BRANCH_ICON = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" width="12" height="12"><line x1="6" y1="3" x2="6" y2="15"/><circle cx="18" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><path d="M18 9a9 9 0 0 1-9 9"/></svg>`;
+
+function renderBranchMenu() {
+  const list = $('gitBranchList');
+  if (!list) return;
+  const keyword = String(state.branchQuery || '').trim().toLowerCase();
+  const branches = keyword
+    ? state.branches.filter((branch) => `${branch.name} ${branch.upstream || ''}`.toLowerCase().includes(keyword))
+    : state.branches;
+  const remotes = keyword
+    ? state.branchesRemotes.filter((item) => item.name.toLowerCase().includes(keyword))
+    : state.branchesRemotes;
+
+  if (branches.length === 0 && remotes.length === 0) {
+    const message = state.branches.length === 0 && state.branchesRemotes.length === 0
+      ? t('gitView.branchMenuEmpty')
+      : t('gitView.branchNoMatch');
+    list.innerHTML = `<div class="git-branch-empty">${escapeHtml(message)}</div>`;
+    return;
+  }
+
+  const renderRow = (item, isRemote) => {
+    const isCurrent = !isRemote && !state.branchDetached && item.name === state.branchCurrent;
+    const badge = isRemote ? t('gitView.remoteBadge') : (item.upstream || t('gitView.branchBadge'));
+    const meta = [item.author, item.sha, item.subject]
+      .filter(Boolean)
+      .map(entry => escapeHtml(entry))
+      .join(' · ');
+    const time = formatCommitTime(item.updatedAt);
+    const dataAttr = isRemote
+      ? `data-remote-ref="${escapeHtml(item.name)}"`
+      : `data-branch="${escapeHtml(item.name)}"`;
+    return `
+      <button class="git-branch-item${isCurrent ? ' current' : ''}${isRemote ? ' remote' : ''}" ${dataAttr} title="${escapeHtml(item.name)}">
+        <span class="git-branch-item-icon">${BRANCH_ICON}</span>
+        <span class="git-branch-item-main">
+          <span class="git-branch-item-top">
+            <span class="git-branch-item-name">${escapeHtml(item.name)}</span>
+            ${time ? `<span class="git-branch-item-time">${escapeHtml(time)}</span>` : ''}
+            <span class="git-branch-item-badge">${escapeHtml(badge)}</span>
+          </span>
+          ${meta ? `<span class="git-branch-item-sub">${meta}</span>` : ''}
+        </span>
+        <span class="git-branch-item-check">${isCurrent ? '✓' : ''}</span>
+      </button>`;
+  };
+
+  const showHeaders = branches.length > 0 && remotes.length > 0;
+  const section = label => `<div class="git-branch-section">${escapeHtml(label)}</div>`;
+  list.innerHTML = [
+    showHeaders ? section(t('gitView.localBranches')) : '',
+    branches.map(item => renderRow(item, false)).join(''),
+    remotes.length ? section(t('gitView.remoteBranches')) : '',
+    remotes.map(item => renderRow(item, true)).join(''),
+  ].join('');
+}
+
+async function toggleBranchMenu() {
+  if (state.branchesOpen) {
+    closeBranchMenu();
+    return;
+  }
+  if (!state.repo || state.busy) return;
+  closeRepoMenu();
+  const menu = $('gitBranchMenu');
+  if (!menu) return;
+  const search = $('gitBranchSearch');
+  state.branchQuery = '';
+  if (search) search.value = '';
+  const list = $('gitBranchList');
+  if (list) list.innerHTML = `<div class="git-branch-empty">${escapeHtml(t('gitView.loading'))}</div>`;
+  menu.style.display = '';
+  state.branchesOpen = true;
+  setTimeout(() => {
+    if (state.branchesOpen && search) search.focus();
+  }, 0);
+
+  const result = await gitBranches(state.repo.root);
+  if (!result.success) {
+    closeBranchMenu();
+    showToast(result.error || t('gitView.branchLoadFailed'), 'error');
+    return;
+  }
+  state.branches = Array.isArray(result.branches) ? result.branches : [];
+  state.branchesRemotes = Array.isArray(result.remotes) ? result.remotes : [];
+  state.branchCurrent = result.current || '';
+  state.branchDetached = !!result.detached;
+  renderBranchMenu();
+}
+
+async function runRemoteAction(action, options = {}) {
+  if (!state.repo || state.busy) return;
+  setBusy(true);
+  try {
+    const hasOptions = Object.keys(options).length > 0;
+    const result = hasOptions
+      ? await gitRemote(state.repo.root, action, options)
+      : await gitRemote(state.repo.root, action);
+    if (!result || !result.success) {
+      showToast((result && result.error) || t('gitView.remoteFailed'), 'error');
+      return;
+    }
+    let doneKey = 'gitView.fetchDone';
+    if (action === 'pull') {
+      doneKey = options.strategy === 'rebase'
+        ? 'gitView.pullRebaseDone'
+        : (options.strategy === 'ff-only' ? 'gitView.pullFfDone' : 'gitView.pullDone');
+    } else if (action === 'push') {
+      doneKey = result.published ? 'gitView.publishDone' : 'gitView.pushDone';
+    }
+    showToast(t(doneKey), 'success');
+    await loadGitStatus({ silent: true });
+    if (state.view === 'history') loadHistory({ force: true });
+  } finally {
+    setBusy(false);
+  }
+}
+
+async function requestCheckoutRemote(remoteRef) {
+  if (!state.repo || state.busy || !remoteRef) return;
+  closeBranchMenu();
+  setBusy(true);
+  try {
+    const result = await gitCheckoutRemote(state.repo.root, remoteRef);
+    if (!result || !result.success) {
+      showToast((result && result.error) || t('gitView.checkoutFailed'), 'error');
+      return;
+    }
+    state.historyLoaded = false;
+    await loadGitStatus({ silent: true });
+  } finally {
+    setBusy(false);
+  }
+}
+
+async function promptCreateBranch() {
+  if (!state.repo || state.busy) return;
+  closeBranchMenu();
+  const name = await showInputDialog(
+    t('gitView.createBranchTitle'),
+    '',
+    t('gitView.createBranchPlaceholder'),
+  );
+  if (!name) return;
+  setBusy(true);
+  try {
+    const result = await gitCreateBranch(state.repo.root, name);
+    if (!result || !result.success) {
+      showToast((result && result.error) || t('gitView.createBranchFailed'), 'error');
+      return;
+    }
+    showToast(t('gitView.createBranchDone', { branch: result.branch || name }), 'success');
+    state.historyLoaded = false;
+    await loadGitStatus({ silent: true });
+  } finally {
+    setBusy(false);
+  }
+}
+
+async function showBranchManageDialog() {
+  closeBranchMenu();
+  if (!state.repo || state.busy) return;
+  const root = state.repo.root;
+  const result = await gitBranches(root);
+  if (!result || !result.success) {
+    showToast((result && result.error) || t('gitView.branchLoadFailed'), 'error');
+    return;
+  }
+  const branches = Array.isArray(result.branches) ? result.branches : [];
+  const current = result.current || '';
+  const overlay = document.createElement('div');
+  overlay.className = 'modal-overlay show';
+  overlay.innerHTML = `
+    <div class="modal-container git-branch-manage-dialog">
+      <div class="modal-title">${escapeHtml(t('gitView.manageBranchesTitle'))}</div>
+      <div class="git-branch-manage-list">
+        ${branches.length === 0 ? `<div class="git-branch-empty">${escapeHtml(t('gitView.branchMenuEmpty'))}</div>` : branches.map((item) => {
+          const isCurrent = item.name === current;
+          return `
+          <div class="git-branch-manage-row" data-branch="${escapeHtml(item.name)}">
+            <div class="git-branch-manage-info">
+              <div class="git-branch-manage-name">
+                ${escapeHtml(item.name)}
+                ${isCurrent ? `<span class="git-branch-manage-current">${escapeHtml(t('gitView.branchCurrentBadge'))}</span>` : ''}
+              </div>
+              ${item.subject ? `<div class="git-branch-manage-sub">${escapeHtml(item.subject)}</div>` : ''}
+            </div>
+            ${isCurrent ? '' : `
+              <button class="git-branch-manage-action" data-manage-action="checkout" type="button">${escapeHtml(t('gitView.branchActionCheckout'))}</button>
+              <button class="git-branch-manage-action" data-manage-action="merge" type="button">${escapeHtml(t('gitView.branchActionMerge'))}</button>
+              <button class="git-branch-manage-action" data-manage-action="compare" type="button">${escapeHtml(t('gitView.compareBranch'))}</button>`}
+            <button class="git-branch-manage-action" data-manage-action="rename" type="button">${escapeHtml(t('gitView.branchActionRename'))}</button>
+            ${isCurrent ? '' : `<button class="git-branch-manage-action danger" data-manage-action="delete" type="button">${escapeHtml(t('gitView.branchActionDelete'))}</button>`}
+          </div>`;
+        }).join('')}
+      </div>
+      <div class="modal-actions">
+        <button class="modal-btn-cancel" type="button">${escapeHtml(t('gitView.cancel'))}</button>
+      </div>
+    </div>`;
+  document.body.appendChild(overlay);
+  const close = () => overlay.remove();
+  overlay.querySelector('.modal-btn-cancel').addEventListener('click', close);
+  overlay.addEventListener('click', async (event) => {
+    if (event.target === overlay) {
+      close();
+      return;
+    }
+    const btn = event.target.closest('[data-manage-action]');
+    if (!btn) return;
+    const row = btn.closest('[data-branch]');
+    const branch = row && row.dataset.branch;
+    if (!branch) return;
+    const action = btn.dataset.manageAction;
+
+    if (action === 'checkout') {
+      close();
+      requestCheckout(branch);
+      return;
+    }
+    if (action === 'merge') {
+      close();
+      const target = current || (state.repo && state.repo.branch) || '';
+      confirmModal({
+        title: t('gitView.mergeBranchTitle'),
+        message: t('gitView.mergeConfirm', { branch, current: target }),
+        confirmText: t('gitView.mergeAction'),
+        onConfirm: () => runMergeBranch(branch),
+      });
+      return;
+    }
+    if (action === 'compare') {
+      close();
+      const target = current || (state.repo && state.repo.branch) || 'HEAD';
+      showCompareDiff(branch, target, branch, target);
+      return;
+    }
+    if (action === 'rename') {
+      close();
+      const newName = await showInputDialog(
+        t('gitView.renameBranchTitle'),
+        branch,
+        t('gitView.renameBranchPlaceholder'),
+      );
+      if (!newName || newName === branch) return;
+      await runRenameBranch(branch, newName);
+      return;
+    }
+    if (action === 'delete') {
+      close();
+      confirmDeleteBranch(branch);
+    }
+  });
+}
+
+function confirmDeleteBranch(branch) {
+  if (!state.repo || state.busy) return;
+  confirmModal({
+    title: t('gitView.deleteBranchTitle'),
+    message: t('gitView.deleteBranchConfirm', { branch }),
+    confirmText: t('gitView.branchActionDelete'),
+    danger: true,
+    onConfirm: () => runDeleteBranch(branch, false),
+  });
+}
+
+async function runDeleteBranch(branch, force) {
+  if (!state.repo || state.busy) return;
+  setBusy(true);
+  try {
+    const result = await gitDeleteBranch(state.repo.root, branch, force);
+    if (!result || !result.success) {
+      if (!force && result && result.code === 'not_merged') {
+        confirmModal({
+          title: t('gitView.forceDeleteTitle'),
+          message: t('gitView.forceDeleteMessage', { branch }),
+          confirmText: t('gitView.forceDeleteConfirm'),
+          danger: true,
+          onConfirm: () => runDeleteBranch(branch, true),
+        });
+        return;
+      }
+      showToast((result && result.error) || t('gitView.operationFailed', { message: '' }), 'error');
+      return;
+    }
+    showToast(t('gitView.deleteBranchDone', { branch }), 'success');
+    await loadGitStatus({ silent: true });
+  } finally {
+    setBusy(false);
+  }
+}
+
+async function runRenameBranch(branch, newName) {
+  if (!state.repo || state.busy) return;
+  setBusy(true);
+  try {
+    const result = await gitRenameBranch(state.repo.root, branch, newName);
+    if (!result || !result.success) {
+      showToast((result && result.error) || t('gitView.operationFailed', { message: '' }), 'error');
+      return;
+    }
+    showToast(t('gitView.renameBranchDone', { branch: result.branch || newName }), 'success');
+    state.historyLoaded = false;
+    await loadGitStatus({ silent: true });
+  } finally {
+    setBusy(false);
+  }
+}
+
+async function runMergeBranch(branch) {
+  if (!state.repo || state.busy) return;
+  setBusy(true);
+  try {
+    const result = await gitMergeBranch(state.repo.root, branch);
+    if (!result || !result.success) {
+      showToast((result && result.error) || t('gitView.operationFailed', { message: '' }), 'error');
+      return;
+    }
+    showToast(t('gitView.mergeDone', { branch }), 'success');
+    state.historyLoaded = false;
+    await loadGitStatus({ silent: true });
+  } finally {
+    setBusy(false);
+  }
+}
+
+function closeMoreMenu() {
+  state.moreOpen = false;
+  const menu = $('gitMoreMenu');
+  if (menu) menu.style.display = 'none';
+}
+
+/**
+ * 计算更多菜单位置：以工具栏为定位基准（面板带 transform，fixed 会偏移），
+ * 默认右对齐按钮，超出工具栏时夹紧在可见范围内
+ */
+function positionMoreMenu() {
+  const menu = $('gitMoreMenu');
+  const btn = $('gitMoreBtn');
+  const toolbar = $('workspaceGitToolbar');
+  if (!menu || !btn || !toolbar) return;
+  menu.style.position = 'absolute';
+  menu.style.left = '0px';
+  menu.style.top = '0px';
+  const btnRect = btn.getBoundingClientRect();
+  const toolbarRect = toolbar.getBoundingClientRect();
+  const menuRect = menu.getBoundingClientRect();
+  const margin = 8;
+  const maxLeft = Math.max(margin, toolbarRect.width - menuRect.width - margin);
+  const desired = btnRect.right - toolbarRect.left - menuRect.width;
+  const left = Math.min(Math.max(desired, margin), maxLeft);
+  const top = btnRect.bottom - toolbarRect.top + 4;
+  menu.style.left = `${left}px`;
+  menu.style.top = `${top}px`;
+}
+
+function toggleMoreMenu() {
+  if (state.moreOpen) {
+    closeMoreMenu();
+    return;
+  }
+  if (!state.repo) return;
+  closeRepoMenu();
+  closeBranchMenu();
+  const menu = $('gitMoreMenu');
+  if (!menu) return;
+  menu.style.display = '';
+  positionMoreMenu();
+  state.moreOpen = true;
+}
+
+async function handleStashSave() {
+  closeMoreMenu();
+  if (!state.repo || state.busy) return;
+  const branch = state.repo.branch || '';
+  const message = await showInputDialog(
+    t('gitView.stashMessageTitle'),
+    t('gitView.stashDefaultMessage', { branch }),
+    t('gitView.stashMessagePlaceholder'),
+  );
+  if (!message) return;
+  setBusy(true);
+  try {
+    const result = await gitStashSave(state.repo.root, message);
+    if (!result || !result.success) {
+      showToast((result && result.error) || t('gitView.operationFailed', { message: '' }), 'error');
+      return;
+    }
+    showToast(t('gitView.stashSaved'), 'success');
+    await loadGitStatus({ silent: true });
+  } finally {
+    setBusy(false);
+  }
+}
+
+async function showStashDialog() {
+  closeMoreMenu();
+  if (!state.repo || state.busy) return;
+  const result = await gitStashList(state.repo.root);
+  if (!result || !result.success) {
+    showToast((result && result.error) || t('gitView.operationFailed', { message: '' }), 'error');
+    return;
+  }
+  const stashes = Array.isArray(result.stashes) ? result.stashes : [];
+  const overlay = document.createElement('div');
+  overlay.className = 'modal-overlay show';
+  overlay.innerHTML = `
+    <div class="modal-container git-stash-dialog">
+      <div class="modal-title">${escapeHtml(t('gitView.stashList'))}</div>
+      <div class="git-stash-list">
+        ${stashes.length === 0 ? `<div class="git-branch-empty">${escapeHtml(t('gitView.stashEmpty'))}</div>` : stashes.map(item => `
+          <div class="git-stash-row" data-ref="${escapeHtml(item.ref)}">
+            <div class="git-stash-info">
+              <div class="git-stash-msg">${escapeHtml(item.subject || item.ref)}</div>
+              <div class="git-stash-meta">${escapeHtml(item.ref)} · ${escapeHtml(formatCommitTime(item.timestamp))}</div>
+            </div>
+            <button class="git-stash-action" data-stash-action="apply" type="button">${escapeHtml(t('gitView.stashApply'))}</button>
+            <button class="git-stash-action" data-stash-action="pop" type="button">${escapeHtml(t('gitView.stashPop'))}</button>
+            <button class="git-stash-action danger" data-stash-action="drop" type="button">${escapeHtml(t('gitView.stashDrop'))}</button>
+          </div>`).join('')}
+      </div>
+      <div class="modal-actions">
+        <button class="modal-btn-cancel" type="button">${escapeHtml(t('gitView.cancel'))}</button>
+      </div>
+    </div>`;
+  document.body.appendChild(overlay);
+
+  const close = () => overlay.remove();
+  overlay.querySelector('.modal-btn-cancel').addEventListener('click', close);
+  overlay.addEventListener('click', (event) => {
+    if (event.target === overlay) {
+      close();
+      return;
+    }
+    const btn = event.target.closest('[data-stash-action]');
+    if (!btn) return;
+    const row = btn.closest('[data-ref]');
+    const ref = row && row.dataset.ref;
+    const action = btn.dataset.stashAction;
+    if (!ref) return;
+
+    const runAction = async () => {
+      setBusy(true);
+      try {
+        const res = await gitStashAction(state.repo.root, action, ref);
+        if (!res || !res.success) {
+          showToast((res && res.error) || t('gitView.operationFailed', { message: '' }), 'error');
+          return;
+        }
+        const doneKey = action === 'apply'
+          ? 'gitView.stashApplied'
+          : action === 'pop'
+            ? 'gitView.stashPopped'
+            : 'gitView.stashDropped';
+        showToast(t(doneKey), 'success');
+        await loadGitStatus({ silent: true });
+      } finally {
+        setBusy(false);
+      }
+    };
+
+    if (action === 'drop') {
+      confirmModal({
+        title: t('gitView.stashDrop'),
+        message: ref,
+        confirmText: t('gitView.discardConfirm'),
+        danger: true,
+        onConfirm: () => {
+          close();
+          runAction();
+        },
+      });
+      return;
+    }
+    close();
+    runAction();
+  });
+}
+
+/**
+ * 关闭 diff / commit 预览浮层，并复位全屏状态
+ */
+function closePreview() {
+  const overlay = $('workspacePreviewArea');
+  if (!overlay) return;
+  if (overlay.classList.contains('fullscreen')) {
+    const fullscreenBtn = $('workspacePreviewFullscreenBtn');
+    if (fullscreenBtn) fullscreenBtn.click();
+  }
+  overlay.style.display = 'none';
+  delete overlay.dataset.gitDiff;
+  delete overlay.dataset.previewPath;
+  delete overlay.dataset.previewName;
+  const content = $('workspacePreviewContent');
+  if (content) content.innerHTML = '';
+}
+
+function confirmRevertCommit(hash) {
+  if (!state.repo || state.busy || !hash) return;
+  const short = String(hash).slice(0, 7);
+  confirmModal({
+    title: t('gitView.revertTitle'),
+    message: t('gitView.revertConfirm', { hash: short }),
+    confirmText: t('gitView.revertAction'),
+    danger: true,
+    onConfirm: async () => {
+      setBusy(true);
+      try {
+        const result = await gitRevert(state.repo.root, hash);
+        if (!result || !result.success) {
+          showToast((result && result.error) || t('gitView.operationFailed', { message: '' }), 'error');
+          return;
+        }
+        showToast(t('gitView.revertDone', { hash: short }), 'success');
+        closePreview();
+        state.historyLoaded = false;
+        await loadGitStatus({ silent: true });
+      } finally {
+        setBusy(false);
+      }
+    },
+  });
+}
+
+function confirmCherryPick(hash) {
+  if (!state.repo || state.busy || !hash) return;
+  const short = String(hash).slice(0, 7);
+  confirmModal({
+    title: t('gitView.cherryPickTitle'),
+    message: t('gitView.cherryPickConfirm', { hash: short }),
+    confirmText: t('gitView.cherryPickAction'),
+    onConfirm: async () => {
+      setBusy(true);
+      try {
+        const result = await gitCherryPick(state.repo.root, hash);
+        if (!result || !result.success) {
+          showToast((result && result.error) || t('gitView.operationFailed', { message: '' }), 'error');
+          return;
+        }
+        showToast(t('gitView.cherryPickDone', { hash: short }), 'success');
+        closePreview();
+        state.historyLoaded = false;
+        await loadGitStatus({ silent: true });
+      } finally {
+        setBusy(false);
+      }
+    },
+  });
+}
+
+/**
+ * 标签弹窗：列表 + 新建 + 推送 + 删除
+ */
+async function showTagDialog() {
+  closeMoreMenu();
+  if (!state.repo || state.busy) return;
+  const root = state.repo.root;
+  const overlay = document.createElement('div');
+  overlay.className = 'modal-overlay show';
+  overlay.innerHTML = `
+    <div class="modal-container git-tag-dialog">
+      <div class="modal-title">${escapeHtml(t('gitView.tagsTitle'))}</div>
+      <button class="git-tag-create" id="gitTagCreateBtn" type="button">＋ ${escapeHtml(t('gitView.tagCreate'))}</button>
+      <div class="git-tag-list" id="gitTagList"></div>
+      <div class="modal-actions">
+        <button class="modal-btn-cancel" type="button">${escapeHtml(t('gitView.cancel'))}</button>
+      </div>
+    </div>`;
+  document.body.appendChild(overlay);
+
+  const list = overlay.querySelector('#gitTagList');
+  const close = () => overlay.remove();
+
+  const refresh = async () => {
+    list.innerHTML = `<div class="git-branch-empty">${escapeHtml(t('gitView.loading'))}</div>`;
+    const result = await gitTags(root);
+    if (!result || !result.success) {
+      list.innerHTML = `<div class="git-branch-empty">${escapeHtml((result && result.error) || t('gitView.tagFailed'))}</div>`;
+      return;
+    }
+    const tags = Array.isArray(result.tags) ? result.tags : [];
+    if (tags.length === 0) {
+      list.innerHTML = `<div class="git-branch-empty">${escapeHtml(t('gitView.tagEmpty'))}</div>`;
+      return;
+    }
+    list.innerHTML = tags.map((tag) => {
+      const meta = [tag.subject, formatCommitTime(tag.timestamp)].filter(Boolean).join(' · ');
+      return `
+        <div class="git-tag-row" data-tag="${escapeHtml(tag.name)}">
+          <div class="git-tag-info">
+            <div class="git-tag-name">${escapeHtml(tag.name)}</div>
+            ${meta ? `<div class="git-tag-sub">${escapeHtml(meta)}</div>` : ''}
+          </div>
+          <button class="git-tag-action" data-tag-action="push" type="button">${escapeHtml(t('gitView.tagPush'))}</button>
+          <button class="git-tag-action danger" data-tag-action="delete" type="button">${escapeHtml(t('gitView.tagDelete'))}</button>
+        </div>`;
+    }).join('');
+  };
+
+  overlay.querySelector('.modal-btn-cancel').addEventListener('click', close);
+  overlay.querySelector('#gitTagCreateBtn').addEventListener('click', async () => {
+    const name = await showInputDialog(
+      t('gitView.tagCreateTitle'),
+      '',
+      t('gitView.tagNamePlaceholder'),
+    );
+    if (!name) return;
+    setBusy(true);
+    try {
+      const result = await gitCreateTag(root, name);
+      if (!result || !result.success) {
+        showToast((result && result.error) || t('gitView.tagFailed'), 'error');
+        return;
+      }
+      showToast(t('gitView.tagCreated', { tag: result.tag || name }), 'success');
+    } finally {
+      setBusy(false);
+    }
+    refresh();
+  });
+
+  overlay.addEventListener('click', async (event) => {
+    if (event.target === overlay) {
+      close();
+      return;
+    }
+    const btn = event.target.closest('[data-tag-action]');
+    if (!btn) return;
+    const row = btn.closest('[data-tag]');
+    const name = row && row.dataset.tag;
+    if (!name) return;
+
+    if (btn.dataset.tagAction === 'delete') {
+      confirmModal({
+        title: t('gitView.tagDelete'),
+        message: t('gitView.tagDeleteConfirm', { tag: name }),
+        confirmText: t('gitView.tagDelete'),
+        danger: true,
+        onConfirm: async () => {
+          setBusy(true);
+          try {
+            const result = await gitDeleteTag(root, name);
+            if (!result || !result.success) {
+              showToast((result && result.error) || t('gitView.tagFailed'), 'error');
+              return;
+            }
+            showToast(t('gitView.tagDeleted', { tag: name }), 'success');
+          } finally {
+            setBusy(false);
+          }
+          refresh();
+        },
+      });
+      return;
+    }
+
+    setBusy(true);
+    try {
+      const result = await gitPushTag(root, name);
+      if (!result || !result.success) {
+        showToast((result && result.error) || t('gitView.tagFailed'), 'error');
+        return;
+      }
+      showToast(t('gitView.tagPushed', { tag: name }), 'success');
+    } finally {
+      setBusy(false);
+    }
+  });
+
+  refresh();
+}
+
+function confirmUndoCommit() {
+  closeMoreMenu();
+  if (!state.repo || state.busy) return;
+  confirmModal({
+    title: t('gitView.undoCommitTitle'),
+    message: t('gitView.undoCommitConfirm'),
+    confirmText: t('gitView.discardConfirm'),
+    danger: true,
+    onConfirm: async () => {
+      setBusy(true);
+      try {
+        const result = await gitUndoCommit(state.repo.root);
+        if (!result || !result.success) {
+          showToast((result && result.error) || t('gitView.operationFailed', { message: '' }), 'error');
+          return;
+        }
+        showToast(t('gitView.undoCommitDone'), 'success');
+        state.historyLoaded = false;
+        await loadGitStatus({ silent: true });
+        if (state.view === 'history') loadHistory({ force: true });
+      } finally {
+        setBusy(false);
+      }
+    },
+  });
+}
+
+function confirmDiscardAll() {
+  closeMoreMenu();
+  if (!state.repo || state.busy) return;
+  confirmModal({
+    title: t('gitView.discardAllTitle'),
+    message: t('gitView.discardAllConfirm'),
+    confirmText: t('gitView.discardConfirm'),
+    danger: true,
+    onConfirm: async () => {
+      setBusy(true);
+      try {
+        const result = await gitDiscardAll(state.repo.root);
+        if (!result || !result.success) {
+          showToast((result && result.error) || t('gitView.operationFailed', { message: '' }), 'error');
+          return;
+        }
+        showToast(t('gitView.discardAllDone'), 'success');
+        await loadGitStatus({ silent: true });
+      } finally {
+        setBusy(false);
+      }
+    },
+  });
+}
+
+function confirmCleanUntracked() {
+  closeMoreMenu();
+  if (!state.repo || state.busy) return;
+  confirmModal({
+    title: t('gitView.cleanUntrackedTitle'),
+    message: t('gitView.cleanUntrackedConfirm'),
+    confirmText: t('gitView.discardConfirm'),
+    danger: true,
+    onConfirm: async () => {
+      setBusy(true);
+      try {
+        const result = await gitCleanUntracked(state.repo.root);
+        if (!result || !result.success) {
+          showToast((result && result.error) || t('gitView.operationFailed', { message: '' }), 'error');
+          return;
+        }
+        const cleaned = Array.isArray(result.trashed) ? result.trashed.length : 0;
+        showToast(t('gitView.cleanUntrackedDone', { count: cleaned }), 'success');
+        if (result.truncated) {
+          showToast(t('gitView.cleanUntrackedTruncated', { count: cleaned, total: result.total || cleaned }), 'info');
+        }
+        await loadGitStatus({ silent: true });
+      } finally {
+        setBusy(false);
+      }
+    },
+  });
+}
+
+async function handleAmendToggle(checked) {
+  if (!state.repo) return;
+  state.amend = !!checked;
+  if (!checked) {
+    updateToolbar();
+    return;
+  }
+  const input = $('gitCommitMessage');
+  if (input && !input.value.trim()) {
+    const result = await gitLog(state.repo.root, 1);
+    const commit = result && result.success && Array.isArray(result.commits) ? result.commits[0] : null;
+    if (commit && commit.subject) {
+      input.value = commit.subject;
+      input.dispatchEvent(new Event('input'));
+    } else {
+      state.amend = false;
+      const checkbox = $('gitAmendCheckbox');
+      if (checkbox) checkbox.checked = false;
+      showToast(t('gitView.amendNoCommit'), 'error');
+    }
+  }
+  updateToolbar();
+}
+
+function clearHistorySearch() {
+  if (state.historySearchTimer) {
+    clearTimeout(state.historySearchTimer);
+    state.historySearchTimer = null;
+  }
+  state.historyQuery = '';
+  state.historyBranch = '';
+  state.historyAuthor = '';
+  state.historyAuthors = [];
+  state.historyAuthorsRepo = '';
+  state.historySince = '';
+  state.historyUntil = '';
+  state.historyBranchesRepo = '';
+  state.historyLimit = HISTORY_LIMIT;
+  state.historyHasMore = false;
+  const input = $('gitHistorySearch');
+  if (input) input.value = '';
+  const branchSelect = $('gitHistoryBranch');
+  if (branchSelect) branchSelect.value = '';
+  const authorSelect = $('gitHistoryAuthor');
+  if (authorSelect) authorSelect.value = '';
+  const sinceInput = $('gitHistorySince');
+  if (sinceInput) sinceInput.value = '';
+  const untilInput = $('gitHistoryUntil');
+  if (untilInput) untilInput.value = '';
+}
+
+function reloadHistory() {
+  state.historyLoaded = false;
+  state.historyLimit = HISTORY_LIMIT;
+  state.historyHasMore = false;
+  if (state.view === 'history') loadHistory({ force: true });
+}
+
+/**
+ * 历史筛选的作者下拉：首次进入历史视图时按仓库加载一次
+ */
+async function ensureHistoryAuthors() {
+  if (!state.repo) return;
+  const select = $('gitHistoryAuthor');
+  if (!select || state.historyAuthorsRepo === state.repo.root) return;
+  const result = await gitLogAuthors(state.repo.root);
+  if (!result || !result.success) return;
+  state.historyAuthorsRepo = state.repo.root;
+  state.historyAuthors = Array.isArray(result.authors) ? result.authors : [];
+  const parts = [`<option value="">${escapeHtml(t('gitView.authorFilterAll'))}</option>`];
+  for (const name of state.historyAuthors) {
+    parts.push(`<option value="${escapeHtml(name)}">${escapeHtml(name)}</option>`);
+  }
+  select.innerHTML = parts.join('');
+  select.value = state.historyAuthor;
+}
+
+/**
+ * 历史筛选的分支下拉：首次进入历史视图时按仓库加载一次
+ */
+async function ensureHistoryBranches() {
+  if (!state.repo) return;
+  const select = $('gitHistoryBranch');
+  if (!select || state.historyBranchesRepo === state.repo.root) return;
+  const result = await gitBranches(state.repo.root);
+  if (!result || !result.success) return;
+  state.historyBranchesRepo = state.repo.root;
+  const local = Array.isArray(result.branches) ? result.branches : [];
+  const remotes = Array.isArray(result.remotes) ? result.remotes : [];
+  const parts = [`<option value="">${escapeHtml(t('gitView.allBranches'))}</option>`];
+  if (local.length > 0) {
+    parts.push(`<optgroup label="${escapeHtml(t('gitView.localBranches'))}">`);
+    for (const item of local) {
+      parts.push(`<option value="${escapeHtml(item.name)}">${escapeHtml(item.name)}</option>`);
+    }
+    parts.push('</optgroup>');
+  }
+  if (remotes.length > 0) {
+    parts.push(`<optgroup label="${escapeHtml(t('gitView.remoteBranches'))}">`);
+    for (const item of remotes) {
+      parts.push(`<option value="${escapeHtml(item.name)}">${escapeHtml(item.name)}</option>`);
+    }
+    parts.push('</optgroup>');
+  }
+  select.innerHTML = parts.join('');
+  select.value = state.historyBranch;
+}
+
+function operationLabel(type) {
+  if (type === 'merge') return t('gitView.operationMerge');
+  if (type === 'rebase') return t('gitView.operationRebase');
+  if (type === 'cherry-pick') return t('gitView.operationCherryPick');
+  if (type === 'revert') return t('gitView.operationRevert');
+  return type || '';
+}
+
+/**
+ * 更新冲突横幅：显示进行中的操作、冲突文件数与继续/中止入口
+ */
+function updateConflictBanner() {
+  const banner = $('gitConflictBanner');
+  if (!banner) return;
+  const operation = state.repo && state.repo.operation;
+  if (!state.repo || !operation) {
+    banner.style.display = 'none';
+    return;
+  }
+  const label = operationLabel(operation);
+  const count = Number(state.repo.conflictCount) || 0;
+  const title = $('gitConflictTitle');
+  const sub = $('gitConflictSub');
+  if (title) title.textContent = t('gitView.conflictInProgress', { operation: label });
+  if (sub) {
+    sub.textContent = count > 0
+      ? t('gitView.conflictFiles', { count })
+      : t('gitView.conflictResolved');
+  }
+  const continueBtn = $('gitConflictContinue');
+  const abortBtn = $('gitConflictAbort');
+  if (continueBtn) continueBtn.disabled = state.busy || count > 0;
+  if (abortBtn) abortBtn.disabled = state.busy;
+  banner.style.display = 'flex';
+}
+
+async function runResolveConflict(path, strategy) {
+  if (!state.repo || state.busy) return;
+  setBusy(true);
+  try {
+    const result = await gitResolveConflict(state.repo.root, path, strategy);
+    if (!result || !result.success) {
+      showToast((result && result.error) || t('gitView.operationFailed', { message: '' }), 'error');
+      return;
+    }
+    showToast(t(strategy === 'ours' ? 'gitView.resolvedWithOurs' : 'gitView.resolvedWithTheirs'), 'success');
+    await loadGitStatus({ silent: true });
+  } finally {
+    setBusy(false);
+  }
+}
+
+async function handleContinueOperation() {
+  if (!state.repo || state.busy) return;
+  const label = operationLabel(state.repo.operation);
+  setBusy(true);
+  try {
+    const result = await gitContinueOperation(state.repo.root);
+    if (!result || !result.success) {
+      showToast((result && result.error) || t('gitView.operationFailed', { message: '' }), 'error');
+      await loadGitStatus({ silent: true });
+      return;
+    }
+    state.historyLoaded = false;
+    showToast(t('gitView.conflictContinueDone', { operation: label }), 'success');
+    await loadGitStatus({ silent: true });
+  } finally {
+    setBusy(false);
+  }
+}
+
+function confirmAbortOperation() {
+  if (!state.repo || state.busy) return;
+  const label = operationLabel(state.repo.operation);
+  confirmModal({
+    title: t('gitView.conflictAbortTitle'),
+    message: t('gitView.conflictAbortConfirm', { operation: label }),
+    confirmText: t('gitView.conflictAbort'),
+    danger: true,
+    onConfirm: async () => {
+      if (!state.repo) return;
+      setBusy(true);
+      try {
+        const result = await gitAbortOperation(state.repo.root);
+        if (!result || !result.success) {
+          showToast((result && result.error) || t('gitView.operationFailed', { message: '' }), 'error');
+          return;
+        }
+        state.historyLoaded = false;
+        showToast(t('gitView.conflictAbortDone', { operation: label }), 'success');
+        await loadGitStatus({ silent: true });
+      } finally {
+        setBusy(false);
+      }
+    },
+  });
+}
+
+function confirmForcePush() {
+  closeMoreMenu();
+  if (!state.repo || state.busy) return;
+  confirmModal({
+    title: t('gitView.forcePushTitle'),
+    message: t('gitView.forcePushConfirm'),
+    confirmText: t('gitView.forcePushAction'),
+    danger: true,
+    onConfirm: () => runRemoteAction('push', { forceWithLease: true }),
+  });
+}
+
+async function showPushDialog() {
+  closeMoreMenu();
+  if (!state.repo || state.busy) return;
+  const root = state.repo.root;
+  const remotesResult = await gitRemotes(root);
+  const remotes = remotesResult && remotesResult.success && Array.isArray(remotesResult.remotes)
+    ? remotesResult.remotes
+    : [];
+  const defaultRemote = remotes.includes('origin') ? 'origin' : (remotes[0] || 'origin');
+  const defaultBranch = state.repo.branch || '';
+  const overlay = document.createElement('div');
+  overlay.className = 'modal-overlay show';
+  overlay.innerHTML = `
+    <div class="modal-container git-push-dialog">
+      <div class="modal-title">${escapeHtml(t('gitView.pushToTitle'))}</div>
+      <label class="git-push-field">
+        <span>${escapeHtml(t('gitView.pushRemoteLabel'))}</span>
+        <input class="modal-input" id="gitPushRemote" type="text" value="${escapeHtml(defaultRemote)}" placeholder="${escapeHtml(t('gitView.pushRemotePlaceholder'))}">
+      </label>
+      <label class="git-push-field">
+        <span>${escapeHtml(t('gitView.pushBranchLabel'))}</span>
+        <input class="modal-input" id="gitPushBranch" type="text" value="" placeholder="${escapeHtml(defaultBranch || t('gitView.pushBranchPlaceholder'))}">
+      </label>
+      <label class="git-push-check">
+        <input type="checkbox" id="gitPushSetUpstream" checked>
+        <span>${escapeHtml(t('gitView.pushSetUpstream'))}</span>
+      </label>
+      <div class="modal-actions">
+        <button class="modal-btn-cancel" type="button">${escapeHtml(t('gitView.cancel'))}</button>
+        <button class="modal-btn-confirm" type="button">${escapeHtml(t('gitView.push'))}</button>
+      </div>
+    </div>`;
+  document.body.appendChild(overlay);
+  const close = () => overlay.remove();
+  overlay.querySelector('.modal-btn-cancel').addEventListener('click', close);
+  overlay.addEventListener('click', (event) => {
+    if (event.target === overlay) close();
+  });
+  const remoteInput = overlay.querySelector('#gitPushRemote');
+  overlay.querySelector('.modal-btn-confirm').addEventListener('click', async () => {
+    const remote = remoteInput.value.trim();
+    if (!remote) {
+      remoteInput.focus();
+      return;
+    }
+    const branch = overlay.querySelector('#gitPushBranch').value.trim() || defaultBranch;
+    const setUpstream = overlay.querySelector('#gitPushSetUpstream').checked;
+    close();
+    setBusy(true);
+    try {
+      const result = await gitRemote(root, 'push', { remote, branch, setUpstream });
+      if (!result || !result.success) {
+        showToast((result && result.error) || t('gitView.remoteFailed'), 'error');
+        return;
+      }
+      showToast(t('gitView.pushToDone', { remote, branch }), 'success');
+      await loadGitStatus({ silent: true });
+    } finally {
+      setBusy(false);
+    }
+  });
+}
+
+function closeContextMenu() {
+  if (state.contextMenu) {
+    state.contextMenu.remove();
+    state.contextMenu = null;
+  }
+}
+
+function openChangeContextMenu(event, item) {
+  const change = findChange(item.dataset.path, item.dataset.group);
+  if (!change || !state.repo) return;
+  event.preventDefault();
+  closeContextMenu();
+  const filePath = change.path;
+  const base = filePath.split('/').pop() || '';
+  const dot = base.lastIndexOf('.');
+  const ext = dot > 0 ? base.slice(dot + 1) : '';
+  const menu = document.createElement('div');
+  menu.className = 'git-context-menu';
+  menu.innerHTML = `
+    <button class="git-context-item" type="button" data-context="history">${escapeHtml(t('gitView.fileHistory'))}</button>
+    <button class="git-context-item" type="button" data-context="blame">${escapeHtml(t('gitView.blame'))}</button>
+    <div class="git-more-divider"></div>
+    <button class="git-context-item" type="button" data-context="ignore-file">${escapeHtml(t('gitView.ignoreFile'))}</button>
+    ${ext ? `<button class="git-context-item" type="button" data-context="ignore-ext">${escapeHtml(t('gitView.ignoreExt', { ext }))}</button>` : ''}`;
+  document.body.appendChild(menu);
+  const margin = 8;
+  const left = Math.max(margin, Math.min(event.clientX, window.innerWidth - menu.offsetWidth - margin));
+  const top = Math.max(margin, Math.min(event.clientY, window.innerHeight - menu.offsetHeight - margin));
+  menu.style.left = `${left}px`;
+  menu.style.top = `${top}px`;
+  state.contextMenu = menu;
+  menu.addEventListener('click', (clickEvent) => {
+    const btn = clickEvent.target.closest('[data-context]');
+    if (!btn) return;
+    const action = btn.dataset.context;
+    closeContextMenu();
+    if (action === 'history') showFileHistory(filePath);
+    else if (action === 'blame') showBlame(filePath);
+    else if (action === 'ignore-file') addIgnorePattern(filePath);
+    else if (action === 'ignore-ext') addIgnorePattern(`*.${ext}`);
+  });
+}
+
+async function addIgnorePattern(pattern) {
+  if (!state.repo || state.busy) return;
+  setBusy(true);
+  try {
+    const result = await gitAddIgnore(state.repo.root, pattern);
+    if (!result || !result.success) {
+      showToast((result && result.error) || t('gitView.operationFailed', { message: '' }), 'error');
+      return;
+    }
+    showToast(
+      t(result.added ? 'gitView.ignoreAdded' : 'gitView.ignoreExists', { pattern: result.pattern || pattern }),
+      result.added ? 'success' : 'info',
+    );
+    await loadGitStatus({ silent: true });
+  } finally {
+    setBusy(false);
+  }
+}
+
+async function showFileHistory(filePath) {
+  if (!state.repo || state.busy) return;
+  const overlay = document.createElement('div');
+  overlay.className = 'modal-overlay show';
+  overlay.innerHTML = `
+    <div class="modal-container git-file-history-dialog">
+      <div class="modal-title">${escapeHtml(t('gitView.fileHistoryTitle'))}</div>
+      <div class="git-file-history-path">${escapeHtml(displayPath(filePath))}</div>
+      <div class="git-file-history-list"><div class="git-branch-empty">${escapeHtml(t('gitView.loading'))}</div></div>
+      <div class="modal-actions">
+        <button class="modal-btn-cancel" type="button">${escapeHtml(t('gitView.cancel'))}</button>
+      </div>
+    </div>`;
+  document.body.appendChild(overlay);
+  const close = () => overlay.remove();
+  overlay.querySelector('.modal-btn-cancel').addEventListener('click', close);
+  overlay.addEventListener('click', (event) => {
+    if (event.target === overlay) close();
+  });
+
+  const list = overlay.querySelector('.git-file-history-list');
+  const result = await gitFileHistory(state.repo.root, filePath);
+  if (!result || !result.success) {
+    list.innerHTML = `<div class="git-branch-empty">${escapeHtml((result && result.error) || t('gitView.fileHistoryFailed'))}</div>`;
+    return;
+  }
+  const commits = Array.isArray(result.commits) ? result.commits : [];
+  if (commits.length === 0) {
+    list.innerHTML = `<div class="git-branch-empty">${escapeHtml(t('gitView.fileHistoryEmpty'))}</div>`;
+    return;
+  }
+  list.innerHTML = commits.map(commit => `
+    <button class="git-file-history-row" type="button" data-hash="${escapeHtml(commit.hash)}">
+      <span class="git-file-history-subject">${escapeHtml(commit.subject || commit.shortHash)}</span>
+      <span class="git-file-history-meta">
+        <code>${escapeHtml(commit.shortHash)}</code>
+        <span>${escapeHtml(commit.author)}</span>
+        <span>${escapeHtml(formatCommitTime(commit.timestamp))}</span>
+      </span>
+    </button>`).join('');
+  list.addEventListener('click', (event) => {
+    const row = event.target.closest('[data-hash]');
+    if (!row) return;
+    close();
+    openCommit(row.dataset.hash);
+  });
+}
+
+async function showBlame(filePath) {
+  if (!state.repo || state.busy) return;
+  const overlay = document.createElement('div');
+  overlay.className = 'modal-overlay show';
+  overlay.innerHTML = `
+    <div class="modal-container git-blame-dialog">
+      <div class="modal-title">${escapeHtml(t('gitView.blameTitle'))}</div>
+      <div class="git-file-history-path">${escapeHtml(displayPath(filePath))}</div>
+      <div class="git-blame-list"><div class="git-branch-empty">${escapeHtml(t('gitView.loading'))}</div></div>
+      <div class="modal-actions">
+        <button class="modal-btn-cancel" type="button">${escapeHtml(t('gitView.cancel'))}</button>
+      </div>
+    </div>`;
+  document.body.appendChild(overlay);
+  const close = () => overlay.remove();
+  overlay.querySelector('.modal-btn-cancel').addEventListener('click', close);
+  overlay.addEventListener('click', (event) => {
+    if (event.target === overlay) close();
+  });
+
+  const list = overlay.querySelector('.git-blame-list');
+  const result = await gitBlame(state.repo.root, filePath);
+  if (!result || !result.success) {
+    list.innerHTML = `<div class="git-branch-empty">${escapeHtml((result && result.error) || t('gitView.blameFailed'))}</div>`;
+    return;
+  }
+  const lines = Array.isArray(result.lines) ? result.lines : [];
+  if (lines.length === 0) {
+    list.innerHTML = `<div class="git-branch-empty">${escapeHtml(t('gitView.diffEmpty'))}</div>`;
+    return;
+  }
+  let prevHash = '';
+  const rows = lines.map((line) => {
+    const short = String(line.hash || '').slice(0, 7);
+    const blockStart = line.hash !== prevHash;
+    prevHash = line.hash;
+    const title = `${short} ${line.author || ''} ${formatCommitTime(line.timestamp)}`.trim();
+    return `
+      <div class="git-blame-row${blockStart ? ' block-start' : ''}" title="${escapeHtml(title)}">
+        <span class="git-blame-line">${line.line}</span>
+        <span class="git-blame-hash">${escapeHtml(short)}</span>
+        <span class="git-blame-content">${escapeHtml(line.content) || '&nbsp;'}</span>
+      </div>`;
+  }).join('');
+  const note = result.truncated
+    ? `<div class="git-blame-note">${escapeHtml(t('gitView.blameTruncated', { count: lines.length }))}</div>`
+    : '';
+  list.innerHTML = rows + note;
+}
+
+async function runReset(hash, mode, refLabel) {
+  if (!state.repo || state.busy) return;
+  setBusy(true);
+  try {
+    const result = await gitReset(state.repo.root, mode, hash);
+    if (!result || !result.success) {
+      showToast((result && result.error) || t('gitView.operationFailed', { message: '' }), 'error');
+      return;
+    }
+    state.historyLoaded = false;
+    showToast(t('gitView.resetDone', { ref: refLabel || String(hash).slice(0, 7), mode }), 'success');
+    await loadGitStatus({ silent: true });
+    if (state.view === 'history') loadHistory({ force: true });
+  } finally {
+    setBusy(false);
+  }
+}
+
+function showResetDialog(hash, refLabel) {
+  if (!state.repo || state.busy) return;
+  const overlay = document.createElement('div');
+  overlay.className = 'modal-overlay show';
+  overlay.innerHTML = `
+    <div class="modal-container git-reset-dialog">
+      <div class="modal-title">${escapeHtml(t('gitView.resetTitle', { ref: refLabel || hash.slice(0, 7) }))}</div>
+      <div class="git-reset-modes">
+        <button class="git-reset-mode" type="button" data-reset-mode="soft">
+          <strong>Soft</strong>
+          <span>${escapeHtml(t('gitView.resetSoft'))}</span>
+        </button>
+        <button class="git-reset-mode" type="button" data-reset-mode="mixed">
+          <strong>Mixed</strong>
+          <span>${escapeHtml(t('gitView.resetMixed'))}</span>
+        </button>
+        <button class="git-reset-mode danger" type="button" data-reset-mode="hard">
+          <strong>Hard</strong>
+          <span>${escapeHtml(t('gitView.resetHard'))}</span>
+        </button>
+      </div>
+      <div class="modal-actions">
+        <button class="modal-btn-cancel" type="button">${escapeHtml(t('gitView.cancel'))}</button>
+      </div>
+    </div>`;
+  document.body.appendChild(overlay);
+  const close = () => overlay.remove();
+  overlay.querySelector('.modal-btn-cancel').addEventListener('click', close);
+  overlay.addEventListener('click', (event) => {
+    if (event.target === overlay) {
+      close();
+      return;
+    }
+    const btn = event.target.closest('[data-reset-mode]');
+    if (!btn) return;
+    const mode = btn.dataset.resetMode;
+    close();
+    if (mode === 'hard') {
+      confirmModal({
+        title: t('gitView.resetHard'),
+        message: t('gitView.resetTitle', { ref: refLabel || hash.slice(0, 7) }),
+        confirmText: t('gitView.resetHard'),
+        danger: true,
+        onConfirm: () => runReset(hash, mode, refLabel),
+      });
+      return;
+    }
+    runReset(hash, mode, refLabel);
+  });
+}
+
+function confirmCheckoutCommit(hash) {
+  if (!state.repo || state.busy) return;
+  const refLabel = String(hash || '').slice(0, 7);
+  confirmModal({
+    title: t('gitView.checkoutCommitTitle'),
+    message: t('gitView.checkoutCommitConfirm', { ref: refLabel }),
+    confirmText: t('gitView.checkoutCommitAction'),
+    danger: true,
+    onConfirm: async () => {
+      if (!state.repo) return;
+      setBusy(true);
+      try {
+        const result = await gitCheckoutDetached(state.repo.root, hash);
+        if (!result || !result.success) {
+          showToast((result && result.error) || t('gitView.operationFailed', { message: '' }), 'error');
+          return;
+        }
+        state.historyLoaded = false;
+        state.historyBranchesRepo = '';
+        showToast(t('gitView.checkoutCommitDone', { ref: refLabel }), 'success');
+        await loadGitStatus({ silent: true });
+      } finally {
+        setBusy(false);
+      }
+    },
+  });
+}
+
+async function createBranchAtCommit(hash) {
+  if (!state.repo || state.busy) return;
+  const refLabel = String(hash || '').slice(0, 7);
+  const name = await showInputDialog(
+    t('gitView.createBranchAtTitle', { ref: refLabel }),
+    '',
+    t('gitView.createBranchPlaceholder'),
+  );
+  if (!name) return;
+  setBusy(true);
+  try {
+    const result = await gitCreateBranchAt(state.repo.root, name, hash);
+    if (!result || !result.success) {
+      showToast((result && result.error) || t('gitView.createBranchFailed'), 'error');
+      return;
+    }
+    state.historyBranchesRepo = '';
+    showToast(t('gitView.createBranchAtDone', { ref: refLabel, branch: result.branch || name }), 'success');
+    await loadGitStatus({ silent: true });
+  } finally {
+    setBusy(false);
+  }
+}
+
+async function showCompareDiff(base, head, baseLabel, headLabel) {
+  if (!state.repo) return;
+  const content = preparePreview({
+    fileName: `${baseLabel || base} ↔ ${headLabel || head}`,
+    subtitle: t('gitView.compareTitle'),
+    path: state.repo.root,
+  });
+  if (!content) return;
+  content.innerHTML = `<div class="workspace-panel-loading">${t('gitView.loadingDiff')}</div>`;
+  const result = await gitCompare(state.repo.root, base, head);
+  if (!result || !result.success) {
+    content.innerHTML = `<div class="workspace-panel-error">${escapeHtml((result && result.error) || t('gitView.compareFailed'))}</div>`;
+    return;
+  }
+  if (!result.diff) {
+    content.innerHTML = `<div class="workspace-panel-empty">${escapeHtml(t('gitView.diffEmpty'))}</div>`;
+    return;
+  }
+  content.innerHTML = renderDiffHtml(result.diff, { truncated: !!result.truncated });
+}
+
+async function copyCommitHash(hash) {
+  if (!hash) {
+    showToast(t('gitView.hashMissing'), 'error');
+    return;
+  }
+  try {
+    await navigator.clipboard.writeText(hash);
+    showToast(t('gitView.hashCopied'), 'success');
+  } catch {
+    showToast(t('gitView.operationFailed', { message: 'clipboard' }), 'error');
+  }
+}
+
+async function openCommitInWeb(hash) {
+  if (!state.repo || !hash) return;
+  const result = await gitWebUrl(state.repo.root);
+  if (!result || !result.success || !result.url) {
+    showToast(t('gitView.webUrlUnavailable'), 'error');
+    return;
+  }
+  const base = String(result.url).replace(/\/+$/, '');
+  let suffix = `/commit/${hash}`;
+  if (result.kind === 'gitlab') suffix = `/-/commit/${hash}`;
+  else if (result.kind === 'bitbucket') suffix = `/commits/${hash}`;
+  const url = `${base}${suffix}`;
+  try {
+    if (typeof chrome !== 'undefined' && chrome.tabs && chrome.tabs.create) {
+      chrome.tabs.create({ url });
+    } else {
+      window.open(url, '_blank', 'noopener');
+    }
+  } catch {
+    showToast(t('gitView.operationFailed', { message: 'open url' }), 'error');
+  }
+}
+
+function showSquashDialog() {
+  closeMoreMenu();
+  if (!state.repo || state.busy) return;
+  const overlay = document.createElement('div');
+  overlay.className = 'modal-overlay show';
+  overlay.innerHTML = `
+    <div class="modal-container git-squash-dialog">
+      <div class="modal-title">${escapeHtml(t('gitView.squashTitle'))}</div>
+      <label class="git-push-field">
+        <span>${escapeHtml(t('gitView.squashCount'))}</span>
+        <input class="modal-input" id="gitSquashCount" type="number" min="2" max="100" value="2">
+      </label>
+      <div class="git-squash-hint">${escapeHtml(t('gitView.squashCountHint'))}</div>
+      <label class="git-push-field">
+        <span>${escapeHtml(t('gitView.squashMessage'))}</span>
+        <textarea class="modal-input git-squash-message" id="gitSquashMessage" rows="2"></textarea>
+      </label>
+      <div class="modal-actions">
+        <button class="modal-btn-cancel" type="button">${escapeHtml(t('gitView.cancel'))}</button>
+        <button class="modal-btn-confirm" type="button">${escapeHtml(t('gitView.commit'))}</button>
+      </div>
+    </div>`;
+  document.body.appendChild(overlay);
+  const close = () => overlay.remove();
+  overlay.querySelector('.modal-btn-cancel').addEventListener('click', close);
+  overlay.addEventListener('click', (event) => {
+    if (event.target === overlay) close();
+  });
+  overlay.querySelector('.modal-btn-confirm').addEventListener('click', async () => {
+    const count = Number(overlay.querySelector('#gitSquashCount').value);
+    const message = overlay.querySelector('#gitSquashMessage').value.trim();
+    if (!Number.isInteger(count) || count < 2) {
+      showToast(t('gitView.squashCountHint'), 'error');
+      return;
+    }
+    if (!message) {
+      showToast(t('gitView.commitMessageRequired'), 'error');
+      overlay.querySelector('#gitSquashMessage').focus();
+      return;
+    }
+    close();
+    if (!state.repo) return;
+    setBusy(true);
+    try {
+      const result = await gitSquash(state.repo.root, count, message);
+      if (!result || !result.success) {
+        showToast((result && result.error) || t('gitView.squashFailed', { message: '' }), 'error');
+        return;
+      }
+      state.historyLoaded = false;
+      showToast(t('gitView.squashDone', { count }), 'success');
+      await loadGitStatus({ silent: true });
+      if (state.view === 'history') loadHistory({ force: true });
+    } finally {
+      setBusy(false);
+    }
+  });
+}
+
+function showRemoteDialog() {
+  closeMoreMenu();
+  if (!state.repo || state.busy) return;
+  const root = state.repo.root;
+  const overlay = document.createElement('div');
+  overlay.className = 'modal-overlay show';
+  overlay.innerHTML = `
+    <div class="modal-container git-remote-dialog">
+      <div class="modal-title">${escapeHtml(t('gitView.remoteManageTitle'))}</div>
+      <div class="git-remote-list"><div class="git-branch-empty">${escapeHtml(t('gitView.loading'))}</div></div>
+      <div class="git-remote-add">
+        <input class="modal-input" id="gitRemoteName" type="text" placeholder="${escapeHtml(t('gitView.remoteNamePlaceholder'))}">
+        <input class="modal-input" id="gitRemoteUrl" type="text" placeholder="${escapeHtml(t('gitView.remoteUrlPlaceholder'))}">
+        <button class="git-remote-add-btn" id="gitRemoteAddBtn" type="button">${escapeHtml(t('gitView.remoteAdd'))}</button>
+      </div>
+      <div class="modal-actions">
+        <button class="modal-btn-cancel" type="button">${escapeHtml(t('gitView.cancel'))}</button>
+      </div>
+    </div>`;
+  document.body.appendChild(overlay);
+  const close = () => overlay.remove();
+  overlay.querySelector('.modal-btn-cancel').addEventListener('click', close);
+  overlay.addEventListener('click', (event) => {
+    if (event.target === overlay) close();
+  });
+  const list = overlay.querySelector('.git-remote-list');
+  const nameInput = overlay.querySelector('#gitRemoteName');
+  const urlInput = overlay.querySelector('#gitRemoteUrl');
+
+  const refreshList = async () => {
+    const result = await gitRemotes(root);
+    const remotes = result && result.success && Array.isArray(result.remotes) ? result.remotes : [];
+    if (remotes.length === 0) {
+      list.innerHTML = `<div class="git-branch-empty">${escapeHtml(t('gitView.remoteEmpty'))}</div>`;
+      return;
+    }
+    list.innerHTML = remotes.map(name => `
+      <div class="git-remote-row">
+        <span class="git-remote-name">${escapeHtml(name)}</span>
+        <div class="git-remote-row-actions">
+          <button class="git-remote-action" type="button" data-remote-action="rename" data-name="${escapeHtml(name)}">${escapeHtml(t('gitView.remoteRename'))}</button>
+          <button class="git-remote-action danger" type="button" data-remote-action="remove" data-name="${escapeHtml(name)}">${escapeHtml(t('gitView.remoteRemove'))}</button>
+        </div>
+      </div>`).join('');
+  };
+
+  const afterChange = async () => {
+    state.historyBranchesRepo = '';
+    await refreshList();
+    await loadGitStatus({ silent: true });
+  };
+
+  list.addEventListener('click', async (event) => {
+    const btn = event.target.closest('[data-remote-action]');
+    if (!btn) return;
+    const name = btn.dataset.name;
+    if (btn.dataset.remoteAction === 'rename') {
+      const newName = await showInputDialog(t('gitView.remoteRename'), name, t('gitView.remoteNamePlaceholder'));
+      if (!newName || newName === name) return;
+      setBusy(true);
+      try {
+        const result = await gitRemoteRename(root, name, newName);
+        if (!result || !result.success) {
+          showToast((result && result.error) || t('gitView.operationFailed', { message: '' }), 'error');
+          return;
+        }
+        showToast(t('gitView.remoteRenamed', { name: newName }), 'success');
+        await afterChange();
+      } finally {
+        setBusy(false);
+      }
+      return;
+    }
+    confirmModal({
+      title: t('gitView.remoteRemove'),
+      message: t('gitView.remoteRemoveConfirm', { name }),
+      confirmText: t('gitView.remoteRemove'),
+      danger: true,
+      onConfirm: async () => {
+        setBusy(true);
+        try {
+          const result = await gitRemoteRemove(root, name);
+          if (!result || !result.success) {
+            showToast((result && result.error) || t('gitView.operationFailed', { message: '' }), 'error');
+            return;
+          }
+          showToast(t('gitView.remoteRemoved', { name }), 'success');
+          await afterChange();
+        } finally {
+          setBusy(false);
+        }
+      },
+    });
+  });
+
+  overlay.querySelector('#gitRemoteAddBtn').addEventListener('click', async () => {
+    const name = nameInput.value.trim();
+    const url = urlInput.value.trim();
+    if (!name || !url) {
+      (name ? urlInput : nameInput).focus();
+      return;
+    }
+    setBusy(true);
+    try {
+      const result = await gitRemoteAdd(root, name, url);
+      if (!result || !result.success) {
+        showToast((result && result.error) || t('gitView.operationFailed', { message: '' }), 'error');
+        return;
+      }
+      nameInput.value = '';
+      urlInput.value = '';
+      showToast(t('gitView.remoteAdded', { name }), 'success');
+      await afterChange();
+    } finally {
+      setBusy(false);
+    }
+  });
+
+  refreshList();
+}
+
+/**
+ * .gitignore 规则管理弹窗：查看现有规则、删除、追加新规则
+ */
+async function showIgnoreDialog() {
+  closeMoreMenu();
+  if (!state.repo || state.busy) return;
+  const root = state.repo.root;
+  const overlay = document.createElement('div');
+  overlay.className = 'modal-overlay show';
+  overlay.innerHTML = `
+    <div class="modal-container git-ignore-dialog">
+      <div class="modal-title">${escapeHtml(t('gitView.ignoreManageTitle'))}</div>
+      <div class="git-ignore-toolbar">
+        <button class="git-ignore-edit-btn" id="gitIgnoreEditBtn" type="button">${escapeHtml(t('gitView.ignoreEditRaw'))}</button>
+      </div>
+      <div class="git-ignore-list"><div class="git-branch-empty">${escapeHtml(t('gitView.loading'))}</div></div>
+      <div class="git-ignore-add">
+        <input class="modal-input" id="gitIgnoreInput" type="text" placeholder="${escapeHtml(t('gitView.ignoreAddPlaceholder'))}" autocomplete="off" spellcheck="false">
+        <button class="git-ignore-add-btn" id="gitIgnoreAddBtn" type="button">${escapeHtml(t('gitView.ignoreAdd'))}</button>
+      </div>
+      <div class="git-ignore-editor" id="gitIgnoreEditor" style="display:none;">
+        <textarea class="git-ignore-textarea" id="gitIgnoreTextarea" spellcheck="false"></textarea>
+        <div class="git-ignore-editor-actions">
+          <button class="git-worktree-prune-btn" id="gitIgnoreCancelEdit" type="button">${escapeHtml(t('gitView.ignoreBack'))}</button>
+          <button class="git-ignore-add-btn" id="gitIgnoreSaveBtn" type="button">${escapeHtml(t('gitView.ignoreSave'))}</button>
+        </div>
+      </div>
+      <div class="modal-actions">
+        <button class="modal-btn-cancel" type="button">${escapeHtml(t('gitView.cancel'))}</button>
+      </div>
+    </div>`;
+  document.body.appendChild(overlay);
+
+  const close = () => overlay.remove();
+  overlay.querySelector('.modal-btn-cancel').addEventListener('click', close);
+  overlay.addEventListener('click', (event) => {
+    if (event.target === overlay) close();
+  });
+
+  const list = overlay.querySelector('.git-ignore-list');
+  const input = overlay.querySelector('#gitIgnoreInput');
+  const addBox = overlay.querySelector('.git-ignore-add');
+  const toolbar = overlay.querySelector('.git-ignore-toolbar');
+  const editor = overlay.querySelector('#gitIgnoreEditor');
+  const textarea = overlay.querySelector('#gitIgnoreTextarea');
+  let rawContent = '';
+
+  const refreshList = async () => {
+    const result = await gitIgnoreList(root);
+    if (!result || !result.success) {
+      list.innerHTML = `<div class="git-branch-empty">${escapeHtml((result && result.error) || t('gitView.ignoreLoadFailed'))}</div>`;
+      return;
+    }
+    rawContent = typeof result.content === 'string' ? result.content : '';
+    const rules = Array.isArray(result.rules) ? result.rules : [];
+    if (rules.length === 0) {
+      list.innerHTML = `<div class="git-branch-empty">${escapeHtml(t('gitView.ignoreEmpty'))}</div>`;
+      return;
+    }
+    list.innerHTML = rules.map(rule => `
+      <div class="git-ignore-row">
+        <code class="git-ignore-pattern">${escapeHtml(rule.text.trim())}</code>
+        <button class="git-ignore-action danger" type="button" data-ignore-line="${rule.line}" data-ignore-text="${escapeHtml(rule.text.trim())}">${escapeHtml(t('gitView.ignoreRemove'))}</button>
+      </div>`).join('');
+  };
+
+  const setEditing = (editing) => {
+    editor.style.display = editing ? '' : 'none';
+    list.style.display = editing ? 'none' : '';
+    addBox.style.display = editing ? 'none' : '';
+    toolbar.style.display = editing ? 'none' : '';
+    if (editing) {
+      textarea.value = rawContent;
+      textarea.focus();
+    }
+  };
+
+  overlay.querySelector('#gitIgnoreEditBtn').addEventListener('click', () => setEditing(true));
+  overlay.querySelector('#gitIgnoreCancelEdit').addEventListener('click', () => setEditing(false));
+  overlay.querySelector('#gitIgnoreSaveBtn').addEventListener('click', async () => {
+    setBusy(true);
+    try {
+      const result = await gitIgnoreSave(root, textarea.value);
+      if (!result || !result.success) {
+        showToast((result && result.error) || t('gitView.operationFailed', { message: '' }), 'error');
+        return;
+      }
+      showToast(t('gitView.ignoreSaved'), 'success');
+      setEditing(false);
+      await refreshList();
+      await loadGitStatus({ silent: true });
+    } finally {
+      setBusy(false);
+    }
+  });
+
+  list.addEventListener('click', async (event) => {
+    const btn = event.target.closest('[data-ignore-line]');
+    if (!btn) return;
+    const line = Number(btn.dataset.ignoreLine);
+    const pattern = btn.dataset.ignoreText || '';
+    if (!Number.isInteger(line)) return;
+    setBusy(true);
+    try {
+      const result = await gitIgnoreRemove(root, line);
+      if (!result || !result.success) {
+        showToast((result && result.error) || t('gitView.operationFailed', { message: '' }), 'error');
+        return;
+      }
+      showToast(t('gitView.ignoreRemoved', { pattern }), 'success');
+      await refreshList();
+      await loadGitStatus({ silent: true });
+    } finally {
+      setBusy(false);
+    }
+  });
+
+  const addRule = async () => {
+    const pattern = input.value.trim();
+    if (!pattern) {
+      input.focus();
+      return;
+    }
+    setBusy(true);
+    try {
+      const result = await gitAddIgnore(root, pattern);
+      if (!result || !result.success) {
+        showToast((result && result.error) || t('gitView.operationFailed', { message: '' }), 'error');
+        return;
+      }
+      if (result.added) {
+        input.value = '';
+        showToast(t('gitView.ignoreAddDone'), 'success');
+      } else {
+        showToast(t('gitView.ignoreExists'));
+      }
+      await refreshList();
+      await loadGitStatus({ silent: true });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  overlay.querySelector('#gitIgnoreAddBtn').addEventListener('click', addRule);
+  input.addEventListener('keydown', (event) => {
+    if (event.key === 'Enter') {
+      event.preventDefault();
+      addRule();
+    }
+  });
+
+  refreshList();
+}
+
+/**
+ * Worktree 管理弹窗：列表、新增、移除、清理失效记录
+ */
+async function showWorktreeDialog() {
+  closeMoreMenu();
+  if (!state.repo || state.busy) return;
+  const root = state.repo.root;
+  const overlay = document.createElement('div');
+  overlay.className = 'modal-overlay show';
+  overlay.innerHTML = `
+    <div class="modal-container git-worktree-dialog">
+      <div class="modal-title">${escapeHtml(t('gitView.worktreeManageTitle'))}</div>
+      <div class="git-worktree-list"><div class="git-branch-empty">${escapeHtml(t('gitView.loading'))}</div></div>
+      <div class="git-worktree-add">
+        <input class="modal-input" id="gitWorktreePath" type="text" placeholder="${escapeHtml(t('gitView.worktreePathPlaceholder'))}" autocomplete="off" spellcheck="false">
+        <input class="modal-input" id="gitWorktreeRef" type="text" placeholder="${escapeHtml(t('gitView.worktreeRefPlaceholder'))}" autocomplete="off" spellcheck="false">
+        <input class="modal-input" id="gitWorktreeBranch" type="text" placeholder="${escapeHtml(t('gitView.worktreeBranchPlaceholder'))}" autocomplete="off" spellcheck="false">
+        <div class="git-worktree-add-actions">
+          <button class="git-ignore-add-btn" id="gitWorktreeAddBtn" type="button">${escapeHtml(t('gitView.worktreeAdd'))}</button>
+          <button class="git-worktree-prune-btn" id="gitWorktreePruneBtn" type="button">${escapeHtml(t('gitView.worktreePrune'))}</button>
+        </div>
+      </div>
+      <div class="modal-actions">
+        <button class="modal-btn-cancel" type="button">${escapeHtml(t('gitView.cancel'))}</button>
+      </div>
+    </div>`;
+  document.body.appendChild(overlay);
+
+  const close = () => overlay.remove();
+  overlay.querySelector('.modal-btn-cancel').addEventListener('click', close);
+  overlay.addEventListener('click', (event) => {
+    if (event.target === overlay) close();
+  });
+
+  const list = overlay.querySelector('.git-worktree-list');
+  const pathInput = overlay.querySelector('#gitWorktreePath');
+  const refInput = overlay.querySelector('#gitWorktreeRef');
+  const branchInput = overlay.querySelector('#gitWorktreeBranch');
+
+  const refreshList = async () => {
+    const result = await gitWorktrees(root);
+    if (!result || !result.success) {
+      list.innerHTML = `<div class="git-branch-empty">${escapeHtml((result && result.error) || t('gitView.worktreeLoadFailed'))}</div>`;
+      return;
+    }
+    const items = Array.isArray(result.worktrees) ? result.worktrees : [];
+    if (items.length === 0) {
+      list.innerHTML = `<div class="git-branch-empty">${escapeHtml(t('gitView.worktreeEmpty'))}</div>`;
+      return;
+    }
+    list.innerHTML = items.map(item => {
+      const label = item.branch || (item.detached ? t('gitView.worktreeDetached') : item.head.slice(0, 7));
+      const lockBadge = item.locked
+        ? `<span class="git-worktree-main" title="${escapeHtml(item.lockReason || '')}">${escapeHtml(t('gitView.worktreeLockedBadge'))}</span>`
+        : '';
+      return `
+        <div class="git-worktree-row" data-worktree-path="${escapeHtml(item.path)}">
+          <div class="git-worktree-info">
+            <div class="git-worktree-name">
+              ${escapeHtml(item.name)}
+              ${item.main ? `<span class="git-worktree-main">${escapeHtml(t('gitView.worktreeMainBadge'))}</span>` : ''}
+              ${lockBadge}
+            </div>
+            <div class="git-worktree-meta">${escapeHtml(label)}</div>
+            <div class="git-worktree-path">${escapeHtml(item.path)}</div>
+          </div>
+          ${item.main ? '' : `
+            <div class="git-worktree-row-actions">
+              <button class="git-ignore-action" type="button" data-worktree-lock="${escapeHtml(item.path)}" data-worktree-locked="${item.locked ? '1' : '0'}">${escapeHtml(item.locked ? t('gitView.worktreeUnlock') : t('gitView.worktreeLock'))}</button>
+              <button class="git-ignore-action danger" type="button" data-worktree-remove="${escapeHtml(item.path)}" data-worktree-locked="${item.locked ? '1' : '0'}">${escapeHtml(t('gitView.worktreeRemove'))}</button>
+            </div>`}
+        </div>`;
+    }).join('');
+  };
+
+  const runLock = async (target, locked) => {
+    let reason = '';
+    if (locked) {
+      const value = await showInputDialog(
+        t('gitView.worktreeLockTitle'),
+        '',
+        t('gitView.worktreeLockPlaceholder'),
+      );
+      if (value === null || value === undefined) return;
+      reason = value;
+    }
+    setBusy(true);
+    try {
+      const result = await gitWorktreeSetLock(root, target, locked, reason);
+      if (!result || !result.success) {
+        showToast((result && result.error) || t('gitView.operationFailed', { message: '' }), 'error');
+        return;
+      }
+      showToast(t(locked ? 'gitView.worktreeLocked' : 'gitView.worktreeUnlocked'), 'success');
+      await refreshList();
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const runRemove = async (target, force) => {
+    setBusy(true);
+    try {
+      const result = await gitWorktreeRemove(root, target, force);
+      if (!result || !result.success) {
+        if (!force) {
+          confirmModal({
+            title: t('gitView.worktreeRemoveForceTitle'),
+            message: t('gitView.worktreeRemoveForceConfirm', { path: target }),
+            confirmText: t('gitView.worktreeRemoveForce'),
+            danger: true,
+            onConfirm: () => runRemove(target, true),
+          });
+          return;
+        }
+        showToast((result && result.error) || t('gitView.operationFailed', { message: '' }), 'error');
+        return;
+      }
+      showToast(t('gitView.worktreeRemoved'), 'success');
+      await refreshList();
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  list.addEventListener('click', (event) => {
+    const lockBtn = event.target.closest('[data-worktree-lock]');
+    if (lockBtn) {
+      const target = lockBtn.dataset.worktreeLock;
+      if (!target) return;
+      const locked = lockBtn.dataset.worktreeLocked === '1';
+      if (!locked) {
+        runLock(target, true);
+        return;
+      }
+      confirmModal({
+        title: t('gitView.worktreeUnlock'),
+        message: t('gitView.worktreeUnlockConfirm', { path: target }),
+        confirmText: t('gitView.worktreeUnlock'),
+        onConfirm: () => runLock(target, false),
+      });
+      return;
+    }
+
+    const btn = event.target.closest('[data-worktree-remove]');
+    if (!btn) return;
+    const target = btn.dataset.worktreeRemove;
+    if (!target) return;
+    if (btn.dataset.worktreeLocked === '1') {
+      showToast(t('gitView.worktreeLockedRemoveHint'), 'error');
+      return;
+    }
+    confirmModal({
+      title: t('gitView.worktreeRemoveTitle'),
+      message: t('gitView.worktreeRemoveConfirm', { path: target }),
+      confirmText: t('gitView.worktreeRemove'),
+      danger: true,
+      onConfirm: () => runRemove(target, false),
+    });
+  });
+
+  overlay.querySelector('#gitWorktreeAddBtn').addEventListener('click', async () => {
+    const target = pathInput.value.trim();
+    if (!target) {
+      pathInput.focus();
+      return;
+    }
+    setBusy(true);
+    try {
+      const result = await gitWorktreeAdd(root, target, {
+        ref: refInput.value.trim(),
+        branch: branchInput.value.trim(),
+      });
+      if (!result || !result.success) {
+        showToast((result && result.error) || t('gitView.operationFailed', { message: '' }), 'error');
+        return;
+      }
+      pathInput.value = '';
+      refInput.value = '';
+      branchInput.value = '';
+      showToast(t('gitView.worktreeAdded'), 'success');
+      await refreshList();
+    } finally {
+      setBusy(false);
+    }
+  });
+
+  overlay.querySelector('#gitWorktreePruneBtn').addEventListener('click', async () => {
+    setBusy(true);
+    try {
+      const result = await gitWorktreePrune(root);
+      if (!result || !result.success) {
+        showToast((result && result.error) || t('gitView.operationFailed', { message: '' }), 'error');
+        return;
+      }
+      showToast(t('gitView.worktreePruned'), 'success');
+      await refreshList();
+    } finally {
+      setBusy(false);
+    }
+  });
+
+  refreshList();
+}
+
+/**
+ * Reflog 恢复弹窗：查看最近操作记录，支持查看提交、建分支、重置找回
+ */
+async function showReflogDialog() {
+  closeMoreMenu();
+  if (!state.repo || state.busy) return;
+  const root = state.repo.root;
+  const result = await gitReflog(root, 50);
+  if (!result || !result.success) {
+    showToast((result && result.error) || t('gitView.reflogLoadFailed'), 'error');
+    return;
+  }
+  const entries = Array.isArray(result.entries) ? result.entries : [];
+  const overlay = document.createElement('div');
+  overlay.className = 'modal-overlay show';
+  overlay.innerHTML = `
+    <div class="modal-container git-reflog-dialog">
+      <div class="modal-title">${escapeHtml(t('gitView.reflogTitle'))}</div>
+      <div class="git-reflog-list">
+        ${entries.length === 0
+          ? `<div class="git-branch-empty">${escapeHtml(t('gitView.reflogEmpty'))}</div>`
+          : entries.map(entry => `
+            <div class="git-reflog-row" data-reflog-hash="${escapeHtml(entry.hash)}">
+              <div class="git-reflog-info">
+                <div class="git-reflog-subject">${escapeHtml(entry.subject || entry.selector)}</div>
+                <div class="git-reflog-meta">
+                  <code>${escapeHtml(entry.shortHash)}</code>
+                  <span>${escapeHtml(entry.selector)}</span>
+                </div>
+              </div>
+              <div class="git-reflog-actions">
+                <button class="git-ignore-action" type="button" data-reflog-action="view">${escapeHtml(t('gitView.reflogView'))}</button>
+                <button class="git-ignore-action" type="button" data-reflog-action="branch">${escapeHtml(t('gitView.reflogBranchHere'))}</button>
+                <button class="git-ignore-action danger" type="button" data-reflog-action="reset">${escapeHtml(t('gitView.reflogResetHere'))}</button>
+              </div>
+            </div>`).join('')}
+      </div>
+      <div class="modal-actions">
+        <button class="modal-btn-cancel" type="button">${escapeHtml(t('gitView.cancel'))}</button>
+      </div>
+    </div>`;
+  document.body.appendChild(overlay);
+  const close = () => overlay.remove();
+  overlay.querySelector('.modal-btn-cancel').addEventListener('click', close);
+  overlay.addEventListener('click', (event) => {
+    if (event.target === overlay) {
+      close();
+      return;
+    }
+    const btn = event.target.closest('[data-reflog-action]');
+    if (!btn) return;
+    const row = btn.closest('[data-reflog-hash]');
+    const hash = row && row.dataset.reflogHash;
+    if (!hash) return;
+    const action = btn.dataset.reflogAction;
+    const shortHash = hash.slice(0, 7);
+    if (action === 'view') {
+      close();
+      openCommit(hash);
+    } else if (action === 'branch') {
+      close();
+      createBranchAtCommit(hash);
+    } else if (action === 'reset') {
+      close();
+      showResetDialog(hash, shortHash);
+    }
+  });
+}
+
+function buildStatusSignature(repo, repos) {
+  if (!repo) return `none:${repos.length}`;
+  const changes = (repo.changes || [])
+    .map(change => `${change.path}:${change.code}:${change.staged ? 1 : 0}:${change.unstaged ? 1 : 0}`)
+    .join('|');
+  return [
+    repo.root,
+    repo.branch || '',
+    repo.ahead || 0,
+    repo.behind || 0,
+    repo.operation || '',
+    changes,
+  ].join('::');
+}
+
+function stopAutoRefresh() {
+  if (state.autoRefreshTimer) {
+    clearInterval(state.autoRefreshTimer);
+    state.autoRefreshTimer = null;
+  }
+}
+
+function startAutoRefresh() {
+  stopAutoRefresh();
+  state.autoRefreshTimer = setInterval(() => {
+    if (!isGitMode() || document.hidden) return;
+    if (state.busy || state.loading || state.view !== 'changes') return;
+    if (state.moreOpen || state.reposOpen || state.branchesOpen) return;
+    if (document.querySelector('.modal-overlay')) return;
+    loadGitStatus({ silent: true, auto: true });
+  }, 5000);
+}
+
+async function doCheckout(branch) {
+  if (!state.repo || state.busy) return;
+  closeBranchMenu();
+  setBusy(true);
+  try {
+    const result = await gitCheckout(state.repo.root, branch);
+    if (!result.success) {
+      showToast(result.error || t('gitView.operationFailed', { message: '' }), 'error');
+      return;
+    }
+    showToast(t('gitView.checkoutSuccess', { branch }), 'success');
+    state.historyLoaded = false;
+    state.history = [];
+    await loadGitStatus({ silent: true });
+  } finally {
+    setBusy(false);
+  }
+}
+
+function requestCheckout(branch) {
+  if (!state.repo || !branch) return;
+  if (!state.branchDetached && branch === state.branchCurrent) {
+    closeBranchMenu();
+    return;
+  }
+  const { staged, unstaged } = changeGroups();
+  const dirty = state.changes.length > 0 || staged.length > 0 || unstaged.length > 0;
+  closeBranchMenu();
+  if (!dirty) {
+    doCheckout(branch);
+    return;
+  }
+  confirmModal({
+    title: t('gitView.checkoutTitle'),
+    message: t('gitView.checkoutDirtyMessage', { branch }),
+    confirmText: t('gitView.checkoutConfirm'),
+    onConfirm: () => doCheckout(branch),
+  });
+}
+
+function switchView(view) {
+  if (state.view === view) return;
+  state.view = view;
+  closeContextMenu();
+  updateToolbar();
+  if (!state.repo) {
+    if (!state.gitAvailable) renderEmpty(t('gitView.gitMissing'), { install: true });
+    else renderEmpty(t('gitView.noRepo'));
+    return;
+  }
+  if (view === 'history') {
+    ensureHistoryBranches();
+    ensureHistoryAuthors();
+    loadHistory();
+  } else {
+    loadGitStatus();
+  }
+}
+
 function handleListClick(event) {
+  const commitItem = event.target.closest('.git-commit-item');
+  if (commitItem && commitItem.dataset.hash) {
+    openCommit(commitItem.dataset.hash);
+    return;
+  }
+
+  if (event.target.closest('[data-history-more]')) {
+    event.stopPropagation();
+    loadMoreHistory();
+    return;
+  }
+
+  const viewBtn = event.target.closest('[data-changes-view]');
+  if (viewBtn) {
+    event.stopPropagation();
+    const next = viewBtn.dataset.changesView;
+    if (next && next !== state.changesView) {
+      state.changesView = next;
+      renderChangesView();
+    }
+    return;
+  }
+
+  const treeDir = event.target.closest('[data-tree-dir]');
+  if (treeDir) {
+    event.stopPropagation();
+    const key = treeDir.dataset.treeDir;
+    if (!key) return;
+    if (state.collapsedDirs[key]) delete state.collapsedDirs[key];
+    else state.collapsedDirs[key] = true;
+    renderChangesView();
+    return;
+  }
+
   const actionBtn = event.target.closest('.git-change-action, .git-group-btn');
   if (actionBtn) {
     event.stopPropagation();
@@ -567,10 +3788,19 @@ function handleListClick(event) {
     const path = item.dataset.path;
     if (action === 'stage') runStage([path]);
     else if (action === 'unstage') runUnstage([path]);
-    else if (action === 'discard') {
+    else if (action === 'ours' || action === 'theirs') {
+      runResolveConflict(path, action);
+    } else if (action === 'discard') {
       const change = findChange(path, groupName || item.dataset.group);
       if (!change) return;
-      confirmDiscard(1, () => runDiscard([path]));
+      const untracked = change.kind === 'untracked';
+      confirmModal({
+        title: t('gitView.discardTitle'),
+        message: t(untracked ? 'gitView.discardUntrackedMessage' : 'gitView.discardMessage', { count: 1 }),
+        confirmText: t('gitView.discardConfirm'),
+        danger: true,
+        onConfirm: () => runDiscard([path]),
+      });
     }
     return;
   }
@@ -584,15 +3814,24 @@ function handleListClick(event) {
 function init() {
   if (state.initialized) return;
   state.initialized = true;
+  loadCommitHistory();
 
   const content = $('workspacePanelContent');
-  if (content) content.addEventListener('click', handleListClick);
+  if (content) {
+    content.addEventListener('click', handleListClick);
+    content.addEventListener('contextmenu', (event) => {
+      const item = event.target.closest('.git-change-item');
+      if (!item) return;
+      openChangeContextMenu(event, item);
+    });
+  }
 
   const refreshBtn = $('gitRefreshBtn');
   if (refreshBtn) {
     refreshBtn.addEventListener('click', (event) => {
       event.stopPropagation();
-      loadGitStatus();
+      if (state.view === 'history') loadHistory({ force: true });
+      else loadGitStatus();
     });
   }
 
@@ -605,13 +3844,271 @@ function init() {
     });
   }
 
-  const repoSelect = $('gitRepoSelect');
-  if (repoSelect) {
-    repoSelect.addEventListener('change', () => {
-      state.repoRoot = repoSelect.value;
-      loadGitStatus();
+  [
+    ['gitFetchBtn', 'fetch'],
+    ['gitPullBtn', 'pull'],
+    ['gitPushBtn', 'push'],
+  ].forEach(([id, action]) => {
+    const btn = $(id);
+    if (!btn) return;
+    btn.addEventListener('click', (event) => {
+      event.stopPropagation();
+      runRemoteAction(action);
+    });
+  });
+
+  const moreBtn = $('gitMoreBtn');
+  if (moreBtn) {
+    moreBtn.addEventListener('click', (event) => {
+      event.stopPropagation();
+      toggleMoreMenu();
     });
   }
+
+  const moreMenu = $('gitMoreMenu');
+  if (moreMenu) {
+    moreMenu.addEventListener('click', (event) => event.stopPropagation());
+  }
+
+  [
+    ['gitMoreStashSave', handleStashSave],
+    ['gitMoreStashList', showStashDialog],
+    ['gitMoreTags', showTagDialog],
+    ['gitMorePullRebase', () => {
+      closeMoreMenu();
+      runRemoteAction('pull', { strategy: 'rebase' });
+    }],
+    ['gitMorePullFf', () => {
+      closeMoreMenu();
+      runRemoteAction('pull', { strategy: 'ff-only' });
+    }],
+    ['gitMorePushForce', confirmForcePush],
+    ['gitMorePushTo', showPushDialog],
+    ['gitMoreSquash', showSquashDialog],
+    ['gitMoreRemotes', showRemoteDialog],
+    ['gitMoreWorktrees', showWorktreeDialog],
+    ['gitMoreIgnore', showIgnoreDialog],
+    ['gitMoreReflog', showReflogDialog],
+    ['gitMoreUndoCommit', confirmUndoCommit],
+    ['gitMoreDiscardAll', confirmDiscardAll],
+    ['gitMoreCleanUntracked', confirmCleanUntracked],
+  ].forEach(([id, handler]) => {
+    const btn = $(id);
+    if (!btn) return;
+    btn.addEventListener('click', (event) => {
+      event.stopPropagation();
+      handler();
+    });
+  });
+
+  const amendCheckbox = $('gitAmendCheckbox');
+  if (amendCheckbox) {
+    amendCheckbox.addEventListener('change', () => handleAmendToggle(amendCheckbox.checked));
+  }
+
+  window.addEventListener('focus', () => {
+    if (!isGitMode() || state.busy || state.view !== 'changes') return;
+    loadGitStatus({ silent: true, auto: true });
+  });
+
+  // 面板宽度变化时重新夹紧更多菜单，避免 fixed 定位停留在旧位置
+  window.addEventListener('resize', () => {
+    if (state.moreOpen) positionMoreMenu();
+  });
+
+  const repoBtn = $('gitRepoBtn');
+  if (repoBtn) {
+    repoBtn.addEventListener('click', (event) => {
+      event.stopPropagation();
+      toggleRepoMenu();
+    });
+  }
+
+  const repoMenu = $('gitRepoMenu');
+  if (repoMenu) {
+    repoMenu.addEventListener('click', (event) => {
+      event.stopPropagation();
+      const repoItem = event.target.closest('[data-repo]');
+      if (repoItem) selectRepo(repoItem.dataset.repo);
+    });
+  }
+
+  const changesTab = $('gitTabChanges');
+  if (changesTab) {
+    changesTab.addEventListener('click', (event) => {
+      event.stopPropagation();
+      switchView('changes');
+    });
+  }
+  const historyTab = $('gitTabHistory');
+  if (historyTab) {
+    historyTab.addEventListener('click', (event) => {
+      event.stopPropagation();
+      switchView('history');
+    });
+  }
+
+  const branchBtn = $('gitBranchBtn');
+  if (branchBtn) {
+    branchBtn.addEventListener('click', (event) => {
+      event.stopPropagation();
+      toggleBranchMenu();
+    });
+  }
+
+  const branchMenu = $('gitBranchMenu');
+  if (branchMenu) {
+    branchMenu.addEventListener('click', (event) => {
+      event.stopPropagation();
+      const remoteItem = event.target.closest('[data-remote-ref]');
+      if (remoteItem) {
+        requestCheckoutRemote(remoteItem.dataset.remoteRef);
+        return;
+      }
+      const branchItem = event.target.closest('.git-branch-item');
+      if (branchItem) requestCheckout(branchItem.dataset.branch);
+    });
+  }
+
+  const createBranchBtn = $('gitCreateBranchBtn');
+  if (createBranchBtn) {
+    createBranchBtn.addEventListener('click', (event) => {
+      event.stopPropagation();
+      promptCreateBranch();
+    });
+  }
+
+  const manageBranchesBtn = $('gitManageBranchesBtn');
+  if (manageBranchesBtn) {
+    manageBranchesBtn.addEventListener('click', (event) => {
+      event.stopPropagation();
+      showBranchManageDialog();
+    });
+  }
+
+  const historySearch = $('gitHistorySearch');
+  if (historySearch) {
+    const applySearch = () => {
+      if (!state.repo || state.busy) return;
+      state.historyQuery = historySearch.value;
+      state.historyLoaded = false;
+      if (state.view === 'history') loadHistory({ force: true });
+    };
+    historySearch.addEventListener('input', () => {
+      if (state.historySearchTimer) clearTimeout(state.historySearchTimer);
+      state.historySearchTimer = setTimeout(() => {
+        state.historySearchTimer = null;
+        applySearch();
+      }, 250);
+    });
+    historySearch.addEventListener('keydown', (event) => {
+      if (event.key === 'Enter') {
+        if (state.historySearchTimer) {
+          clearTimeout(state.historySearchTimer);
+          state.historySearchTimer = null;
+        }
+        applySearch();
+      } else if (event.key === 'Escape') {
+        historySearch.value = '';
+        applySearch();
+      }
+    });
+  }
+
+  const historyBranchSelect = $('gitHistoryBranch');
+  if (historyBranchSelect) {
+    historyBranchSelect.addEventListener('change', () => {
+      state.historyBranch = historyBranchSelect.value;
+      reloadHistory();
+    });
+  }
+
+  const historyAuthorSelect = $('gitHistoryAuthor');
+  if (historyAuthorSelect) {
+    historyAuthorSelect.addEventListener('change', () => {
+      state.historyAuthor = historyAuthorSelect.value;
+      reloadHistory();
+    });
+  }
+
+  const historySince = $('gitHistorySince');
+  const historyUntil = $('gitHistoryUntil');
+  const applyDateRange = () => {
+    state.historySince = historySince ? historySince.value : '';
+    state.historyUntil = historyUntil ? historyUntil.value : '';
+    reloadHistory();
+  };
+  if (historySince) historySince.addEventListener('change', applyDateRange);
+  if (historyUntil) historyUntil.addEventListener('change', applyDateRange);
+
+  const previewContent = $('workspacePreviewContent');
+  if (previewContent) {
+    previewContent.addEventListener('click', (event) => {
+      const btn = event.target.closest('[data-commit-action]');
+      if (!btn || !state.repo) return;
+      const hash = btn.dataset.hash;
+      if (!hash) return;
+      const action = btn.dataset.commitAction;
+      if (action === 'revert') confirmRevertCommit(hash);
+      else if (action === 'cherry-pick') confirmCherryPick(hash);
+      else if (action === 'branch-at') createBranchAtCommit(hash);
+      else if (action === 'checkout') confirmCheckoutCommit(hash);
+      else if (action === 'reset') showResetDialog(hash, hash.slice(0, 7));
+      else if (action === 'compare') showCompareDiff(hash, 'HEAD', hash.slice(0, 7), state.repo.branch || 'HEAD');
+      else if (action === 'copy-hash') copyCommitHash(hash);
+      else if (action === 'open-web') openCommitInWeb(hash);
+    });
+  }
+
+  const conflictContinueBtn = $('gitConflictContinue');
+  if (conflictContinueBtn) {
+    conflictContinueBtn.addEventListener('click', (event) => {
+      event.stopPropagation();
+      handleContinueOperation();
+    });
+  }
+
+  const conflictAbortBtn = $('gitConflictAbort');
+  if (conflictAbortBtn) {
+    conflictAbortBtn.addEventListener('click', (event) => {
+      event.stopPropagation();
+      confirmAbortOperation();
+    });
+  }
+
+  const branchSearch = $('gitBranchSearch');
+  if (branchSearch) {
+    branchSearch.addEventListener('input', () => {
+      state.branchQuery = branchSearch.value;
+      renderBranchMenu();
+    });
+    branchSearch.addEventListener('keydown', (event) => {
+      if (event.key === 'Escape') {
+        event.stopPropagation();
+        closeBranchMenu();
+      }
+    });
+  }
+
+  document.addEventListener('click', (event) => {
+    if (state.branchesOpen) {
+      const branchWrap = $('gitBranchWrap');
+      if (branchWrap && !branchWrap.contains(event.target)) closeBranchMenu();
+    }
+    if (state.reposOpen) {
+      const repoWrap = $('gitRepoWrap');
+      if (repoWrap && !repoWrap.contains(event.target)) closeRepoMenu();
+    }
+    if (state.moreOpen) {
+      const moreWrap = $('gitMoreWrap');
+      if (moreWrap && !moreWrap.contains(event.target)) closeMoreMenu();
+    }
+    if (state.contextMenu && !state.contextMenu.contains(event.target)) closeContextMenu();
+  });
+
+  document.addEventListener('keydown', (event) => {
+    if (event.key === 'Escape' && state.contextMenu) closeContextMenu();
+  });
 
   const commitBtn = $('gitCommitBtn');
   if (commitBtn) commitBtn.addEventListener('click', () => runCommit());
@@ -620,6 +4117,34 @@ function init() {
   if (messageInput) {
     messageInput.addEventListener('input', () => updateToolbar());
     messageInput.addEventListener('keydown', (event) => {
+      if (event.isComposing) return;
+
+      // 上下键翻看当前仓库的提交信息记忆，行为与聊天输入框一致：
+      // 只在首行/末行或已在浏览时接管，多行草稿里正常移动光标。
+      if ((event.key === 'ArrowUp' || event.key === 'ArrowDown')
+        && !event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey) {
+        const nav = resolveHistoryNav({
+          key: event.key,
+          value: messageInput.value,
+          caret: messageInput.selectionStart,
+          history: state.commitHistory,
+          index: state.commitHistoryIndex,
+        });
+        if (nav.handled) {
+          event.preventDefault();
+          state.commitHistoryIndex = nav.index;
+          messageInput.value = nav.value;
+          messageInput.dispatchEvent(new Event('input'));
+          messageInput.setSelectionRange(nav.value.length, nav.value.length);
+        }
+        return;
+      }
+
+      if (event.key === 'Escape' && state.commitHistoryIndex >= 0) {
+        state.commitHistoryIndex = -1;
+        return;
+      }
+
       if (event.key === 'Enter' && (event.metaKey || event.ctrlKey)) {
         event.preventDefault();
         runCommit();
@@ -635,6 +4160,7 @@ export async function showGitView() {
   init();
   const content = $('workspacePanelContent');
   if (content) content.scrollTop = 0;
+  startAutoRefresh();
   await loadGitStatus();
 }
 
@@ -642,8 +4168,19 @@ export async function showGitView() {
  * 离开 Git 视图：收起 diff 预览，避免切回文件列表时残留覆盖层
  */
 export function hideGitView() {
+  stopAutoRefresh();
+  clearHistorySearch();
+  closeContextMenu();
+  closeBranchMenu();
+  closeRepoMenu();
+  closeMoreMenu();
   const overlay = $('workspacePreviewArea');
   if (overlay && overlay.dataset.gitDiff === 'true') {
+    // Git diff 全屏时离开视图：先走一次全屏切换，复位面板 class、按钮图标和目录挂载点
+    if (overlay.classList.contains('fullscreen')) {
+      const fullscreenBtn = $('workspacePreviewFullscreenBtn');
+      if (fullscreenBtn) fullscreenBtn.click();
+    }
     overlay.style.display = 'none';
     delete overlay.dataset.gitDiff;
     delete overlay.dataset.previewPath;
@@ -659,10 +4196,33 @@ export function hideGitView() {
  * 避免同一次切换里连发两次状态请求。
  */
 export function resetGitView() {
+  stopAutoRefresh();
   state.repoRoot = '';
   state.repos = [];
   state.repo = null;
   state.changes = [];
+  state.view = 'changes';
+  state.history = [];
+  state.historyLoaded = false;
+  state.historyGraph = false;
+  state.historyHasMore = false;
+  state.historyLimit = HISTORY_LIMIT;
+  state.collapsedDirs = {};
+  state.branches = [];
+  state.branchesRemotes = [];
+  state.lastStatusSignature = '';
+  state.amend = false;
+  clearHistorySearch();
+  const historySearchWrap = $('gitHistorySearchWrap');
+  if (historySearchWrap) historySearchWrap.style.display = 'none';
+  const conflictBanner = $('gitConflictBanner');
+  if (conflictBanner) conflictBanner.style.display = 'none';
+  closeBranchMenu();
+  closeRepoMenu();
+  closeMoreMenu();
+  const amendCheckbox = $('gitAmendCheckbox');
+  if (amendCheckbox) amendCheckbox.checked = false;
+  setCommitHistoryRepo('');
   const messageInput = $('gitCommitMessage');
   if (messageInput) messageInput.value = '';
 }
@@ -671,5 +4231,7 @@ export function resetGitView() {
  * 外部刷新入口（代理重连、目录变更）
  */
 export function refreshGitView() {
-  if (isGitMode()) loadGitStatus({ silent: true });
+  if (!isGitMode()) return;
+  if (state.view === 'history') loadHistory({ force: true });
+  else loadGitStatus({ silent: true });
 }

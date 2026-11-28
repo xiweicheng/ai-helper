@@ -850,7 +850,7 @@ export async function gitUnstage(repoRoot, paths) {
 }
 
 /**
- * 撤销工作区改动（仅已跟踪文件）
+ * 撤销工作区改动（已跟踪文件恢复到 HEAD，未跟踪文件移入回收站）
  */
 export async function gitDiscard(repoRoot, paths) {
   return agentRequest('/api/git/discard', { repo: repoRoot, paths });
@@ -859,6 +859,366 @@ export async function gitDiscard(repoRoot, paths) {
 /**
  * 提交已暂存改动
  */
-export async function gitCommit(repoRoot, message) {
-  return agentRequest('/api/git/commit', { repo: repoRoot, message });
+export async function gitCommit(repoRoot, message, options = {}) {
+  return agentRequest('/api/git/commit', { repo: repoRoot, message, amend: !!options.amend });
+}
+
+/**
+ * stash 列表
+ */
+export async function gitStashList(repoRoot) {
+  return agentRequest('/api/git/stash-list', { repo: repoRoot });
+}
+
+/**
+ * 保存当前改动到 stash
+ */
+export async function gitStashSave(repoRoot, message) {
+  return agentRequest('/api/git/stash-save', { repo: repoRoot, message });
+}
+
+/**
+ * 应用 / 弹出 / 删除 stash
+ * @param {string} action - apply | pop | drop
+ */
+export async function gitStashAction(repoRoot, action, ref) {
+  return agentRequest(`/api/git/stash-${action}`, { repo: repoRoot, ref });
+}
+
+/**
+ * 撤销上一次提交（保留改动）
+ */
+export async function gitUndoCommit(repoRoot) {
+  return agentRequest('/api/git/undo-commit', { repo: repoRoot });
+}
+
+/**
+ * 丢弃全部已跟踪文件改动
+ */
+export async function gitDiscardAll(repoRoot) {
+  return agentRequest('/api/git/discard-all', { repo: repoRoot });
+}
+
+/**
+ * 清理未跟踪文件（移入回收站）
+ */
+export async function gitCleanUntracked(repoRoot) {
+  return agentRequest('/api/git/clean-untracked', { repo: repoRoot });
+}
+
+/**
+ * 读取提交历史
+ * @param {string} repoRoot
+ * @param {number} [limit]
+ * @param {{ query?: string, branch?: string, since?: string, until?: string, author?: string, graph?: boolean }} [options]
+ */
+export async function gitLog(repoRoot, limit = 50, options = {}) {
+  const payload = { repo: repoRoot, limit };
+  if (options.query) payload.query = options.query;
+  if (options.branch) payload.branch = options.branch;
+  if (options.since) payload.since = options.since;
+  if (options.until) payload.until = options.until;
+  if (options.author) payload.author = options.author;
+  if (options.graph === false) payload.graph = false;
+  return agentRequest('/api/git/log', payload);
+}
+
+/**
+ * 历史中出现过的作者列表
+ */
+export async function gitLogAuthors(repoRoot) {
+  return agentRequest('/api/git/log-authors', { repo: repoRoot });
+}
+
+/**
+ * reflog（HEAD 最近操作记录）
+ */
+export async function gitReflog(repoRoot, limit = 50) {
+  return agentRequest('/api/git/reflog', { repo: repoRoot, limit });
+}
+
+/**
+ * 单个文件的提交历史
+ */
+export async function gitFileHistory(repoRoot, path, limit = 50) {
+  return agentRequest('/api/git/file-history', { repo: repoRoot, path, limit });
+}
+
+/**
+ * 逐行作者（blame）
+ */
+export async function gitBlame(repoRoot, path) {
+  return agentRequest('/api/git/blame', { repo: repoRoot, path });
+}
+
+/**
+ * 把忽略规则追加到 .gitignore
+ */
+export async function gitAddIgnore(repoRoot, pattern) {
+  return agentRequest('/api/git/ignore-add', { repo: repoRoot, pattern });
+}
+
+/**
+ * 读取 .gitignore 现有规则
+ */
+export async function gitIgnoreList(repoRoot) {
+  return agentRequest('/api/git/ignore-list', { repo: repoRoot });
+}
+
+/**
+ * 删除 .gitignore 中指定行号的规则
+ */
+export async function gitIgnoreRemove(repoRoot, line) {
+  return agentRequest('/api/git/ignore-remove', { repo: repoRoot, line });
+}
+
+/**
+ * 整体保存 .gitignore 文本
+ */
+export async function gitIgnoreSave(repoRoot, content) {
+  return agentRequest('/api/git/ignore-save', { repo: repoRoot, content });
+}
+
+/**
+ * 工作区列表
+ */
+export async function gitWorktrees(repoRoot) {
+  return agentRequest('/api/git/worktrees', { repo: repoRoot });
+}
+
+/**
+ * 新增工作区
+ */
+export async function gitWorktreeAdd(repoRoot, path, options = {}) {
+  return agentRequest('/api/git/worktree-add', {
+    repo: repoRoot,
+    path,
+    ref: options.ref || '',
+    branch: options.branch || '',
+  });
+}
+
+/**
+ * 移除工作区
+ */
+export async function gitWorktreeRemove(repoRoot, path, force = false) {
+  return agentRequest('/api/git/worktree-remove', { repo: repoRoot, path, force: !!force });
+}
+
+/**
+ * 清理失效的工作区记录
+ */
+export async function gitWorktreePrune(repoRoot) {
+  return agentRequest('/api/git/worktree-prune', { repo: repoRoot });
+}
+
+/**
+ * 锁定 / 解锁工作区
+ */
+export async function gitWorktreeSetLock(repoRoot, path, locked, reason) {
+  return agentRequest(`/api/git/worktree-${locked ? 'lock' : 'unlock'}`, {
+    repo: repoRoot,
+    path,
+    reason: reason || '',
+  });
+}
+
+/**
+ * 远程名称列表
+ */
+export async function gitRemotes(repoRoot) {
+  return agentRequest('/api/git/remotes', { repo: repoRoot });
+}
+
+/**
+ * 重置当前分支到指定提交
+ */
+export async function gitReset(repoRoot, mode, target) {
+  return agentRequest('/api/git/reset', { repo: repoRoot, mode, target });
+}
+
+/**
+ * 检出指定提交或标签（分离 HEAD）
+ */
+export async function gitCheckoutDetached(repoRoot, ref) {
+  return agentRequest('/api/git/checkout-detached', { repo: repoRoot, ref });
+}
+
+/**
+ * 比较两个引用
+ */
+export async function gitCompare(repoRoot, base, head) {
+  return agentRequest('/api/git/compare', { repo: repoRoot, base, head });
+}
+
+/**
+ * 压缩最近 N 个提交
+ */
+export async function gitSquash(repoRoot, count, message) {
+  return agentRequest('/api/git/squash', { repo: repoRoot, count, message });
+}
+
+/**
+ * 基于指定提交创建分支
+ */
+export async function gitCreateBranchAt(repoRoot, name, ref) {
+  return agentRequest('/api/git/branch-at', { repo: repoRoot, name, ref });
+}
+
+/**
+ * 新增远程
+ */
+export async function gitRemoteAdd(repoRoot, name, url) {
+  return agentRequest('/api/git/remote-add', { repo: repoRoot, name, url });
+}
+
+/**
+ * 删除远程
+ */
+export async function gitRemoteRemove(repoRoot, name) {
+  return agentRequest('/api/git/remote-remove', { repo: repoRoot, name });
+}
+
+/**
+ * 重命名远程
+ */
+export async function gitRemoteRename(repoRoot, oldName, newName) {
+  return agentRequest('/api/git/remote-rename', { repo: repoRoot, oldName, newName });
+}
+
+/**
+ * 远程仓库网页地址
+ */
+export async function gitWebUrl(repoRoot) {
+  return agentRequest('/api/git/web-url', { repo: repoRoot });
+}
+
+/**
+ * 读取单次提交详情
+ */
+export async function gitShow(repoRoot, hash) {
+  return agentRequest('/api/git/show', { repo: repoRoot, hash });
+}
+
+/**
+ * 读取本地分支列表
+ */
+export async function gitBranches(repoRoot) {
+  return agentRequest('/api/git/branches', { repo: repoRoot });
+}
+
+/**
+ * 切换本地分支
+ */
+export async function gitCheckout(repoRoot, branch) {
+  return agentRequest('/api/git/checkout', { repo: repoRoot, branch });
+}
+
+/**
+ * 远程操作：fetch / pull / push
+ * @param {string} repoRoot
+ * @param {'fetch'|'pull'|'push'} action
+ * @param {{ strategy?: 'ff-only'|'merge'|'rebase', forceWithLease?: boolean, remote?: string, branch?: string, setUpstream?: boolean }} [options]
+ */
+export async function gitRemote(repoRoot, action, options = {}) {
+  return agentRequest(`/api/git/${action}`, { repo: repoRoot, ...options });
+}
+
+/**
+ * 从当前 HEAD 创建并切换到新分支
+ */
+export async function gitCreateBranch(repoRoot, name) {
+  return agentRequest('/api/git/create-branch', { repo: repoRoot, name });
+}
+
+/**
+ * 签出远程分支（本地已有则直接切换）
+ */
+export async function gitCheckoutRemote(repoRoot, ref) {
+  return agentRequest('/api/git/checkout-remote', { repo: repoRoot, ref });
+}
+
+/**
+ * 删除本地分支
+ * @param {boolean} [force] 分支未合并时是否强制删除
+ */
+export async function gitDeleteBranch(repoRoot, branch, force) {
+  return agentRequest('/api/git/branches-delete', { repo: repoRoot, branch, force: !!force });
+}
+
+/**
+ * 重命名本地分支
+ */
+export async function gitRenameBranch(repoRoot, branch, newName) {
+  return agentRequest('/api/git/branches-rename', { repo: repoRoot, branch, newName });
+}
+
+/**
+ * 把指定分支合并到当前分支
+ */
+export async function gitMergeBranch(repoRoot, branch) {
+  return agentRequest('/api/git/branches-merge', { repo: repoRoot, branch });
+}
+
+/**
+ * 标签列表
+ */
+export async function gitTags(repoRoot) {
+  return agentRequest('/api/git/tags', { repo: repoRoot });
+}
+
+/**
+ * 创建标签（message 非空时为附注标签）
+ */
+export async function gitCreateTag(repoRoot, name, message) {
+  return agentRequest('/api/git/tags-create', { repo: repoRoot, name, message });
+}
+
+/**
+ * 删除本地标签
+ */
+export async function gitDeleteTag(repoRoot, name) {
+  return agentRequest('/api/git/tags-delete', { repo: repoRoot, name });
+}
+
+/**
+ * 推送单个标签到远程
+ */
+export async function gitPushTag(repoRoot, name) {
+  return agentRequest('/api/git/tags-push', { repo: repoRoot, name });
+}
+
+/**
+ * 撤销指定提交（生成反向提交）
+ */
+export async function gitRevert(repoRoot, hash) {
+  return agentRequest('/api/git/revert', { repo: repoRoot, hash });
+}
+
+/**
+ * 把指定提交 cherry-pick 到当前分支
+ */
+export async function gitCherryPick(repoRoot, hash) {
+  return agentRequest('/api/git/cherry-pick', { repo: repoRoot, hash });
+}
+
+/**
+ * 冲突文件按一侧（ours / theirs）解决并标记为已解决
+ */
+export async function gitResolveConflict(repoRoot, path, strategy) {
+  return agentRequest('/api/git/resolve-conflict', { repo: repoRoot, path, strategy });
+}
+
+/**
+ * 继续当前 Git 操作（合并 / 变基 / cherry-pick / revert）
+ */
+export async function gitContinueOperation(repoRoot) {
+  return agentRequest('/api/git/continue-op', { repo: repoRoot });
+}
+
+/**
+ * 中止当前 Git 操作
+ */
+export async function gitAbortOperation(repoRoot) {
+  return agentRequest('/api/git/abort-op', { repo: repoRoot });
 }

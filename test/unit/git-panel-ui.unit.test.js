@@ -1,10 +1,59 @@
 // @vitest-environment jsdom
 // Git 视图接线守卫：分组渲染、点击行打开 diff 预览
-import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const mocks = vi.hoisted(() => ({
   gitStatus: vi.fn(),
   gitDiff: vi.fn(),
+  gitCommit: vi.fn(),
+  gitLog: vi.fn(),
+  gitLogAuthors: vi.fn(),
+  gitReflog: vi.fn(),
+  gitShow: vi.fn(),
+  gitBranches: vi.fn(),
+  gitCheckout: vi.fn(),
+  gitRemote: vi.fn(),
+  gitCreateBranch: vi.fn(),
+  gitCheckoutRemote: vi.fn(),
+  gitStashList: vi.fn(),
+  gitStashSave: vi.fn(),
+  gitStashAction: vi.fn(),
+  gitUndoCommit: vi.fn(),
+  gitDiscardAll: vi.fn(),
+  gitCleanUntracked: vi.fn(),
+  gitDeleteBranch: vi.fn(),
+  gitRenameBranch: vi.fn(),
+  gitMergeBranch: vi.fn(),
+  gitTags: vi.fn(),
+  gitCreateTag: vi.fn(),
+  gitDeleteTag: vi.fn(),
+  gitPushTag: vi.fn(),
+  gitRevert: vi.fn(),
+  gitCherryPick: vi.fn(),
+  gitResolveConflict: vi.fn(),
+  gitContinueOperation: vi.fn(),
+  gitAbortOperation: vi.fn(),
+  gitFileHistory: vi.fn(),
+  gitBlame: vi.fn(),
+  gitAddIgnore: vi.fn(),
+  gitIgnoreList: vi.fn(),
+  gitIgnoreRemove: vi.fn(),
+  gitIgnoreSave: vi.fn(),
+  gitWorktrees: vi.fn(),
+  gitWorktreeAdd: vi.fn(),
+  gitWorktreeRemove: vi.fn(),
+  gitWorktreePrune: vi.fn(),
+  gitWorktreeSetLock: vi.fn(),
+  gitRemotes: vi.fn(),
+  gitReset: vi.fn(),
+  gitCheckoutDetached: vi.fn(),
+  gitCompare: vi.fn(),
+  gitSquash: vi.fn(),
+  gitCreateBranchAt: vi.fn(),
+  gitRemoteAdd: vi.fn(),
+  gitRemoteRemove: vi.fn(),
+  gitRemoteRename: vi.fn(),
+  gitWebUrl: vi.fn(),
 }));
 
 vi.mock('../../src/side_panel/workspace-manager.js', () => ({
@@ -14,30 +63,152 @@ vi.mock('../../src/side_panel/workspace-manager.js', () => ({
   gitStage: vi.fn(async () => ({ success: true })),
   gitUnstage: vi.fn(async () => ({ success: true })),
   gitDiscard: vi.fn(async () => ({ success: true })),
-  gitCommit: vi.fn(async () => ({ success: true })),
+  gitCommit: (...args) => mocks.gitCommit(...args),
+  gitLog: (...args) => mocks.gitLog(...args),
+  gitLogAuthors: (...args) => mocks.gitLogAuthors(...args),
+  gitReflog: (...args) => mocks.gitReflog(...args),
+  gitShow: (...args) => mocks.gitShow(...args),
+  gitBranches: (...args) => mocks.gitBranches(...args),
+  gitCheckout: (...args) => mocks.gitCheckout(...args),
+  gitRemote: (...args) => mocks.gitRemote(...args),
+  gitCreateBranch: (...args) => mocks.gitCreateBranch(...args),
+  gitCheckoutRemote: (...args) => mocks.gitCheckoutRemote(...args),
+  gitStashList: (...args) => mocks.gitStashList(...args),
+  gitStashSave: (...args) => mocks.gitStashSave(...args),
+  gitStashAction: (...args) => mocks.gitStashAction(...args),
+  gitUndoCommit: (...args) => mocks.gitUndoCommit(...args),
+  gitDiscardAll: (...args) => mocks.gitDiscardAll(...args),
+  gitCleanUntracked: (...args) => mocks.gitCleanUntracked(...args),
+  gitDeleteBranch: (...args) => mocks.gitDeleteBranch(...args),
+  gitRenameBranch: (...args) => mocks.gitRenameBranch(...args),
+  gitMergeBranch: (...args) => mocks.gitMergeBranch(...args),
+  gitTags: (...args) => mocks.gitTags(...args),
+  gitCreateTag: (...args) => mocks.gitCreateTag(...args),
+  gitDeleteTag: (...args) => mocks.gitDeleteTag(...args),
+  gitPushTag: (...args) => mocks.gitPushTag(...args),
+  gitRevert: (...args) => mocks.gitRevert(...args),
+  gitCherryPick: (...args) => mocks.gitCherryPick(...args),
+  gitResolveConflict: (...args) => mocks.gitResolveConflict(...args),
+  gitContinueOperation: (...args) => mocks.gitContinueOperation(...args),
+  gitAbortOperation: (...args) => mocks.gitAbortOperation(...args),
+  gitFileHistory: (...args) => mocks.gitFileHistory(...args),
+  gitBlame: (...args) => mocks.gitBlame(...args),
+  gitAddIgnore: (...args) => mocks.gitAddIgnore(...args),
+  gitIgnoreList: (...args) => mocks.gitIgnoreList(...args),
+  gitIgnoreRemove: (...args) => mocks.gitIgnoreRemove(...args),
+  gitIgnoreSave: (...args) => mocks.gitIgnoreSave(...args),
+  gitWorktrees: (...args) => mocks.gitWorktrees(...args),
+  gitWorktreeAdd: (...args) => mocks.gitWorktreeAdd(...args),
+  gitWorktreeRemove: (...args) => mocks.gitWorktreeRemove(...args),
+  gitWorktreePrune: (...args) => mocks.gitWorktreePrune(...args),
+  gitWorktreeSetLock: (...args) => mocks.gitWorktreeSetLock(...args),
+  gitRemotes: (...args) => mocks.gitRemotes(...args),
+  gitReset: (...args) => mocks.gitReset(...args),
+  gitCheckoutDetached: (...args) => mocks.gitCheckoutDetached(...args),
+  gitCompare: (...args) => mocks.gitCompare(...args),
+  gitSquash: (...args) => mocks.gitSquash(...args),
+  gitCreateBranchAt: (...args) => mocks.gitCreateBranchAt(...args),
+  gitRemoteAdd: (...args) => mocks.gitRemoteAdd(...args),
+  gitRemoteRemove: (...args) => mocks.gitRemoteRemove(...args),
+  gitRemoteRename: (...args) => mocks.gitRemoteRename(...args),
+  gitWebUrl: (...args) => mocks.gitWebUrl(...args),
 }));
 
-const { showGitView, resetGitView } = await import('../../src/side_panel/git-panel.js');
+const { showGitView, hideGitView, resetGitView } = await import('../../src/side_panel/git-panel.js');
 
 const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
 
+// 提交信息记忆的存储桩：get 走回调，set 记录并合并
+const storageState = { map: { '/repo': ['older message', 'previous message'] } };
+const storageSets = [];
+globalThis.chrome = {
+  storage: {
+    local: {
+      get: (_keys, cb) => {
+        const result = { gitCommitHistory: storageState.map };
+        if (cb) cb(result);
+        return Promise.resolve(result);
+      },
+      set: (obj) => {
+        storageSets.push(obj);
+        if (obj.gitCommitHistory) storageState.map = obj.gitCommitHistory;
+        return Promise.resolve();
+      },
+    },
+  },
+};
+
 function buildDom() {
   document.body.innerHTML = `
-    <div id="workspacePanel" class="expanded">
+    <div id="toastContainer"></div>
+    <div id="workspacePanel" class="expanded git-mode">
       <div id="workspacePanelContent"></div>
     </div>
-    <select id="gitRepoSelect"></select>
-    <span id="gitBranch"></span>
+    <div id="gitRepoWrap" style="display:none;">
+      <button id="gitRepoBtn" type="button"><span id="gitRepoName"></span></button>
+      <div id="gitRepoMenu" style="display:none;"></div>
+    </div>
+    <div id="gitBranchWrap" style="display:none;">
+      <button id="gitBranchBtn" type="button"><span id="gitBranchName"></span></button>
+      <div id="gitBranchMenu" style="display:none;">
+        <input id="gitBranchSearch" />
+        <button id="gitCreateBranchBtn"></button>
+        <button id="gitManageBranchesBtn"></button>
+        <div id="gitBranchList"></div>
+      </div>
+    </div>
     <div id="gitScopeNote"></div>
+    <div id="gitSubtabs" style="display:none;">
+      <button id="gitTabChanges" class="active" type="button"></button>
+      <button id="gitTabHistory" type="button"></button>
+    </div>
+    <div id="gitHistorySearchWrap" style="display:none;">
+      <input id="gitHistorySearch" />
+      <select id="gitHistoryBranch"><option value="">全部</option></select>
+      <select id="gitHistoryAuthor"><option value="">全部作者</option></select>
+      <input id="gitHistorySince" type="date" />
+      <input id="gitHistoryUntil" type="date" />
+    </div>
+    <div id="gitConflictBanner" style="display:none;">
+      <div id="gitConflictTitle"></div>
+      <div id="gitConflictSub"></div>
+      <button id="gitConflictContinue" type="button"></button>
+      <button id="gitConflictAbort" type="button"></button>
+    </div>
     <button id="gitRefreshBtn"></button>
     <button id="gitStageAllBtn"></button>
+    <button id="gitFetchBtn"></button>
+    <button id="gitPullBtn"></button>
+    <button id="gitPushBtn"></button>
+    <div id="gitMoreWrap">
+      <button id="gitMoreBtn" type="button"></button>
+      <div id="gitMoreMenu" style="display:none;">
+        <button id="gitMoreStashSave" type="button"></button>
+        <button id="gitMoreStashList" type="button"></button>
+        <button id="gitMoreTags" type="button"></button>
+        <button id="gitMorePullRebase" type="button"></button>
+        <button id="gitMorePullFf" type="button"></button>
+        <button id="gitMorePushForce" type="button"></button>
+        <button id="gitMorePushTo" type="button"></button>
+        <button id="gitMoreSquash" type="button"></button>
+        <button id="gitMoreRemotes" type="button"></button>
+        <button id="gitMoreWorktrees" type="button"></button>
+        <button id="gitMoreIgnore" type="button"></button>
+        <button id="gitMoreReflog" type="button"></button>
+        <button id="gitMoreUndoCommit" type="button"></button>
+        <button id="gitMoreDiscardAll" type="button"></button>
+        <button id="gitMoreCleanUntracked" type="button"></button>
+      </div>
+    </div>
     <div id="workspaceGitCommit">
+      <label id="gitAmendLabel"><input type="checkbox" id="gitAmendCheckbox" /></label>
       <textarea id="gitCommitMessage"></textarea>
       <button id="gitCommitBtn"></button>
     </div>
     <div id="workspacePreviewArea" style="display:none;">
       <span id="workspacePreviewFilename"></span>
       <span id="workspacePreviewLineCount"></span>
+      <button id="workspacePreviewFullscreenBtn" style="display:none;"></button>
       <div id="workspacePreviewContent"></div>
     </div>`;
 }
@@ -52,6 +223,62 @@ describe('git-panel 渲染与 diff 预览', () => {
     resetGitView();
     mocks.gitStatus.mockReset();
     mocks.gitDiff.mockReset();
+    mocks.gitCommit.mockReset();
+    mocks.gitCommit.mockResolvedValue({ success: true });
+    mocks.gitLog.mockReset();
+    mocks.gitLogAuthors.mockReset();
+    mocks.gitReflog.mockReset();
+    mocks.gitShow.mockReset();
+    mocks.gitBranches.mockReset();
+    mocks.gitCheckout.mockReset();
+    mocks.gitRemote.mockReset();
+    mocks.gitCreateBranch.mockReset();
+    mocks.gitCheckoutRemote.mockReset();
+    mocks.gitStashList.mockReset();
+    mocks.gitStashSave.mockReset();
+    mocks.gitStashAction.mockReset();
+    mocks.gitUndoCommit.mockReset();
+    mocks.gitDiscardAll.mockReset();
+    mocks.gitCleanUntracked.mockReset();
+    mocks.gitDeleteBranch.mockReset();
+    mocks.gitRenameBranch.mockReset();
+    mocks.gitMergeBranch.mockReset();
+    mocks.gitTags.mockReset();
+    mocks.gitCreateTag.mockReset();
+    mocks.gitDeleteTag.mockReset();
+    mocks.gitPushTag.mockReset();
+    mocks.gitRevert.mockReset();
+    mocks.gitCherryPick.mockReset();
+    mocks.gitResolveConflict.mockReset();
+    mocks.gitContinueOperation.mockReset();
+    mocks.gitAbortOperation.mockReset();
+    mocks.gitFileHistory.mockReset();
+    mocks.gitBlame.mockReset();
+    mocks.gitAddIgnore.mockReset();
+    mocks.gitIgnoreList.mockReset();
+    mocks.gitIgnoreRemove.mockReset();
+    mocks.gitIgnoreSave.mockReset();
+    mocks.gitWorktrees.mockReset();
+    mocks.gitWorktreeAdd.mockReset();
+    mocks.gitWorktreeRemove.mockReset();
+    mocks.gitWorktreePrune.mockReset();
+    mocks.gitWorktreeSetLock.mockReset();
+    mocks.gitRemotes.mockReset();
+    mocks.gitReset.mockReset();
+    mocks.gitCheckoutDetached.mockReset();
+    mocks.gitCompare.mockReset();
+    mocks.gitSquash.mockReset();
+    mocks.gitCreateBranchAt.mockReset();
+    mocks.gitRemoteAdd.mockReset();
+    mocks.gitRemoteRemove.mockReset();
+    mocks.gitRemoteRename.mockReset();
+    mocks.gitWebUrl.mockReset();
+  });
+
+  afterEach(() => {
+    hideGitView();
+    // 弹窗挂在 body 上，用例之间必须清理，否则会一直挡住自动刷新
+    document.querySelectorAll('.modal-overlay').forEach(node => node.remove());
   });
 
   it('按已暂存/未暂存分组渲染变更，并展示仓库范围提示', async () => {
@@ -84,7 +311,7 @@ describe('git-panel 渲染与 diff 预览', () => {
     expect(content.textContent).toContain('a.js');
     expect(content.textContent).not.toContain('app/a.js');
     expect(document.getElementById('gitScopeNote').style.display).toBe('');
-    expect(document.getElementById('gitBranch').textContent).toContain('main');
+    expect(document.getElementById('gitBranchName').textContent).toContain('main');
     expect(document.getElementById('workspaceGitCommit').style.display).toBe('');
   });
 
@@ -114,8 +341,1070 @@ describe('git-panel 渲染与 diff 预览', () => {
 
     expect(mocks.gitDiff).toHaveBeenCalledWith('/repo', 'a.js', false);
     expect(document.getElementById('workspacePreviewArea').style.display).toBe('flex');
+    // diff 预览也提供全屏入口（由工作目录面板统一处理全屏切换）
+    expect(document.getElementById('workspacePreviewFullscreenBtn').style.display).toBe('');
     const preview = document.getElementById('workspacePreviewContent');
     expect(preview.querySelectorAll('.git-diff-line.add').length).toBe(1);
     expect(preview.querySelectorAll('.git-diff-line.del').length).toBe(1);
+  });
+
+  it('提交信息输入框支持上下键翻看历史记忆', async () => {
+    mocks.gitStatus.mockResolvedValue({
+      success: true,
+      gitAvailable: true,
+      repos: [{ root: '/repo', name: 'repo', mode: 'root' }],
+      repo: { root: '/repo', branch: 'main', changes: [] },
+    });
+
+    await showGitView();
+    const input = document.getElementById('gitCommitMessage');
+    const press = (key) => input.dispatchEvent(new KeyboardEvent('keydown', {
+      key, bubbles: true, cancelable: true,
+    }));
+
+    press('ArrowUp');
+    expect(input.value).toBe('previous message');
+    press('ArrowUp');
+    expect(input.value).toBe('older message');
+    press('ArrowDown');
+    expect(input.value).toBe('previous message');
+    press('ArrowDown');
+    expect(input.value).toBe('');
+  });
+
+  it('提交成功后记住提交信息并可再次取回', async () => {    mocks.gitStatus.mockResolvedValue({
+      success: true,
+      gitAvailable: true,
+      repos: [{ root: '/repo', name: 'repo', mode: 'root' }],
+      repo: {
+        root: '/repo',
+        branch: 'main',
+        changes: [
+          { path: 'a.js', code: 'M', staged: true, unstaged: false, kind: 'tracked' },
+        ],
+      },
+    });
+
+    await showGitView();
+    const input = document.getElementById('gitCommitMessage');
+    input.value = 'new commit message';
+    input.dispatchEvent(new Event('input'));
+    document.getElementById('gitCommitBtn').click();
+    await flush();
+
+    const saved = storageSets.some(obj => (obj.gitCommitHistory?.['/repo'] || []).includes('new commit message'));
+    expect(saved).toBe(true);
+
+    input.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowUp', bubbles: true, cancelable: true }));
+    expect(input.value).toBe('new commit message');
+  });
+
+  it('历史标签渲染提交列表并可打开 commit diff', async () => {
+    mocks.gitStatus.mockResolvedValue({
+      success: true,
+      gitAvailable: true,
+      repos: [{ root: '/repo', name: 'repo', mode: 'root' }],
+      repo: { root: '/repo', branch: 'main', changes: [] },
+    });
+    mocks.gitLog.mockResolvedValue({
+      success: true,
+      commits: [
+        { hash: 'abcdef1234567890', shortHash: 'abcdef1', author: 'Tester', timestamp: 1700000000, subject: 'feat: add git view', refs: 'HEAD -> main' },
+      ],
+    });
+    mocks.gitShow.mockResolvedValue({
+      success: true,
+      hash: 'abcdef1234567890',
+      shortHash: 'abcdef1',
+      author: 'Tester',
+      timestamp: 1700000000,
+      subject: 'feat: add git view',
+      body: 'details',
+      diff: 'diff --git a/a.js b/a.js\n--- a/a.js\n+++ b/a.js\n@@ -1 +1 @@\n-old\n+new\n',
+      truncated: false,
+    });
+
+    await showGitView();
+    document.getElementById('gitTabHistory').dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    await flush();
+    await flush();
+
+    const content = document.getElementById('workspacePanelContent');
+    expect(mocks.gitLog).toHaveBeenCalledWith('/repo', 50);
+    expect(content.querySelectorAll('.git-commit-item')).toHaveLength(1);
+    expect(content.textContent).toContain('feat: add git view');
+
+    content.querySelector('.git-commit-item').dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    await flush();
+
+    expect(mocks.gitShow).toHaveBeenCalledWith('/repo', 'abcdef1234567890');
+    const preview = document.getElementById('workspacePreviewContent');
+    expect(preview.textContent).toContain('feat: add git view');
+    expect(preview.querySelectorAll('.git-diff-line.add').length).toBe(1);
+  });
+
+  it('分支按钮展示本地分支列表并支持切换', async () => {
+    mocks.gitStatus.mockResolvedValue({
+      success: true,
+      gitAvailable: true,
+      repos: [{ root: '/repo', name: 'repo', mode: 'root' }],
+      repo: { root: '/repo', branch: 'main', changes: [] },
+    });
+    mocks.gitBranches.mockResolvedValue({
+      success: true,
+      current: 'main',
+      detached: false,
+      branches: [
+        {
+          name: 'main',
+          upstream: 'origin/main',
+          sha: 'd1c061e',
+          author: 'xiweicheng',
+          subject: 'fix: 路径',
+          updatedAt: 1700000000,
+        },
+        {
+          name: 'dev',
+          upstream: '',
+          sha: 'c9ccc84',
+          author: 'Alice',
+          subject: 'feat: 新功能',
+          updatedAt: 1700000100,
+        },
+      ],
+      remotes: [
+        {
+          name: 'origin/dev',
+          sha: 'aaa1111',
+          author: 'Alice',
+          subject: 'feat: remote work',
+          updatedAt: 1700000200,
+        },
+      ],
+    });
+    mocks.gitCheckout.mockResolvedValue({ success: true, branch: 'dev' });
+    mocks.gitCheckoutRemote.mockResolvedValue({ success: true, branch: 'dev' });
+
+    await showGitView();
+    document.getElementById('gitBranchBtn').dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    await flush();
+
+    const menu = document.getElementById('gitBranchMenu');
+    const list = document.getElementById('gitBranchList');
+    expect(menu.style.display).toBe('');
+    expect(list.querySelectorAll('.git-branch-item')).toHaveLength(3);
+    expect(list.textContent).toContain('远程分支');
+    const current = list.querySelector('.git-branch-item.current');
+    expect(current?.textContent).toContain('main');
+    expect(current?.textContent).toContain('origin/main');
+    expect(current?.textContent).toContain('xiweicheng');
+    expect(current?.textContent).toContain('d1c061e');
+
+    // 点击远程分支 → 创建/切换本地跟踪分支
+    list.querySelector('[data-remote-ref="origin/dev"]').dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    await flush();
+    expect(mocks.gitCheckoutRemote).toHaveBeenCalledWith('/repo', 'origin/dev');
+
+    // 重新打开，搜索同时过滤本地与远程
+    document.getElementById('gitBranchBtn').dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    await flush();
+    const search = document.getElementById('gitBranchSearch');
+    search.value = 'dev';
+    search.dispatchEvent(new Event('input'));
+    expect(list.querySelectorAll('.git-branch-item')).toHaveLength(2);
+
+    list.querySelector('[data-branch="dev"]').dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    await flush();
+    expect(mocks.gitCheckout).toHaveBeenCalledWith('/repo', 'dev');
+  });
+
+  it('创建分支通过输入弹窗调用后端', async () => {
+    mocks.gitStatus.mockResolvedValue({
+      success: true,
+      gitAvailable: true,
+      repos: [{ root: '/repo', name: 'repo', mode: 'root' }],
+      repo: { root: '/repo', name: 'repo', branch: 'main', changes: [] },
+    });
+    mocks.gitBranches.mockResolvedValue({
+      success: true,
+      current: 'main',
+      detached: false,
+      branches: [{ name: 'main', upstream: 'origin/main' }],
+      remotes: [],
+    });
+    mocks.gitCreateBranch.mockResolvedValue({ success: true, branch: 'feat/x' });
+
+    await showGitView();
+    document.getElementById('gitBranchBtn').dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    await flush();
+
+    document.getElementById('gitCreateBranchBtn').dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    await flush();
+
+    const input = document.querySelector('.modal-overlay .modal-input');
+    expect(input).toBeTruthy();
+    input.value = 'feat/x';
+    document.querySelector('.modal-overlay .modal-btn-confirm').click();
+    await flush();
+
+    expect(mocks.gitCreateBranch).toHaveBeenCalledWith('/repo', 'feat/x');
+  });
+
+  it('远程操作按钮触发 fetch/pull/push 并刷新状态', async () => {
+    mocks.gitStatus.mockResolvedValue({
+      success: true,
+      gitAvailable: true,
+      repos: [{ root: '/repo', name: 'repo', mode: 'root' }],
+      repo: { root: '/repo', name: 'repo', branch: 'main', changes: [] },
+    });
+    mocks.gitRemote.mockResolvedValue({ success: true });
+
+    await showGitView();
+    mocks.gitStatus.mockClear();
+
+    document.getElementById('gitPullBtn').dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    await flush();
+
+    expect(mocks.gitRemote).toHaveBeenCalledWith('/repo', 'pull');
+    expect(mocks.gitStatus).toHaveBeenCalled();
+  });
+
+  it('仓库下拉使用自定义菜单并支持切换', async () => {
+    const repos = [
+      { root: '/repo', name: 'repo', mode: 'root' },
+      { root: '/repo2', name: 'repo2', mode: 'root' },
+    ];
+    mocks.gitStatus.mockResolvedValueOnce({
+      success: true,
+      gitAvailable: true,
+      repos,
+      repo: { root: '/repo', name: 'repo', branch: 'main', changes: [] },
+    });
+    mocks.gitStatus.mockResolvedValueOnce({
+      success: true,
+      gitAvailable: true,
+      repos,
+      repo: { root: '/repo2', name: 'repo2', branch: 'dev', changes: [] },
+    });
+
+    await showGitView();
+    expect(document.getElementById('gitRepoWrap').style.display).toBe('');
+    expect(document.getElementById('gitRepoName').textContent).toBe('repo');
+
+    document.getElementById('gitRepoBtn').dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    await flush();
+    const menu = document.getElementById('gitRepoMenu');
+    expect(menu.style.display).toBe('');
+    expect(menu.querySelectorAll('[data-repo]')).toHaveLength(2);
+
+    menu.querySelector('[data-repo="/repo2"]').dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    await flush();
+
+    expect(mocks.gitStatus).toHaveBeenLastCalledWith('/repo2');
+    expect(document.getElementById('gitRepoName').textContent).toBe('repo2');
+  });
+
+  it('未跟踪文件展示撤销入口并弹出回收站确认', async () => {
+    mocks.gitStatus.mockResolvedValue({
+      success: true,
+      gitAvailable: true,
+      repos: [{ root: '/repo', name: 'repo', mode: 'root' }],
+      repo: {
+        root: '/repo',
+        branch: 'main',
+        changes: [
+          { path: 'new.txt', code: 'U', staged: false, unstaged: true, kind: 'untracked' },
+        ],
+      },
+    });
+
+    await showGitView();
+    const row = document.querySelector('.git-change-item');
+    const discardBtn = row.querySelector('[data-action="discard"]');
+    expect(discardBtn).toBeTruthy();
+
+    discardBtn.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    await flush();
+
+    const modal = document.querySelector('.modal-overlay');
+    expect(modal).toBeTruthy();
+    expect(modal.textContent).toContain('回收站');
+    modal.querySelector('.modal-btn-cancel').dispatchEvent(new MouseEvent('click', { bubbles: true }));
+  });
+
+  it('勾选修改上次提交会填入上一条提交信息并带 amend 提交', async () => {
+    mocks.gitStatus.mockResolvedValue({
+      success: true,
+      gitAvailable: true,
+      repos: [{ root: '/repo', name: 'repo', mode: 'root' }],
+      repo: { root: '/repo', name: 'repo', branch: 'main', changes: [] },
+    });
+    mocks.gitLog.mockResolvedValue({
+      success: true,
+      commits: [{ hash: 'abc1234', shortHash: 'abc1234', author: 'Tester', timestamp: 1700000000, subject: 'feat: 上一次提交' }],
+    });
+    mocks.gitCommit.mockResolvedValue({ success: true });
+
+    await showGitView();
+    const checkbox = document.getElementById('gitAmendCheckbox');
+    const input = document.getElementById('gitCommitMessage');
+    checkbox.checked = true;
+    checkbox.dispatchEvent(new Event('change'));
+    await flush();
+
+    expect(mocks.gitLog).toHaveBeenCalledWith('/repo', 1);
+    expect(input.value).toBe('feat: 上一次提交');
+
+    document.getElementById('gitCommitBtn').dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    await flush();
+
+    expect(mocks.gitCommit).toHaveBeenCalledWith('/repo', 'feat: 上一次提交', { amend: true });
+    // 提交成功后复位 amend 状态
+    expect(checkbox.checked).toBe(false);
+  });
+
+  it('更多菜单可把当前改动保存到 stash', async () => {
+    mocks.gitStatus.mockResolvedValue({
+      success: true,
+      gitAvailable: true,
+      repos: [{ root: '/repo', name: 'repo', mode: 'root' }],
+      repo: { root: '/repo', name: 'repo', branch: 'main', changes: [] },
+    });
+    mocks.gitStashSave.mockResolvedValue({ success: true });
+
+    await showGitView();
+    document.getElementById('gitMoreBtn').dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    expect(document.getElementById('gitMoreMenu').style.display).toBe('');
+
+    document.getElementById('gitMoreStashSave').dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    await flush();
+
+    const dialog = document.querySelector('.modal-overlay');
+    const dialogInput = dialog.querySelector('.modal-input');
+    expect(dialogInput.value).toBe('WIP on main');
+    dialog.querySelector('.modal-btn-confirm').click();
+    await flush();
+
+    expect(mocks.gitStashSave).toHaveBeenCalledWith('/repo', 'WIP on main');
+  });
+
+  it('暂存列表展示记录并支持应用指定 stash', async () => {
+    mocks.gitStatus.mockResolvedValue({
+      success: true,
+      gitAvailable: true,
+      repos: [{ root: '/repo', name: 'repo', mode: 'root' }],
+      repo: { root: '/repo', name: 'repo', branch: 'main', changes: [] },
+    });
+    mocks.gitStashList.mockResolvedValue({
+      success: true,
+      stashes: [{ ref: 'stash@{0}', timestamp: 1700000000, subject: 'WIP on main' }],
+    });
+    mocks.gitStashAction.mockResolvedValue({ success: true });
+
+    await showGitView();
+    document.getElementById('gitMoreBtn').dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    document.getElementById('gitMoreStashList').dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    await flush();
+
+    expect(mocks.gitStashList).toHaveBeenCalledWith('/repo');
+    const overlay = document.querySelector('.git-stash-dialog').closest('.modal-overlay');
+    const row = overlay.querySelector('.git-stash-row');
+    expect(row.textContent).toContain('WIP on main');
+
+    row.querySelector('[data-stash-action="apply"]').dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    await flush();
+
+    expect(mocks.gitStashAction).toHaveBeenCalledWith('/repo', 'apply', 'stash@{0}');
+  });
+
+  it('丢弃全部更改需要二次确认', async () => {
+    mocks.gitStatus.mockResolvedValue({
+      success: true,
+      gitAvailable: true,
+      repos: [{ root: '/repo', name: 'repo', mode: 'root' }],
+      repo: { root: '/repo', name: 'repo', branch: 'main', changes: [] },
+    });
+    mocks.gitDiscardAll.mockResolvedValue({ success: true });
+
+    await showGitView();
+    document.getElementById('gitMoreBtn').dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    document.getElementById('gitMoreDiscardAll').dispatchEvent(new MouseEvent('click', { bubbles: true }));
+
+    const modal = document.querySelector('.modal-overlay');
+    expect(modal.textContent).toContain('丢弃');
+    modal.querySelector('.modal-btn-confirm').dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    await flush();
+
+    expect(mocks.gitDiscardAll).toHaveBeenCalledWith('/repo');
+  });
+
+  it('清理未跟踪文件需确认并提示清理数量', async () => {
+    mocks.gitStatus.mockResolvedValue({
+      success: true,
+      gitAvailable: true,
+      repos: [{ root: '/repo', name: 'repo', mode: 'root' }],
+      repo: { root: '/repo', name: 'repo', branch: 'main', changes: [] },
+    });
+    mocks.gitCleanUntracked.mockResolvedValue({
+      success: true, trashed: ['a.txt', 'b.txt'], failed: [], total: 2, truncated: false,
+    });
+
+    await showGitView();
+    document.getElementById('gitMoreBtn').dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    document.getElementById('gitMoreCleanUntracked').dispatchEvent(new MouseEvent('click', { bubbles: true }));
+
+    const modal = document.querySelector('.modal-overlay');
+    expect(modal.textContent).toContain('回收站');
+    modal.querySelector('.modal-btn-confirm').dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    await flush();
+
+    expect(mocks.gitCleanUntracked).toHaveBeenCalledWith('/repo');
+    expect(document.getElementById('toastContainer').textContent).toContain('2');
+  });
+
+  it('自动刷新在状态未变化时跳过重渲染', async () => {
+    mocks.gitStatus.mockResolvedValue({
+      success: true,
+      gitAvailable: true,
+      repos: [{ root: '/repo', name: 'repo', mode: 'root' }],
+      repo: { root: '/repo', name: 'repo', branch: 'main', changes: [] },
+    });
+
+    await showGitView();
+    const content = document.getElementById('workspacePanelContent');
+    content.innerHTML = '<div id="marker"></div>';
+    mocks.gitStatus.mockClear();
+
+    window.dispatchEvent(new Event('focus'));
+    await flush();
+    await flush();
+
+    expect(mocks.gitStatus).toHaveBeenCalled();
+    expect(content.querySelector('#marker')).toBeTruthy();
+  });
+
+  it('分支管理弹窗支持合并、重命名与强制删除', async () => {
+    mocks.gitStatus.mockResolvedValue({
+      success: true,
+      gitAvailable: true,
+      repos: [{ root: '/repo', name: 'repo', mode: 'root' }],
+      repo: { root: '/repo', name: 'repo', branch: 'main', changes: [] },
+    });
+    mocks.gitBranches.mockResolvedValue({
+      success: true,
+      current: 'main',
+      detached: false,
+      branches: [{ name: 'main', upstream: 'origin/main' }, { name: 'dev', upstream: '' }],
+      remotes: [],
+    });
+    mocks.gitMergeBranch.mockResolvedValue({ success: true });
+    mocks.gitRenameBranch.mockResolvedValue({ success: true, branch: 'dev2' });
+    mocks.gitDeleteBranch.mockResolvedValueOnce({ success: false, code: 'not_merged', error: 'not merged' });
+    mocks.gitDeleteBranch.mockResolvedValueOnce({ success: true, branch: 'dev' });
+
+    const openManage = async () => {
+      document.getElementById('gitManageBranchesBtn').dispatchEvent(new MouseEvent('click', { bubbles: true }));
+      await flush();
+    };
+
+    await showGitView();
+
+    // 合并到当前分支
+    await openManage();
+    let dialog = document.querySelector('.git-branch-manage-dialog');
+    expect(dialog).toBeTruthy();
+    expect(dialog.querySelectorAll('.git-branch-manage-row')).toHaveLength(2);
+    dialog.querySelector('[data-branch="dev"] [data-manage-action="merge"]')
+      .dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    await flush();
+    document.querySelector('.modal-overlay .modal-btn-confirm')
+      .dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    await flush();
+    expect(mocks.gitMergeBranch).toHaveBeenCalledWith('/repo', 'dev');
+
+    // 重命名
+    await openManage();
+    dialog = document.querySelector('.git-branch-manage-dialog');
+    dialog.querySelector('[data-branch="dev"] [data-manage-action="rename"]')
+      .dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    await flush();
+    const input = document.querySelector('.modal-overlay .modal-input');
+    input.value = 'dev2';
+    document.querySelector('.modal-overlay .modal-btn-confirm')
+      .dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    await flush();
+    expect(mocks.gitRenameBranch).toHaveBeenCalledWith('/repo', 'dev', 'dev2');
+
+    // 删除：未合并时二次确认强制删除
+    await openManage();
+    dialog = document.querySelector('.git-branch-manage-dialog');
+    dialog.querySelector('[data-branch="dev"] [data-manage-action="delete"]')
+      .dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    await flush();
+    document.querySelector('.modal-overlay .modal-btn-confirm')
+      .dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    await flush();
+    expect(mocks.gitDeleteBranch).toHaveBeenNthCalledWith(1, '/repo', 'dev', false);
+
+    const forceModal = document.querySelector('.modal-overlay');
+    expect(forceModal).toBeTruthy();
+    forceModal.querySelector('.modal-btn-confirm')
+      .dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    await flush();
+    expect(mocks.gitDeleteBranch).toHaveBeenNthCalledWith(2, '/repo', 'dev', true);
+  });
+
+  it('标签弹窗支持新建、推送与删除', async () => {
+    mocks.gitStatus.mockResolvedValue({
+      success: true,
+      gitAvailable: true,
+      repos: [{ root: '/repo', name: 'repo', mode: 'root' }],
+      repo: { root: '/repo', name: 'repo', branch: 'main', changes: [] },
+    });
+    mocks.gitTags.mockResolvedValue({
+      success: true,
+      tags: [{ name: 'v1.0.0', timestamp: 1700000000, subject: 'release' }],
+      truncated: false,
+    });
+    mocks.gitCreateTag.mockResolvedValue({ success: true, tag: 'v1.1.0' });
+    mocks.gitPushTag.mockResolvedValue({ success: true, tag: 'v1.0.0' });
+    mocks.gitDeleteTag.mockResolvedValue({ success: true, tag: 'v1.0.0' });
+
+    await showGitView();
+    document.getElementById('gitMoreBtn').dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    document.getElementById('gitMoreTags').dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    await flush();
+
+    const dialog = document.querySelector('.git-tag-dialog');
+    expect(dialog).toBeTruthy();
+    expect(dialog.querySelector('[data-tag="v1.0.0"]')).toBeTruthy();
+
+    // 推送
+    dialog.querySelector('[data-tag-action="push"]').dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    await flush();
+    expect(mocks.gitPushTag).toHaveBeenCalledWith('/repo', 'v1.0.0');
+
+    // 删除
+    dialog.querySelector('[data-tag-action="delete"]').dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    const confirm = document.querySelector('.modal-overlay .modal-btn-confirm');
+    confirm.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    await flush();
+    expect(mocks.gitDeleteTag).toHaveBeenCalledWith('/repo', 'v1.0.0');
+
+    // 新建
+    dialog.querySelector('#gitTagCreateBtn').dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    await flush();
+    const input = document.querySelector('.modal-overlay .modal-input');
+    input.value = 'v1.1.0';
+    document.querySelector('.modal-overlay .modal-btn-confirm')
+      .dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    await flush();
+    expect(mocks.gitCreateTag).toHaveBeenCalledWith('/repo', 'v1.1.0');
+
+    document.querySelectorAll('.modal-overlay').forEach(node => node.remove());
+  });
+
+  it('提交详情支持撤销提交与 cherry-pick', async () => {
+    mocks.gitStatus.mockResolvedValue({
+      success: true,
+      gitAvailable: true,
+      repos: [{ root: '/repo', name: 'repo', mode: 'root' }],
+      repo: { root: '/repo', name: 'repo', branch: 'main', changes: [] },
+    });
+    const commit = {
+      hash: 'abcdef1234567890', shortHash: 'abcdef1', author: 'Tester', timestamp: 1700000000, subject: 'feat: x', refs: 'HEAD -> main',
+    };
+    mocks.gitLog.mockResolvedValue({ success: true, commits: [commit] });
+    mocks.gitShow.mockResolvedValue({
+      success: true, ...commit, body: '', diff: 'diff --git a/a.js b/a.js\n', truncated: false,
+    });
+    mocks.gitRevert.mockResolvedValue({ success: true });
+    mocks.gitCherryPick.mockResolvedValue({ success: true });
+
+    await showGitView();
+    document.getElementById('gitTabHistory').dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    await flush();
+    await flush();
+    document.querySelector('.git-commit-item').dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    await flush();
+
+    const preview = document.getElementById('workspacePreviewContent');
+    const revertBtn = preview.querySelector('[data-commit-action="revert"]');
+    expect(revertBtn).toBeTruthy();
+    revertBtn.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    await flush();
+    document.querySelector('.modal-overlay .modal-btn-confirm')
+      .dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    await flush();
+    expect(mocks.gitRevert).toHaveBeenCalledWith('/repo', 'abcdef1234567890');
+
+    // 重新打开详情验证 cherry-pick
+    document.querySelector('.git-commit-item').dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    await flush();
+    preview.querySelector('[data-commit-action="cherry-pick"]')
+      .dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    await flush();
+    document.querySelector('.modal-overlay .modal-btn-confirm')
+      .dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    await flush();
+    expect(mocks.gitCherryPick).toHaveBeenCalledWith('/repo', 'abcdef1234567890');
+  });
+
+  it('历史搜索按关键字请求并展示空结果', async () => {
+    mocks.gitStatus.mockResolvedValue({
+      success: true,
+      gitAvailable: true,
+      repos: [{ root: '/repo', name: 'repo', mode: 'root' }],
+      repo: { root: '/repo', name: 'repo', branch: 'main', changes: [] },
+    });
+    mocks.gitLog.mockResolvedValue({ success: true, commits: [] });
+
+    await showGitView();
+    document.getElementById('gitTabHistory').dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    await flush();
+    await flush();
+
+    const search = document.getElementById('gitHistorySearch');
+    expect(document.getElementById('gitHistorySearchWrap').style.display).toBe('');
+    mocks.gitLog.mockClear();
+    search.value = 'alice';
+    search.dispatchEvent(new Event('input'));
+    await new Promise((resolve) => setTimeout(resolve, 320));
+    await flush();
+
+    expect(mocks.gitLog).toHaveBeenCalledWith('/repo', 50, { query: 'alice', branch: '', author: '', since: '', until: '' });
+  });
+
+  it('合并冲突时展示横幅与按侧解决按钮', async () => {
+    mocks.gitStatus.mockResolvedValue({
+      success: true,
+      gitAvailable: true,
+      repos: [{ root: '/repo', name: 'repo', mode: 'root' }],
+      repo: {
+        root: '/repo',
+        name: 'repo',
+        branch: 'main',
+        operation: 'merge',
+        conflictCount: 1,
+        changes: [{ path: 'a.js', kind: 'conflicted', code: '!', staged: false, unstaged: true, conflicted: true }],
+        totalChanges: 1,
+        truncatedChanges: false,
+      },
+    });
+    mocks.gitResolveConflict.mockResolvedValue({ success: true, path: 'a.js', strategy: 'ours' });
+
+    await showGitView();
+
+    const banner = document.getElementById('gitConflictBanner');
+    expect(banner.style.display).toBe('flex');
+    expect(document.getElementById('gitConflictTitle').textContent).toContain('合并');
+    expect(document.getElementById('gitConflictContinue').disabled).toBe(true);
+
+    const row = document.querySelector('.git-change-item');
+    expect(row.querySelector('[data-action="ours"]')).toBeTruthy();
+    expect(row.querySelector('[data-action="theirs"]')).toBeTruthy();
+
+    row.querySelector('[data-action="ours"]').dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    await flush();
+    expect(mocks.gitResolveConflict).toHaveBeenCalledWith('/repo', 'a.js', 'ours');
+  });
+
+  it('冲突解决后可继续或中止操作', async () => {
+    mocks.gitStatus.mockResolvedValue({
+      success: true,
+      gitAvailable: true,
+      repos: [{ root: '/repo', name: 'repo', mode: 'root' }],
+      repo: {
+        root: '/repo',
+        name: 'repo',
+        branch: 'main',
+        operation: 'rebase',
+        conflictCount: 0,
+        changes: [],
+        totalChanges: 0,
+        truncatedChanges: false,
+      },
+    });
+    mocks.gitContinueOperation.mockResolvedValue({ success: true, type: 'rebase' });
+    mocks.gitAbortOperation.mockResolvedValue({ success: true, type: 'rebase' });
+
+    await showGitView();
+    expect(document.getElementById('gitConflictBanner').style.display).toBe('flex');
+    expect(document.getElementById('gitConflictSub').textContent).toContain('可继续');
+
+    const continueBtn = document.getElementById('gitConflictContinue');
+    expect(continueBtn.disabled).toBe(false);
+    continueBtn.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    await flush();
+    expect(mocks.gitContinueOperation).toHaveBeenCalledWith('/repo');
+
+    document.getElementById('gitConflictAbort').dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    await flush();
+    document.querySelector('.modal-overlay .modal-btn-confirm')
+      .dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    await flush();
+    expect(mocks.gitAbortOperation).toHaveBeenCalledWith('/repo');
+  });
+
+  it('更多菜单支持强制推送与推送到指定远程', async () => {
+    mocks.gitStatus.mockResolvedValue({
+      success: true,
+      gitAvailable: true,
+      repos: [{ root: '/repo', name: 'repo', mode: 'root' }],
+      repo: { root: '/repo', name: 'repo', branch: 'main', changes: [] },
+    });
+    mocks.gitRemote.mockResolvedValue({ success: true });
+    mocks.gitRemotes.mockResolvedValue({ success: true, remotes: ['origin', 'upstream'] });
+
+    await showGitView();
+
+    // 强制推送
+    document.getElementById('gitMoreBtn').dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    document.getElementById('gitMorePushForce').dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    await flush();
+    document.querySelector('.modal-overlay .modal-btn-confirm')
+      .dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    await flush();
+    expect(mocks.gitRemote).toHaveBeenCalledWith('/repo', 'push', { forceWithLease: true });
+
+    // 推送到指定远程/分支
+    mocks.gitRemote.mockClear();
+    document.getElementById('gitMoreBtn').dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    document.getElementById('gitMorePushTo').dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    await flush();
+    const dialog = document.querySelector('.git-push-dialog');
+    expect(dialog).toBeTruthy();
+    dialog.querySelector('#gitPushRemote').value = 'upstream';
+    dialog.querySelector('#gitPushBranch').value = 'dev';
+    dialog.querySelector('.modal-btn-confirm').dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    await flush();
+    expect(mocks.gitRemote).toHaveBeenCalledWith('/repo', 'push', {
+      remote: 'upstream',
+      branch: 'dev',
+      setUpstream: true,
+    });
+  });
+
+  it('右键菜单支持忽略文件与查看文件历史', async () => {
+    mocks.gitStatus.mockResolvedValue({
+      success: true,
+      gitAvailable: true,
+      repos: [{ root: '/repo', name: 'repo', mode: 'root' }],
+      repo: {
+        root: '/repo',
+        name: 'repo',
+        branch: 'main',
+        changes: [{ path: 'notes.txt', kind: 'untracked', code: 'U', staged: false, unstaged: true, conflicted: false }],
+        totalChanges: 1,
+        truncatedChanges: false,
+      },
+    });
+    mocks.gitAddIgnore.mockResolvedValue({ success: true, added: true, pattern: 'notes.txt' });
+    mocks.gitFileHistory.mockResolvedValue({ success: true, commits: [] });
+
+    await showGitView();
+
+    const row = document.querySelector('.git-change-item');
+    row.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, clientX: 20, clientY: 20 }));
+    const menu = document.querySelector('.git-context-menu');
+    expect(menu).toBeTruthy();
+    expect(menu.querySelector('[data-context="ignore-ext"]')).toBeTruthy();
+    menu.querySelector('[data-context="ignore-file"]').dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    await flush();
+    expect(mocks.gitAddIgnore).toHaveBeenCalledWith('/repo', 'notes.txt');
+
+    // 状态刷新后行节点会重建，需要重新查询
+    const freshRow = document.querySelector('.git-change-item');
+    freshRow.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, clientX: 20, clientY: 20 }));
+    document.querySelector('.git-context-menu [data-context="history"]')
+      .dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    await flush();
+    expect(mocks.gitFileHistory).toHaveBeenCalledWith('/repo', 'notes.txt');
+    expect(document.querySelector('.git-file-history-dialog')).toBeTruthy();
+  });
+
+  it('历史筛选支持按分支与日期查询', async () => {
+    mocks.gitStatus.mockResolvedValue({
+      success: true,
+      gitAvailable: true,
+      repos: [{ root: '/repo', name: 'repo', mode: 'root' }],
+      repo: { root: '/repo', name: 'repo', branch: 'main', changes: [] },
+    });
+    mocks.gitBranches.mockResolvedValue({
+      success: true,
+      current: 'main',
+      detached: false,
+      branches: [{ name: 'main', upstream: '' }, { name: 'dev', upstream: '' }],
+      remotes: [],
+    });
+    mocks.gitLog.mockResolvedValue({ success: true, commits: [] });
+
+    await showGitView();
+    document.getElementById('gitTabHistory').dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    await flush();
+    await flush();
+
+    const branchSelect = document.getElementById('gitHistoryBranch');
+    expect(branchSelect.querySelector('option[value="dev"]')).toBeTruthy();
+    branchSelect.value = 'dev';
+    branchSelect.dispatchEvent(new Event('change'));
+    await flush();
+    expect(mocks.gitLog).toHaveBeenCalledWith('/repo', 50, {
+      query: '', branch: 'dev', author: '', since: '', until: '',
+    });
+
+    document.getElementById('gitHistorySince').value = '2024-01-01';
+    document.getElementById('gitHistorySince').dispatchEvent(new Event('change'));
+    await flush();
+    expect(mocks.gitLog).toHaveBeenCalledWith('/repo', 50, {
+      query: '', branch: 'dev', author: '', since: '2024-01-01', until: '',
+    });
+  });
+
+  it('历史筛选支持按作者查询', async () => {
+    mocks.gitStatus.mockResolvedValue({
+      success: true,
+      gitAvailable: true,
+      repos: [{ root: '/repo', name: 'repo', mode: 'root' }],
+      repo: { root: '/repo', name: 'repo', branch: 'main', changes: [] },
+    });
+    mocks.gitBranches.mockResolvedValue({ success: true, current: 'main', branches: [], remotes: [] });
+    mocks.gitLogAuthors.mockResolvedValue({ success: true, authors: ['Alice', 'Bob'] });
+    mocks.gitLog.mockResolvedValue({ success: true, commits: [] });
+
+    await showGitView();
+    document.getElementById('gitTabHistory').dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    await flush();
+    await flush();
+
+    const select = document.getElementById('gitHistoryAuthor');
+    expect(select.querySelector('option[value="Bob"]')).toBeTruthy();
+    mocks.gitLog.mockClear();
+    select.value = 'Bob';
+    select.dispatchEvent(new Event('change'));
+    await flush();
+
+    expect(mocks.gitLog).toHaveBeenCalledWith('/repo', 50, {
+      query: '', branch: '', author: 'Bob', since: '', until: '',
+    });
+  });
+
+  it('历史提交按 graph 前缀渲染拓扑列', async () => {
+    mocks.gitStatus.mockResolvedValue({
+      success: true,
+      gitAvailable: true,
+      repos: [{ root: '/repo', name: 'repo', mode: 'root' }],
+      repo: { root: '/repo', name: 'repo', branch: 'main', changes: [] },
+    });
+    mocks.gitBranches.mockResolvedValue({ success: true, current: 'main', branches: [], remotes: [] });
+    mocks.gitLogAuthors.mockResolvedValue({ success: true, authors: [] });
+    mocks.gitLog.mockResolvedValue({
+      success: true,
+      graph: true,
+      commits: [{
+        hash: 'aaa111bbb', shortHash: 'aaa111b', author: 'Alice', timestamp: 1700000000,
+        subject: 'merge', refs: '', graph: '*', graphAbove: [],
+      }, {
+        hash: 'ccc222ddd', shortHash: 'ccc222d', author: 'Bob', timestamp: 1700000001,
+        subject: 'feat', refs: '', graph: '| *', graphAbove: ['|\\'],
+      }],
+    });
+
+    await showGitView();
+    document.getElementById('gitTabHistory').dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    await flush();
+    await flush();
+
+    const graphs = Array.from(document.querySelectorAll('.git-commit-graph'));
+    expect(graphs).toHaveLength(2);
+    expect(graphs[0].textContent).toBe('*');
+    expect(graphs[1].textContent).toBe('|\\\n| *');
+    expect(document.querySelectorAll('.git-graph-c1').length).toBeGreaterThan(0);
+  });
+
+  it('历史支持加载更多', async () => {
+    mocks.gitStatus.mockResolvedValue({
+      success: true,
+      gitAvailable: true,
+      repos: [{ root: '/repo', name: 'repo', mode: 'root' }],
+      repo: { root: '/repo', name: 'repo', branch: 'main', changes: [] },
+    });
+    mocks.gitBranches.mockResolvedValue({ success: true, current: 'main', branches: [], remotes: [] });
+    mocks.gitLogAuthors.mockResolvedValue({ success: true, authors: [] });
+    const first = {
+      hash: 'aaa111bbb', shortHash: 'aaa111b', author: 'Alice', timestamp: 1700000000,
+      subject: 'one', refs: '', graph: '*', graphAbove: [],
+    };
+    mocks.gitLog.mockResolvedValueOnce({ success: true, graph: true, hasMore: true, commits: [first] });
+    mocks.gitLog.mockResolvedValueOnce({ success: true, graph: true, hasMore: false, commits: [first] });
+
+    await showGitView();
+    document.getElementById('gitTabHistory').dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    await flush();
+    await flush();
+
+    const more = document.querySelector('[data-history-more]');
+    expect(more).toBeTruthy();
+    more.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    await flush();
+
+    expect(mocks.gitLog).toHaveBeenLastCalledWith('/repo', 100);
+    expect(document.querySelector('[data-history-more]')).toBeFalsy();
+  });
+
+  it('变更列表可切换为目录树并折叠目录', async () => {
+    mocks.gitStatus.mockResolvedValue({
+      success: true,
+      gitAvailable: true,
+      repos: [{ root: '/repo', name: 'repo', mode: 'root' }],
+      repo: {
+        root: '/repo',
+        name: 'repo',
+        branch: 'main',
+        changes: [
+          { path: 'a.js', kind: 'tracked', code: 'M', staged: false, unstaged: true },
+          { path: 'src/b.js', kind: 'tracked', code: 'M', staged: false, unstaged: true },
+          { path: 'src/c.js', kind: 'tracked', code: 'M', staged: false, unstaged: true },
+        ],
+        totalChanges: 3,
+        truncatedChanges: false,
+      },
+    });
+
+    await showGitView();
+    const toggle = document.querySelector('[data-changes-view="tree"]');
+    expect(toggle).toBeTruthy();
+    toggle.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    await flush();
+
+    const dir = document.querySelector('.git-tree-dir');
+    expect(dir).toBeTruthy();
+    expect(dir.querySelector('.git-tree-name').textContent).toBe('src');
+    expect(document.querySelectorAll('.git-change-item')).toHaveLength(3);
+    expect(document.querySelector('[data-path="src/b.js"]')).toBeTruthy();
+
+    dir.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    await flush();
+    expect(document.querySelectorAll('.git-change-item')).toHaveLength(1);
+    expect(document.querySelector('[data-path="a.js"]')).toBeTruthy();
+  });
+
+  it('提交详情支持检出、重置、创建分支与比较', async () => {
+    const commit = {
+      hash: 'abcdef1234567890', shortHash: 'abcdef1', author: 'Tester', timestamp: 1700000000, subject: 'feat: x',
+    };
+    mocks.gitStatus.mockResolvedValue({
+      success: true,
+      gitAvailable: true,
+      repos: [{ root: '/repo', name: 'repo', mode: 'root' }],
+      repo: { root: '/repo', name: 'repo', branch: 'main', changes: [] },
+    });
+    mocks.gitLog.mockResolvedValue({ success: true, commits: [commit] });
+    mocks.gitShow.mockResolvedValue({
+      success: true, ...commit, body: '', diff: 'diff --git a/a.js b/a.js\n--- a/a.js\n+++ b/a.js\n@@ -1 +1 @@\n-a\n+b\n',
+    });
+    mocks.gitCheckoutDetached.mockResolvedValue({ success: true, ref: commit.hash });
+    mocks.gitReset.mockResolvedValue({ success: true });
+    mocks.gitCreateBranchAt.mockResolvedValue({ success: true, branch: 'feature-x' });
+    mocks.gitCompare.mockResolvedValue({ success: true, diff: 'diff --git a/a.js b/a.js\n--- a/a.js\n+++ b/a.js\n@@ -1 +1 @@\n-x\n+y\n' });
+
+    const openDetail = async () => {
+      document.getElementById('gitTabHistory').dispatchEvent(new MouseEvent('click', { bubbles: true }));
+      await flush();
+      document.querySelector('.git-commit-item').dispatchEvent(new MouseEvent('click', { bubbles: true }));
+      await flush();
+    };
+
+    await showGitView();
+    await openDetail();
+
+    const preview = document.getElementById('workspacePreviewContent');
+    preview.querySelector('[data-commit-action="checkout"]').dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    await flush();
+    document.querySelector('.modal-overlay .modal-btn-confirm')
+      .dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    await flush();
+    expect(mocks.gitCheckoutDetached).toHaveBeenCalledWith('/repo', commit.hash);
+
+    await openDetail();
+    preview.querySelector('[data-commit-action="reset"]').dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    await flush();
+    expect(document.querySelector('.git-reset-dialog')).toBeTruthy();
+    document.querySelector('[data-reset-mode="soft"]').dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    await flush();
+    expect(mocks.gitReset).toHaveBeenCalledWith('/repo', 'soft', commit.hash);
+
+    await openDetail();
+    preview.querySelector('[data-commit-action="branch-at"]').dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    await flush();
+    const input = document.querySelector('.modal-overlay .modal-input');
+    input.value = 'feature-x';
+    document.querySelector('.modal-overlay .modal-btn-confirm')
+      .dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    await flush();
+    expect(mocks.gitCreateBranchAt).toHaveBeenCalledWith('/repo', 'feature-x', commit.hash);
+
+    await openDetail();
+    preview.querySelector('[data-commit-action="compare"]').dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    await flush();
+    expect(mocks.gitCompare).toHaveBeenCalledWith('/repo', commit.hash, 'HEAD');
+    expect(preview.querySelectorAll('.git-diff-line.add').length).toBe(1);
+  });
+
+  it('更多菜单支持合并最近提交', async () => {
+    mocks.gitStatus.mockResolvedValue({
+      success: true,
+      gitAvailable: true,
+      repos: [{ root: '/repo', name: 'repo', mode: 'root' }],
+      repo: { root: '/repo', name: 'repo', branch: 'main', changes: [] },
+    });
+    mocks.gitSquash.mockResolvedValue({ success: true, count: 3 });
+
+    await showGitView();
+    document.getElementById('gitMoreBtn').dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    document.getElementById('gitMoreSquash').dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    await flush();
+
+    const dialog = document.querySelector('.git-squash-dialog');
+    expect(dialog).toBeTruthy();
+    dialog.querySelector('#gitSquashCount').value = '3';
+    dialog.querySelector('#gitSquashMessage').value = 'squashed message';
+    dialog.querySelector('.modal-btn-confirm').dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    await flush();
+    expect(mocks.gitSquash).toHaveBeenCalledWith('/repo', 3, 'squashed message');
+  });
+
+  it('远程管理支持新增与删除远程', async () => {
+    mocks.gitStatus.mockResolvedValue({
+      success: true,
+      gitAvailable: true,
+      repos: [{ root: '/repo', name: 'repo', mode: 'root' }],
+      repo: { root: '/repo', name: 'repo', branch: 'main', changes: [] },
+    });
+    mocks.gitRemotes.mockResolvedValue({ success: true, remotes: ['origin'] });
+    mocks.gitRemoteAdd.mockResolvedValue({ success: true, name: 'upstream' });
+    mocks.gitRemoteRemove.mockResolvedValue({ success: true, name: 'origin' });
+
+    await showGitView();
+    document.getElementById('gitMoreBtn').dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    document.getElementById('gitMoreRemotes').dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    await flush();
+
+    const dialog = document.querySelector('.git-remote-dialog');
+    expect(dialog).toBeTruthy();
+    expect(dialog.querySelector('[data-remote-action="remove"]')).toBeTruthy();
+
+    dialog.querySelector('#gitRemoteName').value = 'upstream';
+    dialog.querySelector('#gitRemoteUrl').value = 'git@github.com:o/r.git';
+    dialog.querySelector('#gitRemoteAddBtn').dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    await flush();
+    expect(mocks.gitRemoteAdd).toHaveBeenCalledWith('/repo', 'upstream', 'git@github.com:o/r.git');
+
+    dialog.querySelector('[data-remote-action="remove"]').dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    await flush();
+    document.querySelector('.modal-overlay .modal-btn-confirm')
+      .dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    await flush();
+    expect(mocks.gitRemoteRemove).toHaveBeenCalledWith('/repo', 'origin');
   });
 });

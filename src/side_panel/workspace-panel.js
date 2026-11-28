@@ -15,6 +15,7 @@ import {
 } from './workspace-manager.js';
 import { createWorkdirBrowserView } from './workdir-browser.js';
 import { showGitView, hideGitView, resetGitView, refreshGitView } from './git-panel.js';
+import { showInputDialog } from './input-dialog.js';
 import logger from '../shared/logger.js';
 import { showToast, copyToClipboard, clampPanelToViewport, releasePanelClamp } from './utils.js';
 import { getSideRailSlot } from './side-rail.js';
@@ -720,10 +721,129 @@ export function initWorkspacePanel() {
             <line x1="5" y1="12" x2="19" y2="12"/>
           </svg>
         </button>
-        <select class="workspace-git-repo-select" id="gitRepoSelect" title="${t('gitView.branch')}" style="display:none;"></select>
-        <span class="workspace-git-branch" id="gitBranch"></span>
+        <div class="workspace-git-remote-group">
+          <button class="workspace-toolbar-btn" id="gitFetchBtn" title="${t('gitView.fetch')}">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" width="14" height="14">
+              <path d="M20 16.6A4.5 4.5 0 0 0 18 8h-1.3A7 7 0 1 0 5 15"/>
+              <polyline points="8 17 12 21 16 17"/>
+              <line x1="12" y1="12" x2="12" y2="21"/>
+            </svg>
+          </button>
+          <button class="workspace-toolbar-btn" id="gitPullBtn" title="${t('gitView.pull')}">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" width="14" height="14">
+              <line x1="12" y1="3" x2="12" y2="15"/>
+              <polyline points="7 10 12 15 17 10"/>
+              <line x1="5" y1="21" x2="19" y2="21"/>
+            </svg>
+          </button>
+          <button class="workspace-toolbar-btn" id="gitPushBtn" title="${t('gitView.push')}">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" width="14" height="14">
+              <line x1="12" y1="21" x2="12" y2="9"/>
+              <polyline points="7 14 12 9 17 14"/>
+              <line x1="5" y1="3" x2="19" y2="3"/>
+            </svg>
+          </button>
+        </div>
+        <div class="workspace-git-more-wrap" id="gitMoreWrap">
+          <button class="workspace-toolbar-btn" id="gitMoreBtn" title="${t('gitView.moreActions')}">
+            <svg viewBox="0 0 24 24" fill="currentColor" width="14" height="14">
+              <circle cx="5" cy="12" r="1.6"/>
+              <circle cx="12" cy="12" r="1.6"/>
+              <circle cx="19" cy="12" r="1.6"/>
+            </svg>
+          </button>
+          <div class="git-more-menu" id="gitMoreMenu" style="display:none;">
+            <button class="git-more-item" id="gitMoreStashSave" type="button">${t('gitView.stashSave')}</button>
+            <button class="git-more-item" id="gitMoreStashList" type="button">${t('gitView.stashList')}</button>
+            <button class="git-more-item" id="gitMoreTags" type="button">${t('gitView.tagsMenu')}</button>
+            <div class="git-more-divider"></div>
+            <button class="git-more-item" id="gitMorePullRebase" type="button">${t('gitView.pullRebase')}</button>
+            <button class="git-more-item" id="gitMorePullFf" type="button">${t('gitView.pullFfOnly')}</button>
+            <button class="git-more-item" id="gitMorePushForce" type="button">${t('gitView.pushForce')}</button>
+            <button class="git-more-item" id="gitMorePushTo" type="button">${t('gitView.pushTo')}</button>
+            <button class="git-more-item" id="gitMoreSquash" type="button">${t('gitView.squashMenu')}</button>
+            <button class="git-more-item" id="gitMoreRemotes" type="button">${t('gitView.remoteManage')}</button>
+            <button class="git-more-item" id="gitMoreWorktrees" type="button">${t('gitView.worktreeManage')}</button>
+            <button class="git-more-item" id="gitMoreIgnore" type="button">${t('gitView.ignoreManage')}</button>
+            <button class="git-more-item" id="gitMoreReflog" type="button">${t('gitView.reflogMenu')}</button>
+            <div class="git-more-divider"></div>
+            <button class="git-more-item" id="gitMoreUndoCommit" type="button">${t('gitView.undoCommit')}</button>
+            <div class="git-more-divider"></div>
+            <button class="git-more-item danger" id="gitMoreDiscardAll" type="button">${t('gitView.discardAll')}</button>
+            <button class="git-more-item danger" id="gitMoreCleanUntracked" type="button">${t('gitView.cleanUntracked')}</button>
+          </div>
+        </div>
+        <div class="workspace-git-repo-wrap" id="gitRepoWrap" style="display:none;">
+          <button class="workspace-git-repo-btn" id="gitRepoBtn" type="button" title="${t('gitView.switchRepo')}">
+            <span id="gitRepoName"></span>
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" width="12" height="12">
+              <polyline points="6 9 12 15 18 9"/>
+            </svg>
+          </button>
+          <div class="git-repo-menu" id="gitRepoMenu" style="display:none;"></div>
+        </div>
+        <div class="workspace-git-branch-wrap" id="gitBranchWrap" style="display:none;">
+          <button class="workspace-git-branch-btn" id="gitBranchBtn" type="button" title="${t('gitView.switchBranch')}">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" width="12" height="12">
+              <line x1="6" y1="3" x2="6" y2="15"/>
+              <circle cx="18" cy="6" r="3"/>
+              <circle cx="6" cy="18" r="3"/>
+              <path d="M18 9a9 9 0 0 1-9 9"/>
+            </svg>
+            <span id="gitBranchName"></span>
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" width="12" height="12">
+              <polyline points="6 9 12 15 18 9"/>
+            </svg>
+          </button>
+          <div class="git-branch-menu" id="gitBranchMenu" style="display:none;">
+            <div class="git-branch-search-wrap">
+              <input class="git-branch-search" id="gitBranchSearch" type="text" placeholder="${t('gitView.branchSearchPlaceholder')}" autocomplete="off" spellcheck="false">
+            </div>
+            <div class="git-branch-actions">
+              <button class="git-branch-action" id="gitCreateBranchBtn" type="button">
+                <span class="git-branch-action-plus">＋</span>
+                <span>${t('gitView.createBranch')}</span>
+              </button>
+              <button class="git-branch-action" id="gitManageBranchesBtn" type="button">
+                <span>${t('gitView.manageBranches')}</span>
+              </button>
+            </div>
+            <div class="git-branch-list" id="gitBranchList"></div>
+          </div>
+        </div>
       </div>
       <div class="workspace-git-scope-note" id="gitScopeNote" style="display:none;"></div>
+      <div class="git-subtabs" id="gitSubtabs" style="display:none;">
+        <button class="git-subtab active" id="gitTabChanges" type="button">${t('gitView.changesTab')}</button>
+        <button class="git-subtab" id="gitTabHistory" type="button">${t('gitView.historyTab')}</button>
+      </div>
+      <div class="git-history-search-wrap" id="gitHistorySearchWrap" style="display:none;">
+        <input class="git-history-search" id="gitHistorySearch" type="text" placeholder="${t('gitView.historySearchPlaceholder')}" autocomplete="off" spellcheck="false">
+        <div class="git-history-filter-row">
+          <select class="git-history-select" id="gitHistoryBranch">
+            <option value="">${t('gitView.allBranches')}</option>
+          </select>
+          <select class="git-history-select" id="gitHistoryAuthor">
+            <option value="">${t('gitView.authorFilterAll')}</option>
+          </select>
+        </div>
+        <div class="git-history-filter-row git-history-date-row">
+          <input class="git-history-date" id="gitHistorySince" type="date" title="${t('gitView.sinceDate')}">
+          <span class="git-history-filter-sep">${t('gitView.dateRangeSep')}</span>
+          <input class="git-history-date" id="gitHistoryUntil" type="date" title="${t('gitView.untilDate')}">
+          <button class="git-history-clear" id="gitHistoryClear" type="button" style="display:none;">${t('gitView.historyClearFilters')}</button>
+        </div>
+      </div>
+      <div class="git-conflict-banner" id="gitConflictBanner" style="display:none;">
+        <div class="git-conflict-info">
+          <div class="git-conflict-title" id="gitConflictTitle"></div>
+          <div class="git-conflict-sub" id="gitConflictSub"></div>
+        </div>
+        <div class="git-conflict-actions">
+          <button class="git-conflict-btn primary" id="gitConflictContinue" type="button">${t('gitView.conflictContinue')}</button>
+          <button class="git-conflict-btn" id="gitConflictAbort" type="button">${t('gitView.conflictAbort')}</button>
+        </div>
+      </div>
       <!-- 排序标题行 -->
       <div class="workspace-file-header">
         <div class="workspace-file-select" id="workspaceSelectAll" title="${t('workspace.selectAllToggle')}">
@@ -744,7 +864,10 @@ export function initWorkspacePanel() {
       </div>
       <!-- Git 提交区（仅 Git 视图显示） -->
       <div class="workspace-git-commit" id="workspaceGitCommit" style="display:none;">
-        <textarea id="gitCommitMessage" class="workspace-git-commit-input" rows="2" placeholder="${t('gitView.commitPlaceholder')}"></textarea>
+        <label class="git-amend-toggle" id="gitAmendLabel" title="${t('gitView.amend')}" aria-label="${t('gitView.amend')}">
+          <input type="checkbox" id="gitAmendCheckbox">
+        </label>
+        <textarea id="gitCommitMessage" class="workspace-git-commit-input" rows="1" placeholder="${t('gitView.commitPlaceholder')}"></textarea>
         <button id="gitCommitBtn" class="workspace-git-commit-btn">${t('gitView.commit')}</button>
       </div>
       <!-- 预览遮罩层 -->
@@ -1073,7 +1196,8 @@ function bindEvents() {
   // 虚拟滚动：scroll 事件触发重新渲染（requestAnimationFrame 节流）
   let scrollRafId = null;
   document.getElementById('workspacePanelContent').addEventListener('scroll', () => {
-    if (!virtualScrollState) return;
+    // Git 视图复用同一个滚动容器，历史列表滚动不能触发文件列表的虚拟滚动重建
+    if (!virtualScrollState || panelView === 'git') return;
     if (scrollRafId) cancelAnimationFrame(scrollRafId);
     scrollRafId = requestAnimationFrame(() => {
       scrollRafId = null;
@@ -1456,6 +1580,8 @@ async function switchPanelView(view) {
   panelView = view;
   updateViewTabs();
   if (view === 'git') {
+    // 离开文件视图后清掉虚拟滚动状态，避免 Git 视图滚动时误触发文件列表重渲染
+    virtualScrollState = null;
     await showGitView();
     return;
   }
@@ -1668,7 +1794,8 @@ function renderFileItemHtml(entry) {
  * 虚拟滚动：只渲染可视区域 + 缓冲区的文件项
  */
 function renderVirtualScroll() {
-  if (!virtualScrollState) return;
+  // Git 视图内容由 git-panel 负责，任何遗留的虚拟滚动状态都不能覆盖它
+  if (!virtualScrollState || panelView === 'git') return;
   const { sorted } = virtualScrollState;
   const content = document.getElementById('workspacePanelContent');
   const containerHeight = content.clientHeight;
@@ -1887,6 +2014,8 @@ function handleFileListDragStart(e) {
  * 键盘事件处理（绑定到 content 容器）
  */
 async function handleFileListKeydown(e) {
+  // Git 视图复用同一容器，文件列表快捷键不能作用于 Git 内容
+  if (panelView === 'git') return;
   // 输入框中不处理（搜索框、输入对话框等）
   const tag = e.target.tagName;
   if (tag === 'INPUT' || tag === 'TEXTAREA') return;
@@ -6327,48 +6456,6 @@ async function showFileInfo(filePath, fileName, type) {
   }
 }
 
-/**
- * 显示输入对话框（自定义 UI，返回 Promise<string|null>）
- */
-function showInputDialog(title, defaultValue = '', placeholder = '') {
-  return new Promise((resolve) => {
-    const overlay = document.createElement('div');
-    overlay.className = 'modal-overlay show';
-    overlay.innerHTML = `
-      <div class="modal-container input-dialog" style="min-width:320px;">
-        <div class="modal-title">${escapeHtml(title)}</div>
-        <input type="text" class="modal-input" value="${escapeHtml(defaultValue)}" placeholder="${escapeHtml(placeholder)}" autofocus style="width:100%;padding:8px 12px;border:1px solid var(--border-default);border-radius:6px;font-size:14px;margin:8px 0;box-sizing:border-box;">
-        <div class="modal-actions" style="display:flex;justify-content:flex-end;gap:8px;margin-top:12px;">
-          <button class="modal-btn-cancel" style="padding:6px 16px;border:1px solid var(--border-default);border-radius:6px;background:var(--bg-surface);cursor:pointer;">${t('workspace.cancel')}</button>
-          <button class="modal-btn-confirm" style="padding:6px 16px;border:none;border-radius:6px;background:var(--info-500);color:var(--text-inverse);cursor:pointer;">${t('workspace.confirm')}</button>
-        </div>
-      </div>`;
-    document.body.appendChild(overlay);
-
-    const input = overlay.querySelector('.modal-input');
-    const confirmBtn = overlay.querySelector('.modal-btn-confirm');
-    const cancelBtn = overlay.querySelector('.modal-btn-cancel');
-
-    const cleanup = () => {
-      overlay.remove();
-    };
-
-    const doConfirm = () => {
-      const val = input.value.trim();
-      cleanup();
-      resolve(val || null);
-    };
-
-    confirmBtn.addEventListener('click', doConfirm);
-    cancelBtn.addEventListener('click', () => { cleanup(); resolve(null); });
-    input.addEventListener('keydown', (e) => {
-      if (e.key === 'Enter') doConfirm();
-      if (e.key === 'Escape') { cleanup(); resolve(null); }
-    });
-    // 自动聚焦
-    setTimeout(() => input.select(), 50);
-  });
-}
 
 /**
  * 切换工作目录弹窗（会话级）：列出 allowedPaths 供选择，支持手动输入绝对路径
