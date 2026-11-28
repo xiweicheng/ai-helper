@@ -429,6 +429,8 @@
     "currentBranch": "不能删除当前所在的分支",
     "mergeFailed": "合并分支失败：{message}",
     "mergeConflict": "合并产生冲突，请在编辑器中解决冲突后再继续",
+    "branchUpstreamFailed": "设置分支上游失败：{message}",
+    "remoteBranchDeleteFailed": "删除远端分支失败：{message}",
     "mergeSameBranch": "不能把当前分支合并到自身",
     "tagFailed": "读取标签失败：{message}",
     "tagInvalidName": "标签名不合法",

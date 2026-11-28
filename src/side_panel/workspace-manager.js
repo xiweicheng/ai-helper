@@ -871,6 +871,13 @@ export async function gitStashList(repoRoot) {
 }
 
 /**
+ * 查看 stash 的 diff
+ */
+export async function gitStashDiff(repoRoot, ref) {
+  return agentRequest('/api/git/stash-diff', { repo: repoRoot, ref });
+}
+
+/**
  * 保存当前改动到 stash
  */
 export async function gitStashSave(repoRoot, message) {
@@ -963,6 +970,20 @@ export async function gitAddIgnore(repoRoot, pattern) {
  */
 export async function gitIgnoreList(repoRoot) {
   return agentRequest('/api/git/ignore-list', { repo: repoRoot });
+}
+
+/**
+ * 读取 .git/info/exclude
+ */
+export async function gitExcludeGet(repoRoot) {
+  return agentRequest('/api/git/exclude-list', { repo: repoRoot });
+}
+
+/**
+ * 保存 .git/info/exclude
+ */
+export async function gitExcludeSave(repoRoot, content) {
+  return agentRequest('/api/git/exclude-save', { repo: repoRoot, content });
 }
 
 /**
@@ -1156,8 +1177,27 @@ export async function gitRenameBranch(repoRoot, branch, newName) {
 /**
  * 把指定分支合并到当前分支
  */
-export async function gitMergeBranch(repoRoot, branch) {
-  return agentRequest('/api/git/branches-merge', { repo: repoRoot, branch });
+export async function gitMergeBranch(repoRoot, branch, options = {}) {
+  return agentRequest('/api/git/branches-merge', {
+    repo: repoRoot,
+    branch,
+    noFf: !!options.noFf,
+    squash: !!options.squash,
+  });
+}
+
+/**
+ * 设置 / 取消分支上游
+ */
+export async function gitSetBranchUpstream(repoRoot, branch, upstream) {
+  return agentRequest('/api/git/branch-upstream', { repo: repoRoot, branch, upstream });
+}
+
+/**
+ * 删除远端分支
+ */
+export async function gitDeleteRemoteBranch(repoRoot, remote, branch) {
+  return agentRequest('/api/git/remote-branch-delete', { repo: repoRoot, remote, branch });
 }
 
 /**

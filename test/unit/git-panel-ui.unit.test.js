@@ -16,6 +16,7 @@ const mocks = vi.hoisted(() => ({
   gitCreateBranch: vi.fn(),
   gitCheckoutRemote: vi.fn(),
   gitStashList: vi.fn(),
+  gitStashDiff: vi.fn(),
   gitStashSave: vi.fn(),
   gitStashAction: vi.fn(),
   gitUndoCommit: vi.fn(),
@@ -24,6 +25,8 @@ const mocks = vi.hoisted(() => ({
   gitDeleteBranch: vi.fn(),
   gitRenameBranch: vi.fn(),
   gitMergeBranch: vi.fn(),
+  gitSetBranchUpstream: vi.fn(),
+  gitDeleteRemoteBranch: vi.fn(),
   gitTags: vi.fn(),
   gitCreateTag: vi.fn(),
   gitDeleteTag: vi.fn(),
@@ -39,6 +42,8 @@ const mocks = vi.hoisted(() => ({
   gitIgnoreList: vi.fn(),
   gitIgnoreRemove: vi.fn(),
   gitIgnoreSave: vi.fn(),
+  gitExcludeGet: vi.fn(),
+  gitExcludeSave: vi.fn(),
   gitWorktrees: vi.fn(),
   gitWorktreeAdd: vi.fn(),
   gitWorktreeRemove: vi.fn(),
@@ -74,6 +79,7 @@ vi.mock('../../src/side_panel/workspace-manager.js', () => ({
   gitCreateBranch: (...args) => mocks.gitCreateBranch(...args),
   gitCheckoutRemote: (...args) => mocks.gitCheckoutRemote(...args),
   gitStashList: (...args) => mocks.gitStashList(...args),
+  gitStashDiff: (...args) => mocks.gitStashDiff(...args),
   gitStashSave: (...args) => mocks.gitStashSave(...args),
   gitStashAction: (...args) => mocks.gitStashAction(...args),
   gitUndoCommit: (...args) => mocks.gitUndoCommit(...args),
@@ -82,6 +88,8 @@ vi.mock('../../src/side_panel/workspace-manager.js', () => ({
   gitDeleteBranch: (...args) => mocks.gitDeleteBranch(...args),
   gitRenameBranch: (...args) => mocks.gitRenameBranch(...args),
   gitMergeBranch: (...args) => mocks.gitMergeBranch(...args),
+  gitSetBranchUpstream: (...args) => mocks.gitSetBranchUpstream(...args),
+  gitDeleteRemoteBranch: (...args) => mocks.gitDeleteRemoteBranch(...args),
   gitTags: (...args) => mocks.gitTags(...args),
   gitCreateTag: (...args) => mocks.gitCreateTag(...args),
   gitDeleteTag: (...args) => mocks.gitDeleteTag(...args),
@@ -97,6 +105,8 @@ vi.mock('../../src/side_panel/workspace-manager.js', () => ({
   gitIgnoreList: (...args) => mocks.gitIgnoreList(...args),
   gitIgnoreRemove: (...args) => mocks.gitIgnoreRemove(...args),
   gitIgnoreSave: (...args) => mocks.gitIgnoreSave(...args),
+  gitExcludeGet: (...args) => mocks.gitExcludeGet(...args),
+  gitExcludeSave: (...args) => mocks.gitExcludeSave(...args),
   gitWorktrees: (...args) => mocks.gitWorktrees(...args),
   gitWorktreeAdd: (...args) => mocks.gitWorktreeAdd(...args),
   gitWorktreeRemove: (...args) => mocks.gitWorktreeRemove(...args),
@@ -168,6 +178,7 @@ function buildDom() {
       <select id="gitHistoryAuthor"><option value="">全部作者</option></select>
       <input id="gitHistorySince" type="date" />
       <input id="gitHistoryUntil" type="date" />
+      <button id="gitHistoryClear" type="button" style="display:none;"></button>
     </div>
     <div id="gitConflictBanner" style="display:none;">
       <div id="gitConflictTitle"></div>
@@ -194,6 +205,7 @@ function buildDom() {
         <button id="gitMoreRemotes" type="button"></button>
         <button id="gitMoreWorktrees" type="button"></button>
         <button id="gitMoreIgnore" type="button"></button>
+        <button id="gitMoreExclude" type="button"></button>
         <button id="gitMoreReflog" type="button"></button>
         <button id="gitMoreUndoCommit" type="button"></button>
         <button id="gitMoreDiscardAll" type="button"></button>
@@ -235,6 +247,7 @@ describe('git-panel 渲染与 diff 预览', () => {
     mocks.gitCreateBranch.mockReset();
     mocks.gitCheckoutRemote.mockReset();
     mocks.gitStashList.mockReset();
+    mocks.gitStashDiff.mockReset();
     mocks.gitStashSave.mockReset();
     mocks.gitStashAction.mockReset();
     mocks.gitUndoCommit.mockReset();
@@ -243,6 +256,8 @@ describe('git-panel 渲染与 diff 预览', () => {
     mocks.gitDeleteBranch.mockReset();
     mocks.gitRenameBranch.mockReset();
     mocks.gitMergeBranch.mockReset();
+    mocks.gitSetBranchUpstream.mockReset();
+    mocks.gitDeleteRemoteBranch.mockReset();
     mocks.gitTags.mockReset();
     mocks.gitCreateTag.mockReset();
     mocks.gitDeleteTag.mockReset();
@@ -258,6 +273,8 @@ describe('git-panel 渲染与 diff 预览', () => {
     mocks.gitIgnoreList.mockReset();
     mocks.gitIgnoreRemove.mockReset();
     mocks.gitIgnoreSave.mockReset();
+    mocks.gitExcludeGet.mockReset();
+    mocks.gitExcludeSave.mockReset();
     mocks.gitWorktrees.mockReset();
     mocks.gitWorktreeAdd.mockReset();
     mocks.gitWorktreeRemove.mockReset();
@@ -717,6 +734,70 @@ describe('git-panel 渲染与 diff 预览', () => {
     expect(mocks.gitStashAction).toHaveBeenCalledWith('/repo', 'apply', 'stash@{0}');
   });
 
+  it('stash 支持查看 diff 预览', async () => {
+    mocks.gitStatus.mockResolvedValue({
+      success: true,
+      gitAvailable: true,
+      repos: [{ root: '/repo', name: 'repo', mode: 'root' }],
+      repo: { root: '/repo', name: 'repo', branch: 'main', changes: [] },
+    });
+    mocks.gitStashList.mockResolvedValue({
+      success: true,
+      stashes: [{ ref: 'stash@{0}', timestamp: 1700000000, subject: 'WIP on main' }],
+    });
+    mocks.gitStashDiff.mockResolvedValue({
+      success: true,
+      patch: 'diff --git a/a.txt b/a.txt\n@@ -1 +1 @@\n+hello\n',
+    });
+
+    await showGitView();
+    document.getElementById('gitMoreBtn').dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    document.getElementById('gitMoreStashList').dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    await flush();
+
+    const overlay = document.querySelector('.git-stash-dialog').closest('.modal-overlay');
+    overlay.querySelector('[data-stash-action="view"]').dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    await flush();
+
+    expect(mocks.gitStashDiff).toHaveBeenCalledWith('/repo', 'stash@{0}');
+    const preview = document.getElementById('workspacePreviewContent');
+    expect(preview.textContent).toContain('+hello');
+    expect(document.getElementById('workspacePreviewArea').style.display).toBe('flex');
+  });
+
+  it('历史筛选支持所有分支', async () => {
+    mocks.gitStatus.mockResolvedValue({
+      success: true,
+      gitAvailable: true,
+      repos: [{ root: '/repo', name: 'repo', mode: 'root' }],
+      repo: { root: '/repo', name: 'repo', branch: 'main', changes: [] },
+    });
+    mocks.gitBranches.mockResolvedValue({
+      success: true,
+      current: 'main',
+      branches: [{ name: 'main', upstream: '' }],
+      remotes: [],
+    });
+    mocks.gitLog.mockResolvedValue({ success: true, commits: [] });
+
+    await showGitView();
+    document.getElementById('gitTabHistory').dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    await flush();
+    await flush();
+
+    const select = document.getElementById('gitHistoryBranch');
+    const allOption = document.createElement('option');
+    allOption.value = '__all__';
+    select.appendChild(allOption);
+    select.value = '__all__';
+    select.dispatchEvent(new Event('change'));
+    await flush();
+
+    expect(mocks.gitLog).toHaveBeenLastCalledWith('/repo', 50, {
+      query: '', branch: '', author: '', since: '', until: '', all: true,
+    });
+  });
+
   it('丢弃全部更改需要二次确认', async () => {
     mocks.gitStatus.mockResolvedValue({
       success: true,
@@ -820,7 +901,7 @@ describe('git-panel 渲染与 diff 预览', () => {
     document.querySelector('.modal-overlay .modal-btn-confirm')
       .dispatchEvent(new MouseEvent('click', { bubbles: true }));
     await flush();
-    expect(mocks.gitMergeBranch).toHaveBeenCalledWith('/repo', 'dev');
+    expect(mocks.gitMergeBranch).toHaveBeenCalledWith('/repo', 'dev', { noFf: false, squash: false });
 
     // 重命名
     await openManage();
@@ -1161,6 +1242,42 @@ describe('git-panel 渲染与 diff 预览', () => {
     });
   });
 
+  it('历史筛选可一键清空', async () => {
+    mocks.gitStatus.mockResolvedValue({
+      success: true,
+      gitAvailable: true,
+      repos: [{ root: '/repo', name: 'repo', mode: 'root' }],
+      repo: { root: '/repo', name: 'repo', branch: 'main', changes: [] },
+    });
+    mocks.gitBranches.mockResolvedValue({
+      success: true,
+      current: 'main',
+      branches: [{ name: 'main', upstream: '' }, { name: 'dev', upstream: '' }],
+      remotes: [],
+    });
+    mocks.gitLog.mockResolvedValue({ success: true, commits: [] });
+
+    await showGitView();
+    document.getElementById('gitTabHistory').dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    await flush();
+    await flush();
+
+    const branchSelect = document.getElementById('gitHistoryBranch');
+    branchSelect.value = 'dev';
+    branchSelect.dispatchEvent(new Event('change'));
+    await flush();
+
+    const clearBtn = document.getElementById('gitHistoryClear');
+    expect(clearBtn.style.display).not.toBe('none');
+
+    clearBtn.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    await flush();
+
+    expect(mocks.gitLog).toHaveBeenLastCalledWith('/repo', 50);
+    expect(clearBtn.style.display).toBe('none');
+    expect(branchSelect.value).toBe('');
+  });
+
   it('历史筛选支持按作者查询', async () => {
     mocks.gitStatus.mockResolvedValue({
       success: true,
@@ -1189,7 +1306,7 @@ describe('git-panel 渲染与 diff 预览', () => {
     });
   });
 
-  it('历史提交按 graph 前缀渲染拓扑列', async () => {
+  it('历史提交按父子关系渲染拓扑图', async () => {
     mocks.gitStatus.mockResolvedValue({
       success: true,
       gitAvailable: true,
@@ -1198,16 +1315,19 @@ describe('git-panel 渲染与 diff 预览', () => {
     });
     mocks.gitBranches.mockResolvedValue({ success: true, current: 'main', branches: [], remotes: [] });
     mocks.gitLogAuthors.mockResolvedValue({ success: true, authors: [] });
+    const commit = (hash, subject, parents, refs = '') => ({
+      hash, shortHash: hash.slice(0, 7), author: 'Alice', timestamp: 1700000000, subject, parents, refs,
+    });
     mocks.gitLog.mockResolvedValue({
       success: true,
       graph: true,
-      commits: [{
-        hash: 'aaa111bbb', shortHash: 'aaa111b', author: 'Alice', timestamp: 1700000000,
-        subject: 'merge', refs: '', graph: '*', graphAbove: [],
-      }, {
-        hash: 'ccc222ddd', shortHash: 'ccc222d', author: 'Bob', timestamp: 1700000001,
-        subject: 'feat', refs: '', graph: '| *', graphAbove: ['|\\'],
-      }],
+      commits: [
+        commit('aaaaaaa111', 'tip', ['bbbbbbb111'], 'HEAD -> main'),
+        commit('bbbbbbb111', 'merge', ['ccccccc111', 'ddddddd111']),
+        commit('ccccccc111', 'main line', ['eeeeeee111']),
+        commit('ddddddd111', 'side line', ['eeeeeee111']),
+        commit('eeeeeee111', 'base', []),
+      ],
     });
 
     await showGitView();
@@ -1216,10 +1336,13 @@ describe('git-panel 渲染与 diff 预览', () => {
     await flush();
 
     const graphs = Array.from(document.querySelectorAll('.git-commit-graph'));
-    expect(graphs).toHaveLength(2);
-    expect(graphs[0].textContent).toBe('*');
-    expect(graphs[1].textContent).toBe('|\\\n| *');
-    expect(document.querySelectorAll('.git-graph-c1').length).toBeGreaterThan(0);
+    expect(graphs).toHaveLength(5);
+    // 合并提交产生分叉泳道，宽度固定为两条泳道
+    expect(graphs[0].getAttribute('width')).toBe('28');
+    expect(graphs[1].querySelectorAll('path').length).toBeGreaterThanOrEqual(3);
+    // HEAD 使用空心节点
+    expect(document.querySelectorAll('.git-commit-graph circle.head')).toHaveLength(1);
+    expect(document.querySelectorAll('.git-commit-graph circle').length).toBe(5);
   });
 
   it('历史支持加载更多', async () => {

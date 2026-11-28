@@ -132,8 +132,8 @@ describe('工作目录范围', () => {
 
 describe('提交历史解析', () => {
   it('解析多条记录与装饰引用', () => {
-    const output = 'h1\x1fs1\x1fAlice\x1f1700000000\x1ffeat: one\x1fHEAD -> main, origin/main\x1e\n'
-      + 'h2\x1fs2\x1fBob\x1f1700000100\x1ffix: two\x1f\x1e\n';
+    const output = 'h1\x1fs1\x1fAlice\x1f1700000000\x1ffeat: one\x1fHEAD -> main, origin/main\x1fp1 p2\x1e\n'
+      + 'h2\x1fs2\x1fBob\x1f1700000100\x1ffix: two\x1f\x1f\x1e\n';
     const commits = parseLogOutput(output);
     expect(commits).toHaveLength(2);
     expect(commits[0]).toMatchObject({
@@ -143,8 +143,10 @@ describe('提交历史解析', () => {
       timestamp: 1700000000,
       subject: 'feat: one',
       refs: 'HEAD -> main, origin/main',
+      parents: ['p1', 'p2'],
     });
     expect(commits[1].refs).toBe('');
+    expect(commits[1].parents).toEqual([]);
   });
 
   it('空输出返回空列表', () => {

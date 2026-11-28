@@ -15174,6 +15174,41 @@ body {
   overflow-y: auto;
 }
 
+.git-branch-section-title {
+  margin-top: 10px;
+  padding-top: 8px;
+  border-top: 1px solid var(--border-subtle);
+  font-size: 11px;
+  color: var(--text-tertiary);
+}
+
+.git-merge-desc {
+  margin: 8px 0 10px;
+  font-size: 12px;
+  line-height: 1.6;
+  color: var(--text-secondary);
+}
+
+.git-merge-option {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 0;
+  font-size: 12px;
+  color: var(--text-primary);
+  cursor: pointer;
+}
+
+.git-merge-option input {
+  accent-color: var(--brand-fill);
+}
+
+.git-exclude-hint {
+  margin: 6px 0 8px;
+  font-size: 11px;
+  color: var(--text-tertiary);
+}
+
 .git-branch-manage-row {
   display: flex;
   align-items: center;
@@ -15185,6 +15220,14 @@ body {
 .git-branch-manage-info {
   flex: 1;
   min-width: 0;
+}
+
+.git-branch-manage-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 4px;
+  max-width: 58%;
 }
 
 .git-branch-manage-name {
@@ -15854,6 +15897,17 @@ body {
   padding: 4px 6px 10px;
 }
 
+/* 拓扑模式：固定行高且去掉上下 padding，保证分支线跨行连续 */
+.git-history.with-graph {
+  padding: 2px 4px 6px;
+}
+
+.git-history.with-graph .git-commit-item {
+  height: 40px;
+  padding: 0 4px;
+  align-items: center;
+}
+
 .git-commit-item {
   display: flex;
   align-items: flex-start;
@@ -15865,22 +15919,33 @@ body {
 
 .git-commit-graph {
   flex-shrink: 0;
-  margin: 0;
-  padding: 0;
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-  font-size: 11px;
-  line-height: 15px;
-  color: var(--text-tertiary);
-  white-space: pre;
+  display: block;
+  height: 40px;
   user-select: none;
 }
 
-.git-graph-c0 { color: var(--info-500); }
-.git-graph-c1 { color: var(--success-500); }
-.git-graph-c2 { color: var(--warning-500); }
-.git-graph-c3 { color: var(--danger-500); }
-.git-graph-c4 { color: var(--brand-fill); }
-.git-graph-c5 { color: var(--text-secondary); }
+.git-commit-graph path {
+  stroke: currentColor;
+  fill: none;
+  stroke-width: 1.5;
+}
+
+.git-commit-graph circle {
+  fill: currentColor;
+}
+
+.git-commit-graph circle.head {
+  fill: var(--bg-surface);
+  stroke: currentColor;
+  stroke-width: 2;
+}
+
+.git-commit-graph .g0 { color: var(--info-500); }
+.git-commit-graph .g1 { color: var(--success-500); }
+.git-commit-graph .g2 { color: var(--warning-500); }
+.git-commit-graph .g3 { color: var(--danger-500); }
+.git-commit-graph .g4 { color: var(--brand-fill); }
+.git-commit-graph .g5 { color: var(--text-secondary); }
 
 .git-history-more {
   display: block;
@@ -16111,6 +16176,24 @@ body {
   flex-shrink: 0;
   font-size: 11px;
   color: var(--text-tertiary);
+}
+
+.git-history-clear {
+  flex-shrink: 0;
+  height: 26px;
+  padding: 0 8px;
+  border: none;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--text-tertiary);
+  font-size: 11px;
+  font-family: inherit;
+  cursor: pointer;
+}
+
+.git-history-clear:hover {
+  background: var(--bg-hover);
+  color: var(--text-primary);
 }
 
 /* 右键菜单（挂到 body，避免面板 transform 影响定位） */

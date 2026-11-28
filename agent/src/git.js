@@ -5,8 +5,8 @@
 //   - 所有命令都以 argv 形式 spawn，不经过 shell，避免路径/引号注入。
 //   - 仓库路径不接受客户端任意指定，必须能在 discoverRepos(workdir) 的结果中命中。
 import { spawn } from 'child_process';
-import { existsSync, lstatSync, readFileSync, readdirSync, realpathSync, statSync, writeFileSync } from 'fs';
-import { basename, delimiter, isAbsolute, join, relative, resolve, sep } from 'path';
+import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, statSync, writeFileSync } from 'fs';
+import { basename, delimiter, dirname, isAbsolute, join, relative, resolve, sep } from 'path';
 import { moveToTrash } from './trash.js';
 
 const GIT_TIMEOUT_MS = 20000;
@@ -845,6 +845,20 @@ export async function runStashAction(repoRoot, action, ref) {
 }
 
 /**
+ * 查看指定 stash 的补丁内容
+ * @param {string} repoRoot
+ * @param {string} ref
+ */
+export async function getStashDiff(repoRoot, ref) {
+  if (!isValidStashRef(ref)) {
+    return { error: 'invalid stash reference' };
+  }
+  const res = await runGit(['stash', 'show', '-p', '--no-color', ref], repoRoot, { timeoutMs: 30000 });
+  if (!res.ok) return { error: res.stderr || res.stdout || 'git stash show failed' };
+  return { patch: res.stdout, truncated: res.truncated };
+}
+
+/**
  * 撤销上一次提交（保留改动到工作区/暂存区）
  */
 export async function undoLastCommit(repoRoot) {
@@ -902,7 +916,7 @@ export function parseLogOutput(output) {
     .map(record => record.replace(/^\n+/, ''))
     .filter(Boolean)
     .map((record) => {
-      const [hash, shortHash, author, timestamp, subject, refs] = record.split('\x1f');
+      const [hash, shortHash, author, timestamp, subject, refs, parents] = record.split('\x1f');
       if (!hash || !shortHash) return null;
       return {
         hash,
@@ -911,6 +925,7 @@ export function parseLogOutput(output) {
         timestamp: Number(timestamp) || 0,
         subject: subject || '',
         refs: refs || '',
+        parents: parents ? parents.split(' ').filter(Boolean) : [],
       };
     })
     .filter(Boolean);
@@ -932,7 +947,7 @@ export function parseGraphLogOutput(output) {
       const last = lines.pop() || '';
       const parts = last.split('\x1f');
       const graph = parts.shift() || '';
-      const [hash, shortHash, author, timestamp, subject, refs] = parts;
+      const [hash, shortHash, author, timestamp, subject, refs, parents] = parts;
       if (!hash || !shortHash) return null;
       return {
         hash,
@@ -941,6 +956,7 @@ export function parseGraphLogOutput(output) {
         timestamp: Number(timestamp) || 0,
         subject: subject || '',
         refs: refs || '',
+        parents: parents ? parents.split(' ').filter(Boolean) : [],
         graph: graph.replace(/\s+$/, ''),
         graphAbove: lines.map(line => line.replace(/\s+$/, '')).filter(Boolean),
       };
@@ -970,20 +986,20 @@ export async function getLog(repoRoot, limit, options = {}) {
   const since = String(options.since || '').trim();
   const until = String(options.until || '').trim();
   const author = String(options.author || '').trim();
+  const all = !!options.all;
   // 关键字过滤是取出后再筛，拓扑线会错位，因此搜索时不画图
   const withGraph = options.graph !== false && !query;
   // 非搜索场景多取一条用于判断是否还有更早的提交
   const scanLimit = query
     ? Math.max(max, SEARCH_SCAN_LIMIT)
     : Math.min(MAX_LOG_LIMIT, max + 1);
-  const format = withGraph
-    ? `%x1f${['%H', '%h', '%an', '%at', '%s', '%D'].join('%x1f')}%x1e`
-    : `${['%H', '%h', '%an', '%at', '%s', '%D'].join('%x1f')}%x1e`;
+  const format = `${['%H', '%h', '%an', '%at', '%s', '%D', '%P'].join('%x1f')}%x1e`;
   const args = [
     '--no-optional-locks', '-c', 'core.quotepath=false',
     'log', `--max-count=${scanLimit}`, `--pretty=format:${format}`,
   ];
-  if (withGraph) args.push('--graph');
+  // 拓扑图由前端根据 %P 父子关系自行布局，这里只保证提交顺序稳定
+  if (withGraph) args.push('--date-order');
   if (since) args.push(`--since=${since}`);
   if (until) args.push(`--until=${until}`);
   if (author) {
@@ -998,6 +1014,8 @@ export async function getLog(repoRoot, limit, options = {}) {
       return { error: 'invalid branch name' };
     }
     args.push(branch);
+  } else if (all) {
+    args.push('--all');
   }
   args.push('--');
   const res = await runGit(args, repoRoot);
@@ -1008,7 +1026,7 @@ export async function getLog(repoRoot, limit, options = {}) {
     }
     return { error: res.stderr || res.stdout || 'git log failed' };
   }
-  let commits = withGraph ? parseGraphLogOutput(res.stdout) : parseLogOutput(res.stdout);
+  let commits = parseLogOutput(res.stdout);
   let hasMore = false;
   if (query) {
     const needle = query.toLowerCase();
@@ -1218,6 +1236,51 @@ export async function saveGitignore(repoRoot, content) {
   }
   const filePath = join(repoRoot, '.gitignore');
   try {
+    writeFileSync(filePath, content, 'utf8');
+  } catch (err) {
+    return { ok: false, code: 'failed', error: err.message };
+  }
+  return { ok: true };
+}
+
+/**
+ * 解析 `.git/info/exclude` 的实际路径（兼容 worktree / submodule）
+ * @param {string} repoRoot
+ */
+async function resolveExcludePath(repoRoot) {
+  const res = await runGit(['rev-parse', '--git-path', 'info/exclude'], repoRoot);
+  if (!res.ok || !res.stdout.trim()) return null;
+  return resolve(repoRoot, res.stdout.trim());
+}
+
+/**
+ * 读取本地私有忽略文件 `.git/info/exclude`
+ * @param {string} repoRoot
+ */
+export async function getInfoExclude(repoRoot) {
+  const filePath = await resolveExcludePath(repoRoot);
+  if (!filePath) return { error: 'cannot resolve .git/info/exclude' };
+  if (!existsSync(filePath)) return { exists: false, content: '' };
+  try {
+    return { exists: true, content: readFileSync(filePath, 'utf8') };
+  } catch (err) {
+    return { error: err.message };
+  }
+}
+
+/**
+ * 保存 `.git/info/exclude`
+ * @param {string} repoRoot
+ * @param {string} content
+ */
+export async function saveInfoExclude(repoRoot, content) {
+  if (typeof content !== 'string' || content.length > 1024 * 1024 || content.includes('\0')) {
+    return { ok: false, code: 'invalid_content', error: 'invalid content' };
+  }
+  const filePath = await resolveExcludePath(repoRoot);
+  if (!filePath) return { ok: false, code: 'failed', error: 'cannot resolve .git/info/exclude' };
+  try {
+    mkdirSync(dirname(filePath), { recursive: true });
     writeFileSync(filePath, content, 'utf8');
   } catch (err) {
     return { ok: false, code: 'failed', error: err.message };
@@ -1841,8 +1904,9 @@ export async function renameBranch(repoRoot, name, newName) {
  * 把指定分支合并到当前分支
  * @param {string} repoRoot
  * @param {string} name
+ * @param {{ noFf?: boolean, squash?: boolean }} [options]
  */
-export async function mergeBranch(repoRoot, name) {
+export async function mergeBranch(repoRoot, name, options = {}) {
   const branch = typeof name === 'string' ? name.trim() : '';
   if (!branch || branch.startsWith('-')) {
     return { ok: false, code: 'invalid_name', error: 'invalid branch name' };
@@ -1856,7 +1920,11 @@ export async function mergeBranch(repoRoot, name) {
   if (info.current === branch) {
     return { ok: false, code: 'same_branch', error: 'cannot merge current branch' };
   }
-  const res = await runGit(['merge', '--no-edit', branch], repoRoot, { timeoutMs: 60000 });
+  const args = ['merge', '--no-edit'];
+  if (options.squash) args.push('--squash');
+  else if (options.noFf) args.push('--no-ff');
+  args.push(branch);
+  const res = await runGit(args, repoRoot, { timeoutMs: 60000 });
   const text = `${res.stdout}\n${res.stderr}`.trim();
   if (!res.ok) {
     const conflict = /CONFLICT|conflict/i.test(text);
@@ -1868,7 +1936,74 @@ export async function mergeBranch(repoRoot, name) {
       stderr: res.stderr,
     };
   }
+  return { ok: true, stdout: res.stdout, stderr: res.stderr, squashed: !!options.squash };
+}
+
+/**
+ * 删除远端分支
+ * @param {string} repoRoot
+ * @param {string} remote
+ * @param {string} branch
+ */
+export async function deleteRemoteBranch(repoRoot, remote, branch) {
+  const remoteName = typeof remote === 'string' ? remote.trim() : '';
+  const branchName = typeof branch === 'string' ? branch.trim() : '';
+  if (!remoteName || !branchName || remoteName.startsWith('-') || branchName.startsWith('-')) {
+    return { ok: false, code: 'invalid_name', error: 'invalid remote or branch name' };
+  }
+  if (!/^[A-Za-z0-9._/-]+$/.test(remoteName) || !/^[A-Za-z0-9._/-]+$/.test(branchName)) {
+    return { ok: false, code: 'invalid_name', error: 'invalid remote or branch name' };
+  }
+  const remotes = await getRemotes(repoRoot);
+  if (remotes.error) return { ok: false, code: 'failed', error: remotes.error };
+  if (!remotes.remotes.some(item => (typeof item === 'string' ? item : item.name) === remoteName)) {
+    return { ok: false, code: 'not_found', error: 'remote not found' };
+  }
+  const res = await runGit(['push', remoteName, '--delete', branchName], repoRoot, {
+    timeoutMs: REMOTE_TIMEOUT_MS,
+  });
+  if (!res.ok) {
+    return {
+      ok: false,
+      code: 'failed',
+      error: (res.stderr || res.stdout || 'git push --delete failed').trim(),
+    };
+  }
   return { ok: true, stdout: res.stdout, stderr: res.stderr };
+}
+
+/**
+ * 设置 / 取消本地分支的上游
+ * @param {string} repoRoot
+ * @param {string} branch
+ * @param {string} upstream 形如 origin/main；为空表示取消
+ */
+export async function setBranchUpstream(repoRoot, branch, upstream) {
+  const branchName = typeof branch === 'string' ? branch.trim() : '';
+  const upstreamName = typeof upstream === 'string' ? upstream.trim() : '';
+  if (!branchName || branchName.startsWith('-')) {
+    return { ok: false, code: 'invalid_name', error: 'invalid branch name' };
+  }
+  if (upstreamName && (!/^[A-Za-z0-9._/-]+$/.test(upstreamName) || upstreamName.startsWith('-'))) {
+    return { ok: false, code: 'invalid_name', error: 'invalid upstream name' };
+  }
+  const info = await getBranches(repoRoot);
+  if (info.error) return { ok: false, code: 'failed', error: info.error };
+  if (!info.branches.some(item => item.name === branchName)) {
+    return { ok: false, code: 'not_found', error: 'branch not found' };
+  }
+  const args = upstreamName
+    ? ['branch', `--set-upstream-to=${upstreamName}`, branchName]
+    : ['branch', '--unset-upstream', branchName];
+  const res = await runGit(args, repoRoot, { timeoutMs: 30000 });
+  if (!res.ok) {
+    return {
+      ok: false,
+      code: 'failed',
+      error: (res.stderr || res.stdout || 'git branch upstream failed').trim(),
+    };
+  }
+  return { ok: true, upstream: upstreamName };
 }
 
 /**

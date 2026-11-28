@@ -429,6 +429,8 @@
     "currentBranch": "Cannot delete the current branch",
     "mergeFailed": "Failed to merge branch: {message}",
     "mergeConflict": "Merge produced conflicts. Resolve them in your editor before continuing",
+    "branchUpstreamFailed": "Failed to set branch upstream: {message}",
+    "remoteBranchDeleteFailed": "Failed to delete remote branch: {message}",
     "mergeSameBranch": "Cannot merge the current branch into itself",
     "tagFailed": "Failed to load tags: {message}",
     "tagInvalidName": "Invalid tag name",

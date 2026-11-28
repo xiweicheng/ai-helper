@@ -765,6 +765,7 @@ export function initWorkspacePanel() {
             <button class="git-more-item" id="gitMoreRemotes" type="button">${t('gitView.remoteManage')}</button>
             <button class="git-more-item" id="gitMoreWorktrees" type="button">${t('gitView.worktreeManage')}</button>
             <button class="git-more-item" id="gitMoreIgnore" type="button">${t('gitView.ignoreManage')}</button>
+            <button class="git-more-item" id="gitMoreExclude" type="button">${t('gitView.excludeMenu')}</button>
             <button class="git-more-item" id="gitMoreReflog" type="button">${t('gitView.reflogMenu')}</button>
             <div class="git-more-divider"></div>
             <button class="git-more-item" id="gitMoreUndoCommit" type="button">${t('gitView.undoCommit')}</button>
