@@ -9,7 +9,7 @@ vi.mock('../../src/shared/logger.js', () => ({
 
 import logger from '../../src/shared/logger.js';
 import {
-  getWorkspaceRoot, getHomeDir, getAgentStatusDetail, resetWorkspaceRoot, getAgentConfig, pickDirectory,
+  getWorkspaceRoot, getHomeDir, getAgentStatusDetail, resetWorkspaceRoot, getAgentConfig, pickDirectory, gitLog,
 } from '../../src/side_panel/workspace-manager.js';
 
 globalThis.chrome = {
@@ -50,6 +50,19 @@ describe('探测型请求失败降噪（代理不可达 → debug 降级）', ()
     await expect(getAgentStatusDetail()).resolves.toBeNull();
     expect(logger.warn).not.toHaveBeenCalled();
     expect(logger.debug).toHaveBeenCalledTimes(2);
+  });
+
+  it('gitLog 会把「所有分支」标记透传给 Agent', async () => {
+    globalThis.fetch.mockResolvedValue({
+      ok: true,
+      json: async () => ({ success: true, commits: [] }),
+    });
+    await gitLog('/repo', 50, { all: true, branch: '', author: 'Alice' });
+    const [url, init] = globalThis.fetch.mock.calls[0];
+    expect(url).toContain('/api/git/log');
+    expect(JSON.parse(init.body)).toMatchObject({
+      repo: '/repo', limit: 50, all: true, author: 'Alice',
+    });
   });
 
   it('非网络异常（响应解析失败）：返回 null 且保留 warn 便于诊断', async () => {

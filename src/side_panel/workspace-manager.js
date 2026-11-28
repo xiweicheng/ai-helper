@@ -927,6 +927,7 @@ export async function gitLog(repoRoot, limit = 50, options = {}) {
   if (options.until) payload.until = options.until;
   if (options.author) payload.author = options.author;
   if (options.graph === false) payload.graph = false;
+  if (options.all) payload.all = true;
   return agentRequest('/api/git/log', payload);
 }
 

@@ -154,6 +154,14 @@ registerTranslations('zh', {
     ignoreSaved: '已保存 .gitignore',
     historyLoadMore: '加载更多',
     historyClearFilters: '清空',
+    moreGroupStash: '暂存（Stash）',
+    moreGroupSync: '拉取 / 推送',
+    moreGroupCommit: '提交操作',
+    moreGroupRepo: '仓库维护',
+    moreGroupDanger: '危险操作',
+    signGood: '已签名',
+    signBad: '签名异常',
+    signUnknown: '签名未验证',
     reflogMenu: 'Reflog 恢复…',
     reflogTitle: '操作记录（reflog）',
     reflogEmpty: '暂无操作记录',
@@ -290,8 +298,8 @@ registerTranslations('zh', {
     squashDone: '已合并最近 {count} 个提交',
     remoteManage: '远程管理…',
     remoteManageTitle: '远程管理',
-    remoteNamePlaceholder: '远程名称，例如 upstream',
-    remoteUrlPlaceholder: '远程地址，例如 git@github.com:owner/repo.git',
+    remoteNamePlaceholder: '名称，如 upstream',
+    remoteUrlPlaceholder: '远程地址（SSH 或 HTTPS）',
     remoteAdd: '新增',
     remoteRename: '重命名',
     remoteRemove: '删除',
@@ -478,6 +486,14 @@ registerTranslations('en', {
     ignoreSaved: '.gitignore saved',
     historyLoadMore: 'Load more',
     historyClearFilters: 'Clear',
+    moreGroupStash: 'Stash',
+    moreGroupSync: 'Pull / Push',
+    moreGroupCommit: 'Commit actions',
+    moreGroupRepo: 'Repository maintenance',
+    moreGroupDanger: 'Dangerous actions',
+    signGood: 'Signed',
+    signBad: 'Bad signature',
+    signUnknown: 'Unverified signature',
     reflogMenu: 'Recover with reflog…',
     reflogTitle: 'Reflog (recent operations)',
     reflogEmpty: 'No reflog entries',
@@ -614,8 +630,8 @@ registerTranslations('en', {
     squashDone: 'Squashed the last {count} commits',
     remoteManage: 'Manage remotes…',
     remoteManageTitle: 'Manage remotes',
-    remoteNamePlaceholder: 'Remote name, e.g. upstream',
-    remoteUrlPlaceholder: 'Remote URL, e.g. git@github.com:owner/repo.git',
+    remoteNamePlaceholder: 'Name, e.g. upstream',
+    remoteUrlPlaceholder: 'Remote URL (SSH or HTTPS)',
     remoteAdd: 'Add',
     remoteRename: 'Rename',
     remoteRemove: 'Remove',
@@ -729,6 +745,8 @@ const state = {
   initialized: false,
   loading: false,
   loadingHistory: false,
+  // 历史请求序号：切换仓库/重新发起时递增，用于丢弃过期响应
+  historyRequestId: 0,
   busy: false,
   repoRoot: '',
   repos: [],
@@ -1219,6 +1237,44 @@ function commitRefsHtml(refs) {
     .join('');
 }
 
+/**
+ * 搜索关键字高亮：文本先转义，再用 <mark> 包裹命中片段
+ * @param {string} text
+ * @param {string} query
+ */
+function highlightQuery(text, query) {
+  const source = String(text || '');
+  const needle = String(query || '').trim().toLowerCase();
+  if (!needle) return escapeHtml(source);
+  const lower = source.toLowerCase();
+  let html = '';
+  let cursor = 0;
+  let index = lower.indexOf(needle, cursor);
+  while (index !== -1) {
+    html += escapeHtml(source.slice(cursor, index));
+    html += `<mark class="git-search-hit">${escapeHtml(source.slice(index, index + needle.length))}</mark>`;
+    cursor = index + needle.length;
+    index = lower.indexOf(needle, cursor);
+  }
+  return html + escapeHtml(source.slice(cursor));
+}
+
+/**
+ * 提交签名状态徽标（%G?：G 好签名，B 坏签名，U 未验证的好签名，E 无法检查，N 无签名）
+ * @param {string} signature
+ */
+function signatureBadgeHtml(signature) {
+  const code = String(signature || 'N');
+  if (code === 'N') return '';
+  if (code === 'G' || code === 'U') {
+    return `<span class="git-sign-badge good">${escapeHtml(t('gitView.signGood'))}</span>`;
+  }
+  if (code === 'E') {
+    return `<span class="git-sign-badge unknown">${escapeHtml(t('gitView.signUnknown'))}</span>`;
+  }
+  return `<span class="git-sign-badge bad">${escapeHtml(t('gitView.signBad'))}</span>`;
+}
+
 function hasHistoryFilters() {
   return !!(
     (state.historyQuery || '').trim()
@@ -1232,7 +1288,6 @@ function hasHistoryFilters() {
 const GRAPH_LANE_W = 14;
 const GRAPH_ROW_H = 40;
 const GRAPH_PALETTE = 6;
-const GRAPH_MAX_LANES = 10;
 
 /**
  * 选一个当前没被占用的泳道颜色，保证相邻分支颜色不同
@@ -1289,7 +1344,7 @@ function buildGraphLayout(commits) {
       const parent = parents[k];
       const existing = columns.findIndex((col, i) => i !== idx && col && col.hash === parent);
       if (existing !== -1) {
-        forks.push(existing);
+        forks.push({ col: existing, color: columns[existing].color });
         continue;
       }
       let slot = columns.findIndex(col => !col);
@@ -1297,8 +1352,9 @@ function buildGraphLayout(commits) {
         slot = columns.length;
         columns.push(null);
       }
-      columns[slot] = { hash: parent, color: pickGraphColor(columns) };
-      forks.push(slot);
+      const forkColor = pickGraphColor(columns);
+      columns[slot] = { hash: parent, color: forkColor };
+      forks.push({ col: slot, color: forkColor });
     }
 
     rows.push({ idx, color, top, collapses, forks, hasParent: parents.length > 0, commit });
@@ -1308,9 +1364,10 @@ function buildGraphLayout(commits) {
   for (const row of rows) {
     laneCount = Math.max(laneCount, row.top.length, row.idx + 1);
     for (const col of row.collapses) laneCount = Math.max(laneCount, col + 1);
-    for (const col of row.forks) laneCount = Math.max(laneCount, col + 1);
+    for (const fork of row.forks) laneCount = Math.max(laneCount, fork.col + 1);
   }
-  return { rows, laneCount: Math.min(laneCount, GRAPH_MAX_LANES) };
+  // 按实际泳道数渲染，避免在 10 条以上时节点被 SVG 宽度裁掉
+  return { rows, laneCount };
 }
 
 /**
@@ -1351,7 +1408,7 @@ function renderGraphSvg(layout, row) {
   if (row.hasParent) {
     parts.push(`<path class="${cls(row.color)}" d="M ${x(row.idx)} ${midY} L ${x(row.idx)} ${GRAPH_ROW_H}"/>`);
     for (const fork of row.forks) {
-      parts.push(`<path class="${cls(row.color)}" d="M ${x(row.idx)} ${midY} Q ${x(fork)} ${midY + 8}, ${x(fork)} ${GRAPH_ROW_H}"/>`);
+      parts.push(`<path class="${cls(fork.color)}" d="M ${x(row.idx)} ${midY} Q ${x(fork.col)} ${midY + 8}, ${x(fork.col)} ${GRAPH_ROW_H}"/>`);
     }
   }
 
@@ -1373,6 +1430,7 @@ function renderHistory() {
   if (!content) return;
   const showGraph = state.historyGraph;
   const graphLayout = showGraph ? buildGraphLayout(state.history) : null;
+  const query = (state.historyQuery || '').trim();
   const moreBtn = state.historyHasMore
     ? `<button class="git-history-more" type="button" data-history-more="1">${escapeHtml(t('gitView.historyLoadMore'))}</button>`
     : '';
@@ -1388,13 +1446,14 @@ function renderHistory() {
           ${graphHtml}
           <div class="git-commit-body">
             <div class="git-commit-row">
-              <span class="git-commit-subject">${escapeHtml(subject)}</span>
+              <span class="git-commit-subject">${highlightQuery(subject, query)}</span>
               ${commitRefsHtml(commit.refs)}
             </div>
             <div class="git-commit-meta">
-              <code>${escapeHtml(commit.shortHash)}</code>
-              <span>${escapeHtml(commit.author)}</span>
+              <code>${highlightQuery(commit.shortHash, query)}</code>
+              <span>${highlightQuery(commit.author, query)}</span>
               <span>${escapeHtml(formatCommitTime(commit.timestamp))}</span>
+              ${signatureBadgeHtml(commit.signature)}
             </div>
           </div>
         </div>`;
@@ -1423,14 +1482,20 @@ async function loadHistory(options = {}) {
     return;
   }
   state.loadingHistory = true;
+  const root = state.repo.root;
+  const requestId = ++state.historyRequestId;
   updateHistoryClearButton();
   renderLoading(t('gitView.loadingHistory'));
   try {
     const filters = currentHistoryFilters();
     const hasFilters = !!(filters.query || filters.branch || filters.author || filters.since || filters.until || filters.all);
     const result = hasFilters
-      ? await gitLog(state.repo.root, state.historyLimit, filters)
-      : await gitLog(state.repo.root, state.historyLimit);
+      ? await gitLog(root, state.historyLimit, filters)
+      : await gitLog(root, state.historyLimit);
+    // 过期响应：请求期间切换了仓库/视图，不能再写入当前界面
+    if (requestId !== state.historyRequestId || !state.repo || state.repo.root !== root || state.view !== 'history') {
+      return;
+    }
     if (!result || !result.success) {
       renderEmpty((result && result.error) || t('gitView.historyLoadFailed'));
       return;
@@ -1441,7 +1506,7 @@ async function loadHistory(options = {}) {
     state.historyLoaded = true;
     renderHistory();
   } finally {
-    state.loadingHistory = false;
+    if (requestId === state.historyRequestId) state.loadingHistory = false;
   }
 }
 
@@ -1453,12 +1518,17 @@ async function loadMoreHistory() {
   if (state.historyLimit >= HISTORY_MAX) return;
   const nextLimit = Math.min(HISTORY_MAX, state.historyLimit + HISTORY_LIMIT);
   state.loadingHistory = true;
+  const root = state.repo.root;
+  const requestId = ++state.historyRequestId;
   try {
     const filters = currentHistoryFilters();
     const hasFilters = !!(filters.query || filters.branch || filters.author || filters.since || filters.until || filters.all);
     const result = hasFilters
-      ? await gitLog(state.repo.root, nextLimit, filters)
-      : await gitLog(state.repo.root, nextLimit);
+      ? await gitLog(root, nextLimit, filters)
+      : await gitLog(root, nextLimit);
+    if (requestId !== state.historyRequestId || !state.repo || state.repo.root !== root || state.view !== 'history') {
+      return;
+    }
     if (!result || !result.success) {
       showToast((result && result.error) || t('gitView.historyLoadFailed'), 'error');
       return;
@@ -1472,7 +1542,7 @@ async function loadMoreHistory() {
     renderHistory();
     if (content) content.scrollTop = scrollTop;
   } finally {
-    state.loadingHistory = false;
+    if (requestId === state.historyRequestId) state.loadingHistory = false;
   }
 }
 
@@ -1808,6 +1878,9 @@ function selectRepo(repoRoot) {
   if (!repoRoot || (state.repo && repoRoot === state.repo.root)) return;
   state.repoRoot = repoRoot;
   state.historyLoaded = false;
+  // 让在途的历史请求失效，并解除 loading 锁，避免新仓库被旧请求挡住
+  state.historyRequestId += 1;
+  state.loadingHistory = false;
   state.history = [];
   state.historyGraph = false;
   state.collapsedDirs = {};
@@ -2210,6 +2283,23 @@ function showMergeDialog(branch, current) {
     </div>`;
   document.body.appendChild(overlay);
   const close = () => overlay.remove();
+  const noFfInput = overlay.querySelector('#gitMergeNoFf');
+  const squashInput = overlay.querySelector('#gitMergeSquash');
+  // 两个选项互斥：squash 不会产生合并提交，与 --no-ff 同时生效没有意义
+  const syncMergeOptions = (source) => {
+    if (source === squashInput && squashInput.checked) {
+      noFfInput.checked = false;
+      noFfInput.disabled = true;
+    } else if (source === noFfInput && noFfInput.checked) {
+      squashInput.checked = false;
+      squashInput.disabled = true;
+    } else {
+      noFfInput.disabled = false;
+      squashInput.disabled = false;
+    }
+  };
+  noFfInput.addEventListener('change', () => syncMergeOptions(noFfInput));
+  squashInput.addEventListener('change', () => syncMergeOptions(squashInput));
   overlay.querySelector('.modal-btn-cancel').addEventListener('click', close);
   overlay.addEventListener('click', (event) => {
     if (event.target === overlay) close();
@@ -2313,7 +2403,14 @@ async function runDeleteRemoteBranch(fullName) {
 function closeMoreMenu() {
   state.moreOpen = false;
   const menu = $('gitMoreMenu');
-  if (menu) menu.style.display = 'none';
+  if (!menu) return;
+  menu.style.display = 'none';
+  // 关闭时收起分组，下次打开保持紧凑
+  menu.querySelectorAll('.git-more-children.open').forEach(el => el.classList.remove('open'));
+  menu.querySelectorAll('.git-more-group.open').forEach((el) => {
+    el.classList.remove('open');
+    el.setAttribute('aria-expanded', 'false');
+  });
 }
 
 /**
@@ -2338,6 +2435,10 @@ function positionMoreMenu() {
   const top = btnRect.bottom - toolbarRect.top + 4;
   menu.style.left = `${left}px`;
   menu.style.top = `${top}px`;
+
+  // 垂直方向：始终限制在面板剩余高度内，分组展开后超出部分可滚动
+  const available = Math.max(140, window.innerHeight - btnRect.bottom - 12);
+  menu.style.maxHeight = `${available}px`;
 }
 
 function toggleMoreMenu() {
@@ -2841,9 +2942,11 @@ async function ensureHistoryAuthors() {
   if (!state.repo) return;
   const select = $('gitHistoryAuthor');
   if (!select || state.historyAuthorsRepo === state.repo.root) return;
-  const result = await gitLogAuthors(state.repo.root);
-  if (!result || !result.success) return;
-  state.historyAuthorsRepo = state.repo.root;
+  const root = state.repo.root;
+  const result = await gitLogAuthors(root);
+  // 请求期间切换了仓库：旧作者列表不能写给新仓库
+  if (!result || !result.success || !state.repo || state.repo.root !== root) return;
+  state.historyAuthorsRepo = root;
   state.historyAuthors = Array.isArray(result.authors) ? result.authors : [];
   const parts = [`<option value="">${escapeHtml(t('gitView.authorFilterAll'))}</option>`];
   for (const name of state.historyAuthors) {
@@ -2860,9 +2963,11 @@ async function ensureHistoryBranches() {
   if (!state.repo) return;
   const select = $('gitHistoryBranch');
   if (!select || state.historyBranchesRepo === state.repo.root) return;
-  const result = await gitBranches(state.repo.root);
-  if (!result || !result.success) return;
-  state.historyBranchesRepo = state.repo.root;
+  const root = state.repo.root;
+  const result = await gitBranches(root);
+  // 请求期间切换了仓库：旧分支列表不能写给新仓库
+  if (!result || !result.success || !state.repo || state.repo.root !== root) return;
+  state.historyBranchesRepo = root;
   const local = Array.isArray(result.branches) ? result.branches : [];
   const remotes = Array.isArray(result.remotes) ? result.remotes : [];
   const parts = [
@@ -4284,7 +4389,18 @@ function init() {
 
   const moreMenu = $('gitMoreMenu');
   if (moreMenu) {
-    moreMenu.addEventListener('click', (event) => event.stopPropagation());
+    moreMenu.addEventListener('click', (event) => {
+      event.stopPropagation();
+      // 分组项只展开/收起，不触发具体操作
+      const group = event.target.closest('.git-more-group');
+      if (!group || !moreMenu.contains(group)) return;
+      const key = group.dataset.moreGroup;
+      const children = moreMenu.querySelector(`[data-more-children="${key}"]`);
+      if (!children) return;
+      const open = children.classList.toggle('open');
+      group.classList.toggle('open', open);
+      group.setAttribute('aria-expanded', open ? 'true' : 'false');
+    });
   }
 
   [
@@ -4634,6 +4750,8 @@ export function resetGitView() {
   state.view = 'changes';
   state.history = [];
   state.historyLoaded = false;
+  state.historyRequestId += 1;
+  state.loadingHistory = false;
   state.historyGraph = false;
   state.historyHasMore = false;
   state.historyLimit = HISTORY_LIMIT;

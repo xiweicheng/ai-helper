@@ -765,6 +765,38 @@ describe('git-panel 渲染与 diff 预览', () => {
     expect(document.getElementById('workspacePreviewArea').style.display).toBe('flex');
   });
 
+  it('拓扑图超过 10 条泳道时不裁剪节点', async () => {
+    mocks.gitStatus.mockResolvedValue({
+      success: true,
+      gitAvailable: true,
+      repos: [{ root: '/repo', name: 'repo', mode: 'root' }],
+      repo: { root: '/repo', name: 'repo', branch: 'main', changes: [] },
+    });
+    mocks.gitBranches.mockResolvedValue({ success: true, current: 'main', branches: [], remotes: [] });
+    mocks.gitLogAuthors.mockResolvedValue({ success: true, authors: [] });
+    const commits = Array.from({ length: 11 }, (_, i) => ({
+      hash: `hash${i}`, shortHash: `hash${i}`, author: 'Alice', timestamp: 1700000000 - i,
+      subject: `tip ${i}`, parents: ['basehash'], refs: '',
+    }));
+    commits.push({
+      hash: 'basehash', shortHash: 'basehas', author: 'Alice', timestamp: 1600000000,
+      subject: 'base', parents: [], refs: '',
+    });
+    mocks.gitLog.mockResolvedValue({ success: true, graph: true, commits });
+
+    await showGitView();
+    document.getElementById('gitTabHistory').dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    await flush();
+    await flush();
+
+    const graph = document.querySelector('.git-commit-graph');
+    expect(graph.getAttribute('width')).toBe('154');
+    const circles = Array.from(document.querySelectorAll('.git-commit-graph circle'));
+    expect(circles).toHaveLength(12);
+    const maxX = Math.max(...circles.map(c => Number(c.getAttribute('cx'))));
+    expect(maxX).toBeLessThan(154);
+  });
+
   it('历史筛选支持所有分支', async () => {
     mocks.gitStatus.mockResolvedValue({
       success: true,
@@ -1240,6 +1272,40 @@ describe('git-panel 渲染与 diff 预览', () => {
     expect(mocks.gitLog).toHaveBeenCalledWith('/repo', 50, {
       query: '', branch: 'dev', author: '', since: '2024-01-01', until: '',
     });
+  });
+
+  it('历史搜索高亮命中关键字并展示签名状态', async () => {
+    mocks.gitStatus.mockResolvedValue({
+      success: true,
+      gitAvailable: true,
+      repos: [{ root: '/repo', name: 'repo', mode: 'root' }],
+      repo: { root: '/repo', name: 'repo', branch: 'main', changes: [] },
+    });
+    mocks.gitBranches.mockResolvedValue({ success: true, current: 'main', branches: [], remotes: [] });
+    mocks.gitLogAuthors.mockResolvedValue({ success: true, authors: [] });
+    mocks.gitLog.mockResolvedValue({
+      success: true,
+      graph: false,
+      commits: [{
+        hash: 'aaa111bbb', shortHash: 'aaa111b', author: 'Alice', timestamp: 1700000000,
+        subject: 'feat: hello world', refs: '', parents: [], signature: 'G',
+      }],
+    });
+
+    await showGitView();
+    document.getElementById('gitTabHistory').dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    await flush();
+    await flush();
+
+    const input = document.getElementById('gitHistorySearch');
+    input.value = 'hello';
+    input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+    await flush();
+
+    const hit = document.querySelector('.git-search-hit');
+    expect(hit).toBeTruthy();
+    expect(hit.textContent).toBe('hello');
+    expect(document.querySelector('.git-sign-badge.good')).toBeTruthy();
   });
 
   it('历史筛选可一键清空', async () => {

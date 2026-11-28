@@ -753,25 +753,49 @@ export function initWorkspacePanel() {
             </svg>
           </button>
           <div class="git-more-menu" id="gitMoreMenu" style="display:none;">
-            <button class="git-more-item" id="gitMoreStashSave" type="button">${t('gitView.stashSave')}</button>
-            <button class="git-more-item" id="gitMoreStashList" type="button">${t('gitView.stashList')}</button>
+            <button class="git-more-item git-more-group" type="button" data-more-group="stash" aria-expanded="false">
+              <span>${t('gitView.moreGroupStash')}</span><span class="git-more-group-chevron">▸</span>
+            </button>
+            <div class="git-more-children" data-more-children="stash">
+              <button class="git-more-item" id="gitMoreStashSave" type="button">${t('gitView.stashSave')}</button>
+              <button class="git-more-item" id="gitMoreStashList" type="button">${t('gitView.stashList')}</button>
+            </div>
             <button class="git-more-item" id="gitMoreTags" type="button">${t('gitView.tagsMenu')}</button>
             <div class="git-more-divider"></div>
-            <button class="git-more-item" id="gitMorePullRebase" type="button">${t('gitView.pullRebase')}</button>
-            <button class="git-more-item" id="gitMorePullFf" type="button">${t('gitView.pullFfOnly')}</button>
-            <button class="git-more-item" id="gitMorePushForce" type="button">${t('gitView.pushForce')}</button>
-            <button class="git-more-item" id="gitMorePushTo" type="button">${t('gitView.pushTo')}</button>
-            <button class="git-more-item" id="gitMoreSquash" type="button">${t('gitView.squashMenu')}</button>
-            <button class="git-more-item" id="gitMoreRemotes" type="button">${t('gitView.remoteManage')}</button>
-            <button class="git-more-item" id="gitMoreWorktrees" type="button">${t('gitView.worktreeManage')}</button>
-            <button class="git-more-item" id="gitMoreIgnore" type="button">${t('gitView.ignoreManage')}</button>
-            <button class="git-more-item" id="gitMoreExclude" type="button">${t('gitView.excludeMenu')}</button>
-            <button class="git-more-item" id="gitMoreReflog" type="button">${t('gitView.reflogMenu')}</button>
+            <button class="git-more-item git-more-group" type="button" data-more-group="sync" aria-expanded="false">
+              <span>${t('gitView.moreGroupSync')}</span><span class="git-more-group-chevron">▸</span>
+            </button>
+            <div class="git-more-children" data-more-children="sync">
+              <button class="git-more-item" id="gitMorePullRebase" type="button">${t('gitView.pullRebase')}</button>
+              <button class="git-more-item" id="gitMorePullFf" type="button">${t('gitView.pullFfOnly')}</button>
+              <button class="git-more-item" id="gitMorePushForce" type="button">${t('gitView.pushForce')}</button>
+              <button class="git-more-item" id="gitMorePushTo" type="button">${t('gitView.pushTo')}</button>
+            </div>
+            <button class="git-more-item git-more-group" type="button" data-more-group="commit" aria-expanded="false">
+              <span>${t('gitView.moreGroupCommit')}</span><span class="git-more-group-chevron">▸</span>
+            </button>
+            <div class="git-more-children" data-more-children="commit">
+              <button class="git-more-item" id="gitMoreSquash" type="button">${t('gitView.squashMenu')}</button>
+              <button class="git-more-item" id="gitMoreUndoCommit" type="button">${t('gitView.undoCommit')}</button>
+            </div>
+            <button class="git-more-item git-more-group" type="button" data-more-group="repo" aria-expanded="false">
+              <span>${t('gitView.moreGroupRepo')}</span><span class="git-more-group-chevron">▸</span>
+            </button>
+            <div class="git-more-children" data-more-children="repo">
+              <button class="git-more-item" id="gitMoreRemotes" type="button">${t('gitView.remoteManage')}</button>
+              <button class="git-more-item" id="gitMoreWorktrees" type="button">${t('gitView.worktreeManage')}</button>
+              <button class="git-more-item" id="gitMoreIgnore" type="button">${t('gitView.ignoreManage')}</button>
+              <button class="git-more-item" id="gitMoreExclude" type="button">${t('gitView.excludeMenu')}</button>
+              <button class="git-more-item" id="gitMoreReflog" type="button">${t('gitView.reflogMenu')}</button>
+            </div>
             <div class="git-more-divider"></div>
-            <button class="git-more-item" id="gitMoreUndoCommit" type="button">${t('gitView.undoCommit')}</button>
-            <div class="git-more-divider"></div>
-            <button class="git-more-item danger" id="gitMoreDiscardAll" type="button">${t('gitView.discardAll')}</button>
-            <button class="git-more-item danger" id="gitMoreCleanUntracked" type="button">${t('gitView.cleanUntracked')}</button>
+            <button class="git-more-item git-more-group danger" type="button" data-more-group="danger" aria-expanded="false">
+              <span>${t('gitView.moreGroupDanger')}</span><span class="git-more-group-chevron">▸</span>
+            </button>
+            <div class="git-more-children" data-more-children="danger">
+              <button class="git-more-item danger" id="gitMoreDiscardAll" type="button">${t('gitView.discardAll')}</button>
+              <button class="git-more-item danger" id="gitMoreCleanUntracked" type="button">${t('gitView.cleanUntracked')}</button>
+            </div>
           </div>
         </div>
         <div class="workspace-git-repo-wrap" id="gitRepoWrap" style="display:none;">

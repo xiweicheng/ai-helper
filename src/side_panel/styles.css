@@ -15039,6 +15039,9 @@ body {
   flex-direction: column;
   width: 200px;
   max-width: calc(100% - 16px);
+  max-height: calc(100vh - 80px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
   box-sizing: border-box;
   padding: 4px;
   background: var(--bg-elevated);
@@ -15049,7 +15052,8 @@ body {
 
 .git-more-item {
   width: 100%;
-  padding: 6px 8px;
+  flex-shrink: 0;
+  padding: 5px 8px;
   border: none;
   border-radius: 4px;
   background: transparent;
@@ -15071,6 +15075,34 @@ body {
   height: 1px;
   margin: 4px 0;
   background: var(--border-subtle);
+}
+
+/* 更多菜单分组：默认只显示分组标题，点击展开子项 */
+.git-more-group {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.git-more-group-chevron {
+  flex-shrink: 0;
+  font-size: 10px;
+  color: var(--text-tertiary);
+  transition: transform 0.12s ease;
+}
+
+.git-more-group.open .git-more-group-chevron {
+  transform: rotate(90deg);
+}
+
+.git-more-children {
+  display: none;
+  padding-left: 10px;
+}
+
+.git-more-children.open {
+  display: block;
 }
 
 .git-amend-toggle {
@@ -16017,6 +16049,34 @@ body {
   font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
 }
 
+.git-search-hit {
+  padding: 0 1px;
+  border-radius: 2px;
+  background: color-mix(in srgb, var(--warning-500) 28%, transparent);
+  color: inherit;
+}
+
+.git-sign-badge {
+  flex-shrink: 0;
+  padding: 0 4px;
+  border: 1px solid currentColor;
+  border-radius: 3px;
+  font-size: 9px;
+  line-height: 1.4;
+}
+
+.git-sign-badge.good {
+  color: var(--success-500);
+}
+
+.git-sign-badge.bad {
+  color: var(--danger-500);
+}
+
+.git-sign-badge.unknown {
+  color: var(--text-tertiary);
+}
+
 .git-commit-detail {
   padding: 10px 12px;
   border-bottom: 1px solid var(--border-subtle);
@@ -16474,6 +16534,7 @@ body {
 
 .git-remote-add {
   display: flex;
+  align-items: center;
   gap: 6px;
   margin-top: 10px;
 }
@@ -16481,23 +16542,31 @@ body {
 .git-remote-add .modal-input {
   flex: 1;
   min-width: 0;
+  /* 通用 .modal-input 自带 20px 下外边距，会把按钮顶偏，这里在行内表单中去掉 */
+  margin-bottom: 0;
+}
+
+.git-remote-add #gitRemoteName {
+  flex: 0 0 132px;
 }
 
 .git-remote-add-btn {
   flex-shrink: 0;
-  padding: 0 10px;
-  border: 1px solid var(--border-default);
+  align-self: center;
+  min-height: 30px;
+  padding: 4px 14px;
+  border: none;
   border-radius: 5px;
-  background: var(--bg-surface);
-  color: var(--text-secondary);
-  font-size: 11px;
+  background: var(--brand-fill);
+  color: var(--text-on-brand);
+  font-size: 12px;
+  line-height: 1.4;
   font-family: inherit;
   cursor: pointer;
 }
 
 .git-remote-add-btn:hover {
-  background: var(--bg-hover);
-  color: var(--text-primary);
+  opacity: 0.9;
 }
 
 /* 变更视图：列表 / 目录树切换 */
@@ -16630,22 +16699,27 @@ body {
 
 .git-ignore-add {
   display: flex;
+  align-items: center;
   gap: 6px;
 }
 
 .git-ignore-add .modal-input {
   flex: 1;
   min-width: 0;
+  /* 去掉下外边距，避免「添加规则」按钮被撑成整块高 */
+  margin-bottom: 0;
 }
 
 .git-ignore-add-btn {
   flex-shrink: 0;
-  padding: 0 12px;
+  min-height: 28px;
+  padding: 4px 12px;
   border: none;
   border-radius: 5px;
   background: var(--brand-fill);
   color: var(--text-on-brand);
-  font-size: 11px;
+  font-size: 12px;
+  line-height: 1.4;
   font-family: inherit;
   cursor: pointer;
 }
@@ -16654,6 +16728,10 @@ body {
   display: flex;
   flex-direction: column;
   gap: 6px;
+}
+
+.git-worktree-add .modal-input {
+  margin-bottom: 0;
 }
 
 .git-worktree-add .modal-input {
@@ -16667,12 +16745,14 @@ body {
 }
 
 .git-worktree-prune-btn {
-  padding: 0 12px;
+  min-height: 28px;
+  padding: 4px 12px;
   border: 1px solid var(--border-default);
   border-radius: 5px;
   background: var(--bg-surface);
   color: var(--text-secondary);
-  font-size: 11px;
+  font-size: 12px;
+  line-height: 1.4;
   font-family: inherit;
   cursor: pointer;
 }

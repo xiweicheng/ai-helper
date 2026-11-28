@@ -916,7 +916,7 @@ export function parseLogOutput(output) {
     .map(record => record.replace(/^\n+/, ''))
     .filter(Boolean)
     .map((record) => {
-      const [hash, shortHash, author, timestamp, subject, refs, parents] = record.split('\x1f');
+      const [hash, shortHash, author, timestamp, subject, refs, parents, signature] = record.split('\x1f');
       if (!hash || !shortHash) return null;
       return {
         hash,
@@ -926,6 +926,7 @@ export function parseLogOutput(output) {
         subject: subject || '',
         refs: refs || '',
         parents: parents ? parents.split(' ').filter(Boolean) : [],
+        signature: signature || 'N',
       };
     })
     .filter(Boolean);
@@ -993,7 +994,7 @@ export async function getLog(repoRoot, limit, options = {}) {
   const scanLimit = query
     ? Math.max(max, SEARCH_SCAN_LIMIT)
     : Math.min(MAX_LOG_LIMIT, max + 1);
-  const format = `${['%H', '%h', '%an', '%at', '%s', '%D', '%P'].join('%x1f')}%x1e`;
+  const format = `${['%H', '%h', '%an', '%at', '%s', '%D', '%P', '%G?'].join('%x1f')}%x1e`;
   const args = [
     '--no-optional-locks', '-c', 'core.quotepath=false',
     'log', `--max-count=${scanLimit}`, `--pretty=format:${format}`,
@@ -1010,7 +1011,8 @@ export async function getLog(repoRoot, limit, options = {}) {
     args.push(`--author=^${escapeRegExp(author)} <`);
   }
   if (branch) {
-    if (!/^[A-Za-z0-9._/-]+$/.test(branch)) {
+    // 以 - 开头会被 git 当成选项，必须先拒绝，再做普通字符校验
+    if (branch.startsWith('-') || !/^[A-Za-z0-9._/-]+$/.test(branch)) {
       return { error: 'invalid branch name' };
     }
     args.push(branch);

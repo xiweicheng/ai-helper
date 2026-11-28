@@ -1800,6 +1800,7 @@ export function startServer() {
             until: body.until,
             author: body.author,
             graph: body.graph,
+            all: !!body.all,
           });
           if (result.error) {
             return jsonResponse(res, 500, { success: false, error: t('git.logFailed', { message: result.error }) });
