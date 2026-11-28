@@ -1722,6 +1722,8 @@ export function extractPathCandidates(text) {
   while ((m = PATH_CANDIDATE_RE.exec(noUrl)) !== null) {
     const tok = m[0].replace(/[，。、)（）\s]+$/, '');
     if (!tok) continue;
+    // 纯数字点分 token（可带 v 前缀）按版本号处理，不作为裸文件名
+    if (/^v?\d+(?:\.\d+)+$/.test(tok)) continue;
     if (/\/$/.test(tok) && !new RegExp(FILE_EXT_RE + '$').test(tok)) continue;
     if (!/[.\\/~]/.test(tok)) continue;
     if (!out.includes(tok)) out.push(tok);

@@ -142,6 +142,10 @@ describe('extractPathCandidates', () => {
     expect(c.some(x => x.includes('https://'))).toBe(false);
     expect(c.some(x => x === 'src/')).toBe(false);
   });
+  test('不将版本号识别为文件路径', () => {
+    const c = extractPathCandidates('git 2.33.0 / node v24.14.0 / python3 3.12.0 / openjdk 17.0.19 / go 1.26.1 / docker 27.5.1');
+    expect(c).toEqual([]);
+  });
 });
 
 describe('applyFilePathLinks', () => {
