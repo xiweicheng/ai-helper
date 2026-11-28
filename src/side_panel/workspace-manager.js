@@ -816,3 +816,49 @@ export async function moveFs(srcPath, destDir) {
 export async function getFileInfo(filePath) {
   return agentRequest('/api/fs/stat', { path: filePath });
 }
+
+/**
+ * 读取工作目录关联的 Git 仓库与变更状态
+ * @param {string} [repoRoot] 目标仓库根（多仓库时回传）；缺省由 Agent 选第一个
+ */
+export async function gitStatus(repoRoot) {
+  return agentRequest('/api/git/status', repoRoot ? { repo: repoRoot } : {});
+}
+
+/**
+ * 读取单个文件的 diff
+ * @param {string} repoRoot 仓库根
+ * @param {string} filePath 仓库内相对路径
+ * @param {boolean} staged 是否读取已暂存区域
+ */
+export async function gitDiff(repoRoot, filePath, staged) {
+  return agentRequest('/api/git/diff', { repo: repoRoot, path: filePath, staged: !!staged });
+}
+
+/**
+ * 暂存文件
+ */
+export async function gitStage(repoRoot, paths) {
+  return agentRequest('/api/git/stage', { repo: repoRoot, paths });
+}
+
+/**
+ * 取消暂存
+ */
+export async function gitUnstage(repoRoot, paths) {
+  return agentRequest('/api/git/unstage', { repo: repoRoot, paths });
+}
+
+/**
+ * 撤销工作区改动（仅已跟踪文件）
+ */
+export async function gitDiscard(repoRoot, paths) {
+  return agentRequest('/api/git/discard', { repo: repoRoot, paths });
+}
+
+/**
+ * 提交已暂存改动
+ */
+export async function gitCommit(repoRoot, message) {
+  return agentRequest('/api/git/commit', { repo: repoRoot, message });
+}

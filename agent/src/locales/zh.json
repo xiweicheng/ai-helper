@@ -403,5 +403,21 @@
     "tierLabelNone": "关键词",
     "tierLabelRemote": "远端向量+关键词",
     "tierLabelLocal": "本地向量+关键词"
+  },
+  "git": {
+    "notAvailable": "未检测到 Git，请确认已安装并加入 PATH",
+    "noRepo": "当前工作目录不在任何 Git 仓库内",
+    "repoNotAllowed": "该仓库不在当前工作目录范围内",
+    "pathNotAllowed": "文件不在当前工作目录范围内",
+    "missingPath": "缺少文件路径",
+    "emptyMessage": "提交信息不能为空",
+    "messageTooLong": "提交信息过长",
+    "noPaths": "没有需要处理的文件",
+    "statusFailed": "读取 Git 状态失败: {message}",
+    "diffFailed": "读取差异失败: {message}",
+    "stageFailed": "暂存失败: {message}",
+    "unstageFailed": "取消暂存失败: {message}",
+    "discardFailed": "撤销改动失败: {message}",
+    "commitFailed": "提交失败: {message}"
   }
 }

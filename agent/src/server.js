@@ -73,6 +73,19 @@ import { getRequestI18n, t, parseAcceptLanguage } from './i18n.js';
 import { pickDirectoryNative, cancelPickDirectory } from './directory-picker.js';
 import { buildBrowsePayload, BrowseError, createBrowseRateLimiter } from './dir-browse.js';
 import { extractImagesHandler } from './documents/routes.js';
+import {
+  discoverRepos,
+  pickRepo,
+  clearRepoDiscoveryCache,
+  getScopePrefix,
+  normalizeScopedPath,
+  getStatus as getGitStatus,
+  getDiff as getGitDiff,
+  stagePaths,
+  unstagePaths,
+  discardPaths,
+  commitChanges,
+} from './git.js';
 
 // 目录浏览频控：按配对扩展（extId）限速，防止被刷成目录枚举器
 const browseRateLimiter = createBrowseRateLimiter();
@@ -1630,6 +1643,114 @@ export function startServer() {
         }
         logFs('delete', { path: check.resolved, type: isDir ? 'directory' : 'file', size: fstat2.size, trashId: trashResult.trashId });
         return jsonResponse(res, 200, { success: true, path: check.resolved, isDir: trashResult.isDir, trashId: trashResult.trashId, message: t('message.movedToTrash') });
+      }
+
+      // === Git 源代码管理（工作目录可见范围内的仓库） ===
+      // 仓库根不接受客户端随意指定：每次都用当前会话工作目录重新发现，再与回传值匹配。
+      if (pathname.startsWith('/api/git/')) {
+        const action = pathname.slice('/api/git/'.length);
+        const discovery = await discoverRepos(scope.workdir);
+
+        if (action === 'status') {
+          if (!discovery.gitAvailable) {
+            return jsonResponse(res, 200, { success: true, gitAvailable: false, repos: [], repo: null });
+          }
+          const repos = discovery.repos.map(r => ({ root: r.root, name: r.name, mode: r.mode }));
+          // 回传的仓库可能已被删除/移动：回落到第一个仓库，让面板自愈
+          const repo = pickRepo(discovery, body.repo) || discovery.repos[0];
+          if (!repo) {
+            return jsonResponse(res, 200, { success: true, gitAvailable: true, repos, repo: null });
+          }
+          const status = await getGitStatus(repo, scope.workdir);
+          if (status.error) {
+            return jsonResponse(res, 500, { success: false, error: t('git.statusFailed', { message: status.error }) });
+          }
+          return jsonResponse(res, 200, { success: true, gitAvailable: true, repos, repo: status });
+        }
+
+        if (!discovery.gitAvailable) {
+          return jsonResponse(res, 200, { success: false, gitAvailable: false, error: t('git.notAvailable') });
+        }
+        if (!discovery.repos.length) {
+          return jsonResponse(res, 400, { success: false, error: t('git.noRepo') });
+        }
+
+        const repo = pickRepo(discovery, body.repo);
+        if (!repo) {
+          return jsonResponse(res, 403, { success: false, error: t('git.repoNotAllowed') });
+        }
+
+        // 工作目录位于仓库子目录时，文件操作同样只能作用于该目录内
+        const scopePrefix = getScopePrefix(repo.root, scope.workdir);
+
+        if (action === 'diff') {
+          if (typeof body.path !== 'string' || !body.path) {
+            return jsonResponse(res, 400, { success: false, error: t('git.missingPath') });
+          }
+          const normalized = normalizeScopedPath(repo.root, scopePrefix, body.path);
+          if (!normalized.rel) {
+            return jsonResponse(res, 403, { success: false, error: t('git.pathNotAllowed') });
+          }
+          const result = await getGitDiff(repo.root, normalized.rel, { staged: !!body.staged });
+          if (result.error) {
+            return jsonResponse(res, 500, { success: false, error: t('git.diffFailed', { message: result.error }) });
+          }
+          return jsonResponse(res, 200, { success: true, ...result, path: normalized.rel });
+        }
+
+        if (action === 'stage' || action === 'unstage' || action === 'discard') {
+          const requested = Array.isArray(body.paths) ? body.paths : [];
+          if (requested.length === 0) {
+            return jsonResponse(res, 400, { success: false, error: t('git.noPaths') });
+          }
+          const paths = [];
+          for (const item of requested) {
+            const normalized = normalizeScopedPath(repo.root, scopePrefix, item);
+            if (!normalized.rel) {
+              return jsonResponse(res, 403, { success: false, error: t('git.pathNotAllowed') });
+            }
+            paths.push(normalized.rel);
+          }
+          if (action === 'stage') {
+            const result = await stagePaths(repo.root, paths);
+            if (!result.ok) {
+              return jsonResponse(res, 500, { success: false, error: t('git.stageFailed', { message: result.error }) });
+            }
+          } else if (action === 'unstage') {
+            const result = await unstagePaths(repo.root, paths);
+            if (!result.ok) {
+              return jsonResponse(res, 500, { success: false, error: t('git.unstageFailed', { message: result.error }) });
+            }
+          } else {
+            const result = await discardPaths(repo.root, paths);
+            if (!result.ok) {
+              const first = result.failed[0] || {};
+              return jsonResponse(res, 200, {
+                success: false,
+                failed: result.failed,
+                error: t('git.discardFailed', { message: first.error || 'unknown' }),
+              });
+            }
+          }
+          clearRepoDiscoveryCache(scope.workdir);
+          return jsonResponse(res, 200, { success: true });
+        }
+
+        if (action === 'commit') {
+          const result = await commitChanges(repo.root, body.message);
+          if (!result.ok) {
+            const message = result.error === 'empty_message'
+              ? t('git.emptyMessage')
+              : result.error === 'message_too_long'
+                ? t('git.messageTooLong')
+                : t('git.commitFailed', { message: result.error });
+            return jsonResponse(res, 400, { success: false, error: message });
+          }
+          clearRepoDiscoveryCache(scope.workdir);
+          return jsonResponse(res, 200, { success: true, stdout: result.stdout, stderr: result.stderr });
+        }
+
+        return jsonResponse(res, 404, { success: false, error: 'unknown git action' });
       }
 
       // === 文档图片抽取（docx；图片落盘到文档旁 _attachments/） ===

@@ -14,6 +14,7 @@ import {
   switchWorkspace, removeAllowedPath, pickDirectory, cancelPickDirectory, browseDirs
 } from './workspace-manager.js';
 import { createWorkdirBrowserView } from './workdir-browser.js';
+import { showGitView, hideGitView, resetGitView, refreshGitView } from './git-panel.js';
 import logger from '../shared/logger.js';
 import { showToast, copyToClipboard, clampPanelToViewport, releasePanelClamp } from './utils.js';
 import { getSideRailSlot } from './side-rail.js';
@@ -37,6 +38,8 @@ registerTranslations('zh', {
   workspace: {
     // 面板标题与按钮
     workDir: '工作目录',
+    viewFiles: '文件',
+    viewGit: 'Git',
     closePanel: '关闭面板',
     embedMode: '嵌入模式',
     floatMode: '浮窗模式',
@@ -293,6 +296,8 @@ registerTranslations('en', {
   workspace: {
     // Panel title and buttons
     workDir: 'Working Directory',
+    viewFiles: 'Files',
+    viewGit: 'Git',
     closePanel: 'Close Panel',
     embedMode: 'Embed mode',
     floatMode: 'Floating mode',
@@ -574,6 +579,8 @@ let embedPreference = false;
 let initialized = false;
 // 当前排序：{ field: 'name'|'size'|'time', asc: boolean }
 let currentSort = { field: 'name', asc: true };
+// 面板当前视图：files（文件列表）/ git（源代码管理）
+let panelView = 'files';
 // 选中要下载的文件/目录集合
 let selectedPaths = new Set();
 // 下载进行中标记
@@ -632,6 +639,10 @@ export function initWorkspacePanel() {
             </svg>
           </button>
           <button class="workspace-panel-close" id="workspacePanelClose" title="${t('workspace.closePanel')}">×</button>
+        </div>
+        <div class="workspace-view-tabs" id="workspaceViewTabs">
+          <button class="workspace-view-tab active" data-view="files">${t('workspace.viewFiles')}</button>
+          <button class="workspace-view-tab" data-view="git">${t('workspace.viewGit')}</button>
         </div>
         <div class="workspace-panel-breadcrumb-row">
           <button class="workspace-panel-switch-btn" id="workspaceSwitchBtn" title="${t('workspace.switchWorkdir')}">
@@ -696,6 +707,23 @@ export function initWorkspacePanel() {
           </button>
         </div>
       </div>
+      <!-- Git 工具栏（仅 Git 视图显示） -->
+      <div class="workspace-git-toolbar" id="workspaceGitToolbar">
+        <button class="workspace-toolbar-btn" id="gitRefreshBtn" title="${t('gitView.refresh')}">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" width="14" height="14">
+            <path d="M21.5 2v6h-6M2.5 22v-6h6M2 11.5a10 10 0 0 1 18.8-4.3M22 12.5a10 10 0 0 1-18.8 4.2"/>
+          </svg>
+        </button>
+        <button class="workspace-toolbar-btn" id="gitStageAllBtn" title="${t('gitView.stageAll')}">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" width="14" height="14">
+            <line x1="12" y1="5" x2="12" y2="19"/>
+            <line x1="5" y1="12" x2="19" y2="12"/>
+          </svg>
+        </button>
+        <select class="workspace-git-repo-select" id="gitRepoSelect" title="${t('gitView.branch')}" style="display:none;"></select>
+        <span class="workspace-git-branch" id="gitBranch"></span>
+      </div>
+      <div class="workspace-git-scope-note" id="gitScopeNote" style="display:none;"></div>
       <!-- 排序标题行 -->
       <div class="workspace-file-header">
         <div class="workspace-file-select" id="workspaceSelectAll" title="${t('workspace.selectAllToggle')}">
@@ -713,6 +741,11 @@ export function initWorkspacePanel() {
       </div>
       <div class="workspace-panel-content" id="workspacePanelContent">
         <div class="workspace-panel-loading">${t('common.loading')}</div>
+      </div>
+      <!-- Git 提交区（仅 Git 视图显示） -->
+      <div class="workspace-git-commit" id="workspaceGitCommit" style="display:none;">
+        <textarea id="gitCommitMessage" class="workspace-git-commit-input" rows="2" placeholder="${t('gitView.commitPlaceholder')}"></textarea>
+        <button id="gitCommitBtn" class="workspace-git-commit-btn">${t('gitView.commit')}</button>
       </div>
       <!-- 预览遮罩层 -->
       <div class="workspace-preview-overlay" id="workspacePreviewArea" style="display:none;">
@@ -865,6 +898,17 @@ function bindEvents() {
     e.stopPropagation();
     closePanel();
   });
+
+  // 视图切换（文件 / Git）
+  const viewTabs = document.getElementById('workspaceViewTabs');
+  if (viewTabs) {
+    viewTabs.addEventListener('click', (e) => {
+      const tab = e.target.closest('.workspace-view-tab');
+      if (!tab) return;
+      e.stopPropagation();
+      switchPanelView(tab.dataset.view);
+    });
+  }
 
   // 全屏：嵌入模式下同样只是覆盖，退出后回到原分栏；浮窗模式退出后重新夹取位置
   const fsBtn = createFullscreenButton('workspace-panel-mode-btn');
@@ -1371,8 +1415,58 @@ async function openPanel() {
   // 记忆展开状态：重开插件后按上次状态恢复
   chrome.storage.local.set({ [STORAGE_PANEL_EXPANDED]: true }).catch(() => {});
   await updateWorkspaceAgentName();
+  if (panelView === 'git') {
+    // Git 视图不渲染目录列表，但面包屑仍要显示当前工作目录
+    if (!workspaceRoot) workspaceRoot = await getWorkspaceRoot();
+    if (!currentPath && workspaceRoot) {
+      currentPath = workspaceRoot;
+      updateBreadcrumb();
+      updateBackButton();
+    }
+    await showGitView();
+  } else if (!currentPath) {
+    await navigateToRoot();
+  }
+}
+
+/**
+ * 同步视图 tab 的选中态与面板 class（class 用于 CSS 隐藏文件专属元素）
+ */
+function updateViewTabs() {
+  const tabs = document.getElementById('workspaceViewTabs');
+  if (tabs) {
+    tabs.querySelectorAll('.workspace-view-tab').forEach((el) => {
+      el.classList.toggle('active', el.dataset.view === panelView);
+    });
+  }
+  const panel = document.getElementById('workspacePanel');
+  if (panel) panel.classList.toggle('git-mode', panelView === 'git');
+}
+
+/**
+ * 切换文件 / Git 视图
+ * @param {'files'|'git'} view
+ */
+async function switchPanelView(view) {
+  if (view !== 'files' && view !== 'git') return;
+  if (panelView === view) {
+    if (view === 'git') await showGitView();
+    return;
+  }
+  panelView = view;
+  updateViewTabs();
+  if (view === 'git') {
+    await showGitView();
+    return;
+  }
+  hideGitView();
   if (!currentPath) {
     await navigateToRoot();
+  } else if (cachedEntries.length === 0) {
+    // Git 视图可能是在没有加载过目录的情况下直接进入的：切回文件时补一次加载
+    await loadDirectory(currentPath);
+  } else {
+    renderCurrentEntries();
   }
 }
 
@@ -2170,6 +2264,8 @@ async function previewFile(filePath, fileName) {
   delete previewArea.dataset.previewSheets;
   delete previewArea.dataset.previewMode;
   delete previewArea.dataset.htmlText;
+  // Git diff 预览标记：普通文件预览接管后必须清掉，否则切视图时会误关本次预览
+  delete previewArea.dataset.gitDiff;
 
   // 根据文件类型选择不同策略
   const previewType = getPreviewType(fileName);
@@ -5471,6 +5567,12 @@ function updateBreadcrumb() {
   el.querySelectorAll('.workspace-breadcrumb-link').forEach(link => {
     link.addEventListener('click', async (e) => {
       e.stopPropagation();
+      // Git 视图下点面包屑：先切回文件视图，否则目录列表会覆盖 Git 变更列表
+      if (panelView === 'git') {
+        panelView = 'files';
+        updateViewTabs();
+        hideGitView();
+      }
       const targetPath = link.dataset.path;
       const idx = pathHistory.findIndex(p => p === targetPath);
       if (idx >= 0) {
@@ -5575,6 +5677,8 @@ export async function refreshWorkspacePanel() {
   if (currentPath) {
     await loadDirectory(currentPath);
   }
+  // Git 视图与目录共享同一个 Agent 连接，重连后一并刷新
+  refreshGitView();
 }
 
 /**
@@ -5590,10 +5694,19 @@ export async function resetAndRefreshWorkspace() {
   searchResults = [];
   isSearchMode = false;
   dirCache.clear();
+  resetGitView();
 
   const panel = document.getElementById('workspacePanel');
   if (panel && panel.classList.contains('expanded')) {
-    await navigateToRoot();
+    if (panelView === 'git') {
+      workspaceRoot = await getWorkspaceRoot();
+      currentPath = workspaceRoot;
+      updateBreadcrumb();
+      updateBackButton();
+      await showGitView();
+    } else {
+      await navigateToRoot();
+    }
   }
 }
 
@@ -6637,6 +6750,8 @@ function resetPanelNavigationState() {
   searchResults = [];
   isSearchMode = false;
   dirCache.clear();
+  cachedEntries = [];
+  resetGitView();
 
   // 清搜索框 DOM 残留（输入框 value / 清除按钮 / 展开态）
   // 仅清 JS 变量不够：输入框旧关键词会带到新目录，点搜索时 searchQuery 已空 → performSearch 直接 return → "点不动"
@@ -6708,6 +6823,16 @@ async function syncWorkspaceToSession() {
 
   const panel = document.getElementById('workspacePanel');
   if (!panel || !panel.classList.contains('expanded')) return;
+  // Git 视图不依赖文件浏览位置，切会话后按新工作目录重新发现仓库即可；
+  // 面包屑仍要跟着新目录走，避免显示上一个会话的路径
+  if (panelView === 'git') {
+    workspaceRoot = nextRoot;
+    currentPath = nextRoot;
+    updateBreadcrumb();
+    updateBackButton();
+    await showGitView();
+    return;
+  }
   await navigateToRoot();
 }
 

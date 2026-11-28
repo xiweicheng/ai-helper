@@ -403,5 +403,21 @@
     "tierLabelNone": "keyword",
     "tierLabelRemote": "remote vector + keyword",
     "tierLabelLocal": "local vector + keyword"
+  },
+  "git": {
+    "notAvailable": "Git was not detected. Make sure it is installed and on PATH",
+    "noRepo": "The working directory is not inside a Git repository",
+    "repoNotAllowed": "This repository is outside the working directory scope",
+    "pathNotAllowed": "File is outside the working directory scope",
+    "missingPath": "Missing file path",
+    "emptyMessage": "Commit message cannot be empty",
+    "messageTooLong": "Commit message is too long",
+    "noPaths": "No files to process",
+    "statusFailed": "Failed to read Git status: {message}",
+    "diffFailed": "Failed to read diff: {message}",
+    "stageFailed": "Failed to stage files: {message}",
+    "unstageFailed": "Failed to unstage files: {message}",
+    "discardFailed": "Failed to discard changes: {message}",
+    "commitFailed": "Commit failed: {message}"
   }
 }
