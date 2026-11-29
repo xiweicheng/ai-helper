@@ -1609,18 +1609,72 @@ function updateViewTabs() {
   if (panel) panel.classList.toggle('git-mode', panelView === 'git');
 }
 
+// 文件 / Git 视图偏好：按会话记忆（workspacePanelView_<sessionId>），
+// 与 gitSelectedRepo_* 同一套生命周期约定 —— 删会话时由 session-store 同步清理
+const PANEL_VIEW_MEMORY_PREFIX = 'workspacePanelView_';
+
+function readPanelViewPreference(sessionId) {
+  if (!sessionId) return Promise.resolve('');
+  const key = PANEL_VIEW_MEMORY_PREFIX + sessionId;
+  try {
+    const storage = globalThis.chrome?.storage?.local;
+    if (!storage) return Promise.resolve('');
+    return new Promise((resolve) => {
+      storage.get([key], (result) => {
+        const value = result && result[key];
+        resolve(value === 'git' || value === 'files' ? value : '');
+      });
+    });
+  } catch {
+    return Promise.resolve('');
+  }
+}
+
+function persistPanelViewPreference(view) {
+  const sessionId = state.activeSessionId;
+  if (!sessionId) return;
+  try {
+    globalThis.chrome?.storage?.local?.set({ [PANEL_VIEW_MEMORY_PREFIX + sessionId]: view });
+  } catch {
+    // 偏好写不进去只是没有记忆，不影响视图切换
+  }
+}
+
+/**
+ * 切会话 / 启动水合后，恢复该会话上次选中的视图（文件 / Git）。
+ * 会话没有记忆时保持当前视图：新会话跟随用户的操作习惯，不强行跳回文件视图。
+ */
+async function restorePanelViewPreference() {
+  const sessionId = state.activeSessionId;
+  if (!sessionId) return;
+  const view = await readPanelViewPreference(sessionId);
+  if (!view || view === panelView) return;
+  // 异步读取期间又切走了：旧会话的偏好不能套用到新会话上
+  if (sessionId !== state.activeSessionId) return;
+  await switchPanelView(view, { persist: false });
+}
+
 /**
  * 切换文件 / Git 视图
  * @param {'files'|'git'} view
+ * @param {{ persist?: boolean }} [options] persist=false 用于按会话记忆恢复（不重复落盘）
  */
-async function switchPanelView(view) {
+async function switchPanelView(view, options = {}) {
   if (view !== 'files' && view !== 'git') return;
+  const panel = document.getElementById('workspacePanel');
+  const expanded = !!panel && panel.classList.contains('expanded');
   if (panelView === view) {
-    if (view === 'git') await showGitView();
+    if (view === 'git' && expanded) await showGitView();
     return;
   }
   panelView = view;
+  if (options.persist !== false) persistPanelViewPreference(view);
   updateViewTabs();
+  // 面板收起时只记录视图，不发起加载：openPanel 会按 panelView 进入对应视图
+  if (!expanded) {
+    if (view === 'files') hideGitView();
+    return;
+  }
   if (view === 'git') {
     // 离开文件视图后清掉虚拟滚动状态，避免 Git 视图滚动时误触发文件列表重渲染
     virtualScrollState = null;
@@ -5741,6 +5795,7 @@ function updateBreadcrumb() {
       // Git 视图下点面包屑：先切回文件视图，否则目录列表会覆盖 Git 变更列表
       if (panelView === 'git') {
         panelView = 'files';
+        persistPanelViewPreference('files');
         updateViewTabs();
         hideGitView();
       }
@@ -6911,6 +6966,15 @@ let sessionSyncToken = 0;
  */
 async function syncWorkspaceToSession() {
   const token = ++sessionSyncToken;
+
+  // 视图偏好是会话维度记忆：即使两个会话共用同一工作目录（下面会因目录没变而 early return），
+  // 文件 / Git 视图也必须先切回该会话自己的选择
+  try {
+    await restorePanelViewPreference();
+  } catch (err) {
+    logger.warn('[WorkspacePanel] restore panel view preference failed:', err);
+  }
+  if (token !== sessionSyncToken) return;
 
   // 代理未连接：只复位缓存，等重连/下次打开再解析（避免这里弹「未连接」错误）
   if (state.agentPlatform?.connected !== true) {

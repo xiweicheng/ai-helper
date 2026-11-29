@@ -16398,6 +16398,16 @@ body {
   min-width: 0;
   display: flex;
   align-items: center;
+  /* 边框/底色放在容器上，AI 按钮作为 flex 项参与布局而不是压在 textarea 上：
+     textarea 出现垂直滚动条时只占自己的右侧，按钮天然不受影响 */
+  background: var(--bg-surface);
+  border: 1px solid var(--border-default);
+  border-radius: 5px;
+  transition: border-color 0.15s;
+}
+
+.workspace-git-commit-input-wrap:focus-within {
+  border-color: var(--info-500);
 }
 
 .workspace-git-commit-input {
@@ -16405,21 +16415,20 @@ body {
   min-width: 0;
   width: 100%;
   height: 28px;
+  /* 多行时由 JS 按内容撑高，超过上限才出现滚动条 */
+  max-height: 120px;
+  overflow-y: auto;
   box-sizing: border-box;
   resize: none;
-  padding: 4px 30px 4px 8px;
+  padding: 4px 4px 4px 8px;
   font-size: 12px;
   line-height: 1.4;
   font-family: inherit;
   color: var(--text-primary);
-  background: var(--bg-surface);
-  border: 1px solid var(--border-default);
+  background: transparent;
+  border: none;
   border-radius: 5px;
   outline: none;
-}
-
-.workspace-git-commit-input:focus {
-  border-color: var(--info-500);
 }
 
 .workspace-git-commit-btn {
@@ -16440,14 +16449,13 @@ body {
   cursor: default;
 }
 
-/* AI 生成提交信息图标（嵌入输入框内部右侧，仅显示图标） */
+/* AI 生成提交信息图标：位于输入框容器内、textarea 之外的独立槽位 */
 .workspace-git-ai-generate-btn {
-  position: absolute;
-  top: 50%;
-  right: 5px;
-  transform: translateY(-50%);
+  flex-shrink: 0;
+  align-self: center;
   width: 22px;
   height: 22px;
+  margin-right: 4px;
   padding: 0;
   background: transparent;
   border: none;

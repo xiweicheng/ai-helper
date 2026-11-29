@@ -70,6 +70,7 @@ import {
 } from './workspace-manager.js';
 import { showInputDialog } from './input-dialog.js';
 import { generateCommitMessage } from './commit-message-generator.js';
+import panelState from './state.js';
 
 registerTranslations('zh', {
   gitView: {
@@ -770,6 +771,9 @@ const HISTORY_MAX = 300;
 const ALL_REFS = '__all__';
 const COMMIT_HISTORY_KEY = 'gitCommitHistory';
 const COMMIT_HISTORY_LIMIT = 20;
+// 当前会话选中的仓库记忆：按会话 ID 一次性 key 存储（gitSelectedRepo_<sessionId>），
+// 与 scrollPosition_* 同一生命周期约定 —— 删会话时同步清理，启动时回收孤儿 key
+const REPO_MEMORY_PREFIX = 'gitSelectedRepo_';
 // 仓库数量超过该阈值时，仓库下拉才展示搜索框；数量少直接选即可
 const REPO_SEARCH_THRESHOLD = 8;
 
@@ -821,6 +825,9 @@ const state = {
   commitHistory: [],
   commitHistoryIndex: -1,
   commitHistoryRepo: '',
+  // 已落盘的仓库记忆（用于跳过重复写；rememberedRepoSession 区分会话）
+  rememberedRepo: '',
+  rememberedRepoSession: '',
 };
 
 function $(id) {
@@ -864,6 +871,49 @@ function loadCommitHistory() {
     });
   } catch {
     // 存储不可用时只是没有记忆，不影响提交
+  }
+}
+
+/**
+ * 仓库记忆的存储 key；没有当前会话时不记，避免写无主数据
+ */
+function repoMemoryKey(sessionId) {
+  return sessionId ? `${REPO_MEMORY_PREFIX}${sessionId}` : '';
+}
+
+/**
+ * 读取指定会话记住的仓库根（没有记忆时返回空串，由 Agent 选第一个）
+ */
+function readRememberedRepo(sessionId) {
+  const key = repoMemoryKey(sessionId);
+  if (!key) return Promise.resolve('');
+  try {
+    const storage = globalThis.chrome?.storage?.local;
+    if (!storage) return Promise.resolve('');
+    return new Promise((resolve) => {
+      storage.get([key], (result) => {
+        const value = result && result[key];
+        resolve(typeof value === 'string' ? value : '');
+      });
+    });
+  } catch {
+    return Promise.resolve('');
+  }
+}
+
+/**
+ * 记住当前会话选中的仓库（与已落盘值一致时跳过写入，避免自动刷新重复落盘）
+ */
+function rememberRepo(sessionId, repoRoot) {
+  const key = repoMemoryKey(sessionId);
+  if (!key || !repoRoot) return;
+  if (state.rememberedRepo === repoRoot && state.rememberedRepoSession === sessionId) return;
+  state.rememberedRepo = repoRoot;
+  state.rememberedRepoSession = sessionId;
+  try {
+    globalThis.chrome?.storage?.local?.set({ [key]: repoRoot });
+  } catch {
+    // 存储不可用时只是没有记忆，不影响 Git 操作
   }
 }
 
@@ -939,6 +989,20 @@ function setBusy(busy) {
     if (btn) btn.disabled = busy || !state.repo;
   });
   updateConflictBanner();
+  resizeCommitInput();
+}
+
+/**
+ * 提交信息输入框按内容自动撑高（28px 起，上限 120px，超出上限出现滚动条）。
+ * AI 按钮是输入框容器内的独立 flex 项，不在 textarea 上方，因此无需再避让滚动条。
+ * 输入、AI 回填、窗口宽度变化（换行随之变化）、清空草稿后都需要重新计算。
+ */
+function resizeCommitInput() {
+  const input = $('gitCommitMessage');
+  if (!input) return;
+  // +2 补偿上下边框（box-sizing: border-box 下 scrollHeight 不含边框）
+  input.style.height = 'auto';
+  input.style.height = `${Math.max(28, Math.min(input.scrollHeight + 2, 120))}px`;
 }
 
 function canCommit() {
@@ -1229,6 +1293,8 @@ function updateToolbar() {
   }
   const commitBtn = $('gitCommitBtn');
   if (commitBtn) commitBtn.disabled = state.busy || !canCommit();
+  // 输入 / AI 回填都会走到这里：内容行数变化后输入框要重新撑高
+  resizeCommitInput();
 }
 
 // 等待在途刷新结束的队列：重新检测必须保证自己的刷新是最后一次写入，
@@ -1247,6 +1313,8 @@ export async function loadGitStatus(options = {}) {
   // 已有刷新在途：直接返回，避免并发请求互相覆盖（调用方可用 waitForStatusIdle 等待）
   if (state.loading) return;
   state.loading = true;
+  // 请求发出时的会话：回包时已切走就不要把上一个会话的仓库写进新会话的记忆
+  const requestSessionId = panelState.activeSessionId || '';
   if (state.view === 'changes' && !options.silent) {
     renderLoading(t('gitView.loading'));
   }
@@ -1267,7 +1335,13 @@ export async function loadGitStatus(options = {}) {
     state.repos = Array.isArray(result.repos) ? result.repos : [];
     state.repo = result.repo || null;
     state.changes = state.repo && Array.isArray(state.repo.changes) ? state.repo.changes : [];
-    if (state.repo) state.repoRoot = state.repo.root;
+    if (state.repo) {
+      state.repoRoot = state.repo.root;
+      // 记忆仓库被删除/移出工作目录时 Agent 会回落到第一个仓库，这里把记忆修正为实际选中的仓库
+      if (requestSessionId && requestSessionId === (panelState.activeSessionId || '')) {
+        rememberRepo(requestSessionId, state.repo.root);
+      }
+    }
     state.branchesRemotes = Array.isArray(result.remotes) ? result.remotes : [];
     setCommitHistoryRepo(state.repo ? state.repo.root : '');
 
@@ -2193,6 +2267,7 @@ function toggleRepoMenu() {
 function selectRepo(repoRoot) {
   closeRepoMenu();
   if (!repoRoot || (state.repo && repoRoot === state.repo.root)) return;
+  rememberRepo(panelState.activeSessionId, repoRoot);
   state.repoRoot = repoRoot;
   state.historyLoaded = false;
   // 让在途的历史请求失效，并解除 loading 锁，避免新仓库被旧请求挡住
@@ -4908,6 +4983,18 @@ function init() {
   state.initialized = true;
   loadCommitHistory();
 
+  // 会话维度记忆：切会话后 Git 要回到该会话上次选中的仓库。
+  // 多个会话共用同一工作目录时 workspace-panel 不会重新进入 Git 视图，
+  // 所以这里必须自己监听（启动水合完成同理）。
+  const onSessionChanged = (event) => {
+    const sessionId = event?.detail?.sessionId || panelState.activeSessionId || '';
+    syncRepoToSession(sessionId).catch(() => {
+      // 对齐失败只影响仓库选择，不影响 Git 其它功能
+    });
+  };
+  document.addEventListener('session-switched', onSessionChanged);
+  document.addEventListener('session-hydrated', onSessionChanged);
+
   const content = $('workspacePanelContent');
   if (content) {
     content.addEventListener('click', handleListClick);
@@ -5049,6 +5136,7 @@ function init() {
     }
     if (state.reposOpen) clampRepoMenuWidth();
     layoutCommitActions($('workspacePreviewContent'));
+    resizeCommitInput();
   });
   observeCommitActionsLayout();
 
@@ -5337,6 +5425,45 @@ function init() {
   }
 }
 
+// 切会话时只认最后一次同步结果：异步读存储期间又切走时，旧结果直接丢弃
+let repoSyncToken = 0;
+
+/**
+ * 把 Git 视图的仓库对齐到指定会话记住的仓库。
+ * 记忆仓库已被删除时交给 Agent 回落第一个仓库，回包后 loadGitStatus 会把记忆修正过来。
+ * @returns {Promise<boolean>} 是否已经发起状态刷新（调用方不需要再刷新）
+ */
+async function syncRepoToSession(sessionId) {
+  const token = ++repoSyncToken;
+  const remembered = await readRememberedRepo(sessionId);
+  if (token !== repoSyncToken) return false;
+  const next = remembered || '';
+  const sameSession = state.rememberedRepoSession === sessionId;
+  state.rememberedRepo = remembered;
+  state.rememberedRepoSession = sessionId;
+  if (sameSession && state.repoRoot === next) return false;
+  state.repoRoot = next;
+  // 仓库换了，仓库内的历史/分支/目录折叠状态全部作废
+  state.historyLoaded = false;
+  state.historyRequestId += 1;
+  state.loadingHistory = false;
+  state.history = [];
+  state.historyGraph = false;
+  state.collapsedDirs = {};
+  clearHistorySearch();
+  closeBranchMenu();
+  closeRepoMenu();
+  if (!isGitMode()) return false;
+  // 上一个会话的状态请求可能还在途：等它结束再按当前仓库拉一次，
+  // 否则本次刷新会被 loading 直接吞掉，面板停在上一个会话的仓库上
+  await waitForStatusIdle();
+  if (token !== repoSyncToken) return false;
+  // 在途回包可能覆盖过 repoRoot，这里重新落定到本会话的记忆值
+  state.repoRoot = next;
+  await loadGitStatus({ silent: true });
+  return true;
+}
+
 /**
  * 进入 Git 视图
  */
@@ -5345,6 +5472,8 @@ export async function showGitView() {
   const content = $('workspacePanelContent');
   if (content) content.scrollTop = 0;
   startAutoRefresh();
+  // 每次进入都按当前会话的记忆仓库加载（面板可能在上一个会话里关掉的）
+  if (await syncRepoToSession(panelState.activeSessionId || '')) return;
   await loadGitStatus();
 }
 
@@ -5385,6 +5514,9 @@ export function resetGitView() {
   state.repos = [];
   state.repo = null;
   state.changes = [];
+  // 仓库记忆只清内存镜像，存储里的值留给 showGitView 按会话重新读取
+  state.rememberedRepo = '';
+  state.rememberedRepoSession = '';
   state.view = 'changes';
   state.history = [];
   state.historyLoaded = false;
@@ -5421,6 +5553,7 @@ export function resetGitView() {
   setCommitHistoryRepo('');
   const messageInput = $('gitCommitMessage');
   if (messageInput) messageInput.value = '';
+  resizeCommitInput();
 }
 
 /**
