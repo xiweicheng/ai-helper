@@ -77,6 +77,7 @@ import {
   discoverRepos,
   pickRepo,
   clearRepoDiscoveryCache,
+  resetGitAvailability,
   getScopePrefix,
   normalizeScopedPath,
   getStatus as getGitStatus,
@@ -1703,6 +1704,16 @@ export function startServer() {
       // 仓库根不接受客户端随意指定：每次都用当前会话工作目录重新发现，再与回传值匹配。
       if (pathname.startsWith('/api/git/')) {
         const action = pathname.slice('/api/git/'.length);
+
+        // 重新检测：清掉可用性/仓库发现缓存后重新探测，仅返回可用性与仓库列表，
+        // 完整状态由前端拿到结果后再调 /api/git/status 加载，保持轻量。
+        if (action === 'recheck') {
+          resetGitAvailability();
+          const fresh = await discoverRepos(scope.workdir, { fresh: true });
+          const repos = fresh.repos.map(r => ({ root: r.root, name: r.name, mode: r.mode }));
+          return jsonResponse(res, 200, { success: true, gitAvailable: fresh.gitAvailable, repos, repo: null });
+        }
+
         const discovery = await discoverRepos(scope.workdir);
 
         if (action === 'status') {

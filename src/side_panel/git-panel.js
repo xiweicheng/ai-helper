@@ -8,6 +8,7 @@ import { formatFileSize } from './workspace-manager.js';
 import { resolveHistoryNav } from './input-history-nav.js';
 import {
   gitStatus,
+  gitRecheck,
   gitDiff,
   gitStage,
   gitUnstage,
@@ -160,7 +161,9 @@ registerTranslations('zh', {
     historyClearFilters: '清空',
     historyExpandFilters: '展开更多搜索条件',
     historyCollapseFilters: '收起搜索条件',
-    moreGroupStash: '暂存（Stash）',
+    historyExpandFiltersShort: '展开更多',
+    historyCollapseFiltersShort: '收起',
+    moreGroupStash: '贮藏（Stash）',
     moreGroupSync: '拉取 / 推送',
     moreGroupCommit: '提交操作',
     moreGroupRepo: '仓库维护',
@@ -327,20 +330,20 @@ registerTranslations('zh', {
     amend: '修改上次提交',
     amendNoCommit: '没有可修改的提交',
     moreActions: '更多 Git 操作',
-    stashSave: '暂存当前改动…',
-    stashList: '暂存列表…',
-    stashMessageTitle: '暂存当前改动',
-    stashMessagePlaceholder: '填写暂存说明（可选）',
+    stashSave: '贮藏当前改动…',
+    stashList: '贮藏列表…',
+    stashMessageTitle: '贮藏当前改动',
+    stashMessagePlaceholder: '填写贮藏说明（可选）',
     stashDefaultMessage: 'WIP on {branch}',
-    stashSaved: '已暂存当前改动',
-    stashEmpty: '暂无暂存记录',
+    stashSaved: '已贮藏当前改动',
+    stashEmpty: '暂无贮藏记录',
     stashApply: '应用',
     stashPop: '弹出',
     stashDrop: '删除',
     stashView: '查看',
-    stashApplied: '已应用暂存',
-    stashPopped: '已弹出暂存',
-    stashDropped: '已删除暂存',
+    stashApplied: '已应用贮藏',
+    stashPopped: '已弹出贮藏',
+    stashDropped: '已删除贮藏',
     undoCommit: '撤销上次提交…',
     undoCommitTitle: '撤销上次提交',
     undoCommitConfirm: '将撤销上一次提交，改动会保留在暂存区。确定继续？',
@@ -395,6 +398,8 @@ registerTranslations('zh', {
     operationFailed: '操作失败: {message}',
     changesTruncated: '变更过多，仅显示前 {shown} 个（共 {total} 个）',
     installGit: '前往下载 Git',
+    recheckGit: '重新检测',
+    recheckingGit: '检测中…',
     trashed: '已移入回收站',
     historyEmpty: '暂无提交记录',
     historyLoadFailed: '读取提交历史失败',
@@ -502,6 +507,8 @@ registerTranslations('en', {
     historyClearFilters: 'Clear',
     historyExpandFilters: 'More search options',
     historyCollapseFilters: 'Fewer search options',
+    historyExpandFiltersShort: 'More',
+    historyCollapseFiltersShort: 'Less',
     moreGroupStash: 'Stash',
     moreGroupSync: 'Pull / Push',
     moreGroupCommit: 'Commit actions',
@@ -737,6 +744,8 @@ registerTranslations('en', {
     operationFailed: 'Operation failed: {message}',
     changesTruncated: 'Too many changes; showing first {shown} of {total}',
     installGit: 'Download Git',
+    recheckGit: 'Recheck',
+    recheckingGit: 'Checking…',
     trashed: 'Moved to trash',
     historyEmpty: 'No commits yet',
     historyLoadFailed: 'Failed to load commit history',
@@ -1097,11 +1106,22 @@ function renderLoading(message) {
 function renderEmpty(message, options = {}) {
   const content = $('workspacePanelContent');
   if (!content) return;
+  const actions = [];
+  if (options.recheck) {
+    actions.push(`<button class="git-empty-action" id="gitRecheckBtn" type="button">${escapeHtml(t('gitView.recheckGit'))}</button>`);
+  }
+  if (options.install) {
+    actions.push(`<button class="git-empty-action" id="gitInstallBtn" type="button">${escapeHtml(t('gitView.installGit'))}</button>`);
+  }
   content.innerHTML = `
     <div class="workspace-panel-empty git-empty">
       <div>${escapeHtml(message)}</div>
-      ${options.install ? `<button class="git-empty-action" id="gitInstallBtn">${escapeHtml(t('gitView.installGit'))}</button>` : ''}
+      ${actions.length ? `<div class="git-empty-actions">${actions.join('')}</div>` : ''}
     </div>`;
+  if (options.recheck) {
+    const btn = $('gitRecheckBtn');
+    if (btn) btn.addEventListener('click', handleRecheckGit);
+  }
   if (options.install) {
     const btn = $('gitInstallBtn');
     if (btn) {
@@ -1112,6 +1132,21 @@ function renderEmpty(message, options = {}) {
       });
     }
   }
+}
+
+/**
+ * 「未检测到 Git」空态下重新检测：清代理端缓存后重探，再重新加载状态。
+ * 成功则面板自愈渲染仓库；仍失败则回到空态（按钮重新可用）。
+ */
+async function handleRecheckGit() {
+  const btn = $('gitRecheckBtn');
+  if (btn) { btn.disabled = true; btn.textContent = t('gitView.recheckingGit'); }
+  try {
+    await gitRecheck();
+  } catch {
+    // 忽略：下面 loadGitStatus 会用最新状态重新渲染，失败时仍回空态
+  }
+  await loadGitStatus();
 }
 
 function updateToolbar() {
@@ -1225,7 +1260,7 @@ export async function loadGitStatus(options = {}) {
     updateConflictBanner();
 
     if (!state.gitAvailable) {
-      renderEmpty(t('gitView.gitMissing'), { install: true });
+      renderEmpty(t('gitView.gitMissing'), { install: true, recheck: true });
       return;
     }
     if (!state.repo) {
@@ -1706,7 +1741,52 @@ function layoutCommitActions(root) {
     return;
   }
   moved.forEach((btn) => overflow.appendChild(btn));
+  // 兜底：字体加载 / 取整误差可能让实际宽度略超预算，继续把尾部按钮移入溢出区，避免被裁切
+  while (row.scrollWidth > row.clientWidth + 1) {
+    const tail = Array.from(row.querySelectorAll('.git-commit-detail-btn')).pop();
+    if (!tail) break;
+    overflow.appendChild(tail);
+  }
   // 溢出区默认收起，用户点「更多」再展开
+}
+
+/**
+ * 监听预览区宽度变化，重新计算操作按钮折叠。
+ * 覆盖侧栏拖拽、窗口缩放、字体加载、面板从隐藏切到可见等场景（这些不一定触发 window resize）。
+ */
+let commitActionsObserver = null;
+function observeCommitActionsLayout() {
+  const preview = $('workspacePreviewContent');
+  if (!preview || typeof ResizeObserver === 'undefined') return;
+  if (commitActionsObserver) commitActionsObserver.disconnect();
+  let lastWidth = 0;
+  commitActionsObserver = new ResizeObserver((entries) => {
+    const width = Math.round(entries[0].contentRect.width);
+    if (!width || width === lastWidth) return;
+    lastWidth = width;
+    layoutCommitActions(preview);
+  });
+  commitActionsObserver.observe(preview);
+}
+
+/**
+ * 把「更多」浮层对齐到触发按钮下方（右对齐），并夹紧在操作区宽度内。
+ * 无法测量时（如 jsdom）直接跳过，不影响显隐逻辑。
+ */
+function positionCommitActionsOverflow(root) {
+  const actions = root && root.querySelector('.git-commit-detail-actions');
+  const row = root && root.querySelector('[data-actions-row]');
+  const moreBtn = root && root.querySelector('[data-actions-more]');
+  const overflow = root && root.querySelector('[data-actions-overflow]');
+  if (!actions || !row || !moreBtn || !overflow) return;
+  const flyWidth = overflow.offsetWidth;
+  const btnWidth = moreBtn.offsetWidth;
+  const rowWidth = row.clientWidth || actions.clientWidth;
+  if (!flyWidth || !btnWidth || !rowWidth) return;
+  // 右边界与「更多」按钮对齐，空间不足时向左展开
+  const maxLeft = Math.max(0, rowWidth - flyWidth);
+  const left = Math.min(Math.max(0, moreBtn.offsetLeft + btnWidth - flyWidth), maxLeft);
+  overflow.style.left = `${Math.round(left)}px`;
 }
 
 function toggleCommitActionsOverflow(root) {
@@ -1716,6 +1796,7 @@ function toggleCommitActionsOverflow(root) {
   const open = overflow.style.display !== 'none';
   overflow.style.display = open ? 'none' : '';
   moreBtn.setAttribute('aria-expanded', open ? 'false' : 'true');
+  if (!open) positionCommitActionsOverflow(root);
 }
 
 function closeCommitActionsOverflow(root) {
@@ -2030,6 +2111,11 @@ function renderRepoMenu() {
     const isCurrent = !!state.repo && repo.root === state.repo.root;
     return `
       <button class="git-repo-item${isCurrent ? ' current' : ''}" data-repo="${escapeHtml(repo.root)}" title="${escapeHtml(repo.root)}">
+        <span class="git-repo-item-icon" aria-hidden="true">
+          <svg viewBox="0 0 16 16" fill="currentColor" width="12" height="12">
+            <path d="M2 2.5A2.5 2.5 0 0 1 4.5 0h8.75a.75.75 0 0 1 .75.75v12.5a.75.75 0 0 1-.75.75h-2.5a.75.75 0 0 1 0-1.5h1.75v-2h-8a1 1 0 0 0-.714 1.7.75.75 0 1 1-1.072 1.05A2.495 2.495 0 0 1 2 11.5Zm10.5-1h-8a1 1 0 0 0-1 1v6.708A2.486 2.486 0 0 1 4.5 9h8ZM5 12.25a.25.25 0 0 1 .25-.25h3.5a.25.25 0 0 1 .25.25v3.25a.25.25 0 0 1-.4.2l-1.45-1.087a.249.249 0 0 0-.3 0L5.4 15.7a.25.25 0 0 1-.4-.2Z"/>
+          </svg>
+        </span>
         <span class="git-repo-item-name">${escapeHtml(repo.name)}</span>
         ${isCurrent ? '<span class="git-repo-item-check">✓</span>' : ''}
       </button>`;
@@ -3337,7 +3423,8 @@ function toggleHistoryFilters() {
   filters.style.display = open ? '' : 'none';
   toggle.setAttribute('aria-expanded', open ? 'true' : 'false');
   const label = toggle.querySelector('.git-history-filter-toggle-label');
-  if (label) label.textContent = t(open ? 'gitView.historyCollapseFilters' : 'gitView.historyExpandFilters');
+  if (label) label.textContent = t(open ? 'gitView.historyCollapseFiltersShort' : 'gitView.historyExpandFiltersShort');
+  toggle.title = t(open ? 'gitView.historyCollapseFilters' : 'gitView.historyExpandFilters');
 }
 
 function reloadHistory() {
@@ -4024,10 +4111,10 @@ function showRemoteDialog() {
       <div class="git-remote-add">
         <input class="modal-input" id="gitRemoteName" type="text" placeholder="${escapeHtml(t('gitView.remoteNamePlaceholder'))}">
         <input class="modal-input" id="gitRemoteUrl" type="text" placeholder="${escapeHtml(t('gitView.remoteUrlPlaceholder'))}">
-        <button class="git-remote-add-btn" id="gitRemoteAddBtn" type="button">${escapeHtml(t('gitView.remoteAdd'))}</button>
       </div>
       <div class="modal-actions">
         <button class="modal-btn-cancel" type="button">${escapeHtml(t('gitView.cancel'))}</button>
+        <button class="git-remote-add-btn" id="gitRemoteAddBtn" type="button">${escapeHtml(t('gitView.remoteAdd'))}</button>
       </div>
     </div>`;
   document.body.appendChild(overlay);
@@ -4150,7 +4237,6 @@ async function showIgnoreDialog() {
       <div class="git-ignore-list"><div class="git-branch-empty">${escapeHtml(t('gitView.loading'))}</div></div>
       <div class="git-ignore-add">
         <input class="modal-input" id="gitIgnoreInput" type="text" placeholder="${escapeHtml(t('gitView.ignoreAddPlaceholder'))}" autocomplete="off" spellcheck="false">
-        <button class="git-ignore-add-btn" id="gitIgnoreAddBtn" type="button">${escapeHtml(t('gitView.ignoreAdd'))}</button>
       </div>
       <div class="git-ignore-editor" id="gitIgnoreEditor" style="display:none;">
         <textarea class="git-ignore-textarea" id="gitIgnoreTextarea" spellcheck="false"></textarea>
@@ -4161,6 +4247,7 @@ async function showIgnoreDialog() {
       </div>
       <div class="modal-actions">
         <button class="modal-btn-cancel" type="button">${escapeHtml(t('gitView.cancel'))}</button>
+        <button class="git-ignore-add-btn" id="gitIgnoreAddBtn" type="button">${escapeHtml(t('gitView.ignoreAdd'))}</button>
       </div>
     </div>`;
   document.body.appendChild(overlay);
@@ -4174,6 +4261,7 @@ async function showIgnoreDialog() {
   const list = overlay.querySelector('.git-ignore-list');
   const input = overlay.querySelector('#gitIgnoreInput');
   const addBox = overlay.querySelector('.git-ignore-add');
+  const addBtn = overlay.querySelector('#gitIgnoreAddBtn');
   const toolbar = overlay.querySelector('.git-ignore-toolbar');
   const editor = overlay.querySelector('#gitIgnoreEditor');
   const textarea = overlay.querySelector('#gitIgnoreTextarea');
@@ -4203,6 +4291,7 @@ async function showIgnoreDialog() {
     list.style.display = editing ? 'none' : '';
     addBox.style.display = editing ? 'none' : '';
     toolbar.style.display = editing ? 'none' : '';
+    addBtn.style.display = editing ? 'none' : '';
     if (editing) {
       textarea.value = rawContent;
       textarea.focus();
@@ -4352,13 +4441,11 @@ async function showWorktreeDialog() {
         <input class="modal-input" id="gitWorktreePath" type="text" placeholder="${escapeHtml(t('gitView.worktreePathPlaceholder'))}" autocomplete="off" spellcheck="false">
         <input class="modal-input" id="gitWorktreeRef" type="text" placeholder="${escapeHtml(t('gitView.worktreeRefPlaceholder'))}" autocomplete="off" spellcheck="false">
         <input class="modal-input" id="gitWorktreeBranch" type="text" placeholder="${escapeHtml(t('gitView.worktreeBranchPlaceholder'))}" autocomplete="off" spellcheck="false">
-        <div class="git-worktree-add-actions">
-          <button class="git-ignore-add-btn" id="gitWorktreeAddBtn" type="button">${escapeHtml(t('gitView.worktreeAdd'))}</button>
-          <button class="git-worktree-prune-btn" id="gitWorktreePruneBtn" type="button">${escapeHtml(t('gitView.worktreePrune'))}</button>
-        </div>
       </div>
       <div class="modal-actions">
         <button class="modal-btn-cancel" type="button">${escapeHtml(t('gitView.cancel'))}</button>
+        <button class="git-worktree-prune-btn" id="gitWorktreePruneBtn" type="button">${escapeHtml(t('gitView.worktreePrune'))}</button>
+        <button class="git-ignore-add-btn" id="gitWorktreeAddBtn" type="button">${escapeHtml(t('gitView.worktreeAdd'))}</button>
       </div>
     </div>`;
   document.body.appendChild(overlay);
@@ -4688,7 +4775,7 @@ function switchView(view) {
   closeContextMenu();
   updateToolbar();
   if (!state.repo) {
-    if (!state.gitAvailable) renderEmpty(t('gitView.gitMissing'), { install: true });
+    if (!state.gitAvailable) renderEmpty(t('gitView.gitMissing'), { install: true, recheck: true });
     else renderEmpty(t('gitView.noRepo'));
     return;
   }
@@ -4838,10 +4925,15 @@ function init() {
 
   const moreMenu = $('gitMoreMenu');
   if (moreMenu) {
-    // 鼠标移入分组项：自动展开对应二级菜单（互斥），省去先点一级再点二级
+    // 鼠标移入分组项：自动展开对应二级菜单（互斥），省去先点一级再点二级；
+    // 移入非分组项（普通菜单项、分隔线、空白）时收起已展开的二级菜单
     moreMenu.addEventListener('mouseover', (event) => {
+      if (!moreMenu.contains(event.target)) return;
       const group = event.target.closest('.git-more-group');
-      if (!group || !moreMenu.contains(group)) return;
+      if (!group) {
+        if (activeMoreFlyout) closeMoreFlyout();
+        return;
+      }
       clearFlyoutCloseTimer();
       openMoreFlyout(group.dataset.moreGroup);
     });
@@ -4924,6 +5016,7 @@ function init() {
     if (state.reposOpen) clampRepoMenuWidth();
     layoutCommitActions($('workspacePreviewContent'));
   });
+  observeCommitActionsLayout();
 
   const repoBtn = $('gitRepoBtn');
   if (repoBtn) {
@@ -5281,7 +5374,8 @@ export function resetGitView() {
   if (historyFilterToggle) {
     historyFilterToggle.setAttribute('aria-expanded', 'false');
     const toggleLabel = historyFilterToggle.querySelector('.git-history-filter-toggle-label');
-    if (toggleLabel) toggleLabel.textContent = t('gitView.historyExpandFilters');
+    if (toggleLabel) toggleLabel.textContent = t('gitView.historyExpandFiltersShort');
+    historyFilterToggle.title = t('gitView.historyExpandFilters');
   }
   const conflictBanner = $('gitConflictBanner');
   if (conflictBanner) conflictBanner.style.display = 'none';

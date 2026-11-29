@@ -851,8 +851,8 @@ export function initWorkspacePanel() {
       <div class="git-history-search-wrap" id="gitHistorySearchWrap" style="display:none;">
         <div class="git-history-search-row">
           <input class="git-history-search" id="gitHistorySearch" type="text" placeholder="${t('gitView.historySearchPlaceholder')}" autocomplete="off" spellcheck="false">
-          <button class="git-history-filter-toggle" id="gitHistoryFilterToggle" type="button" aria-expanded="false" aria-controls="gitHistoryFilters">
-            <span class="git-history-filter-toggle-label">${t('gitView.historyExpandFilters')}</span>
+          <button class="git-history-filter-toggle" id="gitHistoryFilterToggle" type="button" aria-expanded="false" aria-controls="gitHistoryFilters" title="${t('gitView.historyExpandFilters')}">
+            <span class="git-history-filter-toggle-label">${t('gitView.historyExpandFiltersShort')}</span>
             <span class="git-history-filter-toggle-badge" id="gitHistoryFilterBadge" style="display:none;"></span>
           </button>
         </div>

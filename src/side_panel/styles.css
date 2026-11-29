@@ -15515,6 +15515,7 @@ body {
 
 /* 提交详情里的操作按钮 */
 .git-commit-detail-actions {
+  position: relative; /* 「更多」浮层的定位锚点 */
   display: flex;
   flex-direction: column;
   gap: 6px;
@@ -15571,20 +15572,34 @@ body {
   color: var(--text-primary);
 }
 
+/* 「更多」溢出菜单：浮层下拉，脱离文档流，不挤压下方 diff 内容 */
 .git-commit-detail-overflow {
+  position: absolute;
+  top: calc(100% + 4px);
+  left: 0; /* 具体位置由 JS 按「更多」按钮对齐计算 */
+  z-index: 30;
   display: flex;
   flex-direction: column;
-  gap: 4px;
-  padding: 6px;
+  gap: 2px;
+  min-width: 160px;
+  max-width: 240px;
+  box-sizing: border-box;
+  padding: 4px;
   border: 1px solid var(--border-default);
   border-radius: 6px;
-  background: var(--bg-surface);
-  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.12);
+  background: var(--bg-elevated);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.18);
 }
 
+/* 浮层内按钮呈现菜单项样式：去掉按钮边框，整行可点、左对齐 */
 .git-commit-detail-overflow .git-commit-detail-btn {
   width: 100%;
+  padding: 5px 8px;
+  border: none;
+  border-radius: 4px;
+  font-size: 12px;
   text-align: left;
+  white-space: nowrap;
 }
 
 .workspace-git-repo-wrap {
@@ -15940,6 +15955,21 @@ body {
   font-weight: 600;
 }
 
+.git-repo-item-icon {
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  color: var(--text-tertiary);
+}
+
+.git-repo-item:hover .git-repo-item-icon {
+  color: var(--text-secondary);
+}
+
+.git-repo-item.current .git-repo-item-icon {
+  color: var(--brand-500);
+}
+
 .git-repo-item-name {
   flex: 1;
   min-width: 0;
@@ -16133,6 +16163,36 @@ body {
   border: none;
   border-radius: 5px;
   cursor: pointer;
+}
+
+.git-empty-action:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+
+/* 空态下多个操作按钮（如「重新检测」+「前往下载 Git」）横向居中排列 */
+.git-empty-actions {
+  display: flex;
+  gap: 8px;
+  justify-content: center;
+  flex-wrap: wrap;
+  margin-top: 12px;
+}
+
+.git-empty-actions .git-empty-action {
+  margin-top: 0;
+}
+
+/* 「前往下载 Git」为次要操作：描边样式，与主按钮「重新检测」区分 */
+.git-empty-actions #gitInstallBtn {
+  background: var(--bg-surface);
+  color: var(--text-secondary);
+  border: 1px solid var(--border-default);
+}
+
+.git-empty-actions #gitInstallBtn:hover {
+  background: var(--bg-subtle);
+  border-color: var(--border-strong);
 }
 
 .git-changes-note {
@@ -17116,9 +17176,14 @@ body {
   box-sizing: border-box;
 }
 
-.git-worktree-add-actions {
-  display: flex;
-  gap: 6px;
+/* 远程 / .gitignore / Worktree / 文件历史 / Blame 弹窗：页脚操作与取消同行右对齐 */
+.git-remote-dialog .modal-actions,
+.git-ignore-dialog .modal-actions,
+.git-worktree-dialog .modal-actions,
+.git-file-history-dialog .modal-actions,
+.git-blame-dialog .modal-actions {
+  margin-top: 12px;
+  align-items: center;
 }
 
 .git-worktree-prune-btn {

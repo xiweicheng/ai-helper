@@ -19,6 +19,10 @@ const COMMIT_DIFF_MAX_CHARS = 12000;
 // 未跟踪文件参与总结时的单文件读取上限（用于总结，远小于预览上限）
 const COMMIT_UNTRACKED_MAX_BYTES = 20 * 1024;
 const DISCOVERY_TTL_MS = 5000;
+// 检测成功：长时间缓存（安装/卸载后需主动 reset）；检测失败：仅短缓存，避免误判后永久锁死，
+// 同时防止连续请求反复 spawn git --version 造成抖动。
+const GIT_AVAIL_SUCCESS_TTL_MS = 60_000;
+const GIT_AVAIL_FAIL_TTL_MS = 3_000;
 const MAX_REPOS = 20;
 // 向下扫描的目录层数：1 表示只看直接子目录，2 表示再看一层孙子目录
 const MAX_SCAN_DEPTH = 2;
@@ -46,6 +50,7 @@ const SKIP_DIRS = new Set([
 // 未合并状态组合（porcelain v1 的 XY 两位）
 const UNMERGED_PAIRS = new Set(['DD', 'AU', 'UD', 'UA', 'DU', 'AA', 'UU']);
 
+// 可用性缓存：{ value: boolean, ts: number }；null 表示尚未探测
 let gitAvailableCache = null;
 // 实际使用的 git 可执行文件：PATH 找不到时回落到常见安装位置
 let gitBinCache = null;
@@ -169,21 +174,37 @@ export function runGit(args, cwd, options = {}) {
 }
 
 /**
- * 本机是否可用 git（结果缓存；安装/卸载后重启 Agent 生效）
+ * 本机是否可用 git（结果带 TTL 缓存）。
  * 依次尝试 PATH 与常见安装路径，兼容 GUI 启动时 PATH 不完整的情况。
+ * 成功缓存较久；失败仅短缓存，避免临时超时/未就绪导致永久锁死，
+ * 用户可通过 resetGitAvailability() / /api/git/recheck 主动重探。
  */
 export async function isGitAvailable() {
-  if (gitAvailableCache !== null) return gitAvailableCache;
+  const now = Date.now();
+  if (gitAvailableCache) {
+    const ttl = gitAvailableCache.value ? GIT_AVAIL_SUCCESS_TTL_MS : GIT_AVAIL_FAIL_TTL_MS;
+    if (now - gitAvailableCache.ts < ttl) return gitAvailableCache.value;
+  }
   for (const bin of gitCandidateBins()) {
     const result = await executeGit(bin, ['--version'], process.cwd(), { timeoutMs: 5000 });
     if (result.ok && /git version/i.test(result.stdout)) {
       gitBinCache = bin;
-      gitAvailableCache = true;
+      gitAvailableCache = { value: true, ts: now };
       return true;
     }
   }
-  gitAvailableCache = false;
+  gitAvailableCache = { value: false, ts: now };
   return false;
+}
+
+/**
+ * 重置 git 可用性与仓库发现缓存：清掉可用性判定、已选可执行文件路径与仓库扫描结果，
+ * 下次 isGitAvailable() / discoverRepos() 会重新探测。供「重新检测」与切换环境时调用。
+ */
+export function resetGitAvailability() {
+  gitAvailableCache = null;
+  gitBinCache = null;
+  clearRepoDiscoveryCache();
 }
 
 function safeRealpath(p) {

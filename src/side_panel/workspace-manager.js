@@ -826,6 +826,14 @@ export async function gitStatus(repoRoot) {
 }
 
 /**
+ * 重新检测本机 Git 可用性与仓库列表（清掉代理端缓存后重探）。
+ * 用于「未检测到 Git」空态下的重新检测按钮，避免误判后需重启代理端。
+ */
+export async function gitRecheck() {
+  return agentRequest('/api/git/recheck', {});
+}
+
+/**
  * 读取单个文件的 diff
  * @param {string} repoRoot 仓库根
  * @param {string} filePath 仓库内相对路径

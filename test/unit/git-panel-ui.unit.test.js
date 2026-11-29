@@ -60,6 +60,7 @@ const mocks = vi.hoisted(() => ({
   gitRemoteRemove: vi.fn(),
   gitRemoteRename: vi.fn(),
   gitWebUrl: vi.fn(),
+  gitRecheck: vi.fn(),
 }));
 
 vi.mock('../../src/side_panel/workspace-manager.js', () => ({
@@ -123,6 +124,7 @@ vi.mock('../../src/side_panel/workspace-manager.js', () => ({
   gitRemoteRemove: (...args) => mocks.gitRemoteRemove(...args),
   gitRemoteRename: (...args) => mocks.gitRemoteRename(...args),
   gitWebUrl: (...args) => mocks.gitWebUrl(...args),
+  gitRecheck: (...args) => mocks.gitRecheck(...args),
 }));
 
 vi.mock('../../src/side_panel/commit-message-generator.js', () => ({
@@ -183,8 +185,8 @@ function buildDom() {
     <div id="gitHistorySearchWrap" style="display:none;">
       <div class="git-history-search-row">
         <input id="gitHistorySearch" />
-        <button id="gitHistoryFilterToggle" type="button" aria-expanded="false">
-          <span class="git-history-filter-toggle-label">展开更多搜索条件</span>
+        <button id="gitHistoryFilterToggle" type="button" aria-expanded="false" title="展开更多搜索条件">
+          <span class="git-history-filter-toggle-label">展开更多</span>
           <span id="gitHistoryFilterBadge" style="display:none;"></span>
         </button>
       </div>
@@ -326,6 +328,7 @@ describe('git-panel 渲染与 diff 预览', () => {
     mocks.gitRemoteRemove.mockReset();
     mocks.gitRemoteRename.mockReset();
     mocks.gitWebUrl.mockReset();
+    mocks.gitRecheck.mockReset();
   });
 
   afterEach(() => {
@@ -366,6 +369,53 @@ describe('git-panel 渲染与 diff 预览', () => {
     expect(document.getElementById('gitScopeNote').style.display).toBe('');
     expect(document.getElementById('gitBranchName').textContent).toContain('main');
     expect(document.getElementById('workspaceGitCommit').style.display).toBe('');
+  });
+
+  it('未检测到 Git 时展示空态并支持「重新检测」自愈', async () => {
+    // 初始：代理端误判未安装 Git → 空态，出现「重新检测」+「前往下载 Git」两个按钮
+    mocks.gitStatus.mockResolvedValue({
+      success: true,
+      gitAvailable: false,
+      repos: [],
+      repo: null,
+    });
+
+    await showGitView();
+    const content = document.getElementById('workspacePanelContent');
+    const recheckBtn = content.querySelector('#gitRecheckBtn');
+    const installBtn = content.querySelector('#gitInstallBtn');
+    expect(recheckBtn).toBeTruthy();
+    expect(recheckBtn.textContent).toBe('重新检测');
+    expect(installBtn).toBeTruthy();
+    expect(installBtn.textContent).toBe('前往下载 Git');
+    expect(content.textContent).toContain('未检测到 Git');
+
+    // 点击「重新检测」：按钮禁用并切到检测中文案，调 gitRecheck 后重新加载状态
+    mocks.gitRecheck.mockResolvedValue({
+      success: true,
+      gitAvailable: true,
+      repos: [{ root: '/repo', name: 'repo', mode: 'inside' }],
+      repo: null,
+    });
+    mocks.gitStatus.mockResolvedValue({
+      success: true,
+      gitAvailable: true,
+      repos: [{ root: '/repo', name: 'repo', mode: 'inside' }],
+      repo: { root: '/repo', branch: 'main', changes: [] },
+    });
+
+    recheckBtn.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    expect(recheckBtn.disabled).toBe(true);
+    expect(recheckBtn.textContent).toBe('检测中…');
+
+    await flush();
+    await flush();
+
+    expect(mocks.gitRecheck).toHaveBeenCalledTimes(1);
+    // 重新检测后 loadGitStatus 又调了一次 status，面板自愈渲染出仓库视图
+    expect(mocks.gitStatus).toHaveBeenCalledTimes(2);
+    expect(content.querySelector('#gitRecheckBtn')).toBeNull();
+    expect(document.getElementById('gitBranchWrap').style.display).toBe('');
   });
 
   it('点击变更行打开 diff 预览并渲染增删行', async () => {
@@ -948,6 +998,36 @@ describe('git-panel 渲染与 diff 预览', () => {
     document.getElementById('gitMoreBtn').dispatchEvent(new MouseEvent('click', { bubbles: true }));
     expect(commitFlyout.classList.contains('open')).toBe(false);
     expect(commitGroup.classList.contains('open')).toBe(false);
+  });
+
+  it('悬停普通菜单项时收起已展开的二级菜单', async () => {
+    mocks.gitStatus.mockResolvedValue({
+      success: true,
+      gitAvailable: true,
+      repos: [{ root: '/repo', name: 'repo', mode: 'root' }],
+      repo: { root: '/repo', name: 'repo', branch: 'main', changes: [] },
+    });
+
+    await showGitView();
+    document.getElementById('gitMoreBtn').dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    const menu = document.getElementById('gitMoreMenu');
+    const stashGroup = menu.querySelector('[data-more-group="stash"]');
+    const stashFlyout = document.querySelector('[data-more-children="stash"]');
+
+    // 悬停分组项 → 展开二级菜单
+    stashGroup.dispatchEvent(new MouseEvent('mouseover', { bubbles: true }));
+    expect(stashFlyout.classList.contains('open')).toBe(true);
+
+    // 移到中间的普通菜单项（「标签…」）→ 上一个分组的二级菜单应收起
+    document.getElementById('gitMoreTags').dispatchEvent(new MouseEvent('mouseover', { bubbles: true }));
+    expect(stashFlyout.classList.contains('open')).toBe(false);
+    expect(stashGroup.classList.contains('open')).toBe(false);
+    expect(stashGroup.getAttribute('aria-expanded')).toBe('false');
+
+    // 再移到下一个分组仍能正常展开
+    menu.querySelector('[data-more-group="sync"]')
+      .dispatchEvent(new MouseEvent('mouseover', { bubbles: true }));
+    expect(document.querySelector('[data-more-children="sync"]').classList.contains('open')).toBe(true);
   });
 
   it('离开菜单后延时收起二级菜单，移入二级菜单则取消收起', async () => {
@@ -1919,13 +1999,15 @@ describe('git-panel 渲染与 diff 预览', () => {
     const toggle = document.getElementById('gitHistoryFilterToggle');
     expect(filters.style.display).toBe('none');
     expect(toggle.getAttribute('aria-expanded')).toBe('false');
-    expect(toggle.querySelector('.git-history-filter-toggle-label').textContent).toBe('展开更多搜索条件');
+    expect(toggle.querySelector('.git-history-filter-toggle-label').textContent).toBe('展开更多');
+    expect(toggle.title).toBe('展开更多搜索条件');
 
     // 点击展开
     toggle.dispatchEvent(new MouseEvent('click', { bubbles: true }));
     expect(filters.style.display).not.toBe('none');
     expect(toggle.getAttribute('aria-expanded')).toBe('true');
-    expect(toggle.querySelector('.git-history-filter-toggle-label').textContent).toBe('收起搜索条件');
+    expect(toggle.querySelector('.git-history-filter-toggle-label').textContent).toBe('收起');
+    expect(toggle.title).toBe('收起搜索条件');
 
     // 再次点击收起
     toggle.dispatchEvent(new MouseEvent('click', { bubbles: true }));
