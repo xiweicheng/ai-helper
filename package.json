@@ -1,6 +1,6 @@
 {
   "name": "ai-helper",
-  "version": "2.9.2",
+  "version": "2.9.3",
   "description": "AI Helper Chrome Extension",
   "type": "module",
   "scripts": {
