@@ -14,10 +14,10 @@ import {
   switchWorkspace, removeAllowedPath, pickDirectory, cancelPickDirectory, browseDirs
 } from './workspace-manager.js';
 import { createWorkdirBrowserView } from './workdir-browser.js';
-import { showGitView, hideGitView, resetGitView, refreshGitView } from './git-panel.js';
+import { showGitView, hideGitView, resetGitView, refreshGitView, closeSourceViewer } from './git-panel.js';
 import { showInputDialog } from './input-dialog.js';
 import logger from '../shared/logger.js';
-import { showToast, copyToClipboard, clampPanelToViewport, releasePanelClamp } from './utils.js';
+import { showToast, copyToClipboard, clampPanelToViewport, releasePanelClamp, storageGetLocal } from './utils.js';
 import { getSideRailSlot } from './side-rail.js';
 import { bindFullscreenButton, createFullscreenButton, exitPanelFullscreen } from './panel-fullscreen.js';
 import state from './state.js';
@@ -812,7 +812,12 @@ export function initWorkspacePanel() {
           </button>
           <div class="git-repo-menu" id="gitRepoMenu" style="display:none;">
             <div class="git-repo-search-wrap" id="gitRepoSearchWrap" style="display:none;">
-              <input class="git-repo-search" id="gitRepoSearch" type="text" placeholder="${t('gitView.repoSearchPlaceholder')}" autocomplete="off" spellcheck="false">
+              <div class="git-search-field">
+                <input class="git-repo-search" id="gitRepoSearch" type="text" placeholder="${t('gitView.repoSearchPlaceholder')}" autocomplete="off" spellcheck="false">
+                <button class="git-search-clear" type="button" data-search-clear title="${t('gitView.clearSearchInput')}" aria-label="${t('gitView.clearSearchInput')}" style="display:none;">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M18 6L6 18M6 6l12 12"/></svg>
+                </button>
+              </div>
             </div>
             <div class="git-repo-list" id="gitRepoList"></div>
           </div>
@@ -832,7 +837,12 @@ export function initWorkspacePanel() {
           </button>
           <div class="git-branch-menu" id="gitBranchMenu" style="display:none;">
             <div class="git-branch-search-wrap">
-              <input class="git-branch-search" id="gitBranchSearch" type="text" placeholder="${t('gitView.branchSearchPlaceholder')}" autocomplete="off" spellcheck="false">
+              <div class="git-search-field">
+                <input class="git-branch-search" id="gitBranchSearch" type="text" placeholder="${t('gitView.branchSearchPlaceholder')}" autocomplete="off" spellcheck="false">
+                <button class="git-search-clear" type="button" data-search-clear title="${t('gitView.clearSearchInput')}" aria-label="${t('gitView.clearSearchInput')}" style="display:none;">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M18 6L6 18M6 6l12 12"/></svg>
+                </button>
+              </div>
             </div>
             <div class="git-branch-actions">
               <button class="git-branch-action" id="gitCreateBranchBtn" type="button">
@@ -841,6 +851,7 @@ export function initWorkspacePanel() {
               </button>
               <button class="git-branch-action" id="gitManageBranchesBtn" type="button">
                 <span>${t('gitView.manageBranches')}</span>
+                <span class="git-branch-action-count" id="gitBranchManageCount" style="display:none;"></span>
               </button>
             </div>
             <div class="git-branch-list" id="gitBranchList"></div>
@@ -854,7 +865,12 @@ export function initWorkspacePanel() {
       </div>
       <div class="git-history-search-wrap" id="gitHistorySearchWrap" style="display:none;">
         <div class="git-history-search-row">
-          <input class="git-history-search" id="gitHistorySearch" type="text" placeholder="${t('gitView.historySearchPlaceholder')}" autocomplete="off" spellcheck="false">
+          <div class="git-search-field">
+            <input class="git-history-search" id="gitHistorySearch" type="text" placeholder="${t('gitView.historySearchPlaceholder')}" autocomplete="off" spellcheck="false">
+            <button class="git-search-clear" type="button" data-search-clear title="${t('gitView.clearSearchInput')}" aria-label="${t('gitView.clearSearchInput')}" style="display:none;">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M18 6L6 18M6 6l12 12"/></svg>
+            </button>
+          </div>
           <button class="git-history-filter-toggle" id="gitHistoryFilterToggle" type="button" aria-expanded="false" aria-controls="gitHistoryFilters" title="${t('gitView.historyExpandFilters')}">
             <span class="git-history-filter-toggle-label">${t('gitView.historyExpandFiltersShort')}</span>
             <span class="git-history-filter-toggle-badge" id="gitHistoryFilterBadge" style="display:none;"></span>
@@ -925,6 +941,29 @@ export function initWorkspacePanel() {
           </svg>
           <span class="workspace-preview-filename" id="workspacePreviewFilename"></span>
           <span class="workspace-preview-linecount" id="workspacePreviewLineCount"></span>
+          <button class="workspace-preview-nav-btn workspace-preview-icon-btn" id="workspacePreviewPrevDiffBtn" style="display:none;" title="${t('gitView.prevChangedFile')}" aria-label="${t('gitView.prevChangedFile')}">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" width="13" height="13">
+              <polyline points="18 15 12 9 6 15"/>
+            </svg>
+          </button>
+          <button class="workspace-preview-nav-btn workspace-preview-icon-btn" id="workspacePreviewNextDiffBtn" style="display:none;" title="${t('gitView.nextChangedFile')}" aria-label="${t('gitView.nextChangedFile')}">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" width="13" height="13">
+              <polyline points="6 9 12 15 18 9"/>
+            </svg>
+          </button>
+          <button class="workspace-preview-nav-btn workspace-preview-icon-btn" id="workspacePreviewSourceBtn" style="display:none;" title="${t('gitView.viewSource')}" aria-label="${t('gitView.viewSource')}">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" width="13" height="13">
+              <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/>
+              <polyline points="14 2 14 8 20 8"/>
+              <line x1="9" y1="13" x2="15" y2="13"/>
+              <line x1="9" y1="17" x2="13" y2="17"/>
+            </svg>
+          </button>
+          <button class="workspace-preview-nav-btn workspace-preview-icon-btn" id="workspacePreviewLocateBtn" style="display:none;" title="${t('gitView.locateInWorkdir')}" aria-label="${t('gitView.locateInWorkdir')}">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" width="13" height="13">
+              <path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>
+            </svg>
+          </button>
           <button class="workspace-preview-copy-btn workspace-preview-icon-btn" id="workspacePreviewCopyBtn" title="${t('workspace.copyAllTitle')}">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" width="14" height="14">
               <rect x="9" y="9" width="13" height="13" rx="2" ry="2"/>
@@ -1647,18 +1686,11 @@ const PANEL_VIEW_MEMORY_PREFIX = 'workspacePanelView_';
 function readPanelViewPreference(sessionId) {
   if (!sessionId) return Promise.resolve('');
   const key = PANEL_VIEW_MEMORY_PREFIX + sessionId;
-  try {
-    const storage = globalThis.chrome?.storage?.local;
-    if (!storage) return Promise.resolve('');
-    return new Promise((resolve) => {
-      storage.get([key], (result) => {
-        const value = result && result[key];
-        resolve(value === 'git' || value === 'files' ? value : '');
-      });
-    });
-  } catch {
-    return Promise.resolve('');
-  }
+  // 统一走带超时/错误兜底的读取：扩展上下文失效时按「无记忆」处理，不会挂起
+  return storageGetLocal([key]).then((result) => {
+    const value = result && result[key];
+    return value === 'git' || value === 'files' ? value : '';
+  });
 }
 
 function persistPanelViewPreference(view) {
@@ -2495,6 +2527,15 @@ async function previewFile(filePath, fileName) {
   downloadBtn.style.display = '';
   openBrowserBtn.style.display = 'none';
   fullscreenBtn.style.display = 'none';
+  // 变更 diff 的上一个/下一个文件导航只在 Git diff 预览里出现
+  const prevDiffBtn = document.getElementById('workspacePreviewPrevDiffBtn');
+  const nextDiffBtn = document.getElementById('workspacePreviewNextDiffBtn');
+  if (prevDiffBtn) prevDiffBtn.style.display = 'none';
+  if (nextDiffBtn) nextDiffBtn.style.display = 'none';
+  const sourceBtn = document.getElementById('workspacePreviewSourceBtn');
+  if (sourceBtn) sourceBtn.style.display = 'none';
+  const locateBtn = document.getElementById('workspacePreviewLocateBtn');
+  if (locateBtn) locateBtn.style.display = 'none';
   mdToggleBtn.style.display = 'none';
   mdToggleBtn.classList.remove('active');
   updateMdToggleIcon(mdToggleBtn, false);
@@ -4723,6 +4764,8 @@ export async function closePreview(force = false) {
   }
   // 无论是否处于编辑模式，都清除编辑状态，避免关闭后残留导致下次再次弹出确认框
   exitEditMode(false);
+  // 源文件浮层可能还叠在预览里（Git diff 内打开）：随预览一起关掉
+  closeSourceViewer();
   // 关闭预览后本轮的 window 监听没有存在意义了：不作废的话，它们会一直活到
   // 下一次预览，期间每次窗口 resize 都对已摘除的节点重算并写 style
   if (previewAbortController) {
@@ -6175,6 +6218,17 @@ export async function locateFileInWorkspace(filePath) {
       showToast(t('artifacts.fileNotFound'));
     }
   }, 300);
+}
+
+/**
+ * 从其他视图（如 Git 变更）跳到工作目录并定位文件：
+ * 先切回文件视图（会收起 Git 预览浮层），再复用目录跳转 + 高亮逻辑
+ * @param {string} filePath - 工作区文件的绝对路径
+ */
+export async function revealFileInWorkdir(filePath) {
+  if (!filePath) return;
+  await switchPanelView('files');
+  await locateFileInWorkspace(filePath);
 }
 
 /**

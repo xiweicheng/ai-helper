@@ -483,6 +483,7 @@
     "remoteAddFailed": "Failed to add remote: {message}",
     "remoteRemoveFailed": "Failed to remove remote: {message}",
     "remoteRenameFailed": "Failed to rename remote: {message}",
+    "remoteSetUrlFailed": "Failed to update remote URL: {message}",
     "remoteNotExists": "Remote does not exist",
     "remoteAlreadyExists": "Remote already exists",
     "invalidRemoteUrl": "Invalid remote URL",

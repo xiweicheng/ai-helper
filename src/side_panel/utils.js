@@ -532,6 +532,41 @@ export function getStatusText(status) {
 /**
  * 复制到剪贴板
  */
+/**
+ * chrome.storage.local.get 的 Promise 封装，带错误与超时兜底。
+ * 扩展上下文失效 / 回调不触发时按空结果返回，避免 await 方永久挂起。
+ * @param {string|string[]} keys
+ * @param {{ timeoutMs?: number }} [options]
+ * @returns {Promise<object>} 读取结果；任何异常都返回 {}
+ */
+export function storageGetLocal(keys, options = {}) {
+  const timeoutMs = options.timeoutMs ?? 1500;
+  try {
+    const storage = globalThis.chrome?.storage?.local;
+    if (!storage) return Promise.resolve({});
+    return new Promise((resolve) => {
+      let settled = false;
+      const finish = (value) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        resolve(value || {});
+      };
+      const timer = setTimeout(() => finish({}), timeoutMs);
+      try {
+        storage.get(keys, (result) => {
+          const lastError = globalThis.chrome?.runtime?.lastError;
+          finish(lastError ? {} : (result || {}));
+        });
+      } catch {
+        finish({});
+      }
+    });
+  } catch {
+    return Promise.resolve({});
+  }
+}
+
 export function copyToClipboard(text, btn) {
   navigator.clipboard.writeText(text).then(() => {
     const originalHTML = btn.innerHTML;

@@ -483,6 +483,7 @@
     "remoteAddFailed": "新增远程失败：{message}",
     "remoteRemoveFailed": "删除远程失败：{message}",
     "remoteRenameFailed": "重命名远程失败：{message}",
+    "remoteSetUrlFailed": "修改远程地址失败：{message}",
     "remoteNotExists": "远程不存在",
     "remoteAlreadyExists": "远程已存在",
     "invalidRemoteUrl": "远程地址不合法",

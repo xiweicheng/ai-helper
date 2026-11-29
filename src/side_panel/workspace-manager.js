@@ -1119,6 +1119,13 @@ export async function gitRemoteRemove(repoRoot, name) {
 }
 
 /**
+ * 修改远程地址
+ */
+export async function gitRemoteSetUrl(repoRoot, name, url) {
+  return agentRequest('/api/git/remote-set-url', { repo: repoRoot, name, url });
+}
+
+/**
  * 重命名远程
  */
 export async function gitRemoteRename(repoRoot, oldName, newName) {

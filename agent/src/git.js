@@ -277,8 +277,10 @@ function scanNestedRepos(workdir) {
   return found;
 }
 
-// 仓库发现缓存：同一工作目录连续刷新（面板重渲染/多次 diff）不必重复扫描
+// 仓库发现缓存：同一工作目录连续刷新（面板重渲染/多次 diff）不必重复扫描。
+// 有界：TTL 过期即删 + 超出上限按插入序淘汰最旧，避免长期运行按 workdir 无限累积
 const discoveryCache = new Map();
+const DISCOVERY_CACHE_MAX = 50;
 
 /**
  * 发现工作目录关联的仓库
@@ -291,8 +293,11 @@ const discoveryCache = new Map();
 export async function discoverRepos(workdir, options = {}) {
   const key = resolve(workdir);
   const cached = discoveryCache.get(key);
-  if (!options.fresh && cached && Date.now() - cached.ts < DISCOVERY_TTL_MS) {
-    return cached.value;
+  if (cached) {
+    const fresh = Date.now() - cached.ts < DISCOVERY_TTL_MS;
+    if (!options.fresh && fresh) return cached.value;
+    // 过期或强制刷新：先删掉旧条目，避免过期数据滞留
+    discoveryCache.delete(key);
   }
 
   const value = { gitAvailable: await isGitAvailable(), workdir: key, repos: [] };
@@ -313,7 +318,15 @@ export async function discoverRepos(workdir, options = {}) {
     }
   }
 
-  discoveryCache.set(key, { ts: Date.now(), value });
+  const now = Date.now();
+  // 写入前顺手清掉其它已过期条目（TTL 只有 5s，遍历成本可忽略）
+  for (const [k, entry] of discoveryCache) {
+    if (now - entry.ts >= DISCOVERY_TTL_MS) discoveryCache.delete(k);
+  }
+  discoveryCache.set(key, { ts: now, value });
+  while (discoveryCache.size > DISCOVERY_CACHE_MAX) {
+    discoveryCache.delete(discoveryCache.keys().next().value);
+  }
   return value;
 }
 
@@ -1274,13 +1287,27 @@ export async function addToGitignore(repoRoot, pattern) {
 }
 
 /**
- * 仓库配置的远程名称列表
+ * 仓库配置的远程名称列表 + 各远程的地址（urls: { name: url }）
  * @param {string} repoRoot
  */
 export async function getRemotes(repoRoot) {
   const res = await runGit(['remote'], repoRoot, { timeoutMs: 5000 });
   if (!res.ok) return { error: res.stderr || 'git remote failed' };
-  return { remotes: res.stdout.split('\n').map(item => item.trim()).filter(Boolean) };
+  const remotes = res.stdout.split('\n').map(item => item.trim()).filter(Boolean);
+
+  // 地址单独取一次：`git remote` 只给名称，`remote -v` 才能拿到 URL
+  const urls = {};
+  const verbose = await runGit(['remote', '-v'], repoRoot, { timeoutMs: 5000 });
+  if (verbose.ok) {
+    for (const line of verbose.stdout.split('\n')) {
+      const match = /^(\S+)\s+(\S+)\s+\((fetch|push)\)$/.exec(line.trim());
+      if (!match) continue;
+      const [, name, url, kind] = match;
+      // 同一远程 fetch/push 地址可能不同，界面统一展示 fetch 地址
+      if (!urls[name] || kind === 'fetch') urls[name] = url;
+    }
+  }
+  return { remotes, urls };
 }
 
 /**
@@ -2401,6 +2428,33 @@ export async function addRemote(repoRoot, name, url) {
   const res = await runGit(['remote', 'add', remote, address], repoRoot, { timeoutMs: 30000 });
   if (!res.ok) {
     return { ok: false, code: 'failed', error: res.stderr || res.stdout || 'git remote add failed' };
+  }
+  return { ok: true, name: remote };
+}
+
+/**
+ * 修改远程地址（原地 set-url，不必删掉重建）
+ * @param {string} repoRoot
+ * @param {string} name
+ * @param {string} url
+ */
+export async function setRemoteUrl(repoRoot, name, url) {
+  const remote = String(name || '').trim();
+  const address = String(url || '').trim();
+  if (!/^[A-Za-z0-9._-]{1,100}$/.test(remote)) {
+    return { ok: false, code: 'invalid_name', error: 'invalid remote name' };
+  }
+  if (!address || address.length > 500 || /[\r\n]/.test(address)) {
+    return { ok: false, code: 'invalid_url', error: 'invalid remote url' };
+  }
+  const list = await runGit(['remote'], repoRoot);
+  if (!list.ok) return { ok: false, code: 'failed', error: list.stderr || 'git remote failed' };
+  if (!list.stdout.split('\n').map(item => item.trim()).includes(remote)) {
+    return { ok: false, code: 'not_found', error: 'remote not found' };
+  }
+  const res = await runGit(['remote', 'set-url', remote, address], repoRoot, { timeoutMs: 30000 });
+  if (!res.ok) {
+    return { ok: false, code: 'failed', error: res.stderr || res.stdout || 'git remote set-url failed' };
   }
   return { ok: true, name: remote };
 }

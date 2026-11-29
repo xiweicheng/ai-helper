@@ -1392,9 +1392,9 @@ describe('git-panel 渲染与 diff 预览', () => {
     const dialog = document.querySelector('.git-branch-manage-dialog');
     expect(dialog).toBeTruthy();
 
-    // 标题右侧展示本地分支总数
+    // 标题右侧展示本地 + 远程分支总数（4 本地 + 3 远程）
     const count = dialog.querySelector('[data-manage-count]');
-    expect(count.textContent).toBe('4');
+    expect(count.textContent).toBe('7');
     const localRows = () => dialog.querySelector('[data-manage-list="local"]').querySelectorAll('.git-branch-manage-row');
     const remoteRows = () => dialog.querySelector('[data-manage-list="remote"]').querySelectorAll('.git-branch-manage-row');
     expect(localRows()).toHaveLength(4);
@@ -1407,20 +1407,20 @@ describe('git-panel 渲染与 diff 预览', () => {
     input.dispatchEvent(new Event('input', { bubbles: true }));
     expect(localRows()).toHaveLength(2);
     expect(remoteRows()).toHaveLength(1);
-    expect(count.textContent).toBe('2/4');
+    expect(count.textContent).toBe('3/7');
 
     // 无匹配时本地列表展示空态
     input.value = 'zzz';
     input.dispatchEvent(new Event('input', { bubbles: true }));
     expect(localRows()).toHaveLength(0);
     expect(dialog.querySelector('[data-manage-list="local"] .git-branch-empty')).toBeTruthy();
-    expect(count.textContent).toBe('0/4');
+    expect(count.textContent).toBe('0/7');
 
     // 清空检索恢复全部
     input.value = '';
     input.dispatchEvent(new Event('input', { bubbles: true }));
     expect(localRows()).toHaveLength(4);
-    expect(count.textContent).toBe('4');
+    expect(count.textContent).toBe('7');
   });
 
   it('分支管理弹窗无远程分支时隐藏远程分区', async () => {

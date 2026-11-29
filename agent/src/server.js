@@ -139,6 +139,7 @@ import {
   addRemote as addGitRemote,
   removeRemote as removeGitRemote,
   renameRemote as renameGitRemote,
+  setRemoteUrl as setGitRemoteUrl,
   getWebUrl,
 } from './git.js';
 
@@ -2055,7 +2056,7 @@ export function startServer() {
               error: t('git.remoteFailed', { message: result.error }),
             });
           }
-          return jsonResponse(res, 200, { success: true, remotes: result.remotes });
+          return jsonResponse(res, 200, { success: true, remotes: result.remotes, urls: result.urls || {} });
         }
 
         if (action === 'show') {
@@ -2605,12 +2606,14 @@ export function startServer() {
           return jsonResponse(res, 200, { success: true, branch: result.branch });
         }
 
-        if (action === 'remote-add' || action === 'remote-remove' || action === 'remote-rename') {
+        if (action === 'remote-add' || action === 'remote-remove' || action === 'remote-rename' || action === 'remote-set-url') {
           let result;
           if (action === 'remote-add') {
             result = await addGitRemote(repo.root, body.name, body.url);
           } else if (action === 'remote-remove') {
             result = await removeGitRemote(repo.root, body.name);
+          } else if (action === 'remote-set-url') {
+            result = await setGitRemoteUrl(repo.root, body.name, body.url);
           } else {
             result = await renameGitRemote(repo.root, body.oldName, body.newName);
           }
@@ -2627,7 +2630,9 @@ export function startServer() {
                       ? 'git.remoteAddFailed'
                       : action === 'remote-remove'
                         ? 'git.remoteRemoveFailed'
-                        : 'git.remoteRenameFailed';
+                        : action === 'remote-set-url'
+                          ? 'git.remoteSetUrlFailed'
+                          : 'git.remoteRenameFailed';
             return jsonResponse(res, 409, {
               success: false,
               error: t(key, { message: (result.error || '').split('\n')[0] }),

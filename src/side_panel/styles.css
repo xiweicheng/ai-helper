@@ -7163,6 +7163,47 @@ body {
   display: flex;
 }
 
+/* 模态框右上角关闭按钮（×） */
+.modal-close-btn {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: none;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--text-tertiary);
+  cursor: pointer;
+  transition: background 0.15s, color 0.15s;
+}
+
+.modal-close-btn svg {
+  width: 13px;
+  height: 13px;
+}
+
+.modal-close-btn:hover {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}
+
+/* 有关闭按钮时标题让出右侧空间，避免长标题被遮住 */
+.modal-container.has-close-btn > .modal-title {
+  padding-right: 28px;
+}
+
+/* 同时有全屏按钮（文件历史 / Blame）时，把 × 让到全屏按钮左侧，避免重叠 */
+.modal-container.has-close-btn:has(.git-dialog-fullscreen-btn) > .modal-close-btn {
+  top: 12px;
+  right: 44px;
+}
+
 .modal-container {
   background: var(--bg-surface);
   border-radius: 12px;
@@ -15209,10 +15250,11 @@ body {
   width: 440px;
   max-width: 92vw;
   box-sizing: border-box;
-  /* 本地分支 + 远程分支两段列表会超出视口，整体限制高度后由各列表内部滚动 */
+  /* 本地 / 远程两段各占一半剩余高度：定高才能让 flex 均分，避免上段被挤成一条缝 */
+  height: min(560px, calc(100vh - 32px));
+  max-height: calc(100vh - 32px);
   display: flex;
   flex-direction: column;
-  max-height: calc(100vh - 32px);
 }
 
 .git-branch-manage-dialog .modal-title,
@@ -15247,7 +15289,8 @@ body {
 .git-branch-manage-search {
   width: 100%;
   height: 26px;
-  padding: 0 8px;
+  /* 右侧留出 × 清空按钮的位置 */
+  padding: 0 24px 0 8px;
   box-sizing: border-box;
   font-size: 12px;
   color: var(--text-primary);
@@ -15266,15 +15309,31 @@ body {
   color: var(--text-tertiary);
 }
 
-.git-branch-manage-list {
-  flex: 0 1 auto;
-  min-height: 0;
-  max-height: 340px;
+/* 本地分支列表：与下方远程段平分剩余高度 */
+.git-branch-manage-dialog > .git-branch-manage-list {
+  flex: 1 1 0;
+  min-height: 96px;
   margin-top: 8px;
   overflow-y: auto;
 }
 
+/* 远程分支段：标题固定，内部列表自己滚动 */
+.git-branch-manage-remote {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 0;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.git-branch-manage-remote > .git-branch-manage-list {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+}
+
 .git-branch-section-title {
+  flex-shrink: 0;
   margin-top: 10px;
   padding-top: 8px;
   border-top: 1px solid var(--border-subtle);
@@ -15714,10 +15773,47 @@ body {
   border-bottom: 1px solid var(--border-default);
 }
 
+/* 检索框通用容器：× 清空按钮绝对定位在输入框右侧，不参与换行 */
+.git-search-field {
+  position: relative;
+  display: flex;
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.git-search-clear {
+  position: absolute;
+  top: 50%;
+  right: 3px;
+  transform: translateY(-50%);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  padding: 0;
+  border: none;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--text-tertiary);
+  cursor: pointer;
+}
+
+.git-search-clear svg {
+  width: 10px;
+  height: 10px;
+}
+
+.git-search-clear:hover {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}
+
 .git-repo-search {
   width: 100%;
   height: 24px;
-  padding: 0 8px;
+  /* 右侧留出 × 清空按钮的位置 */
+  padding: 0 24px 0 8px;
   box-sizing: border-box;
   font-size: 11px;
   color: var(--text-primary);
@@ -15766,7 +15862,8 @@ body {
 .git-branch-search {
   width: 100%;
   height: 24px;
-  padding: 0 8px;
+  /* 右侧留出 × 清空按钮的位置 */
+  padding: 0 24px 0 8px;
   box-sizing: border-box;
   font-size: 11px;
   color: var(--text-primary);
@@ -15832,9 +15929,27 @@ body {
 }
 
 .git-branch-section {
+  display: flex;
+  align-items: center;
+  gap: 6px;
   padding: 6px 8px 2px;
   font-size: 10px;
   color: var(--text-tertiary);
+}
+
+/* 分组标题后的数量徽标：本地 / 远程分支 */
+.git-branch-section-count,
+.git-branch-action-count {
+  display: inline-block;
+  min-width: 16px;
+  padding: 0 5px;
+  border-radius: 8px;
+  background: var(--bg-sunken);
+  color: var(--text-secondary);
+  font-size: 10px;
+  line-height: 16px;
+  text-align: center;
+  flex-shrink: 0;
 }
 
 .git-branch-item.remote .git-branch-item-icon {
@@ -16506,7 +16621,8 @@ body {
 .git-history-search {
   width: 100%;
   height: 26px;
-  padding: 0 8px;
+  /* 右侧留出 × 清空按钮的位置 */
+  padding: 0 24px 0 8px;
   box-sizing: border-box;
   font-size: 12px;
   font-family: inherit;
@@ -16944,6 +17060,13 @@ body {
   padding: 6px 4px;
   border-bottom: 1px solid var(--border-subtle);
 }
+.git-remote-info {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  flex: 1 1 auto;
+}
 
 .git-remote-name {
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
@@ -16951,8 +17074,19 @@ body {
   color: var(--text-primary);
 }
 
+/* 远程地址：单行省略，完整值放在 title 里 */
+.git-remote-url {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 11px;
+  color: var(--text-tertiary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
 .git-remote-row-actions {
   display: flex;
+  flex-shrink: 0;
   gap: 6px;
 }
 
@@ -18039,6 +18173,175 @@ body {
   padding: 3px 5px !important;
   align-items: center;
   justify-content: center;
+}
+
+/* 变更 diff 的上一个 / 下一个文件：与头部其他图标按钮同尺寸同描边
+   （尺寸由 .workspace-preview-icon-btn 的内边距 + 13px 图标决定，这里只补按钮外观） */
+.workspace-preview-nav-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid var(--border-default);
+  border-radius: 4px;
+  background: var(--bg-surface);
+  color: var(--text-secondary);
+  cursor: pointer;
+  transition: all 0.15s;
+  flex-shrink: 0;
+  line-height: 1;
+}
+
+.workspace-preview-nav-btn:hover {
+  background: var(--brand-soft-bg);
+  border-color: var(--info-500);
+  color: var(--info-500);
+}
+
+/* 变更 diff 的上一个 / 下一个文件：到头时置灰不可点 */
+.workspace-preview-icon-btn:disabled {
+  opacity: 0.35;
+  cursor: default;
+  pointer-events: none;
+}
+
+/* 源文件浮层：叠在 diff 预览之上，关闭即移除，下面的 diff 内容与滚动位置原样保留。
+   挂在 #workspacePreviewArea 内部，所以普通模式/全屏模式都自动同尺寸铺满。 */
+.git-source-overlay {
+  position: absolute;
+  inset: 0;
+  z-index: 20;
+  display: flex;
+  flex-direction: column;
+  background: var(--bg-surface);
+  border-radius: 12px;
+  overflow: hidden;
+}
+
+.git-source-header {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 14px;
+  background: var(--bg-subtle);
+  border-bottom: 1px solid var(--border-subtle);
+  flex-shrink: 0;
+}
+
+.git-source-back,
+.git-source-save,
+.git-source-cancel {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 8px;
+  border: 1px solid var(--border-default);
+  border-radius: 4px;
+  background: var(--bg-surface);
+  color: var(--text-secondary);
+  font-size: 11px;
+  cursor: pointer;
+  transition: all 0.15s;
+  flex-shrink: 0;
+}
+
+.git-source-back:hover,
+.git-source-save:hover,
+.git-source-cancel:hover {
+  background: var(--brand-soft-bg);
+  border-color: var(--info-500);
+  color: var(--info-500);
+}
+
+.git-source-save:disabled {
+  opacity: 0.4;
+  cursor: default;
+  pointer-events: none;
+}
+
+.git-source-name {
+  flex: 1;
+  min-width: 0;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--text-secondary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.git-source-meta {
+  font-size: 11px;
+  color: var(--text-disabled);
+  flex-shrink: 0;
+}
+
+.git-source-close,
+.git-source-fs,
+.git-source-edit,
+.git-source-locate {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 1px solid var(--border-default);
+  border-radius: 4px;
+  background: var(--bg-surface);
+  color: var(--text-secondary);
+  cursor: pointer;
+  transition: all 0.15s;
+  flex-shrink: 0;
+}
+
+.git-source-close:hover,
+.git-source-fs:hover,
+.git-source-edit:hover,
+.git-source-locate:hover {
+  background: var(--brand-soft-bg);
+  border-color: var(--info-500);
+  color: var(--info-500);
+}
+
+.git-source-body {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  background: var(--bg-subtle);
+}
+
+.git-source-body.editing {
+  overflow: hidden;
+}
+
+.git-source-editor {
+  display: block;
+  width: 100%;
+  height: 100%;
+  border: none;
+  outline: none;
+  resize: none;
+  padding: 12px 14px;
+  font-family: 'SF Mono', 'Monaco', 'Inconsolata', 'Fira Code', 'Droid Sans Mono', monospace;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--text-primary);
+  background: var(--bg-subtle);
+  tab-size: 2;
+  white-space: pre;
+  overflow: auto;
+  box-sizing: border-box;
+}
+
+.git-source-notice {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  padding: 6px 14px;
+  font-size: 11px;
+  color: var(--text-secondary);
+  background: var(--brand-soft-bg);
+  border-bottom: 1px solid var(--border-subtle);
 }
 
 .workspace-preview-close {

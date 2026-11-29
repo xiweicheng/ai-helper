@@ -3,8 +3,8 @@
 // 只负责「展示与操作」：仓库发现、路径校验、git 命令全部在 Agent 端完成。
 // 视图复用工作目录面板的容器与预览浮层，进入/退出由 workspace-panel.js 切换 class 控制。
 import { t, registerTranslations } from '../shared/i18n.js';
-import { showToast, escapeHtml } from './utils.js';
-import { formatFileSize } from './workspace-manager.js';
+import { showToast, escapeHtml, storageGetLocal } from './utils.js';
+import { formatFileSize, readFileContent, writeFileContent, looksLikeBinaryText } from './workspace-manager.js';
 import { resolveHistoryNav } from './input-history-nav.js';
 import {
   gitStatus,
@@ -59,6 +59,7 @@ import {
   gitRemoteAdd,
   gitRemoteRemove,
   gitRemoteRename,
+  gitRemoteSetUrl,
   gitWebUrl,
   gitStashList,
   gitStashDiff,
@@ -100,6 +101,7 @@ registerTranslations('zh', {
     createBranchFailed: '创建分支失败',
     manageBranches: '管理',
     manageBranchesTitle: '分支管理',
+    branchCountTitle: '本地分支 {local} 个 + 远程分支 {remote} 个',
     branchCurrentBadge: '当前',
     branchActionCheckout: '切换',
     branchActionMerge: '合并到当前',
@@ -314,6 +316,8 @@ registerTranslations('zh', {
     remoteUrlPlaceholder: '远程地址（SSH 或 HTTPS）',
     remoteAdd: '新增',
     remoteRename: '重命名',
+    remoteEditUrl: '修改地址',
+    remoteUrlUpdated: '已更新 {name} 的地址',
     remoteRemove: '删除',
     remoteEmpty: '暂无远程',
     remoteAdded: '已新增远程 {name}',
@@ -321,6 +325,26 @@ registerTranslations('zh', {
     remoteRenamed: '已重命名为 {name}',
     remoteRemoveConfirm: '删除远程 {name}？对应的远程分支引用会一并移除，确定继续？',
     copyHash: '复制哈希',
+    clearSearchInput: '清空',
+    closeDialog: '关闭',
+    prevChangedFile: '上一个变更文件',
+    nextChangedFile: '下一个变更文件',
+    viewSource: '查看源文件',
+    backToDiff: '返回差异',
+    locateInWorkdir: '在工作目录中定位',
+    locateFileFailed: '定位文件失败',
+    loadingSource: '正在读取源文件…',
+    sourceLineCount: '{count} 行',
+    sourceTruncated: '文件较大，仅显示前 {shown} 行（共 {total} 行）',
+    sourceBinary: '二进制文件，无法显示文本内容',
+    sourceLoadFailed: '读取源文件失败',
+    sourceEmpty: '（空文件）',
+    editSource: '编辑源文件',
+    saveSource: '保存',
+    cancelSourceEdit: '取消',
+    sourceSaved: '已保存文件',
+    sourceSaveFailed: '保存文件失败',
+    sourceUnsavedPrompt: '有未保存的修改，确定放弃吗？',
     hashCopied: '已复制提交哈希',
     openInWeb: '在网页中打开',
     webUrlUnavailable: '未找到可用的远程仓库地址',
@@ -446,6 +470,7 @@ registerTranslations('en', {
     createBranchFailed: 'Failed to create branch',
     manageBranches: 'Manage',
     manageBranchesTitle: 'Manage branches',
+    branchCountTitle: '{local} local + {remote} remote branches',
     branchCurrentBadge: 'current',
     branchActionCheckout: 'Checkout',
     branchActionMerge: 'Merge into current',
@@ -660,6 +685,8 @@ registerTranslations('en', {
     remoteUrlPlaceholder: 'Remote URL (SSH or HTTPS)',
     remoteAdd: 'Add',
     remoteRename: 'Rename',
+    remoteEditUrl: 'Edit URL',
+    remoteUrlUpdated: 'Updated the URL of {name}',
     remoteRemove: 'Remove',
     remoteEmpty: 'No remotes',
     remoteAdded: 'Added remote {name}',
@@ -667,6 +694,26 @@ registerTranslations('en', {
     remoteRenamed: 'Renamed to {name}',
     remoteRemoveConfirm: 'Remove remote {name}? Its remote-tracking refs will be removed too. Continue?',
     copyHash: 'Copy hash',
+    clearSearchInput: 'Clear',
+    closeDialog: 'Close',
+    prevChangedFile: 'Previous changed file',
+    nextChangedFile: 'Next changed file',
+    viewSource: 'View source file',
+    backToDiff: 'Back to diff',
+    locateInWorkdir: 'Reveal in workspace',
+    locateFileFailed: 'Failed to reveal the file',
+    loadingSource: 'Reading source file…',
+    sourceLineCount: '{count} lines',
+    sourceTruncated: 'File is large; showing first {shown} of {total} lines',
+    sourceBinary: 'Binary file — text content is not available',
+    sourceLoadFailed: 'Failed to read the source file',
+    sourceEmpty: '(empty file)',
+    editSource: 'Edit source file',
+    saveSource: 'Save',
+    cancelSourceEdit: 'Cancel',
+    sourceSaved: 'File saved',
+    sourceSaveFailed: 'Failed to save the file',
+    sourceUnsavedPrompt: 'You have unsaved changes. Discard them?',
     hashCopied: 'Commit hash copied',
     openInWeb: 'Open in browser',
     webUrlUnavailable: 'No usable remote repository URL found',
@@ -771,6 +818,8 @@ const HISTORY_MAX = 300;
 const ALL_REFS = '__all__';
 const COMMIT_HISTORY_KEY = 'gitCommitHistory';
 const COMMIT_HISTORY_LIMIT = 20;
+// 提交信息草稿按仓库留存，同样设上限：当前仓库始终视为最近使用，超出后淘汰最旧的仓库
+const COMMIT_HISTORY_REPO_LIMIT = 20;
 // 当前会话选中的仓库记忆：按会话 ID 一次性 key 存储（gitSelectedRepo_<sessionId>），
 // 与 scrollPosition_* 同一生命周期约定 —— 删会话时同步清理，启动时回收孤儿 key
 const REPO_MEMORY_PREFIX = 'gitSelectedRepo_';
@@ -856,22 +905,16 @@ function setCommitHistoryRepo(repoRoot) {
  * 读取提交信息记忆（按仓库保存，最多 20 条）
  */
 function loadCommitHistory() {
-  try {
-    const storage = globalThis.chrome?.storage?.local;
-    if (!storage) return;
-    storage.get([COMMIT_HISTORY_KEY], (result) => {
-      const map = result && result[COMMIT_HISTORY_KEY];
-      if (!map || typeof map !== 'object') return;
-      state.commitHistoryMap = map;
-      const root = state.repo ? state.repo.root : '';
-      if (!root) return;
-      state.commitHistoryRepo = root;
-      state.commitHistory = Array.isArray(map[root]) ? map[root] : [];
-      state.commitHistoryIndex = -1;
-    });
-  } catch {
-    // 存储不可用时只是没有记忆，不影响提交
-  }
+  storageGetLocal([COMMIT_HISTORY_KEY]).then((result) => {
+    const map = result && result[COMMIT_HISTORY_KEY];
+    if (!map || typeof map !== 'object') return;
+    state.commitHistoryMap = map;
+    const root = state.repo ? state.repo.root : '';
+    if (!root) return;
+    state.commitHistoryRepo = root;
+    state.commitHistory = Array.isArray(map[root]) ? map[root] : [];
+    state.commitHistoryIndex = -1;
+  });
 }
 
 /**
@@ -887,18 +930,11 @@ function repoMemoryKey(sessionId) {
 function readRememberedRepo(sessionId) {
   const key = repoMemoryKey(sessionId);
   if (!key) return Promise.resolve('');
-  try {
-    const storage = globalThis.chrome?.storage?.local;
-    if (!storage) return Promise.resolve('');
-    return new Promise((resolve) => {
-      storage.get([key], (result) => {
-        const value = result && result[key];
-        resolve(typeof value === 'string' ? value : '');
-      });
-    });
-  } catch {
-    return Promise.resolve('');
-  }
+  // 统一走带超时/错误兜底的读取：扩展上下文失效时按「无记忆」处理，不会挂起
+  return storageGetLocal([key]).then((result) => {
+    const value = result && result[key];
+    return typeof value === 'string' ? value : '';
+  });
 }
 
 /**
@@ -930,7 +966,13 @@ function rememberCommitMessage(repoRoot, message) {
   if (existing !== -1) list.splice(existing, 1);
   list.push(text);
   while (list.length > COMMIT_HISTORY_LIMIT) list.shift();
+  // 先删再写，让当前仓库处于"最近使用"位置；随后只可能淘汰到其它更旧的仓库
+  delete state.commitHistoryMap[repoRoot];
   state.commitHistoryMap[repoRoot] = list;
+  const roots = Object.keys(state.commitHistoryMap);
+  for (let i = 0; i < roots.length - COMMIT_HISTORY_REPO_LIMIT; i++) {
+    delete state.commitHistoryMap[roots[i]];
+  }
   if (state.commitHistoryRepo === repoRoot) {
     state.commitHistory = list;
     state.commitHistoryIndex = -1;
@@ -1260,6 +1302,7 @@ function updateToolbar() {
     branchBtn.title = state.repo ? t('gitView.switchBranch') : '';
     branchBtn.disabled = state.busy || !state.repo;
   }
+  updateBranchManageCount();
 
   const scopeNote = $('gitScopeNote');
   if (scopeNote) {
@@ -1711,12 +1754,398 @@ async function loadMoreHistory() {
 }
 
 /**
+ * 变更 diff 预览内的「上一个 / 下一个文件」导航。
+ * 顺序与列表分组一致：已暂存在前、未暂存在后，不关窗即可逐个翻看。
+ */
+let diffNavState = null;
+
+function diffNavList() {
+  const { staged, unstaged } = changeGroups();
+  return [
+    ...staged.map(change => ({ path: change.path, group: 'staged' })),
+    ...unstaged.map(change => ({ path: change.path, group: 'unstaged' })),
+  ];
+}
+
+function updateDiffNavButtons() {
+  const prevBtn = $('workspacePreviewPrevDiffBtn');
+  const nextBtn = $('workspacePreviewNextDiffBtn');
+  // 「查看源文件」「在工作目录中定位」只在变更 diff 预览里出现（提交详情没有对应工作区文件）
+  const sourceBtn = $('workspacePreviewSourceBtn');
+  if (sourceBtn) sourceBtn.style.display = diffNavState ? '' : 'none';
+  const locateBtn = $('workspacePreviewLocateBtn');
+  if (locateBtn) locateBtn.style.display = diffNavState ? '' : 'none';
+  if (!prevBtn || !nextBtn) return;
+  const active = !!diffNavState && diffNavState.list.length > 1;
+  prevBtn.style.display = active ? '' : 'none';
+  nextBtn.style.display = active ? '' : 'none';
+  if (!active) return;
+  const { list, index, label } = diffNavState;
+  prevBtn.disabled = index <= 0;
+  nextBtn.disabled = index >= list.length - 1;
+  const countEl = $('workspacePreviewLineCount');
+  if (countEl) countEl.textContent = `${label} · ${index + 1}/${list.length}`;
+}
+
+function navigateDiff(step) {
+  if (!diffNavState) return;
+  const target = diffNavState.list[diffNavState.index + step];
+  if (!target) return;
+  const change = findChange(target.path, target.group);
+  if (!change) return;
+  openDiff(change, target.group);
+}
+
+/**
+ * 源文件浮层：叠加在当前 diff 预览之上（同尺寸、z-index 更高），关闭即移除。
+ * diff 的 DOM 与滚动位置原样保留，所以「返回差异」不需要重新请求。
+ * 全屏时浮层跟着铺满：因为挂在 #workspacePreviewArea 内部，不用单独切模式。
+ */
+const SOURCE_VIEW_MAX_LINES = 4000;
+const SOURCE_FS_EXPAND_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" width="14" height="14"><path d="M8 3H5a2 2 0 0 0-2 2v3m18 0V5a2 2 0 0 0-2-2h-3m0 18h3a2 2 0 0 0 2-2v-3M3 16v3a2 2 0 0 0 2 2h3"/></svg>';
+const SOURCE_FS_COLLAPSE_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" width="14" height="14"><path d="M8 3v3a2 2 0 0 1-2 2H3m18 0h-3a2 2 0 0 1-2-2V3m0 18v-3a2 2 0 0 1 2-2h3M3 16h3a2 2 0 0 1 2 2v3"/></svg>';
+let sourceViewerEl = null;
+let sourceViewerEscHandler = null;
+// 当前源文件浮层的上下文：{ el, change, group, filePath, text, editing, dirty, saving }
+let sourceViewerState = null;
+
+export function closeSourceViewer() {
+  if (sourceViewerEl) {
+    sourceViewerEl.remove();
+    sourceViewerEl = null;
+  }
+  if (sourceViewerEscHandler) {
+    document.removeEventListener('keydown', sourceViewerEscHandler, true);
+    sourceViewerEscHandler = null;
+  }
+  sourceViewerState = null;
+}
+
+/**
+ * 关闭浮层前的脏数据确认（返回/关闭/Esc 走这里；面板销毁等程序化清理直接调 closeSourceViewer）
+ */
+function requestCloseSourceViewer() {
+  if (sourceViewerState && sourceViewerState.editing && sourceViewerState.dirty) {
+    if (!window.confirm(t('gitView.sourceUnsavedPrompt'))) return;
+  }
+  closeSourceViewer();
+}
+
+function currentDiffTarget() {
+  if (!diffNavState) return null;
+  return diffNavState.list[diffNavState.index] || null;
+}
+
+/**
+ * 跳到工作目录并定位文件（复用文件视图的定位 + 高亮能力）。
+ * 动态引入避免 workspace-panel 与本模块的循环依赖。
+ * @param {string} relPath 相对仓库根目录的文件路径
+ */
+async function locateInWorkdir(relPath) {
+  if (!state.repo || !relPath) return;
+  const filePath = `${state.repo.root}/${relPath}`;
+  try {
+    const wp = await import('./workspace-panel.js');
+    await wp.revealFileInWorkdir(filePath);
+  } catch {
+    showToast(t('gitView.locateFileFailed'), 'error');
+  }
+}
+
+/**
+ * 按编辑态切换头部按钮：查看时显示「编辑」，编辑时显示「保存 / 取消」
+ */
+function syncSourceButtons() {
+  const s = sourceViewerState;
+  if (!s) return;
+  const { el, editing, saving, editable } = s;
+  const editBtn = el.querySelector('.git-source-edit');
+  const saveBtn = el.querySelector('.git-source-save');
+  const cancelBtn = el.querySelector('.git-source-cancel');
+  if (editBtn) editBtn.style.display = editable && !editing ? '' : 'none';
+  if (saveBtn) {
+    saveBtn.style.display = editing ? '' : 'none';
+    saveBtn.disabled = !!saving;
+  }
+  if (cancelBtn) cancelBtn.style.display = editing ? '' : 'none';
+}
+
+/**
+ * 只读视图：带行号渲染文本
+ */
+function renderSourceReadView(s) {
+  const body = s.el.querySelector('.git-source-body');
+  if (!body) return;
+  body.classList.remove('editing');
+  const metaEl = s.el.querySelector('.git-source-meta');
+
+  if (!s.text) {
+    if (metaEl) metaEl.textContent = t('gitView.sourceLineCount', { count: 0 });
+    body.innerHTML = `<div class="workspace-panel-empty">${escapeHtml(t('gitView.sourceEmpty'))}</div>`;
+    return;
+  }
+
+  const lines = s.text.split('\n');
+  const total = lines.length;
+  const shown = Math.min(total, SOURCE_VIEW_MAX_LINES);
+  const truncated = total > shown;
+  let html = '<table class="workspace-preview-code-table"><tbody>';
+  for (let i = 0; i < shown; i++) {
+    html += `<tr><td class="line-num">${i + 1}</td><td class="line-content"><code>${escapeHtml(lines[i])}</code></td></tr>`;
+  }
+  html += '</tbody></table>';
+
+  if (metaEl) metaEl.textContent = t('gitView.sourceLineCount', { count: total });
+  body.innerHTML = (truncated
+    ? `<div class="git-source-notice">${escapeHtml(t('gitView.sourceTruncated', { shown, total }))}</div>`
+    : '') + html;
+  body.scrollTop = 0;
+}
+
+/**
+ * 进入编辑态：正文换成等宽文本域，原内容原样带入
+ */
+function enterSourceEditMode() {
+  const s = sourceViewerState;
+  if (!s || s.editing || !s.editable) return;
+  const body = s.el.querySelector('.git-source-body');
+  if (!body) return;
+
+  s.editing = true;
+  s.dirty = false;
+  const textarea = document.createElement('textarea');
+  textarea.className = 'git-source-editor';
+  textarea.value = s.text;
+  textarea.spellcheck = false;
+  textarea.addEventListener('input', () => {
+    s.dirty = textarea.value !== s.text;
+    syncSourceButtons();
+  });
+  body.innerHTML = '';
+  body.classList.add('editing');
+  body.appendChild(textarea);
+  textarea.focus();
+  textarea.setSelectionRange(0, 0);
+  syncSourceButtons();
+}
+
+/**
+ * 取消编辑：回到只读视图，丢弃文本域里的改动
+ */
+function cancelSourceEdit() {
+  const s = sourceViewerState;
+  if (!s || !s.editing) return;
+  if (s.dirty && !window.confirm(t('gitView.sourceUnsavedPrompt'))) return;
+  s.editing = false;
+  s.dirty = false;
+  renderSourceReadView(s);
+  syncSourceButtons();
+}
+
+/**
+ * 保存编辑：写回工作区，成功后刷新只读视图，并让下面的 diff / 变更列表跟上最新内容
+ */
+async function saveSourceEdits() {
+  const s = sourceViewerState;
+  if (!s || !s.editing || s.saving) return;
+  const textarea = s.el.querySelector('.git-source-editor');
+  if (!textarea) return;
+  const next = textarea.value;
+
+  // 没有实际改动，直接退出编辑态
+  if (next === s.text) {
+    s.editing = false;
+    s.dirty = false;
+    renderSourceReadView(s);
+    syncSourceButtons();
+    return;
+  }
+
+  s.saving = true;
+  syncSourceButtons();
+  const result = await writeFileContent(s.filePath, next);
+  // 保存期间浮层可能已被关闭
+  if (sourceViewerState !== s) return;
+  s.saving = false;
+  if (!result || !result.success) {
+    syncSourceButtons();
+    showToast((result && result.error) || t('gitView.sourceSaveFailed'), 'error');
+    return;
+  }
+
+  s.text = next;
+  s.editing = false;
+  s.dirty = false;
+  renderSourceReadView(s);
+  syncSourceButtons();
+  showToast(t('gitView.sourceSaved'), 'success');
+  refreshDiffBehind(s.change, s.group);
+}
+
+/**
+ * 打开源文件浮层
+ * @param {object} change 变更项（用 path 定位工作区文件）
+ * @param {'staged'|'unstaged'} group 变更分组（保存后刷新 diff 用）
+ */
+async function openSourceViewer(change, group) {
+  const overlay = $('workspacePreviewArea');
+  if (!overlay || !state.repo || !change) return;
+  closeSourceViewer();
+
+  const el = document.createElement('div');
+  el.className = 'git-source-overlay';
+  el.innerHTML = `
+    <div class="git-source-header">
+      <button class="git-source-back" type="button" title="${escapeHtml(t('gitView.backToDiff'))}" aria-label="${escapeHtml(t('gitView.backToDiff'))}">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" width="13" height="13">
+          <line x1="19" y1="12" x2="5" y2="12"/>
+          <polyline points="12 19 5 12 12 5"/>
+        </svg>
+        <span>${escapeHtml(t('gitView.backToDiff'))}</span>
+      </button>
+      <span class="git-source-name">${escapeHtml(displayPath(change.path))}</span>
+      <span class="git-source-meta"></span>
+      <button class="git-source-locate" type="button" title="${escapeHtml(t('gitView.locateInWorkdir'))}" aria-label="${escapeHtml(t('gitView.locateInWorkdir'))}">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" width="14" height="14">
+          <path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>
+        </svg>
+      </button>
+      <button class="git-source-edit" type="button" style="display:none;" title="${escapeHtml(t('gitView.editSource'))}" aria-label="${escapeHtml(t('gitView.editSource'))}">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" width="14" height="14">
+          <path d="M12 20h9"/>
+          <path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4z"/>
+        </svg>
+      </button>
+      <button class="git-source-save" type="button" style="display:none;">${escapeHtml(t('gitView.saveSource'))}</button>
+      <button class="git-source-cancel" type="button" style="display:none;">${escapeHtml(t('gitView.cancelSourceEdit'))}</button>
+      <button class="git-source-fs" type="button">${SOURCE_FS_EXPAND_ICON}</button>
+      <button class="git-source-close" type="button" title="${escapeHtml(t('gitView.closeDialog'))}" aria-label="${escapeHtml(t('gitView.closeDialog'))}">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" width="14" height="14">
+          <path d="M18 6L6 18M6 6l12 12"/>
+        </svg>
+      </button>
+    </div>
+    <div class="git-source-body">
+      <div class="workspace-panel-loading">${escapeHtml(t('gitView.loadingSource'))}</div>
+    </div>`;
+  overlay.appendChild(el);
+  sourceViewerEl = el;
+
+  el.querySelector('.git-source-back').addEventListener('click', () => requestCloseSourceViewer());
+  el.querySelector('.git-source-close').addEventListener('click', () => requestCloseSourceViewer());
+  el.querySelector('.git-source-edit').addEventListener('click', () => enterSourceEditMode());
+  el.querySelector('.git-source-locate').addEventListener('click', () => {
+    const s = sourceViewerState;
+    // 定位会离开 Git 视图（浮层随之关闭），先把未保存的编辑确认掉
+    if (s && s.editing && s.dirty && !window.confirm(t('gitView.sourceUnsavedPrompt'))) return;
+    locateInWorkdir(change.path);
+  });
+  el.querySelector('.git-source-save').addEventListener('click', () => saveSourceEdits());
+  el.querySelector('.git-source-cancel').addEventListener('click', () => cancelSourceEdit());
+
+  // 全屏切换：直接复用预览层自带的按钮，保证面板 class / 图标状态与主预览完全一致
+  const fsBtn = el.querySelector('.git-source-fs');
+  const mainFsBtn = $('workspacePreviewFullscreenBtn');
+  const syncSourceFs = () => {
+    const on = overlay.classList.contains('fullscreen');
+    fsBtn.innerHTML = on ? SOURCE_FS_COLLAPSE_ICON : SOURCE_FS_EXPAND_ICON;
+    const label = t(on ? 'workspace.exitFullscreen' : 'workspace.fullscreenPreview');
+    fsBtn.title = label;
+    fsBtn.setAttribute('aria-label', label);
+  };
+  syncSourceFs();
+  fsBtn.addEventListener('click', (event) => {
+    event.stopPropagation();
+    if (mainFsBtn) mainFsBtn.click();
+    syncSourceFs();
+  });
+  // Esc / Ctrl+S：编辑态优先处理（不关闭浮层），只读态才关浮层
+  sourceViewerEscHandler = (event) => {
+    if (sourceViewerState && sourceViewerState.editing) {
+      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 's') {
+        event.preventDefault();
+        event.stopPropagation();
+        saveSourceEdits();
+        return;
+      }
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        event.stopPropagation();
+        cancelSourceEdit();
+      }
+      return;
+    }
+    if (event.key !== 'Escape') return;
+    event.preventDefault();
+    event.stopPropagation();
+    requestCloseSourceViewer();
+  };
+  document.addEventListener('keydown', sourceViewerEscHandler, true);
+
+  const filePath = `${state.repo.root}/${change.path}`;
+  const result = await readFileContent(filePath);
+  // 打开期间用户可能已经关闭浮层或翻到了别的文件
+  if (sourceViewerEl !== el) return;
+  const body = el.querySelector('.git-source-body');
+  if (!body) return;
+
+  if (!result || !result.success) {
+    body.innerHTML = `<div class="workspace-panel-error">${escapeHtml((result && result.error) || t('gitView.sourceLoadFailed'))}</div>`;
+    return;
+  }
+
+  const text = result.content || '';
+  if (looksLikeBinaryText(text)) {
+    body.innerHTML = `<div class="workspace-panel-empty">${escapeHtml(t('gitView.sourceBinary'))}</div>`;
+    return;
+  }
+
+  sourceViewerState = {
+    el,
+    change,
+    group: group === 'staged' ? 'staged' : 'unstaged',
+    filePath,
+    text,
+    editable: true,
+    editing: false,
+    dirty: false,
+    saving: false,
+  };
+  renderSourceReadView(sourceViewerState);
+  syncSourceButtons();
+}
+
+/**
+ * 从当前 diff 预览跳转到对应源文件
+ */
+function openSourceForCurrentDiff() {
+  const target = currentDiffTarget();
+  if (!target) return;
+  const change = findChange(target.path, target.group);
+  if (!change) return;
+  openSourceViewer(change, target.group);
+}
+
+/**
+ * 从变更列表（右键菜单）直接查看源文件：
+ * 先打开该文件的 diff 作为返回目标，再叠加源文件浮层。
+ */
+async function openSourceFromList(change, group) {
+  if (!change || !state.repo) return;
+  await openDiff(change, group);
+  await openSourceViewer(change, group);
+}
+
+/**
  * 预览浮层公共部分：显示、清空、隐藏文件操作按钮
  */
 function preparePreview({ fileName, subtitle, path }) {
   const overlay = $('workspacePreviewArea');
   const content = $('workspacePreviewContent');
   if (!overlay || !content) return null;
+
+  // 复用预览层的任何入口（diff / 提交详情）都先收起源文件浮层，避免叠在别的文件上
+  closeSourceViewer();
 
   overlay.style.display = 'flex';
   content.classList.remove('markdown-rendered', 'xlsx-mode');
@@ -1726,6 +2155,9 @@ function preparePreview({ fileName, subtitle, path }) {
   overlay.dataset.gitDiff = 'true';
   overlay.dataset.previewPath = path || '';
   overlay.dataset.previewName = fileName;
+  // 非变更 diff 的预览（提交详情等）没有可跳转的文件，先收起导航按钮
+  diffNavState = null;
+  updateDiffNavButtons();
 
   // 隐藏文件预览专属按钮，只保留全屏与关闭
   [
@@ -1750,18 +2182,10 @@ function preparePreview({ fileName, subtitle, path }) {
 }
 
 /**
- * 打开差异预览
+ * 渲染差异正文（openDiff 与保存源文件后的刷新共用）
  */
-async function openDiff(change, group) {
-  if (!state.repo) return;
+async function renderDiffBody(content, change, group) {
   const staged = group === 'staged';
-  const fileName = displayPath(change.path);
-  const content = preparePreview({
-    fileName,
-    subtitle: staged ? t('gitView.staged') : t('gitView.changes'),
-    path: `${state.repo.root}/${change.path}`,
-  });
-  if (!content) return;
   content.innerHTML = `<div class="workspace-panel-loading">${t('gitView.loadingDiff')}</div>`;
 
   const result = await gitDiff(state.repo.root, change.path, staged);
@@ -1790,6 +2214,54 @@ async function openDiff(change, group) {
   }
 
   content.innerHTML = renderDiffHtml(result.diff, { truncated: !!result.truncated });
+}
+
+/**
+ * 源文件保存后：刷新变更列表，并重渲染浮层下面的 diff，避免返回时看到旧内容
+ */
+async function refreshDiffBehind(change, group) {
+  if (!state.repo) return;
+  await loadGitStatus({ silent: true });
+  if (!state.repo) return;
+  const content = $('workspacePreviewContent');
+  if (!content) return;
+
+  const list = diffNavList();
+  const index = list.findIndex(item => item.path === change.path && item.group === group);
+  if (index < 0) {
+    // 改动已经回退到与 HEAD 一致：文件从变更列表消失，diff 收起为空态
+    diffNavState = null;
+    updateDiffNavButtons();
+    content.innerHTML = `<div class="workspace-panel-empty">${escapeHtml(t('gitView.diffEmpty'))}</div>`;
+    return;
+  }
+  const label = group === 'staged' ? t('gitView.staged') : t('gitView.changes');
+  diffNavState = { list, index, label };
+  updateDiffNavButtons();
+  await renderDiffBody(content, change, group);
+}
+
+/**
+ * 打开差异预览
+ */
+async function openDiff(change, group) {
+  if (!state.repo) return;
+  const staged = group === 'staged';
+  const fileName = displayPath(change.path);
+  const label = staged ? t('gitView.staged') : t('gitView.changes');
+  const content = preparePreview({
+    fileName,
+    subtitle: label,
+    path: `${state.repo.root}/${change.path}`,
+  });
+  if (!content) return;
+
+  // 记录当前文件在变更列表中的位置，供头部上一个/下一个按钮跳转
+  const list = diffNavList();
+  const index = list.findIndex(item => item.path === change.path && item.group === group);
+  diffNavState = { list, index: index < 0 ? 0 : index, label };
+  updateDiffNavButtons();
+  await renderDiffBody(content, change, group);
 }
 
 /**
@@ -2036,6 +2508,7 @@ function confirmModal({ title, message, confirmText, danger = false, onConfirm }
     overlay.remove();
     document.removeEventListener('keydown', onKeydown, true);
   };
+  attachDialogClose(overlay, close);
   const onKeydown = (event) => {
     if (event.key === 'Escape') {
       event.preventDefault();
@@ -2209,6 +2682,7 @@ function closeRepoMenu() {
   }
   const search = $('gitRepoSearch');
   if (search) search.value = '';
+  toggleSearchClear(search);
 }
 
 function renderRepoMenu() {
@@ -2298,9 +2772,21 @@ function closeBranchMenu() {
   if (menu) menu.style.display = 'none';
   const search = $('gitBranchSearch');
   if (search) search.value = '';
+  toggleSearchClear(search);
 }
 
 const BRANCH_ICON = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" width="12" height="12"><line x1="6" y1="3" x2="6" y2="15"/><circle cx="18" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><path d="M18 9a9 9 0 0 1-9 9"/></svg>`;
+
+/**
+ * 「管理分支」按钮右侧的分支总数徽标（本地 + 远程）
+ */
+function updateBranchManageCount() {
+  const el = $('gitBranchManageCount');
+  if (!el) return;
+  const total = (state.branches?.length || 0) + (state.branchesRemotes?.length || 0);
+  el.textContent = total ? String(total) : '';
+  el.style.display = total ? '' : 'none';
+}
 
 function renderBranchMenu() {
   const list = $('gitBranchList');
@@ -2318,6 +2804,7 @@ function renderBranchMenu() {
       ? t('gitView.branchMenuEmpty')
       : t('gitView.branchNoMatch');
     list.innerHTML = `<div class="git-branch-empty">${escapeHtml(message)}</div>`;
+    updateBranchManageCount();
     return;
   }
 
@@ -2347,14 +2834,17 @@ function renderBranchMenu() {
       </button>`;
   };
 
-  const showHeaders = branches.length > 0 && remotes.length > 0;
-  const section = label => `<div class="git-branch-section">${escapeHtml(label)}</div>`;
+  const showLocalHeader = branches.length > 0;
+  const section = (label, count) => `<div class="git-branch-section"><span>${escapeHtml(label)}</span><span class="git-branch-section-count">${count}</span></div>`;
   list.innerHTML = [
-    showHeaders ? section(t('gitView.localBranches')) : '',
+    showLocalHeader ? section(t('gitView.localBranches'), branches.length) : '',
     branches.map(item => renderRow(item, false)).join(''),
-    remotes.length ? section(t('gitView.remoteBranches')) : '',
+    remotes.length ? section(t('gitView.remoteBranches'), remotes.length) : '',
     remotes.map(item => renderRow(item, true)).join(''),
   ].join('');
+
+  // 「管理分支」右侧的总数徽标：本地 + 远程
+  updateBranchManageCount();
 }
 
 async function toggleBranchMenu() {
@@ -2369,6 +2859,7 @@ async function toggleBranchMenu() {
   const search = $('gitBranchSearch');
   state.branchQuery = '';
   if (search) search.value = '';
+  toggleSearchClear(search);
   const list = $('gitBranchList');
   if (list) list.innerHTML = `<div class="git-branch-empty">${escapeHtml(t('gitView.loading'))}</div>`;
   menu.style.display = '';
@@ -2477,12 +2968,17 @@ async function showBranchManageDialog() {
     <div class="modal-container git-branch-manage-dialog">
       <div class="modal-title">
         <span>${escapeHtml(t('gitView.manageBranchesTitle'))}</span>
-        <span class="git-branch-manage-count" data-manage-count>${branches.length}</span>
+        <span class="git-branch-manage-count" data-manage-count title="${escapeHtml(t('gitView.branchCountTitle', { local: branches.length, remote: remoteBranches.length }))}">${branches.length + remoteBranches.length}</span>
       </div>
       <div class="git-branch-manage-search-wrap">
-        <input class="git-branch-manage-search" type="text" autocomplete="off"
-          placeholder="${escapeHtml(t('gitView.branchSearchPlaceholder'))}"
-          aria-label="${escapeHtml(t('gitView.branchSearchPlaceholder'))}" />
+        <div class="git-search-field">
+          <input class="git-branch-manage-search" type="text" autocomplete="off"
+            placeholder="${escapeHtml(t('gitView.branchSearchPlaceholder'))}"
+            aria-label="${escapeHtml(t('gitView.branchSearchPlaceholder'))}" />
+          <button class="git-search-clear" type="button" data-search-clear title="${escapeHtml(t('gitView.clearSearchInput'))}" aria-label="${escapeHtml(t('gitView.clearSearchInput'))}" style="display:none;">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M18 6L6 18M6 6l12 12"/></svg>
+          </button>
+        </div>
       </div>
       <div class="git-branch-manage-list" data-manage-list="local"></div>
       <div class="git-branch-manage-remote" data-manage-section="remote" style="display:none">
@@ -2495,6 +2991,7 @@ async function showBranchManageDialog() {
     </div>`;
   document.body.appendChild(overlay);
   const close = () => overlay.remove();
+  attachDialogClose(overlay, close);
 
   const searchInput = overlay.querySelector('.git-branch-manage-search');
   const localListEl = overlay.querySelector('[data-manage-list="local"]');
@@ -2605,17 +3102,29 @@ async function showBranchManageDialog() {
     }
 
     if (countEl) {
-      countEl.textContent = keyword ? `${localFiltered.length}/${branches.length}` : String(branches.length);
+      // 徽标统计本地 + 远程分支总数；检索时显示「命中/总数」
+      const totalCount = branches.length + remoteBranches.length;
+      const shownCount = localFiltered.length + remoteFiltered.length;
+      countEl.textContent = keyword ? `${shownCount}/${totalCount}` : String(totalCount);
+      countEl.title = t('gitView.branchCountTitle', { local: branches.length, remote: remoteBranches.length });
     }
   };
   renderManageLists();
 
   if (searchInput) {
+    const syncClear = bindSearchClearEl(searchInput, () => renderManageLists());
     searchInput.addEventListener('input', renderManageLists);
     searchInput.addEventListener('keydown', (event) => {
       if (event.key === 'Escape') {
         event.stopPropagation();
         closeRowMenu();
+        // Esc 优先清空检索内容，已经没有内容时才关闭弹窗
+        if (searchInput.value) {
+          searchInput.value = '';
+          syncClear();
+          renderManageLists();
+          return;
+        }
         close();
       }
     });
@@ -2801,6 +3310,7 @@ function showMergeDialog(branch, current) {
     </div>`;
   document.body.appendChild(overlay);
   const close = () => overlay.remove();
+  attachDialogClose(overlay, close);
   const noFfInput = overlay.querySelector('#gitMergeNoFf');
   const squashInput = overlay.querySelector('#gitMergeSquash');
   // 两个选项互斥：squash 不会产生合并提交，与 --no-ff 同时生效没有意义
@@ -2858,6 +3368,7 @@ function showUpstreamDialog(branch, currentUpstream, remotes) {
     </div>`;
   document.body.appendChild(overlay);
   const close = () => overlay.remove();
+  attachDialogClose(overlay, close);
   overlay.querySelector('.modal-btn-cancel').addEventListener('click', close);
   overlay.addEventListener('click', (event) => {
     if (event.target === overlay) {
@@ -3110,6 +3621,7 @@ async function showStashDialog() {
   document.body.appendChild(overlay);
 
   const close = () => overlay.remove();
+  attachDialogClose(overlay, close);
   overlay.querySelector('.modal-btn-cancel').addEventListener('click', close);
   overlay.addEventListener('click', (event) => {
     if (event.target === overlay) {
@@ -3281,6 +3793,7 @@ async function showTagDialog() {
 
   const list = overlay.querySelector('#gitTagList');
   const close = () => overlay.remove();
+  attachDialogClose(overlay, close);
 
   const refresh = async () => {
     list.innerHTML = `<div class="git-branch-empty">${escapeHtml(t('gitView.loading'))}</div>`;
@@ -3503,6 +4016,7 @@ function clearHistorySearch() {
   state.historyHasMore = false;
   const input = $('gitHistorySearch');
   if (input) input.value = '';
+  toggleSearchClear(input);
   const branchSelect = $('gitHistoryBranch');
   if (branchSelect) branchSelect.value = '';
   const authorSelect = $('gitHistoryAuthor');
@@ -3755,6 +4269,7 @@ async function showPushDialog() {
     </div>`;
   document.body.appendChild(overlay);
   const close = () => overlay.remove();
+  attachDialogClose(overlay, close);
   overlay.querySelector('.modal-btn-cancel').addEventListener('click', close);
   overlay.addEventListener('click', (event) => {
     if (event.target === overlay) close();
@@ -3782,6 +4297,52 @@ async function showPushDialog() {
       setBusy(false);
     }
   });
+}
+
+/**
+ * 按输入框当前内容切换 × 清空按钮的显隐
+ */
+function toggleSearchClear(input) {
+  if (!input) return;
+  const btn = input.parentElement?.querySelector('[data-search-clear]');
+  if (btn) btn.style.display = input.value ? '' : 'none';
+}
+
+/**
+ * 给任意检索框挂一键清空（按钮需是同级的 [data-search-clear]）。
+ * @param {HTMLInputElement} input
+ * @param {() => void} onClear 清空后触发（重新过滤列表）
+ * @returns {() => void} 手动同步按钮显隐（程序化改 value 时用）
+ */
+function bindSearchClearEl(input, onClear) {
+  if (!input) return () => {};
+  const btn = input.parentElement?.querySelector('[data-search-clear]');
+  const sync = () => toggleSearchClear(input);
+  input.addEventListener('input', sync);
+  sync();
+  if (btn) {
+    // 阻止 mousedown 默认行为：避免输入框先 blur，导致仓库/分支菜单在点击生效前被关掉
+    btn.addEventListener('mousedown', (event) => event.preventDefault());
+    btn.addEventListener('click', (event) => {
+      event.stopPropagation();
+      if (!input.value) return;
+      input.value = '';
+      sync();
+      input.focus();
+      onClear();
+    });
+  }
+  return sync;
+}
+
+/**
+ * 检索框一键清空（按 id 查找）
+ * @param {string} inputId
+ * @param {() => void} onClear 清空后触发（重新过滤列表）
+ * @returns {() => void} 手动同步按钮显隐（程序化改 value 时用，如 Esc 清空）
+ */
+function bindSearchClear(inputId, onClear) {
+  return bindSearchClearEl($(inputId), onClear);
 }
 
 function closeContextMenu() {
@@ -3887,6 +4448,8 @@ function openChangeContextMenu(event, item) {
   menu.innerHTML = `
     ${stageItems}
     <div class="git-more-divider"></div>
+    <button class="git-context-item" type="button" data-context="source">${escapeHtml(t('gitView.viewSource'))}</button>
+    <button class="git-context-item" type="button" data-context="locate">${escapeHtml(t('gitView.locateInWorkdir'))}</button>
     <button class="git-context-item" type="button" data-context="history">${escapeHtml(t('gitView.fileHistory'))}</button>
     <button class="git-context-item" type="button" data-context="blame">${escapeHtml(t('gitView.blame'))}</button>
     <div class="git-more-divider"></div>
@@ -3905,7 +4468,9 @@ function openChangeContextMenu(event, item) {
     if (!btn) return;
     const action = btn.dataset.context;
     closeContextMenu();
-    if (action === 'history') showFileHistory(filePath);
+    if (action === 'source') openSourceFromList(change, group);
+    else if (action === 'locate') locateInWorkdir(filePath);
+    else if (action === 'history') showFileHistory(filePath);
     else if (action === 'blame') showBlame(filePath);
     else if (action === 'ignore-file') addIgnorePattern(filePath);
     else if (action === 'ignore-ext') addIgnorePattern(`*.${ext}`);
@@ -3929,6 +4494,29 @@ async function addIgnorePattern(pattern) {
   } finally {
     setBusy(false);
   }
+}
+
+/**
+ * 给 Git 模态框注入右上角关闭按钮（×），与底部「取消」走同一个 close 逻辑。
+ * 按钮挂在 modal-container 内，随弹窗一起销毁，不会残留监听。
+ * @param {HTMLElement} overlay 模态遮罩
+ * @param {() => void} close 关闭逻辑
+ */
+function attachDialogClose(overlay, close) {
+  const container = overlay.querySelector('.modal-container');
+  if (!container || container.querySelector('.modal-close-btn')) return;
+  container.classList.add('has-close-btn');
+  const btn = document.createElement('button');
+  btn.type = 'button';
+  btn.className = 'modal-close-btn';
+  btn.title = t('gitView.closeDialog');
+  btn.setAttribute('aria-label', t('gitView.closeDialog'));
+  btn.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M18 6L6 18M6 6l12 12"/></svg>';
+  btn.addEventListener('click', (event) => {
+    event.stopPropagation();
+    close();
+  });
+  container.appendChild(btn);
 }
 
 /**
@@ -3980,6 +4568,7 @@ async function showFileHistory(filePath) {
     </div>`;
   document.body.appendChild(overlay);
   const close = () => overlay.remove();
+  attachDialogClose(overlay, close);
   overlay.querySelector('.modal-btn-cancel').addEventListener('click', close);
   overlay.addEventListener('click', (event) => {
     if (event.target === overlay) close();
@@ -4029,6 +4618,7 @@ async function showBlame(filePath) {
     </div>`;
   document.body.appendChild(overlay);
   const close = () => overlay.remove();
+  attachDialogClose(overlay, close);
   overlay.querySelector('.modal-btn-cancel').addEventListener('click', close);
   overlay.addEventListener('click', (event) => {
     if (event.target === overlay) close();
@@ -4110,6 +4700,7 @@ function showResetDialog(hash, refLabel) {
     </div>`;
   document.body.appendChild(overlay);
   const close = () => overlay.remove();
+  attachDialogClose(overlay, close);
   overlay.querySelector('.modal-btn-cancel').addEventListener('click', close);
   overlay.addEventListener('click', (event) => {
     if (event.target === overlay) {
@@ -4267,6 +4858,7 @@ function showSquashDialog() {
     </div>`;
   document.body.appendChild(overlay);
   const close = () => overlay.remove();
+  attachDialogClose(overlay, close);
   overlay.querySelector('.modal-btn-cancel').addEventListener('click', close);
   overlay.addEventListener('click', (event) => {
     if (event.target === overlay) close();
@@ -4323,6 +4915,7 @@ function showRemoteDialog() {
     </div>`;
   document.body.appendChild(overlay);
   const close = () => overlay.remove();
+  attachDialogClose(overlay, close);
   overlay.querySelector('.modal-btn-cancel').addEventListener('click', close);
   overlay.addEventListener('click', (event) => {
     if (event.target === overlay) close();
@@ -4334,18 +4927,26 @@ function showRemoteDialog() {
   const refreshList = async () => {
     const result = await gitRemotes(root);
     const remotes = result && result.success && Array.isArray(result.remotes) ? result.remotes : [];
+    const urls = result && result.success && result.urls ? result.urls : {};
     if (remotes.length === 0) {
       list.innerHTML = `<div class="git-branch-empty">${escapeHtml(t('gitView.remoteEmpty'))}</div>`;
       return;
     }
-    list.innerHTML = remotes.map(name => `
+    list.innerHTML = remotes.map(name => {
+      const url = urls[name] || '';
+      return `
       <div class="git-remote-row">
-        <span class="git-remote-name">${escapeHtml(name)}</span>
+        <div class="git-remote-info">
+          <span class="git-remote-name">${escapeHtml(name)}</span>
+          <span class="git-remote-url" title="${escapeHtml(url)}">${escapeHtml(url || '—')}</span>
+        </div>
         <div class="git-remote-row-actions">
           <button class="git-remote-action" type="button" data-remote-action="rename" data-name="${escapeHtml(name)}">${escapeHtml(t('gitView.remoteRename'))}</button>
+          <button class="git-remote-action" type="button" data-remote-action="edit-url" data-name="${escapeHtml(name)}" data-url="${escapeHtml(url)}">${escapeHtml(t('gitView.remoteEditUrl'))}</button>
           <button class="git-remote-action danger" type="button" data-remote-action="remove" data-name="${escapeHtml(name)}">${escapeHtml(t('gitView.remoteRemove'))}</button>
         </div>
-      </div>`).join('');
+      </div>`;
+    }).join('');
   };
 
   const afterChange = async () => {
@@ -4369,6 +4970,24 @@ function showRemoteDialog() {
           return;
         }
         showToast(t('gitView.remoteRenamed', { name: newName }), 'success');
+        await afterChange();
+      } finally {
+        setBusy(false);
+      }
+      return;
+    }
+    if (btn.dataset.remoteAction === 'edit-url') {
+      const currentUrl = btn.dataset.url || '';
+      const newUrl = await showInputDialog(t('gitView.remoteEditUrl'), currentUrl, t('gitView.remoteUrlPlaceholder'));
+      if (!newUrl || newUrl === currentUrl) return;
+      setBusy(true);
+      try {
+        const result = await gitRemoteSetUrl(root, name, newUrl);
+        if (!result || !result.success) {
+          showToast((result && result.error) || t('gitView.operationFailed', { message: '' }), 'error');
+          return;
+        }
+        showToast(t('gitView.remoteUrlUpdated', { name }), 'success');
         await afterChange();
       } finally {
         setBusy(false);
@@ -4457,6 +5076,7 @@ async function showIgnoreDialog() {
   document.body.appendChild(overlay);
 
   const close = () => overlay.remove();
+  attachDialogClose(overlay, close);
   overlay.querySelector('.modal-btn-cancel').addEventListener('click', close);
   overlay.addEventListener('click', (event) => {
     if (event.target === overlay) close();
@@ -4607,6 +5227,7 @@ async function showExcludeDialog() {
   const textarea = overlay.querySelector('#gitExcludeTextarea');
   textarea.value = typeof loaded.content === 'string' ? loaded.content : '';
   const close = () => overlay.remove();
+  attachDialogClose(overlay, close);
   overlay.querySelector('.modal-btn-cancel').addEventListener('click', close);
   overlay.addEventListener('click', (event) => {
     if (event.target === overlay) close();
@@ -4655,6 +5276,7 @@ async function showWorktreeDialog() {
   document.body.appendChild(overlay);
 
   const close = () => overlay.remove();
+  attachDialogClose(overlay, close);
   overlay.querySelector('.modal-btn-cancel').addEventListener('click', close);
   overlay.addEventListener('click', (event) => {
     if (event.target === overlay) close();
@@ -4874,6 +5496,7 @@ async function showReflogDialog() {
     </div>`;
   document.body.appendChild(overlay);
   const close = () => overlay.remove();
+  attachDialogClose(overlay, close);
   overlay.querySelector('.modal-btn-cancel').addEventListener('click', close);
   overlay.addEventListener('click', (event) => {
     if (event.target === overlay) {
@@ -5311,6 +5934,13 @@ function init() {
       updateHistoryClearButton();
       if (state.view === 'history') loadHistory({ force: true });
     };
+    const syncClear = bindSearchClear('gitHistorySearch', () => {
+      if (state.historySearchTimer) {
+        clearTimeout(state.historySearchTimer);
+        state.historySearchTimer = null;
+      }
+      applySearch();
+    });
     historySearch.addEventListener('input', () => {
       if (state.historySearchTimer) clearTimeout(state.historySearchTimer);
       state.historySearchTimer = setTimeout(() => {
@@ -5327,6 +5957,7 @@ function init() {
         applySearch();
       } else if (event.key === 'Escape') {
         historySearch.value = '';
+        syncClear();
         applySearch();
       }
     });
@@ -5394,6 +6025,37 @@ function init() {
     });
   }
 
+  // diff 预览头部的上一个 / 下一个变更文件
+  const prevDiffBtn = $('workspacePreviewPrevDiffBtn');
+  if (prevDiffBtn) {
+    prevDiffBtn.addEventListener('click', (event) => {
+      event.stopPropagation();
+      navigateDiff(-1);
+    });
+  }
+  const nextDiffBtn = $('workspacePreviewNextDiffBtn');
+  if (nextDiffBtn) {
+    nextDiffBtn.addEventListener('click', (event) => {
+      event.stopPropagation();
+      navigateDiff(1);
+    });
+  }
+  const sourceBtn = $('workspacePreviewSourceBtn');
+  if (sourceBtn) {
+    sourceBtn.addEventListener('click', (event) => {
+      event.stopPropagation();
+      openSourceForCurrentDiff();
+    });
+  }
+  const locateDiffBtn = $('workspacePreviewLocateBtn');
+  if (locateDiffBtn) {
+    locateDiffBtn.addEventListener('click', (event) => {
+      event.stopPropagation();
+      const target = currentDiffTarget();
+      if (target) locateInWorkdir(target.path);
+    });
+  }
+
   const conflictContinueBtn = $('gitConflictContinue');
   if (conflictContinueBtn) {
     conflictContinueBtn.addEventListener('click', (event) => {
@@ -5412,29 +6074,49 @@ function init() {
 
   const branchSearch = $('gitBranchSearch');
   if (branchSearch) {
+    const clearBranchQuery = () => {
+      state.branchQuery = '';
+      renderBranchMenu();
+    };
+    const syncClear = bindSearchClear('gitBranchSearch', clearBranchQuery);
     branchSearch.addEventListener('input', () => {
       state.branchQuery = branchSearch.value;
       renderBranchMenu();
     });
     branchSearch.addEventListener('keydown', (event) => {
-      if (event.key === 'Escape') {
-        event.stopPropagation();
-        closeBranchMenu();
+      if (event.key !== 'Escape') return;
+      event.stopPropagation();
+      // Esc 优先清空检索内容，已经没有内容时才关闭菜单
+      if (branchSearch.value) {
+        branchSearch.value = '';
+        syncClear();
+        clearBranchQuery();
+        return;
       }
+      closeBranchMenu();
     });
   }
 
   const repoSearch = $('gitRepoSearch');
-  if (repoSearch) {
+  if (repoSearch) {    const clearRepoQuery = () => {
+      state.repoQuery = '';
+      renderRepoMenu();
+    };
+    const syncClear = bindSearchClear('gitRepoSearch', clearRepoQuery);
     repoSearch.addEventListener('input', () => {
       state.repoQuery = repoSearch.value;
       renderRepoMenu();
     });
     repoSearch.addEventListener('keydown', (event) => {
-      if (event.key === 'Escape') {
-        event.stopPropagation();
-        closeRepoMenu();
+      if (event.key !== 'Escape') return;
+      event.stopPropagation();
+      if (repoSearch.value) {
+        repoSearch.value = '';
+        syncClear();
+        clearRepoQuery();
+        return;
       }
+      closeRepoMenu();
     });
   }
 
@@ -5569,6 +6251,7 @@ export function hideGitView() {
   closeBranchMenu();
   closeRepoMenu();
   closeMoreMenu();
+  closeSourceViewer();
   const overlay = $('workspacePreviewArea');
   if (overlay && overlay.dataset.gitDiff === 'true') {
     // Git diff 全屏时离开视图：先走一次全屏切换，复位面板 class、按钮图标和目录挂载点
