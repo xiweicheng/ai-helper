@@ -275,7 +275,6 @@ export function renderExecutionTimeline(executionLog) {
   const totalCount = sortedLog.length;
   
   let result = '';
-  let currentSubtaskIndex = null;
   
   sortedLog.forEach((entry, index) => {
     const isSubtask = entry.nodeType === 'subtask';
@@ -285,10 +284,6 @@ export function renderExecutionTimeline(executionLog) {
     const isReflection = entry.nodeType === 'reflection';
     const isUserInjection = entry.nodeType === 'user_injection';
     const isPlanTask = isToolExec && entry.action?.name === 'plan_task';
-    
-    if (isSubtask) {
-      currentSubtaskIndex = entry.subtaskIndex;
-    }
     
     let indentClass = '';
     let nodeIcon = '';
@@ -306,10 +301,10 @@ export function renderExecutionTimeline(executionLog) {
     } else if (isSubtask) {
       indentClass = 'subtask-level';
       nodeIcon = '🔀';
-    } else if (isToolExec && currentSubtaskIndex !== null) {
+    } else if (isToolExec && entry.subtaskIndex != null) {
       indentClass = 'tool-level';
       nodeIcon = '🔧';
-    } else if (isApiCall && currentSubtaskIndex !== null) {
+    } else if (isApiCall && entry.subtaskIndex != null) {
       indentClass = 'api-level';
       nodeIcon = '📡';
     } else if (isToolExec) {
@@ -882,7 +877,6 @@ function renderSingleEntry(entry, index, totalCount) {
  */
 function renderExecutionLogOriginal(sortedLog) {
   let result = '';
-  let currentSubtaskIndex = null;
   
   sortedLog.forEach((entry, index) => {
     const isSubtask = entry.nodeType === 'subtask';
@@ -892,10 +886,6 @@ function renderExecutionLogOriginal(sortedLog) {
     const isReflection = entry.nodeType === 'reflection';
     const isUserInjection = entry.nodeType === 'user_injection';
     const isPlanTask = isToolExec && entry.action?.name === 'plan_task';
-    
-    if (isSubtask) {
-      currentSubtaskIndex = entry.subtaskIndex;
-    }
     
     let indentClass = '';
     let nodeIcon = '';
@@ -912,10 +902,10 @@ function renderExecutionLogOriginal(sortedLog) {
     } else if (isSubtask) {
       indentClass = 'subtask-level';
       nodeIcon = '🔀';
-    } else if (isToolExec && currentSubtaskIndex !== null) {
+    } else if (isToolExec && entry.subtaskIndex != null) {
       indentClass = 'tool-level';
       nodeIcon = '🔧';
-    } else if (isApiCall && currentSubtaskIndex !== null) {
+    } else if (isApiCall && entry.subtaskIndex != null) {
       indentClass = 'api-level';
       nodeIcon = '📡';
     } else if (isToolExec) {
@@ -935,7 +925,7 @@ function renderExecutionLogOriginal(sortedLog) {
     let nodeName = escapeHtml(entry.nodeName || t('execLog.unknownNode'));
     
     if (entry.subtaskId) {
-      nodeName = `<span class="subtask-badge">${currentSubtaskIndex !== null ? currentSubtaskIndex + 1 : ''}</span> ${nodeName}`;
+      nodeName = `<span class="subtask-badge">${entry.subtaskIndex != null ? entry.subtaskIndex + 1 : ''}</span> ${nodeName}`;
     }
     
     if (entry.subtaskCount) {
