@@ -1143,10 +1143,20 @@ async function handleRecheckGit() {
   if (btn) { btn.disabled = true; btn.textContent = t('gitView.recheckingGit'); }
   try {
     await gitRecheck();
+    // 若后台静默刷新正在在途，先等它结束，确保随后的刷新是最后一次写入、
+    // 不会命中 loadGitStatus 的 loading 守卫而变成 no-op。
+    await waitForStatusIdle();
+    await loadGitStatus();
   } catch {
-    // 忽略：下面 loadGitStatus 会用最新状态重新渲染，失败时仍回空态
+    // 忽略：无论 gitRecheck 是否失败，下面 finally 都会恢复按钮，状态以最新一次加载为准
+  } finally {
+    // 自愈成功时空态已被替换（按钮不存在），此处仅在仍失败时恢复按钮，避免卡在「检测中…」
+    const current = $('gitRecheckBtn');
+    if (current) {
+      current.disabled = false;
+      current.textContent = t('gitView.recheckGit');
+    }
   }
-  await loadGitStatus();
 }
 
 function updateToolbar() {
@@ -1221,10 +1231,20 @@ function updateToolbar() {
   if (commitBtn) commitBtn.disabled = state.busy || !canCommit();
 }
 
+// 等待在途刷新结束的队列：重新检测必须保证自己的刷新是最后一次写入，
+// 否则同时进行的后台静默刷新可能用旧结果把面板覆盖回「不可用」。
+let statusIdleWaiters = [];
+
+function waitForStatusIdle() {
+  if (!state.loading) return Promise.resolve();
+  return new Promise((resolve) => statusIdleWaiters.push(resolve));
+}
+
 /**
  * 全量刷新状态
  */
 export async function loadGitStatus(options = {}) {
+  // 已有刷新在途：直接返回，避免并发请求互相覆盖（调用方可用 waitForStatusIdle 等待）
   if (state.loading) return;
   state.loading = true;
   if (state.view === 'changes' && !options.silent) {
@@ -1276,6 +1296,11 @@ export async function loadGitStatus(options = {}) {
     renderChangesView();
   } finally {
     state.loading = false;
+    if (statusIdleWaiters.length) {
+      const waiters = statusIdleWaiters;
+      statusIdleWaiters = [];
+      waiters.forEach((resolve) => resolve());
+    }
   }
 }
 
@@ -1757,7 +1782,16 @@ function layoutCommitActions(root) {
 let commitActionsObserver = null;
 function observeCommitActionsLayout() {
   const preview = $('workspacePreviewContent');
-  if (!preview || typeof ResizeObserver === 'undefined') return;
+  if (!preview) return;
+  // 字体异步就绪后按钮文字会变宽，但容器宽度不变，ResizeObserver 不会触发，
+  // 因此在字体就绪后补排一次（与 message-footer-adapt 的处理一致）。
+  if (document.fonts && document.fonts.ready) {
+    document.fonts.ready.then(() => {
+      const current = $('workspacePreviewContent');
+      if (current) layoutCommitActions(current);
+    }).catch(() => {});
+  }
+  if (typeof ResizeObserver === 'undefined') return;
   if (commitActionsObserver) commitActionsObserver.disconnect();
   let lastWidth = 0;
   commitActionsObserver = new ResizeObserver((entries) => {

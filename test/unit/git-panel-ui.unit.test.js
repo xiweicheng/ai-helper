@@ -418,6 +418,41 @@ describe('git-panel 渲染与 diff 预览', () => {
     expect(document.getElementById('gitBranchWrap').style.display).toBe('');
   });
 
+  it('重新检测仍失败时按钮恢复可用，不卡在「检测中…」', async () => {
+    mocks.gitStatus.mockResolvedValue({
+      success: true,
+      gitAvailable: false,
+      repos: [],
+      repo: null,
+    });
+    await showGitView();
+
+    const content = document.getElementById('workspacePanelContent');
+    const recheckBtn = content.querySelector('#gitRecheckBtn');
+    expect(recheckBtn).toBeTruthy();
+
+    // 重探后仍不可用：应回到空态且按钮可再次点击
+    mocks.gitRecheck.mockResolvedValue({
+      success: true,
+      gitAvailable: false,
+      repos: [],
+      repo: null,
+    });
+
+    recheckBtn.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    expect(recheckBtn.disabled).toBe(true);
+    expect(recheckBtn.textContent).toBe('检测中…');
+
+    await flush();
+    await flush();
+
+    expect(mocks.gitRecheck).toHaveBeenCalledTimes(1);
+    const btnAfter = content.querySelector('#gitRecheckBtn');
+    expect(btnAfter).toBeTruthy();
+    expect(btnAfter.disabled).toBe(false);
+    expect(btnAfter.textContent).toBe('重新检测');
+  });
+
   it('点击变更行打开 diff 预览并渲染增删行', async () => {
     mocks.gitStatus.mockResolvedValue({
       success: true,
