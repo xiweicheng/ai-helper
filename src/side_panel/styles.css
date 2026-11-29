@@ -15042,6 +15042,7 @@ body {
 .workspace-panel:not(.git-mode) .workspace-git-toolbar,
 .workspace-panel:not(.git-mode) .workspace-git-scope-note,
 .workspace-panel:not(.git-mode) .git-subtabs,
+.workspace-panel:not(.git-mode) .git-history-search-wrap,
 .workspace-panel:not(.git-mode) .workspace-git-commit {
   display: none !important;
 }
@@ -16840,6 +16841,29 @@ body {
 .git-context-item:hover {
   background: var(--bg-hover);
   color: var(--text-primary);
+}
+
+/* 危险操作（如删除文件）保持红色，hover 时也不变成主文字色 */
+.git-context-item.danger,
+.git-context-item.danger:hover {
+  color: var(--danger-500);
+}
+
+/* 文件项右键菜单：图标 + 文案，与行内操作按钮同一套图形 */
+.workspace-file-menu-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.workspace-file-menu-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 13px;
+  height: 13px;
+  flex-shrink: 0;
+  opacity: 0.9;
 }
 
 /* 推送到远程 */

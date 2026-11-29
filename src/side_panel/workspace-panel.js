@@ -1297,6 +1297,8 @@ function bindEvents() {
   document.getElementById('workspacePanelContent').addEventListener('click', handleFileListClick);
   // 文件列表双击（事件委托）：支持预览的文件双击直接进入预览
   document.getElementById('workspacePanelContent').addEventListener('dblclick', handleFileListDblClick);
+  // 文件列表右键（事件委托）：操作按钮的右键菜单入口
+  document.getElementById('workspacePanelContent').addEventListener('contextmenu', handleFileListContextMenu);
   // 键盘导航（↑↓浏览、Enter打开、Delete删除、F2重命名、Space选择）
   document.getElementById('workspacePanelContent').addEventListener('keydown', handleFileListKeydown);
   // content 需要 tabindex 才能获得键盘焦点
@@ -2231,6 +2233,138 @@ async function handleFileListKeydown(e) {
 }
 
 /**
+ * 执行单个文件项操作：行内按钮与右键菜单共用同一份实现（按钮保留，菜单只是多一个入口）
+ * @param {'preview'|'info'|'download'|'ask'|'delete'|'rename'} action
+ */
+async function runFileItemAction(action, path, name, type) {
+  if (action === 'preview') {
+    await previewFile(path, name);
+  } else if (action === 'info') {
+    await showFileInfo(path, name, type);
+  } else if (action === 'download') {
+    await doDownloadSingle(path, name);
+  } else if (action === 'ask') {
+    await attachFilesForQuestion([path]);
+  } else if (action === 'delete') {
+    await handleDeleteFile(path, name, type);
+  } else if (action === 'rename') {
+    await handleRenameFile(path, name, type);
+  }
+}
+
+/**
+ * 文件列表右键菜单：与行内操作按钮一一对应，支持文件/目录各自可用的操作
+ */
+let fileContextMenu = null;
+let fileContextMenuCleanup = null;
+
+function closeFileContextMenu() {
+  if (fileContextMenu) {
+    fileContextMenu.remove();
+    fileContextMenu = null;
+  }
+  if (fileContextMenuCleanup) {
+    fileContextMenuCleanup();
+    fileContextMenuCleanup = null;
+  }
+}
+
+/**
+ * 文件项右键菜单的图标：与行内操作按钮保持同一套图形
+ */
+const FILE_MENU_ICONS = {
+  preview: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="13" height="13"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>',
+  info: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" width="13" height="13"><circle cx="12" cy="12" r="10"/><line x1="12" y1="16" x2="12" y2="12"/><line x1="12" y1="8" x2="12.01" y2="8"/></svg>',
+  download: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="13" height="13"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M7 10l5 5 5-5M12 15V3"/></svg>',
+  rename: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" width="13" height="13"><path d="M17 3a2.828 2.828 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5L17 3z"/></svg>',
+  ask: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" width="13" height="13"><circle cx="12" cy="12" r="10"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>',
+  delete: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="13" height="13"><path d="M3 6h18M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"/></svg>',
+};
+
+function fileContextActions(type, name) {
+  const canPreview = type === 'file' && supportsPreview(name);
+  return [
+    ...(canPreview ? [{ action: 'preview', label: t('workspace.previewBtn') }] : []),
+    { action: 'info', label: t('workspace.details') },
+    { action: 'download', label: t('workspace.download') },
+    { action: 'rename', label: t('workspace.rename') },
+    { action: 'ask', label: t('workspace.askFile') },
+    { action: 'delete', label: t('workspace.delete'), danger: true },
+  ];
+}
+
+/**
+ * 右键文件项时弹出操作菜单（不改动行内按钮）
+ */
+function openFileContextMenu(event, item) {
+  event.preventDefault();
+  event.stopPropagation();
+  closeFileContextMenu();
+  const path = item.dataset.path;
+  const type = item.dataset.type;
+  const name = item.dataset.name;
+  if (!path) return;
+  // 用户主动与文件列表交互：关闭预览后不再自动收起面板（与点击行内按钮一致）
+  previewAutoClosePanel = false;
+
+  const menu = document.createElement('div');
+  menu.className = 'git-context-menu workspace-file-context-menu';
+  menu.innerHTML = fileContextActions(type, name)
+    .map(({ action, label, danger }) => `<button class="git-context-item workspace-file-menu-item${danger ? ' danger' : ''}" type="button" data-file-action="${action}">
+        <span class="workspace-file-menu-icon">${FILE_MENU_ICONS[action] || ''}</span>
+        <span class="workspace-file-menu-label">${escapeHtml(label)}</span>
+      </button>`)
+    .join('');
+  document.body.appendChild(menu);
+  const margin = 8;
+  const left = Math.max(margin, Math.min(event.clientX, window.innerWidth - menu.offsetWidth - margin));
+  const top = Math.max(margin, Math.min(event.clientY, window.innerHeight - menu.offsetHeight - margin));
+  menu.style.left = `${left}px`;
+  menu.style.top = `${top}px`;
+  fileContextMenu = menu;
+
+  menu.addEventListener('click', async (clickEvent) => {
+    const btn = clickEvent.target.closest('[data-file-action]');
+    if (!btn) return;
+    clickEvent.stopPropagation();
+    const action = btn.dataset.fileAction;
+    closeFileContextMenu();
+    await runFileItemAction(action, path, name, type);
+  });
+
+  const onPointerDown = (downEvent) => {
+    if (menu.contains(downEvent.target)) return;
+    closeFileContextMenu();
+  };
+  const onKeydown = (keyEvent) => {
+    if (keyEvent.key !== 'Escape') return;
+    keyEvent.preventDefault();
+    keyEvent.stopPropagation();
+    closeFileContextMenu();
+  };
+  const closeOnScroll = () => closeFileContextMenu();
+  const content = document.getElementById('workspacePanelContent');
+  document.addEventListener('pointerdown', onPointerDown, true);
+  document.addEventListener('keydown', onKeydown, true);
+  window.addEventListener('resize', closeOnScroll);
+  if (content) content.addEventListener('scroll', closeOnScroll, true);
+  fileContextMenuCleanup = () => {
+    document.removeEventListener('pointerdown', onPointerDown, true);
+    document.removeEventListener('keydown', onKeydown, true);
+    window.removeEventListener('resize', closeOnScroll);
+    if (content) content.removeEventListener('scroll', closeOnScroll, true);
+  };
+}
+
+function handleFileListContextMenu(event) {
+  // Git 视图复用同一个滚动容器，其列表没有文件操作菜单
+  if (panelView === 'git') return;
+  const item = event.target.closest('.workspace-file-item');
+  if (!item) return;
+  openFileContextMenu(event, item);
+}
+
+/**
  * 处理文件列表点击
  */
 async function handleFileListClick(e) {
@@ -2271,21 +2405,8 @@ async function handleFileListClick(e) {
   }
 
   if (actionBtn) {
-    const action = actionBtn.dataset.action;
     e.stopPropagation();
-    if (action === 'preview') {
-      await previewFile(path, item.dataset.name);
-    } else if (action === 'info') {
-      await showFileInfo(path, item.dataset.name, type);
-    } else if (action === 'download') {
-      await doDownloadSingle(path, item.dataset.name);
-    } else if (action === 'ask') {
-      await attachFilesForQuestion([path]);
-    } else if (action === 'delete') {
-      await handleDeleteFile(path, item.dataset.name, type);
-    } else if (action === 'rename') {
-      await handleRenameFile(path, item.dataset.name, type);
-    }
+    await runFileItemAction(actionBtn.dataset.action, path, item.dataset.name, type);
     return;
   }
 
