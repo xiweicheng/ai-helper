@@ -13,6 +13,11 @@ const GIT_TIMEOUT_MS = 20000;
 const MAX_OUTPUT_BYTES = 8 * 1024 * 1024;
 const MAX_DIFF_BYTES = 1024 * 1024;
 const MAX_UNTRACKED_PREVIEW = 512 * 1024;
+// 生成提交信息时送给模型的 diff 上限：过大的 diff 既费 token 也让总结失焦，
+// 截断后由 UI 提示模型「仅基于前 N 字符」。
+const COMMIT_DIFF_MAX_CHARS = 12000;
+// 未跟踪文件参与总结时的单文件读取上限（用于总结，远小于预览上限）
+const COMMIT_UNTRACKED_MAX_BYTES = 20 * 1024;
 const DISCOVERY_TTL_MS = 5000;
 const MAX_REPOS = 20;
 // 向下扫描的目录层数：1 表示只看直接子目录，2 表示再看一层孙子目录
@@ -687,6 +692,71 @@ export async function getDiff(repoRoot, rawPath, options = {}) {
     binary: /^Binary files /m.test(diff) || /^GIT binary patch/m.test(diff),
     truncated,
   };
+}
+
+/**
+ * 汇总用于生成提交信息的 diff：
+ *   - 存在已暂存改动 → 只取暂存区（即本次真正会提交的内容）
+ *   - 否则取工作区全部改动：已跟踪文件的未暂存 diff + 未跟踪文件内容
+ * 结果截断到 COMMIT_DIFF_MAX_CHARS，避免模型上下文爆炸。
+ * @param {string} repoRoot
+ * @returns {Promise<{ diff: string, staged: boolean, truncated: boolean, error?: string }>}
+ */
+export async function getCommitDiff(repoRoot) {
+  const baseArgs = ['--no-optional-locks', '-c', 'core.quotepath=false'];
+
+  const stagedNames = await runGit([...baseArgs, 'diff', '--cached', '--name-only'], repoRoot);
+  const hasStaged = stagedNames.ok && stagedNames.stdout.trim().length > 0;
+
+  let diff = '';
+  let truncated = false;
+
+  if (hasStaged) {
+    const res = await runGit(
+      [...baseArgs, 'diff', '--cached', '--no-color', '--no-ext-diff'],
+      repoRoot
+    );
+    if (!res.ok) return { error: res.stderr || res.stdout || 'git diff --cached failed' };
+    diff = res.stdout;
+    truncated = !!res.truncated;
+  } else {
+    const res = await runGit(
+      [...baseArgs, 'diff', '--no-color', '--no-ext-diff'],
+      repoRoot
+    );
+    if (!res.ok) return { error: res.stderr || res.stdout || 'git diff failed' };
+    diff = res.stdout;
+    truncated = !!res.truncated;
+
+    // 未跟踪文件没有 diff，读取其内容让模型能总结新增文件
+    const untrackedRes = await runGit(
+      [...baseArgs, 'ls-files', '--others', '--exclude-standard'],
+      repoRoot
+    );
+    if (untrackedRes.ok) {
+      const files = untrackedRes.stdout.split('\n').map(s => s.trim()).filter(Boolean);
+      const chunks = [];
+      for (const rel of files) {
+        if (diff.length >= COMMIT_DIFF_MAX_CHARS) { truncated = true; break; }
+        const abs = resolve(repoRoot, rel);
+        let size = 0;
+        try { size = statSync(abs).size; } catch { continue; }
+        if (size === 0 || size > COMMIT_UNTRACKED_MAX_BYTES) continue;
+        let content = '';
+        try { content = readFileSync(abs, 'utf-8'); } catch { continue; }
+        if (content.includes('\0')) continue; // 二进制文件跳过
+        chunks.push(`--- a/${rel}\n+++ b/${rel} (new file)\n${content}`);
+      }
+      if (chunks.length) diff += (diff ? '\n' : '') + chunks.join('\n\n');
+    }
+  }
+
+  if (diff.length > COMMIT_DIFF_MAX_CHARS) {
+    diff = diff.slice(0, COMMIT_DIFF_MAX_CHARS);
+    truncated = true;
+  }
+
+  return { diff, staged: hasStaged, truncated };
 }
 
 /**

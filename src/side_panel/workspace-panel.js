@@ -753,49 +753,50 @@ export function initWorkspacePanel() {
             </svg>
           </button>
           <div class="git-more-menu" id="gitMoreMenu" style="display:none;">
-            <button class="git-more-item git-more-group" type="button" data-more-group="stash" aria-expanded="false">
+            <button class="git-more-item git-more-group" type="button" data-more-group="stash" aria-expanded="false" aria-haspopup="true">
               <span>${t('gitView.moreGroupStash')}</span><span class="git-more-group-chevron">▸</span>
             </button>
-            <div class="git-more-children" data-more-children="stash">
-              <button class="git-more-item" id="gitMoreStashSave" type="button">${t('gitView.stashSave')}</button>
-              <button class="git-more-item" id="gitMoreStashList" type="button">${t('gitView.stashList')}</button>
-            </div>
             <button class="git-more-item" id="gitMoreTags" type="button">${t('gitView.tagsMenu')}</button>
             <div class="git-more-divider"></div>
-            <button class="git-more-item git-more-group" type="button" data-more-group="sync" aria-expanded="false">
+            <button class="git-more-item git-more-group" type="button" data-more-group="sync" aria-expanded="false" aria-haspopup="true">
               <span>${t('gitView.moreGroupSync')}</span><span class="git-more-group-chevron">▸</span>
             </button>
-            <div class="git-more-children" data-more-children="sync">
-              <button class="git-more-item" id="gitMorePullRebase" type="button">${t('gitView.pullRebase')}</button>
-              <button class="git-more-item" id="gitMorePullFf" type="button">${t('gitView.pullFfOnly')}</button>
-              <button class="git-more-item" id="gitMorePushForce" type="button">${t('gitView.pushForce')}</button>
-              <button class="git-more-item" id="gitMorePushTo" type="button">${t('gitView.pushTo')}</button>
-            </div>
-            <button class="git-more-item git-more-group" type="button" data-more-group="commit" aria-expanded="false">
+            <button class="git-more-item git-more-group" type="button" data-more-group="commit" aria-expanded="false" aria-haspopup="true">
               <span>${t('gitView.moreGroupCommit')}</span><span class="git-more-group-chevron">▸</span>
             </button>
-            <div class="git-more-children" data-more-children="commit">
-              <button class="git-more-item" id="gitMoreSquash" type="button">${t('gitView.squashMenu')}</button>
-              <button class="git-more-item" id="gitMoreUndoCommit" type="button">${t('gitView.undoCommit')}</button>
-            </div>
-            <button class="git-more-item git-more-group" type="button" data-more-group="repo" aria-expanded="false">
+            <button class="git-more-item git-more-group" type="button" data-more-group="repo" aria-expanded="false" aria-haspopup="true">
               <span>${t('gitView.moreGroupRepo')}</span><span class="git-more-group-chevron">▸</span>
             </button>
-            <div class="git-more-children" data-more-children="repo">
-              <button class="git-more-item" id="gitMoreRemotes" type="button">${t('gitView.remoteManage')}</button>
-              <button class="git-more-item" id="gitMoreWorktrees" type="button">${t('gitView.worktreeManage')}</button>
-              <button class="git-more-item" id="gitMoreIgnore" type="button">${t('gitView.ignoreManage')}</button>
-              <button class="git-more-item" id="gitMoreExclude" type="button">${t('gitView.excludeMenu')}</button>
-              <button class="git-more-item" id="gitMoreReflog" type="button">${t('gitView.reflogMenu')}</button>
-            </div>
             <div class="git-more-divider"></div>
-            <button class="git-more-item git-more-group danger" type="button" data-more-group="danger" aria-expanded="false">
+            <button class="git-more-item git-more-group danger" type="button" data-more-group="danger" aria-expanded="false" aria-haspopup="true">
               <span>${t('gitView.moreGroupDanger')}</span><span class="git-more-group-chevron">▸</span>
             </button>
-            <div class="git-more-children" data-more-children="danger">
-              <button class="git-more-item danger" id="gitMoreDiscardAll" type="button">${t('gitView.discardAll')}</button>
-              <button class="git-more-item danger" id="gitMoreCleanUntracked" type="button">${t('gitView.cleanUntracked')}</button>
-            </div>
+          </div>
+          <!-- 二级菜单：移到 gitMoreMenu 外，避免被主菜单 overflow:auto 裁切；定位基准为工具栏 -->
+          <div class="git-more-children" data-more-children="stash">
+            <button class="git-more-item" id="gitMoreStashSave" type="button">${t('gitView.stashSave')}</button>
+            <button class="git-more-item" id="gitMoreStashList" type="button">${t('gitView.stashList')}</button>
+          </div>
+          <div class="git-more-children" data-more-children="sync">
+            <button class="git-more-item" id="gitMorePullRebase" type="button">${t('gitView.pullRebase')}</button>
+            <button class="git-more-item" id="gitMorePullFf" type="button">${t('gitView.pullFfOnly')}</button>
+            <button class="git-more-item" id="gitMorePushForce" type="button">${t('gitView.pushForce')}</button>
+            <button class="git-more-item" id="gitMorePushTo" type="button">${t('gitView.pushTo')}</button>
+          </div>
+          <div class="git-more-children" data-more-children="commit">
+            <button class="git-more-item" id="gitMoreSquash" type="button">${t('gitView.squashMenu')}</button>
+            <button class="git-more-item" id="gitMoreUndoCommit" type="button">${t('gitView.undoCommit')}</button>
+          </div>
+          <div class="git-more-children" data-more-children="repo">
+            <button class="git-more-item" id="gitMoreRemotes" type="button">${t('gitView.remoteManage')}</button>
+            <button class="git-more-item" id="gitMoreWorktrees" type="button">${t('gitView.worktreeManage')}</button>
+            <button class="git-more-item" id="gitMoreIgnore" type="button">${t('gitView.ignoreManage')}</button>
+            <button class="git-more-item" id="gitMoreExclude" type="button">${t('gitView.excludeMenu')}</button>
+            <button class="git-more-item" id="gitMoreReflog" type="button">${t('gitView.reflogMenu')}</button>
+          </div>
+          <div class="git-more-children" data-more-children="danger">
+            <button class="git-more-item danger" id="gitMoreDiscardAll" type="button">${t('gitView.discardAll')}</button>
+            <button class="git-more-item danger" id="gitMoreCleanUntracked" type="button">${t('gitView.cleanUntracked')}</button>
           </div>
         </div>
         <div class="workspace-git-repo-wrap" id="gitRepoWrap" style="display:none;">
@@ -805,7 +806,12 @@ export function initWorkspacePanel() {
               <polyline points="6 9 12 15 18 9"/>
             </svg>
           </button>
-          <div class="git-repo-menu" id="gitRepoMenu" style="display:none;"></div>
+          <div class="git-repo-menu" id="gitRepoMenu" style="display:none;">
+            <div class="git-repo-search-wrap" id="gitRepoSearchWrap" style="display:none;">
+              <input class="git-repo-search" id="gitRepoSearch" type="text" placeholder="${t('gitView.repoSearchPlaceholder')}" autocomplete="off" spellcheck="false">
+            </div>
+            <div class="git-repo-list" id="gitRepoList"></div>
+          </div>
         </div>
         <div class="workspace-git-branch-wrap" id="gitBranchWrap" style="display:none;">
           <button class="workspace-git-branch-btn" id="gitBranchBtn" type="button" title="${t('gitView.switchBranch')}">
@@ -843,20 +849,28 @@ export function initWorkspacePanel() {
         <button class="git-subtab" id="gitTabHistory" type="button">${t('gitView.historyTab')}</button>
       </div>
       <div class="git-history-search-wrap" id="gitHistorySearchWrap" style="display:none;">
-        <input class="git-history-search" id="gitHistorySearch" type="text" placeholder="${t('gitView.historySearchPlaceholder')}" autocomplete="off" spellcheck="false">
-        <div class="git-history-filter-row">
-          <select class="git-history-select" id="gitHistoryBranch">
-            <option value="">${t('gitView.allBranches')}</option>
-          </select>
-          <select class="git-history-select" id="gitHistoryAuthor">
-            <option value="">${t('gitView.authorFilterAll')}</option>
-          </select>
+        <div class="git-history-search-row">
+          <input class="git-history-search" id="gitHistorySearch" type="text" placeholder="${t('gitView.historySearchPlaceholder')}" autocomplete="off" spellcheck="false">
+          <button class="git-history-filter-toggle" id="gitHistoryFilterToggle" type="button" aria-expanded="false" aria-controls="gitHistoryFilters">
+            <span class="git-history-filter-toggle-label">${t('gitView.historyExpandFilters')}</span>
+            <span class="git-history-filter-toggle-badge" id="gitHistoryFilterBadge" style="display:none;"></span>
+          </button>
         </div>
-        <div class="git-history-filter-row git-history-date-row">
-          <input class="git-history-date" id="gitHistorySince" type="date" title="${t('gitView.sinceDate')}">
-          <span class="git-history-filter-sep">${t('gitView.dateRangeSep')}</span>
-          <input class="git-history-date" id="gitHistoryUntil" type="date" title="${t('gitView.untilDate')}">
-          <button class="git-history-clear" id="gitHistoryClear" type="button" style="display:none;">${t('gitView.historyClearFilters')}</button>
+        <div class="git-history-filters" id="gitHistoryFilters" style="display:none;">
+          <div class="git-history-filter-row">
+            <select class="git-history-select" id="gitHistoryBranch">
+              <option value="">${t('gitView.allBranches')}</option>
+            </select>
+            <select class="git-history-select" id="gitHistoryAuthor">
+              <option value="">${t('gitView.authorFilterAll')}</option>
+            </select>
+          </div>
+          <div class="git-history-filter-row git-history-date-row">
+            <input class="git-history-date" id="gitHistorySince" type="date" title="${t('gitView.sinceDate')}">
+            <span class="git-history-filter-sep">${t('gitView.dateRangeSep')}</span>
+            <input class="git-history-date" id="gitHistoryUntil" type="date" title="${t('gitView.untilDate')}">
+            <button class="git-history-clear" id="gitHistoryClear" type="button" style="display:none;">${t('gitView.historyClearFilters')}</button>
+          </div>
         </div>
       </div>
       <div class="git-conflict-banner" id="gitConflictBanner" style="display:none;">
@@ -892,7 +906,10 @@ export function initWorkspacePanel() {
         <label class="git-amend-toggle" id="gitAmendLabel" title="${t('gitView.amend')}" aria-label="${t('gitView.amend')}">
           <input type="checkbox" id="gitAmendCheckbox">
         </label>
-        <textarea id="gitCommitMessage" class="workspace-git-commit-input" rows="1" placeholder="${t('gitView.commitPlaceholder')}"></textarea>
+        <div class="workspace-git-commit-input-wrap">
+          <textarea id="gitCommitMessage" class="workspace-git-commit-input" rows="1" placeholder="${t('gitView.commitPlaceholder')}"></textarea>
+          <button id="gitAiGenerateBtn" class="workspace-git-ai-generate-btn" type="button" title="${t('gitView.aiGenerateTitle')}" aria-label="${t('gitView.aiGenerateTitle')}"></button>
+        </div>
         <button id="gitCommitBtn" class="workspace-git-commit-btn">${t('gitView.commit')}</button>
       </div>
       <!-- 预览遮罩层 -->

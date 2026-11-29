@@ -22,6 +22,7 @@ const mocks = vi.hoisted(() => ({
   gitUndoCommit: vi.fn(),
   gitDiscardAll: vi.fn(),
   gitCleanUntracked: vi.fn(),
+  generateCommitMessage: vi.fn(),
   gitDeleteBranch: vi.fn(),
   gitRenameBranch: vi.fn(),
   gitMergeBranch: vi.fn(),
@@ -124,6 +125,10 @@ vi.mock('../../src/side_panel/workspace-manager.js', () => ({
   gitWebUrl: (...args) => mocks.gitWebUrl(...args),
 }));
 
+vi.mock('../../src/side_panel/commit-message-generator.js', () => ({
+  generateCommitMessage: (...args) => mocks.generateCommitMessage(...args),
+}));
+
 const { showGitView, hideGitView, resetGitView } = await import('../../src/side_panel/git-panel.js');
 
 const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
@@ -156,7 +161,10 @@ function buildDom() {
     </div>
     <div id="gitRepoWrap" style="display:none;">
       <button id="gitRepoBtn" type="button"><span id="gitRepoName"></span></button>
-      <div id="gitRepoMenu" style="display:none;"></div>
+      <div id="gitRepoMenu" style="display:none;">
+        <div id="gitRepoSearchWrap" style="display:none;"><input id="gitRepoSearch" /></div>
+        <div id="gitRepoList"></div>
+      </div>
     </div>
     <div id="gitBranchWrap" style="display:none;">
       <button id="gitBranchBtn" type="button"><span id="gitBranchName"></span></button>
@@ -173,12 +181,20 @@ function buildDom() {
       <button id="gitTabHistory" type="button"></button>
     </div>
     <div id="gitHistorySearchWrap" style="display:none;">
-      <input id="gitHistorySearch" />
-      <select id="gitHistoryBranch"><option value="">全部</option></select>
-      <select id="gitHistoryAuthor"><option value="">全部作者</option></select>
-      <input id="gitHistorySince" type="date" />
-      <input id="gitHistoryUntil" type="date" />
-      <button id="gitHistoryClear" type="button" style="display:none;"></button>
+      <div class="git-history-search-row">
+        <input id="gitHistorySearch" />
+        <button id="gitHistoryFilterToggle" type="button" aria-expanded="false">
+          <span class="git-history-filter-toggle-label">展开更多搜索条件</span>
+          <span id="gitHistoryFilterBadge" style="display:none;"></span>
+        </button>
+      </div>
+      <div id="gitHistoryFilters" style="display:none;">
+        <select id="gitHistoryBranch"><option value="">全部</option></select>
+        <select id="gitHistoryAuthor"><option value="">全部作者</option></select>
+        <input id="gitHistorySince" type="date" />
+        <input id="gitHistoryUntil" type="date" />
+        <button id="gitHistoryClear" type="button" style="display:none;"></button>
+      </div>
     </div>
     <div id="gitConflictBanner" style="display:none;">
       <div id="gitConflictTitle"></div>
@@ -194,27 +210,45 @@ function buildDom() {
     <div id="gitMoreWrap">
       <button id="gitMoreBtn" type="button"></button>
       <div id="gitMoreMenu" style="display:none;">
+        <button class="git-more-group" data-more-group="stash" type="button"></button>
+        <button id="gitMoreTags" type="button"></button>
+        <button class="git-more-group" data-more-group="sync" type="button"></button>
+        <button class="git-more-group" data-more-group="commit" type="button"></button>
+        <button class="git-more-group" data-more-group="repo" type="button"></button>
+        <button class="git-more-group" data-more-group="danger" type="button"></button>
+      </div>
+      <div class="git-more-children" data-more-children="stash">
         <button id="gitMoreStashSave" type="button"></button>
         <button id="gitMoreStashList" type="button"></button>
-        <button id="gitMoreTags" type="button"></button>
+      </div>
+      <div class="git-more-children" data-more-children="sync">
         <button id="gitMorePullRebase" type="button"></button>
         <button id="gitMorePullFf" type="button"></button>
         <button id="gitMorePushForce" type="button"></button>
         <button id="gitMorePushTo" type="button"></button>
+      </div>
+      <div class="git-more-children" data-more-children="commit">
         <button id="gitMoreSquash" type="button"></button>
+        <button id="gitMoreUndoCommit" type="button"></button>
+      </div>
+      <div class="git-more-children" data-more-children="repo">
         <button id="gitMoreRemotes" type="button"></button>
         <button id="gitMoreWorktrees" type="button"></button>
         <button id="gitMoreIgnore" type="button"></button>
         <button id="gitMoreExclude" type="button"></button>
         <button id="gitMoreReflog" type="button"></button>
-        <button id="gitMoreUndoCommit" type="button"></button>
+      </div>
+      <div class="git-more-children" data-more-children="danger">
         <button id="gitMoreDiscardAll" type="button"></button>
         <button id="gitMoreCleanUntracked" type="button"></button>
       </div>
     </div>
     <div id="workspaceGitCommit">
       <label id="gitAmendLabel"><input type="checkbox" id="gitAmendCheckbox" /></label>
-      <textarea id="gitCommitMessage"></textarea>
+      <div class="workspace-git-commit-input-wrap">
+        <textarea id="gitCommitMessage"></textarea>
+        <button id="gitAiGenerateBtn" type="button"></button>
+      </div>
       <button id="gitCommitBtn"></button>
     </div>
     <div id="workspacePreviewArea" style="display:none;">
@@ -253,6 +287,8 @@ describe('git-panel 渲染与 diff 预览', () => {
     mocks.gitUndoCommit.mockReset();
     mocks.gitDiscardAll.mockReset();
     mocks.gitCleanUntracked.mockReset();
+    mocks.generateCommitMessage.mockReset();
+    mocks.generateCommitMessage.mockResolvedValue({ ok: true, message: 'feat: 自动生成的提交信息' });
     mocks.gitDeleteBranch.mockReset();
     mocks.gitRenameBranch.mockReset();
     mocks.gitMergeBranch.mockReset();
@@ -414,6 +450,72 @@ describe('git-panel 渲染与 diff 预览', () => {
 
     input.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowUp', bubbles: true, cancelable: true }));
     expect(input.value).toBe('new commit message');
+  });
+
+  it('点击 AI 生成按钮会把生成的提交信息回填到输入框', async () => {
+    mocks.gitStatus.mockResolvedValue({
+      success: true,
+      gitAvailable: true,
+      repos: [{ root: '/repo', name: 'repo', mode: 'root' }],
+      repo: {
+        root: '/repo',
+        branch: 'main',
+        changes: [
+          { path: 'a.js', code: 'M', staged: true, unstaged: false, kind: 'tracked' },
+        ],
+      },
+    });
+
+    await showGitView();
+    const btn = document.getElementById('gitAiGenerateBtn');
+    const input = document.getElementById('gitCommitMessage');
+
+    // 按钮为纯图标，无文案
+    expect(btn.textContent.trim()).toBe('');
+
+    btn.click();
+    // 生成中：按钮进入 loading 态并禁用，防止重复点击
+    expect(btn.classList.contains('loading')).toBe(true);
+    expect(btn.disabled).toBe(true);
+
+    await flush();
+    await flush();
+
+    expect(mocks.generateCommitMessage).toHaveBeenCalledWith('/repo');
+    expect(input.value).toBe('feat: 自动生成的提交信息');
+    // 生成完成：恢复按钮态
+    expect(btn.classList.contains('loading')).toBe(false);
+    expect(btn.disabled).toBe(false);
+    expect(btn.textContent.trim()).toBe('');
+  });
+
+  it('AI 生成失败时展示 toast 且不覆盖输入框已有内容', async () => {
+    mocks.generateCommitMessage.mockResolvedValue({ ok: false, error: '生成失败：模型未配置' });
+    mocks.gitStatus.mockResolvedValue({
+      success: true,
+      gitAvailable: true,
+      repos: [{ root: '/repo', name: 'repo', mode: 'root' }],
+      repo: {
+        root: '/repo',
+        branch: 'main',
+        changes: [
+          { path: 'a.js', code: 'M', staged: true, unstaged: false, kind: 'tracked' },
+        ],
+      },
+    });
+
+    await showGitView();
+    const input = document.getElementById('gitCommitMessage');
+    input.value = '用户已输入的内容';
+    input.dispatchEvent(new Event('input'));
+
+    document.getElementById('gitAiGenerateBtn').click();
+    await flush();
+    await flush();
+
+    expect(input.value).toBe('用户已输入的内容');
+    const toast = document.getElementById('toastContainer');
+    expect(toast.textContent).toContain('生成失败：模型未配置');
   });
 
   it('历史标签渲染提交列表并可打开 commit diff', async () => {
@@ -621,6 +723,106 @@ describe('git-panel 渲染与 diff 预览', () => {
     expect(document.getElementById('gitRepoName').textContent).toBe('repo2');
   });
 
+  it('仓库数量不多时下拉不展示搜索框', async () => {
+    const repos = [
+      { root: '/a', name: 'alpha', mode: 'root' },
+      { root: '/b', name: 'beta', mode: 'root' },
+    ];
+    mocks.gitStatus.mockResolvedValue({
+      success: true,
+      gitAvailable: true,
+      repos,
+      repo: { root: '/a', name: 'alpha', branch: 'main', changes: [] },
+    });
+
+    await showGitView();
+    document.getElementById('gitRepoBtn').dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    await flush();
+
+    // 仓库较少时隐藏搜索框，列表仍完整展示
+    expect(document.getElementById('gitRepoSearchWrap').style.display).toBe('none');
+    expect(document.getElementById('gitRepoMenu').querySelectorAll('[data-repo]')).toHaveLength(2);
+  });
+
+  it('仓库数量较多时下拉展示搜索框并按关键字过滤', async () => {
+    const repos = Array.from({ length: 10 }, (_, i) => ({
+      root: `/repo-${i}`,
+      name: `repo-${i}`,
+      mode: 'root',
+    }));
+    mocks.gitStatus.mockResolvedValue({
+      success: true,
+      gitAvailable: true,
+      repos,
+      repo: { root: '/repo-0', name: 'repo-0', branch: 'main', changes: [] },
+    });
+
+    await showGitView();
+    document.getElementById('gitRepoBtn').dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    await flush();
+
+    // 超过阈值时展示搜索框
+    const searchWrap = document.getElementById('gitRepoSearchWrap');
+    expect(searchWrap.style.display).toBe('');
+    const list = document.getElementById('gitRepoList');
+    expect(list.querySelectorAll('[data-repo]')).toHaveLength(10);
+
+    // 输入关键字同时匹配名称与路径
+    const search = document.getElementById('gitRepoSearch');
+    search.value = 'repo-1';
+    search.dispatchEvent(new Event('input'));
+    expect(list.querySelectorAll('[data-repo]')).toHaveLength(1);
+
+    // 无匹配时展示空态
+    search.value = 'zzz-not-exist';
+    search.dispatchEvent(new Event('input'));
+    expect(list.querySelectorAll('[data-repo]')).toHaveLength(0);
+    expect(list.querySelector('.git-repo-empty')).toBeTruthy();
+  });
+
+  it('窄视图下仓库下拉收紧宽度，避免右侧被面板裁切或入口轨道遮挡', async () => {
+    const repos = Array.from({ length: 10 }, (_, i) => ({
+      root: `/r${i}`,
+      name: `repo-${i}`,
+      mode: 'root',
+    }));
+    mocks.gitStatus.mockResolvedValue({
+      success: true,
+      gitAvailable: true,
+      repos,
+      repo: { root: '/r0', name: 'repo-0', branch: 'main', changes: [] },
+    });
+
+    const panel = document.getElementById('workspacePanel');
+    const menu = document.getElementById('gitRepoMenu');
+    const origInnerWidth = window.innerWidth;
+    const origGBCR = HTMLElement.prototype.getBoundingClientRect;
+    // 模拟窄面板：面板右边界 220，菜单左边 10，视口宽 300（右侧入口轨道占 32）
+    window.innerWidth = 300;
+    HTMLElement.prototype.getBoundingClientRect = function () {
+      if (this === menu) return { left: 10, width: 240, right: 250, top: 0, bottom: 0, height: 0, toJSON: () => ({}) };
+      if (this === panel) return { left: 0, width: 220, right: 220, top: 0, bottom: 0, height: 0, toJSON: () => ({}) };
+      return origGBCR.call(this);
+    };
+
+    try {
+      await showGitView();
+      document.getElementById('gitRepoBtn').dispatchEvent(new MouseEvent('click', { bubbles: true }));
+      await flush();
+
+      // rightLimit = min(面板右 220, 视口 300 - 轨道 32 = 268) = 220
+      // available = 220 - 左边 10 - 间隙 4 = 206，下拉被收紧到 206px 避免右侧溢出
+      expect(menu.style.maxWidth).toBe('206px');
+
+      // 关闭后清空内联宽度，下次打开重新测量
+      document.getElementById('gitRepoBtn').dispatchEvent(new MouseEvent('click', { bubbles: true }));
+      expect(menu.style.maxWidth).toBe('');
+    } finally {
+      window.innerWidth = origInnerWidth;
+      HTMLElement.prototype.getBoundingClientRect = origGBCR;
+    }
+  });
+
   it('未跟踪文件展示撤销入口并弹出回收站确认', async () => {
     mocks.gitStatus.mockResolvedValue({
       success: true,
@@ -703,6 +905,80 @@ describe('git-panel 渲染与 diff 预览', () => {
     await flush();
 
     expect(mocks.gitStashSave).toHaveBeenCalledWith('/repo', 'WIP on main');
+  });
+
+  it('更多菜单分组项悬停自动展开二级菜单且互斥', async () => {
+    mocks.gitStatus.mockResolvedValue({
+      success: true,
+      gitAvailable: true,
+      repos: [{ root: '/repo', name: 'repo', mode: 'root' }],
+      repo: { root: '/repo', name: 'repo', branch: 'main', changes: [] },
+    });
+
+    await showGitView();
+    document.getElementById('gitMoreBtn').dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    const menu = document.getElementById('gitMoreMenu');
+    expect(menu.style.display).toBe('');
+
+    const stashGroup = menu.querySelector('[data-more-group="stash"]');
+    const stashFlyout = document.querySelector('[data-more-children="stash"]');
+    const syncGroup = menu.querySelector('[data-more-group="sync"]');
+    const syncFlyout = document.querySelector('[data-more-children="sync"]');
+
+    // 悬停即展开，无需先点击一级
+    stashGroup.dispatchEvent(new MouseEvent('mouseover', { bubbles: true }));
+    expect(stashFlyout.classList.contains('open')).toBe(true);
+    expect(stashGroup.classList.contains('open')).toBe(true);
+    expect(stashGroup.getAttribute('aria-expanded')).toBe('true');
+
+    // 互斥：悬停到另一个分组，前一个收起
+    syncGroup.dispatchEvent(new MouseEvent('mouseover', { bubbles: true }));
+    expect(syncFlyout.classList.contains('open')).toBe(true);
+    expect(stashFlyout.classList.contains('open')).toBe(false);
+    expect(stashGroup.classList.contains('open')).toBe(false);
+
+    // 点击分组也能展开（触屏兜底）
+    const commitGroup = menu.querySelector('[data-more-group="commit"]');
+    const commitFlyout = document.querySelector('[data-more-children="commit"]');
+    commitGroup.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    expect(commitFlyout.classList.contains('open')).toBe(true);
+    expect(syncFlyout.classList.contains('open')).toBe(false);
+
+    // 关闭一级菜单时一并收起二级菜单
+    document.getElementById('gitMoreBtn').dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    expect(commitFlyout.classList.contains('open')).toBe(false);
+    expect(commitGroup.classList.contains('open')).toBe(false);
+  });
+
+  it('离开菜单后延时收起二级菜单，移入二级菜单则取消收起', async () => {
+    mocks.gitStatus.mockResolvedValue({
+      success: true,
+      gitAvailable: true,
+      repos: [{ root: '/repo', name: 'repo', mode: 'root' }],
+      repo: { root: '/repo', name: 'repo', branch: 'main', changes: [] },
+    });
+
+    await showGitView();
+    document.getElementById('gitMoreBtn').dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    const menu = document.getElementById('gitMoreMenu');
+    const stashGroup = menu.querySelector('[data-more-group="stash"]');
+    const stashFlyout = document.querySelector('[data-more-children="stash"]');
+
+    stashGroup.dispatchEvent(new MouseEvent('mouseover', { bubbles: true }));
+    expect(stashFlyout.classList.contains('open')).toBe(true);
+
+    // 离开一级菜单：在延时窗口内仍展开
+    menu.dispatchEvent(new MouseEvent('mouseleave'));
+    expect(stashFlyout.classList.contains('open')).toBe(true);
+    await new Promise((resolve) => setTimeout(resolve, 150));
+    expect(stashFlyout.classList.contains('open')).toBe(false);
+
+    // 重新展开后，移入二级菜单可取消收起
+    stashGroup.dispatchEvent(new MouseEvent('mouseover', { bubbles: true }));
+    menu.dispatchEvent(new MouseEvent('mouseleave'));
+    stashFlyout.dispatchEvent(new MouseEvent('mouseenter'));
+    await new Promise((resolve) => setTimeout(resolve, 150));
+    expect(stashFlyout.classList.contains('open')).toBe(true);
   });
 
   it('暂存列表展示记录并支持应用指定 stash', async () => {
@@ -971,6 +1247,91 @@ describe('git-panel 渲染与 diff 预览', () => {
     expect(mocks.gitDeleteBranch).toHaveBeenNthCalledWith(2, '/repo', 'dev', true);
   });
 
+  it('分支管理弹窗标题展示分支个数并支持检索过滤', async () => {
+    mocks.gitStatus.mockResolvedValue({
+      success: true,
+      gitAvailable: true,
+      repos: [{ root: '/repo', name: 'repo', mode: 'root' }],
+      repo: { root: '/repo', name: 'repo', branch: 'main', changes: [] },
+    });
+    mocks.gitBranches.mockResolvedValue({
+      success: true,
+      current: 'main',
+      detached: false,
+      branches: [
+        { name: 'main', upstream: 'origin/main' },
+        { name: 'dev', upstream: '' },
+        { name: 'feature-login', upstream: '' },
+        { name: 'feature-pay', upstream: 'origin/feature-pay' },
+      ],
+      remotes: [
+        { name: 'origin/main' },
+        { name: 'origin/dev' },
+        { name: 'origin/feature-login' },
+      ],
+    });
+
+    await showGitView();
+    document.getElementById('gitManageBranchesBtn').dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    await flush();
+    const dialog = document.querySelector('.git-branch-manage-dialog');
+    expect(dialog).toBeTruthy();
+
+    // 标题右侧展示本地分支总数
+    const count = dialog.querySelector('[data-manage-count]');
+    expect(count.textContent).toBe('4');
+    const localRows = () => dialog.querySelector('[data-manage-list="local"]').querySelectorAll('.git-branch-manage-row');
+    const remoteRows = () => dialog.querySelector('[data-manage-list="remote"]').querySelectorAll('.git-branch-manage-row');
+    expect(localRows()).toHaveLength(4);
+    expect(dialog.querySelector('[data-manage-section="remote"]').style.display).not.toBe('none');
+    expect(remoteRows()).toHaveLength(3);
+
+    // 检索：实时过滤本地 + 远程，计数变为「命中/总数」
+    const input = dialog.querySelector('.git-branch-manage-search');
+    input.value = 'feature';
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+    expect(localRows()).toHaveLength(2);
+    expect(remoteRows()).toHaveLength(1);
+    expect(count.textContent).toBe('2/4');
+
+    // 无匹配时本地列表展示空态
+    input.value = 'zzz';
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+    expect(localRows()).toHaveLength(0);
+    expect(dialog.querySelector('[data-manage-list="local"] .git-branch-empty')).toBeTruthy();
+    expect(count.textContent).toBe('0/4');
+
+    // 清空检索恢复全部
+    input.value = '';
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+    expect(localRows()).toHaveLength(4);
+    expect(count.textContent).toBe('4');
+  });
+
+  it('分支管理弹窗无远程分支时隐藏远程分区', async () => {
+    mocks.gitStatus.mockResolvedValue({
+      success: true,
+      gitAvailable: true,
+      repos: [{ root: '/repo', name: 'repo', mode: 'root' }],
+      repo: { root: '/repo', name: 'repo', branch: 'main', changes: [] },
+    });
+    mocks.gitBranches.mockResolvedValue({
+      success: true,
+      current: 'main',
+      detached: false,
+      branches: [{ name: 'main', upstream: 'origin/main' }],
+      remotes: [],
+    });
+
+    await showGitView();
+    document.getElementById('gitManageBranchesBtn').dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    await flush();
+    const dialog = document.querySelector('.git-branch-manage-dialog');
+    expect(dialog).toBeTruthy();
+    expect(dialog.querySelector('[data-manage-section="remote"]').style.display).toBe('none');
+    expect(dialog.querySelector('[data-manage-count]').textContent).toBe('1');
+  });
+
   it('标签弹窗支持新建、推送与删除', async () => {
     mocks.gitStatus.mockResolvedValue({
       success: true,
@@ -1065,6 +1426,91 @@ describe('git-panel 渲染与 diff 预览', () => {
       .dispatchEvent(new MouseEvent('click', { bubbles: true }));
     await flush();
     expect(mocks.gitCherryPick).toHaveBeenCalledWith('/repo', 'abcdef1234567890');
+  });
+
+  it('提交详情操作按钮按宽度折叠进「更多」溢出菜单', async () => {
+    mocks.gitStatus.mockResolvedValue({
+      success: true,
+      gitAvailable: true,
+      repos: [{ root: '/repo', name: 'repo', mode: 'root' }],
+      repo: { root: '/repo', name: 'repo', branch: 'main', changes: [] },
+    });
+    const commit = {
+      hash: 'abcdef1234567890', shortHash: 'abcdef1', author: 'Tester', timestamp: 1700000000, subject: 'feat: x', refs: 'HEAD -> main',
+    };
+    mocks.gitLog.mockResolvedValue({ success: true, commits: [commit] });
+    mocks.gitShow.mockResolvedValue({
+      success: true, ...commit, body: '', diff: 'diff --git a/a.js b/a.js\n', truncated: false,
+    });
+    mocks.gitRevert.mockResolvedValue({ success: true });
+
+    await showGitView();
+    document.getElementById('gitTabHistory').dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    await flush();
+    await flush();
+
+    // 默认 jsdom 无法测量（clientWidth 为 0）→ 全部 8 个按钮内联，「更多」隐藏
+    document.querySelector('.git-commit-item').dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    await flush();
+    const preview = document.getElementById('workspacePreviewContent');
+    const row = preview.querySelector('[data-actions-row]');
+    const moreBtn = preview.querySelector('[data-actions-more]');
+    const overflow = preview.querySelector('[data-actions-overflow]');
+    expect(moreBtn.style.display).toBe('none');
+    expect(row.querySelectorAll('.git-commit-detail-btn')).toHaveLength(8);
+    expect(overflow.children).toHaveLength(0);
+
+    // 模拟窄面板：行宽 340，每个按钮宽 80，更多按钮宽 60
+    const buttons = Array.from(row.querySelectorAll('.git-commit-detail-btn'));
+    try {
+      Object.defineProperty(HTMLElement.prototype, 'clientWidth', {
+        configurable: true,
+        get() { return this === row ? 340 : 0; },
+      });
+      Object.defineProperty(HTMLElement.prototype, 'offsetWidth', {
+        configurable: true,
+        get() {
+          if (this === moreBtn) return 60;
+          if (buttons.includes(this)) return 80;
+          return 0;
+        },
+      });
+      window.dispatchEvent(new Event('resize'));
+
+      // 可用 = 340 - 60 - 8 = 272；可放下 3 个（80 + 88 + 88 = 256），第 4 个起收进溢出区
+      expect(moreBtn.style.display).not.toBe('none');
+      expect(row.querySelectorAll('.git-commit-detail-btn')).toHaveLength(3);
+      expect(overflow.querySelectorAll('.git-commit-detail-btn')).toHaveLength(5);
+
+      // 点击「更多」展开溢出菜单
+      moreBtn.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+      expect(overflow.style.display).not.toBe('none');
+      expect(moreBtn.getAttribute('aria-expanded')).toBe('true');
+
+      // 溢出区里的按钮仍可触发操作（事件委托挂在 previewContent 上，按钮移动后依然生效）
+      mocks.gitCheckoutDetached.mockResolvedValue({ success: true, ref: commit.hash });
+      const checkoutInOverflow = overflow.querySelector('[data-commit-action="checkout"]');
+      expect(checkoutInOverflow).toBeTruthy();
+      checkoutInOverflow.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+      await flush();
+      // 操作触发了确认弹窗，说明事件委托命中了移动后的按钮；取消弹窗不影响预览区
+      const overlay = document.querySelector('.modal-overlay');
+      expect(overlay).toBeTruthy();
+      overlay.querySelector('.modal-btn-cancel')
+        .dispatchEvent(new MouseEvent('click', { bubbles: true }));
+      await flush();
+      // 点击操作后溢出菜单已自动收起
+      expect(overflow.style.display).toBe('none');
+
+      // 再次展开后，点到溢出区外自动收起
+      moreBtn.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+      expect(overflow.style.display).not.toBe('none');
+      preview.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+      expect(overflow.style.display).toBe('none');
+    } finally {
+      delete HTMLElement.prototype.clientWidth;
+      delete HTMLElement.prototype.offsetWidth;
+    }
   });
 
   it('历史搜索按关键字请求并展示空结果', async () => {
@@ -1240,6 +1686,77 @@ describe('git-panel 渲染与 diff 预览', () => {
     expect(document.querySelector('.git-file-history-dialog')).toBeTruthy();
   });
 
+  it('文件历史与 Blame 弹窗支持全屏切换与 Esc 关闭', async () => {
+    mocks.gitStatus.mockResolvedValue({
+      success: true,
+      gitAvailable: true,
+      repos: [{ root: '/repo', name: 'repo', mode: 'root' }],
+      repo: {
+        root: '/repo',
+        name: 'repo',
+        branch: 'main',
+        changes: [{ path: 'notes.txt', kind: 'modified', code: 'M', staged: false, unstaged: true, conflicted: false }],
+        totalChanges: 1,
+        truncatedChanges: false,
+      },
+    });
+    mocks.gitFileHistory.mockResolvedValue({
+      success: true,
+      commits: [{ hash: 'abc1234567890', shortHash: 'abc1234', subject: 'init', author: 'Tester', timestamp: 1700000000 }],
+    });
+    mocks.gitBlame.mockResolvedValue({
+      success: true,
+      lines: [{ line: 1, hash: 'abc1234', author: 'Tester', timestamp: 1700000000, content: 'hello' }],
+      truncated: false,
+    });
+
+    await showGitView();
+
+    // 打开文件历史弹窗
+    document.querySelector('.git-change-item')
+      .dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, clientX: 20, clientY: 20 }));
+    document.querySelector('.git-context-menu [data-context="history"]')
+      .dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    await flush();
+
+    let dialog = document.querySelector('.git-file-history-dialog');
+    expect(dialog).toBeTruthy();
+    let fsBtn = dialog.querySelector('.git-dialog-fullscreen-btn');
+    expect(fsBtn).toBeTruthy();
+    expect(dialog.classList.contains('fullscreen')).toBe(false);
+    const labelBefore = fsBtn.getAttribute('aria-label');
+    expect(labelBefore).toBeTruthy();
+
+    // 点击切换到全屏：class 翻转、aria-label 切换、按钮内含一个 svg
+    fsBtn.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    expect(dialog.classList.contains('fullscreen')).toBe(true);
+    expect(fsBtn.getAttribute('aria-label')).not.toBe(labelBefore);
+    expect(fsBtn.getAttribute('aria-label')).toBeTruthy();
+    expect(fsBtn.querySelector('svg')).toBeTruthy();
+
+    // 再次点击退出全屏
+    fsBtn.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    expect(dialog.classList.contains('fullscreen')).toBe(false);
+
+    // Esc 关闭弹窗
+    const overlay = dialog.closest('.modal-overlay');
+    overlay.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    expect(document.querySelector('.git-file-history-dialog')).toBeNull();
+
+    // 打开 Blame 弹窗，同样支持全屏
+    document.querySelector('.git-change-item')
+      .dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, clientX: 20, clientY: 20 }));
+    document.querySelector('.git-context-menu [data-context="blame"]')
+      .dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    await flush();
+    dialog = document.querySelector('.git-blame-dialog');
+    expect(dialog).toBeTruthy();
+    fsBtn = dialog.querySelector('.git-dialog-fullscreen-btn');
+    expect(fsBtn).toBeTruthy();
+    fsBtn.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    expect(dialog.classList.contains('fullscreen')).toBe(true);
+  });
+
   it('历史筛选支持按分支与日期查询', async () => {
     mocks.gitStatus.mockResolvedValue({
       success: true,
@@ -1374,6 +1891,97 @@ describe('git-panel 渲染与 diff 预览', () => {
     expect(mocks.gitLog).toHaveBeenCalledWith('/repo', 50, {
       query: '', branch: '', author: 'Bob', since: '', until: '',
     });
+  });
+
+  it('历史搜索条件默认折叠，点击按钮可展开与收起', async () => {
+    mocks.gitStatus.mockResolvedValue({
+      success: true,
+      gitAvailable: true,
+      repos: [{ root: '/repo', name: 'repo', mode: 'root' }],
+      repo: { root: '/repo', name: 'repo', branch: 'main', changes: [] },
+    });
+    mocks.gitBranches.mockResolvedValue({
+      success: true,
+      current: 'main',
+      detached: false,
+      branches: [{ name: 'main', upstream: '' }, { name: 'dev', upstream: '' }],
+      remotes: [],
+    });
+    mocks.gitLog.mockResolvedValue({ success: true, commits: [] });
+
+    await showGitView();
+    document.getElementById('gitTabHistory').dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    await flush();
+    await flush();
+
+    // 默认：检索框可见，其余 4 个条件折叠隐藏
+    const filters = document.getElementById('gitHistoryFilters');
+    const toggle = document.getElementById('gitHistoryFilterToggle');
+    expect(filters.style.display).toBe('none');
+    expect(toggle.getAttribute('aria-expanded')).toBe('false');
+    expect(toggle.querySelector('.git-history-filter-toggle-label').textContent).toBe('展开更多搜索条件');
+
+    // 点击展开
+    toggle.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    expect(filters.style.display).not.toBe('none');
+    expect(toggle.getAttribute('aria-expanded')).toBe('true');
+    expect(toggle.querySelector('.git-history-filter-toggle-label').textContent).toBe('收起搜索条件');
+
+    // 再次点击收起
+    toggle.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    expect(filters.style.display).toBe('none');
+    expect(toggle.getAttribute('aria-expanded')).toBe('false');
+  });
+
+  it('历史折叠状态下用角标提示已生效的筛选条件个数', async () => {
+    mocks.gitStatus.mockResolvedValue({
+      success: true,
+      gitAvailable: true,
+      repos: [{ root: '/repo', name: 'repo', mode: 'root' }],
+      repo: { root: '/repo', name: 'repo', branch: 'main', changes: [] },
+    });
+    mocks.gitBranches.mockResolvedValue({
+      success: true,
+      current: 'main',
+      detached: false,
+      branches: [{ name: 'main', upstream: '' }, { name: 'dev', upstream: '' }],
+      remotes: [],
+    });
+    mocks.gitLog.mockResolvedValue({ success: true, commits: [] });
+
+    await showGitView();
+    document.getElementById('gitTabHistory').dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    await flush();
+    await flush();
+
+    const badge = document.getElementById('gitHistoryFilterBadge');
+    expect(badge.style.display).toBe('none');
+
+    // 设置分支筛选（折叠区条件）→ 角标显示 1
+    const branchSelect = document.getElementById('gitHistoryBranch');
+    branchSelect.value = 'dev';
+    branchSelect.dispatchEvent(new Event('change'));
+    await flush();
+    expect(badge.style.display).not.toBe('none');
+    expect(badge.textContent).toBe('1');
+
+    // 再加起始日期 → 角标显示 2
+    document.getElementById('gitHistorySince').value = '2024-01-01';
+    document.getElementById('gitHistorySince').dispatchEvent(new Event('change'));
+    await flush();
+    expect(badge.textContent).toBe('2');
+
+    // 顶部检索框输入不计入角标
+    const input = document.getElementById('gitHistorySearch');
+    input.value = 'hello';
+    input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+    await flush();
+    expect(badge.textContent).toBe('2');
+
+    // 一键清空 → 角标消失
+    document.getElementById('gitHistoryClear').dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    await flush();
+    expect(badge.style.display).toBe('none');
   });
 
   it('历史提交按父子关系渲染拓扑图', async () => {

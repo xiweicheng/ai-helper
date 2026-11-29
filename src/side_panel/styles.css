@@ -15077,7 +15077,7 @@ body {
   background: var(--border-subtle);
 }
 
-/* 更多菜单分组：默认只显示分组标题，点击展开子项 */
+/* 更多菜单分组：悬停时在左侧/右侧弹出二级菜单（空间够的一侧） */
 .git-more-group {
   display: flex;
   align-items: center;
@@ -15085,24 +15085,35 @@ body {
   gap: 8px;
 }
 
+.git-more-group.open {
+  background: var(--bg-hover);
+}
+
 .git-more-group-chevron {
   flex-shrink: 0;
   font-size: 10px;
   color: var(--text-tertiary);
-  transition: transform 0.12s ease;
 }
 
-.git-more-group.open .git-more-group-chevron {
-  transform: rotate(90deg);
-}
-
+/* 二级菜单：浮层，相对工具栏定位（同主菜单基准），由 JS 计算左/右与上下位置 */
 .git-more-children {
+  position: absolute;
+  z-index: 41;
   display: none;
-  padding-left: 10px;
+  flex-direction: column;
+  min-width: 160px;
+  width: max-content;
+  max-width: 240px;
+  box-sizing: border-box;
+  padding: 4px;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-default);
+  border-radius: 6px;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.18);
 }
 
 .git-more-children.open {
-  display: block;
+  display: flex;
 }
 
 .git-amend-toggle {
@@ -15208,6 +15219,51 @@ body {
 .git-branch-manage-dialog .git-branch-section-title,
 .git-branch-manage-dialog .modal-actions {
   flex-shrink: 0;
+}
+
+/* 分支管理弹窗：标题右侧的分支个数徽标；检索时显示「命中/总数」 */
+.git-branch-manage-count {
+  display: inline-block;
+  margin-left: 6px;
+  padding: 0 6px;
+  min-width: 18px;
+  height: 18px;
+  line-height: 18px;
+  border-radius: 9px;
+  background: var(--bg-sunken);
+  color: var(--text-secondary);
+  font-size: 11px;
+  font-weight: 500;
+  text-align: center;
+  vertical-align: middle;
+}
+
+/* 分支管理弹窗：分支检索框 */
+.git-branch-manage-search-wrap {
+  flex-shrink: 0;
+  margin-bottom: 4px;
+}
+
+.git-branch-manage-search {
+  width: 100%;
+  height: 26px;
+  padding: 0 8px;
+  box-sizing: border-box;
+  font-size: 12px;
+  color: var(--text-primary);
+  background: var(--bg-surface);
+  border: 1px solid var(--border-default);
+  border-radius: 4px;
+  outline: none;
+  font-family: inherit;
+}
+
+.git-branch-manage-search:focus {
+  border-color: var(--info-500);
+}
+
+.git-branch-manage-search::placeholder {
+  color: var(--text-tertiary);
 }
 
 .git-branch-manage-list {
@@ -15460,7 +15516,8 @@ body {
 /* 提交详情里的操作按钮 */
 .git-commit-detail-actions {
   display: flex;
-  gap: 8px;
+  flex-direction: column;
+  gap: 6px;
   margin-top: 8px;
 }
 
@@ -15477,6 +15534,57 @@ body {
 .git-commit-detail-btn:hover {
   background: var(--bg-hover);
   color: var(--text-primary);
+}
+
+/* 操作按钮单行展示，放不下的收进「更多」溢出菜单 */
+.git-commit-detail-actions-row {
+  display: flex;
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: 8px;
+  overflow: hidden;
+}
+
+.git-commit-detail-actions-row .git-commit-detail-btn {
+  flex: 0 0 auto;
+  white-space: nowrap;
+}
+
+.git-commit-detail-more-btn {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 4px 10px;
+  border: 1px solid var(--border-default);
+  border-radius: 5px;
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 11px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.git-commit-detail-more-btn:hover,
+.git-commit-detail-more-btn[aria-expanded="true"] {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}
+
+.git-commit-detail-overflow {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 6px;
+  border: 1px solid var(--border-default);
+  border-radius: 6px;
+  background: var(--bg-surface);
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.12);
+}
+
+.git-commit-detail-overflow .git-commit-detail-btn {
+  width: 100%;
+  text-align: left;
 }
 
 .workspace-git-repo-wrap {
@@ -15576,6 +15684,52 @@ body {
 .git-repo-menu {
   right: auto;
   left: 0;
+  display: flex;
+  flex-direction: column;
+  width: 240px;
+  max-width: 86vw;
+  max-height: 320px;
+  padding: 0;
+  overflow: hidden;
+}
+
+.git-repo-search-wrap {
+  flex-shrink: 0;
+  padding: 6px;
+  border-bottom: 1px solid var(--border-default);
+}
+
+.git-repo-search {
+  width: 100%;
+  height: 24px;
+  padding: 0 8px;
+  box-sizing: border-box;
+  font-size: 11px;
+  color: var(--text-primary);
+  background: var(--bg-surface);
+  border: 1px solid var(--border-default);
+  border-radius: 4px;
+  outline: none;
+}
+
+.git-repo-search:focus {
+  border-color: var(--info-500);
+}
+
+.git-repo-search::placeholder {
+  color: var(--text-tertiary);
+}
+
+.git-repo-list {
+  overflow-y: auto;
+  padding: 4px;
+}
+
+.git-repo-empty {
+  padding: 10px 8px;
+  font-size: 12px;
+  color: var(--text-tertiary);
+  text-align: center;
 }
 
 .git-branch-menu {
@@ -16178,13 +16332,22 @@ body {
   flex-shrink: 0;
 }
 
+.workspace-git-commit-input-wrap {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+}
+
 .workspace-git-commit-input {
   flex: 1;
   min-width: 0;
+  width: 100%;
   height: 28px;
   box-sizing: border-box;
   resize: none;
-  padding: 4px 8px;
+  padding: 4px 30px 4px 8px;
   font-size: 12px;
   line-height: 1.4;
   font-family: inherit;
@@ -16217,6 +16380,55 @@ body {
   cursor: default;
 }
 
+/* AI 生成提交信息图标（嵌入输入框内部右侧，仅显示图标） */
+.workspace-git-ai-generate-btn {
+  position: absolute;
+  top: 50%;
+  right: 5px;
+  transform: translateY(-50%);
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  background: transparent;
+  border: none;
+  border-radius: 4px;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--text-tertiary);
+  transition: color 0.15s, opacity 0.15s;
+}
+
+.workspace-git-ai-generate-btn:hover:not(:disabled) {
+  color: var(--info-500);
+}
+
+.workspace-git-ai-generate-btn:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.workspace-git-ai-generate-btn::before {
+  content: '';
+  width: 12px;
+  height: 12px;
+  background: currentColor;
+  -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9z'/%3E%3Cpath d='M19 15l.7 1.9L21 17.6l-1.3.7L19 20l-.7-1.7L17 17.6l1.3-.7z'/%3E%3C/svg%3E") no-repeat center / contain;
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9z'/%3E%3Cpath d='M19 15l.7 1.9L21 17.6l-1.3.7L19 20l-.7-1.7L17 17.6l1.3-.7z'/%3E%3C/svg%3E") no-repeat center / contain;
+  flex-shrink: 0;
+}
+
+.workspace-git-ai-generate-btn.loading::before {
+  -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2.5' stroke-linecap='round'%3E%3Cpath d='M12 3a9 9 0 1 0 9 9'/%3E%3C/svg%3E") no-repeat center / contain;
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2.5' stroke-linecap='round'%3E%3Cpath d='M12 3a9 9 0 1 0 9 9'/%3E%3C/svg%3E") no-repeat center / contain;
+  animation: ai-gen-spin 0.8s linear infinite;
+}
+
+@keyframes ai-gen-spin {
+  to { transform: rotate(360deg); }
+}
+
 /* Git 历史搜索框 */
 .git-history-search-wrap {
   flex-shrink: 0;
@@ -16243,6 +16455,59 @@ body {
 
 .git-history-search::placeholder {
   color: var(--text-tertiary);
+}
+
+/* 检索框 + 展开按钮同一行：默认只露出检索框，其余条件收进可折叠区 */
+.git-history-search-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.git-history-search-row .git-history-search {
+  flex: 1 1 auto;
+  min-width: 0;
+  width: auto;
+}
+
+.git-history-filter-toggle {
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 26px;
+  padding: 0 8px;
+  border: 1px solid var(--border-default);
+  border-radius: 5px;
+  background: var(--bg-surface);
+  color: var(--text-secondary);
+  font-size: 11px;
+  font-family: inherit;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.git-history-filter-toggle:hover {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}
+
+.git-history-filter-toggle[aria-expanded="true"] {
+  border-color: var(--info-500);
+  color: var(--text-primary);
+}
+
+.git-history-filter-toggle-badge {
+  display: inline-block;
+  min-width: 16px;
+  height: 16px;
+  padding: 0 4px;
+  line-height: 16px;
+  border-radius: 8px;
+  background: var(--info-500);
+  color: #fff;
+  font-size: 10px;
+  text-align: center;
 }
 
 /* 历史筛选：分支 + 作者一行，日期范围一行 */
@@ -16480,6 +16745,51 @@ body {
   font-family: inherit;
   font-size: 11px;
   color: var(--text-tertiary);
+}
+
+/* 文件历史 / Blame 弹窗：右上角全屏切换按钮（容器 .modal-container 已设 relative） */
+.git-dialog-fullscreen-btn {
+  position: absolute;
+  top: 12px;
+  right: 12px;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border: 1px solid var(--border-default);
+  border-radius: 4px;
+  background: var(--bg-surface);
+  color: var(--text-secondary);
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transition: background 0.15s, border-color 0.15s, color 0.15s;
+}
+
+.git-dialog-fullscreen-btn:hover {
+  background: var(--brand-soft-bg);
+  border-color: var(--info-500);
+  color: var(--info-500);
+}
+
+/* 文件历史 / Blame 弹窗：全屏态铺满视口，列表区自适应填充剩余高度 */
+.git-file-history-dialog.fullscreen,
+.git-blame-dialog.fullscreen {
+  width: 100vw;
+  max-width: none;
+  height: 100vh;
+  max-height: none;
+  border-radius: 0;
+  padding: 16px 20px;
+  display: flex;
+  flex-direction: column;
+}
+
+.git-file-history-dialog.fullscreen .git-file-history-list,
+.git-blame-dialog.fullscreen .git-blame-list {
+  flex: 1;
+  min-height: 0;
+  max-height: none;
 }
 
 /* 重置模式 / Squash / 远程管理 */
@@ -16987,9 +17297,8 @@ body {
   flex-shrink: 0;
 }
 
-.git-commit-detail-actions {
-  flex-wrap: wrap;
-  row-gap: 4px;
+.git-commit-detail-actions-row {
+  flex-wrap: nowrap;
 }
 
 /* Git 冲突横幅 */

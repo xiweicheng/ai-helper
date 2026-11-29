@@ -68,6 +68,7 @@ import {
   gitCleanUntracked,
 } from './workspace-manager.js';
 import { showInputDialog } from './input-dialog.js';
+import { generateCommitMessage } from './commit-message-generator.js';
 
 registerTranslations('zh', {
   gitView: {
@@ -82,6 +83,8 @@ registerTranslations('zh', {
     branch: '当前分支',
     switchBranch: '切换分支',
     switchRepo: '切换仓库',
+    repoSearchPlaceholder: '搜索仓库',
+    repoNoMatch: '没有匹配的仓库',
     branchSearchPlaceholder: '搜索分支',
     branchBadge: '分支',
     branchNoMatch: '没有匹配的分支',
@@ -155,6 +158,8 @@ registerTranslations('zh', {
     ignoreSaved: '已保存 .gitignore',
     historyLoadMore: '加载更多',
     historyClearFilters: '清空',
+    historyExpandFilters: '展开更多搜索条件',
+    historyCollapseFilters: '收起搜索条件',
     moreGroupStash: '暂存（Stash）',
     moreGroupSync: '拉取 / 推送',
     moreGroupCommit: '提交操作',
@@ -271,6 +276,8 @@ registerTranslations('zh', {
     blameTitle: 'Blame',
     blameFailed: '读取 blame 失败',
     blameTruncated: '文件较长，仅显示前 {count} 行',
+    fullscreen: '全屏',
+    exitFullscreen: '退出全屏',
     ignoreFile: '忽略此文件',
     ignoreExt: '忽略此扩展名（{ext}）',
     ignoreAdded: '已写入 .gitignore：{pattern}',
@@ -312,6 +319,8 @@ registerTranslations('zh', {
     copyHash: '复制哈希',
     hashCopied: '已复制提交哈希',
     openInWeb: '在网页中打开',
+    webUrlUnavailable: '未找到可用的远程仓库地址',
+    commitMoreActions: '更多',
     hashMissing: '缺少提交哈希',
     compareFailed: '比较失败',
     commitMessageRequired: '请填写提交信息',
@@ -363,6 +372,7 @@ registerTranslations('zh', {
     untracked: '未跟踪',
     commitPlaceholder: '提交信息（Ctrl/Cmd + Enter 提交）',
     commit: '提交',
+    aiGenerateTitle: '根据当前变更自动生成提交信息',
     commitSuccess: '提交成功',
     noStaged: '请先暂存要提交的变更',
     stage: '暂存',
@@ -415,6 +425,8 @@ registerTranslations('en', {
     branch: 'Branch',
     switchBranch: 'Switch branch',
     switchRepo: 'Switch repository',
+    repoSearchPlaceholder: 'Search repositories',
+    repoNoMatch: 'No matching repositories',
     branchSearchPlaceholder: 'Search branches',
     branchBadge: 'Branch',
     branchNoMatch: 'No matching branches',
@@ -488,6 +500,8 @@ registerTranslations('en', {
     ignoreSaved: '.gitignore saved',
     historyLoadMore: 'Load more',
     historyClearFilters: 'Clear',
+    historyExpandFilters: 'More search options',
+    historyCollapseFilters: 'Fewer search options',
     moreGroupStash: 'Stash',
     moreGroupSync: 'Pull / Push',
     moreGroupCommit: 'Commit actions',
@@ -604,6 +618,8 @@ registerTranslations('en', {
     blameTitle: 'Blame',
     blameFailed: 'Failed to load blame',
     blameTruncated: 'File is large; showing first {count} lines',
+    fullscreen: 'Fullscreen',
+    exitFullscreen: 'Exit fullscreen',
     ignoreFile: 'Ignore this file',
     ignoreExt: 'Ignore this extension ({ext})',
     ignoreAdded: 'Added to .gitignore: {pattern}',
@@ -645,6 +661,8 @@ registerTranslations('en', {
     copyHash: 'Copy hash',
     hashCopied: 'Commit hash copied',
     openInWeb: 'Open in browser',
+    webUrlUnavailable: 'No usable remote repository URL found',
+    commitMoreActions: 'More',
     hashMissing: 'Missing commit hash',
     compareFailed: 'Compare failed',
     commitMessageRequired: 'Commit message is required',
@@ -696,6 +714,7 @@ registerTranslations('en', {
     untracked: 'Untracked',
     commitPlaceholder: 'Commit message (Ctrl/Cmd + Enter to commit)',
     commit: 'Commit',
+    aiGenerateTitle: 'Auto-generate a commit message from current changes',
     commitSuccess: 'Committed',
     noStaged: 'Stage changes before committing',
     stage: 'Stage',
@@ -742,6 +761,8 @@ const HISTORY_MAX = 300;
 const ALL_REFS = '__all__';
 const COMMIT_HISTORY_KEY = 'gitCommitHistory';
 const COMMIT_HISTORY_LIMIT = 20;
+// 仓库数量超过该阈值时，仓库下拉才展示搜索框；数量少直接选即可
+const REPO_SEARCH_THRESHOLD = 8;
 
 const state = {
   initialized: false,
@@ -769,6 +790,7 @@ const state = {
   historyHasMore: false,
   historySince: '',
   historyUntil: '',
+  historyFiltersOpen: false,
   historyBranchesRepo: '',
   changesView: 'list',
   collapsedDirs: {},
@@ -780,8 +802,10 @@ const state = {
   branchesOpen: false,
   branchQuery: '',
   reposOpen: false,
+  repoQuery: '',
   moreOpen: false,
   amend: false,
+  generatingCommit: false,
   autoRefreshTimer: null,
   lastStatusSignature: '',
   commitHistoryMap: {},
@@ -897,6 +921,8 @@ function setBusy(busy) {
   if (stageAllBtn) stageAllBtn.disabled = busy || !state.repo || state.view !== 'changes';
   if (commitBtn) commitBtn.disabled = busy || !canCommit();
   if (branchBtn) branchBtn.disabled = busy || !state.repo;
+  const aiGenBtn = $('gitAiGenerateBtn');
+  if (aiGenBtn) aiGenBtn.disabled = busy || state.generatingCommit || !state.repo;
   const repoBtn = $('gitRepoBtn');
   if (repoBtn) repoBtn.disabled = busy || !state.repo;
   ['gitFetchBtn', 'gitPullBtn', 'gitPushBtn', 'gitMoreBtn'].forEach((id) => {
@@ -1632,6 +1658,76 @@ async function openDiff(change, group) {
 }
 
 /**
+ * 提交详情操作按钮：按可用宽度把放不下的按钮收进「更多」溢出菜单。
+ * 无法测量的环境（如 jsdom，clientWidth 为 0）下直接 no-op，按钮保持全部内联。
+ */
+function layoutCommitActions(root) {
+  const row = root && root.querySelector('[data-actions-row]');
+  if (!row) return;
+  const moreBtn = row.querySelector('[data-actions-more]');
+  const overflow = root && root.querySelector('[data-actions-overflow]');
+  if (!moreBtn || !overflow) return;
+
+  // 先把溢出区的按钮移回主行，重置为全部内联
+  Array.from(overflow.children).forEach((el) => row.appendChild(el));
+  const buttons = Array.from(row.querySelectorAll('.git-commit-detail-btn'));
+  buttons.forEach((btn) => { btn.style.display = ''; });
+  moreBtn.style.display = 'none';
+  overflow.style.display = 'none';
+  moreBtn.setAttribute('aria-expanded', 'false');
+
+  const rowWidth = row.clientWidth;
+  if (!rowWidth || buttons.length <= 1) return;
+
+  const gap = 8;
+  const widths = buttons.map((btn) => btn.offsetWidth);
+  const total = widths.reduce((sum, w) => sum + (w || 0), 0) + gap * (buttons.length - 1);
+  if (total <= rowWidth) return; // 全部放得下，无需折叠
+
+  // 需要折叠：为「更多」按钮预留空间，从尾部开始把溢出的按钮移进溢出区
+  moreBtn.style.display = '';
+  const moreWidth = moreBtn.offsetWidth || 56;
+  const available = Math.max(0, rowWidth - moreWidth - gap);
+  let used = 0;
+  let visible = 0;
+  const moved = [];
+  buttons.forEach((btn, i) => {
+    const w = widths[i] || btn.offsetWidth || 0;
+    const need = used + (visible > 0 ? gap : 0) + w;
+    if (need <= available) {
+      used = need;
+      visible += 1;
+    } else {
+      moved.push(btn);
+    }
+  });
+  if (!moved.length) {
+    moreBtn.style.display = 'none';
+    return;
+  }
+  moved.forEach((btn) => overflow.appendChild(btn));
+  // 溢出区默认收起，用户点「更多」再展开
+}
+
+function toggleCommitActionsOverflow(root) {
+  const moreBtn = root && root.querySelector('[data-actions-more]');
+  const overflow = root && root.querySelector('[data-actions-overflow]');
+  if (!moreBtn || !overflow) return;
+  const open = overflow.style.display !== 'none';
+  overflow.style.display = open ? 'none' : '';
+  moreBtn.setAttribute('aria-expanded', open ? 'false' : 'true');
+}
+
+function closeCommitActionsOverflow(root) {
+  const moreBtn = root && root.querySelector('[data-actions-more]');
+  const overflow = root && root.querySelector('[data-actions-overflow]');
+  if (overflow && overflow.style.display !== 'none') {
+    overflow.style.display = 'none';
+    if (moreBtn) moreBtn.setAttribute('aria-expanded', 'false');
+  }
+}
+
+/**
  * 打开单次提交详情
  */
 async function openCommit(hash) {
@@ -1661,17 +1757,22 @@ async function openCommit(hash) {
       <div class="git-commit-detail-subject">${escapeHtml(result.subject || '')}</div>
       ${result.body ? `<div class="git-commit-detail-body">${escapeHtml(result.body)}</div>` : ''}
       <div class="git-commit-detail-actions">
-        <button class="git-commit-detail-btn" type="button" data-commit-action="revert" data-hash="${escapeHtml(result.hash)}">${escapeHtml(t('gitView.revertCommit'))}</button>
-        <button class="git-commit-detail-btn" type="button" data-commit-action="cherry-pick" data-hash="${escapeHtml(result.hash)}">${escapeHtml(t('gitView.cherryPickCommit'))}</button>
-        <button class="git-commit-detail-btn" type="button" data-commit-action="branch-at" data-hash="${escapeHtml(result.hash)}">${escapeHtml(t('gitView.createBranchAt'))}</button>
-        <button class="git-commit-detail-btn" type="button" data-commit-action="checkout" data-hash="${escapeHtml(result.hash)}">${escapeHtml(t('gitView.checkoutCommit'))}</button>
-        <button class="git-commit-detail-btn" type="button" data-commit-action="reset" data-hash="${escapeHtml(result.hash)}">${escapeHtml(t('gitView.resetTitle', { ref: result.shortHash }))}</button>
-        <button class="git-commit-detail-btn" type="button" data-commit-action="compare" data-hash="${escapeHtml(result.hash)}">${escapeHtml(t('gitView.compareWithHead'))}</button>
-        <button class="git-commit-detail-btn" type="button" data-commit-action="copy-hash" data-hash="${escapeHtml(result.hash)}">${escapeHtml(t('gitView.copyHash'))}</button>
-        <button class="git-commit-detail-btn" type="button" data-commit-action="open-web" data-hash="${escapeHtml(result.hash)}">${escapeHtml(t('gitView.openInWeb'))}</button>
+        <div class="git-commit-detail-actions-row" data-actions-row>
+          <button class="git-commit-detail-btn" type="button" data-commit-action="revert" data-hash="${escapeHtml(result.hash)}">${escapeHtml(t('gitView.revertCommit'))}</button>
+          <button class="git-commit-detail-btn" type="button" data-commit-action="cherry-pick" data-hash="${escapeHtml(result.hash)}">${escapeHtml(t('gitView.cherryPickCommit'))}</button>
+          <button class="git-commit-detail-btn" type="button" data-commit-action="branch-at" data-hash="${escapeHtml(result.hash)}">${escapeHtml(t('gitView.createBranchAt'))}</button>
+          <button class="git-commit-detail-btn" type="button" data-commit-action="checkout" data-hash="${escapeHtml(result.hash)}">${escapeHtml(t('gitView.checkoutCommit'))}</button>
+          <button class="git-commit-detail-btn" type="button" data-commit-action="reset" data-hash="${escapeHtml(result.hash)}">${escapeHtml(t('gitView.resetTitle', { ref: result.shortHash }))}</button>
+          <button class="git-commit-detail-btn" type="button" data-commit-action="compare" data-hash="${escapeHtml(result.hash)}">${escapeHtml(t('gitView.compareWithHead'))}</button>
+          <button class="git-commit-detail-btn" type="button" data-commit-action="copy-hash" data-hash="${escapeHtml(result.hash)}">${escapeHtml(t('gitView.copyHash'))}</button>
+          <button class="git-commit-detail-btn" type="button" data-commit-action="open-web" data-hash="${escapeHtml(result.hash)}">${escapeHtml(t('gitView.openInWeb'))}</button>
+          <button class="git-commit-detail-more-btn" type="button" data-actions-more aria-expanded="false" style="display:none;" title="${escapeHtml(t('gitView.commitMoreActions'))}">⋯ <span class="git-commit-detail-more-label">${escapeHtml(t('gitView.commitMoreActions'))}</span></button>
+        </div>
+        <div class="git-commit-detail-overflow" data-actions-overflow style="display:none;"></div>
       </div>
     </div>`;
   content.innerHTML = header + renderDiffHtml(result.diff || '', { truncated: !!result.truncated });
+  layoutCommitActions(content);
 }
 
 /**
@@ -1837,22 +1938,95 @@ async function runCommit() {
   }
 }
 
+/**
+ * 根据当前变更自动生成提交信息并回填输入框
+ */
+async function runGenerateCommitMessage() {
+  if (!state.repo || state.busy || state.generatingCommit) return;
+  state.generatingCommit = true;
+  const btn = $('gitAiGenerateBtn');
+  const input = $('gitCommitMessage');
+  if (btn) {
+    btn.disabled = true;
+    btn.classList.add('loading');
+  }
+  try {
+    const result = await generateCommitMessage(state.repo.root);
+    if (!result.ok) {
+      showToast(result.error || t('gitView.operationFailed', { message: '' }), 'error');
+      return;
+    }
+    if (input) {
+      input.value = result.message;
+      input.dispatchEvent(new Event('input'));
+      input.focus();
+      // 光标移到末尾，方便用户继续编辑
+      try { input.setSelectionRange(result.message.length, result.message.length); } catch { /* 兼容旧环境 */ }
+    }
+  } finally {
+    state.generatingCommit = false;
+    if (btn) {
+      btn.classList.remove('loading');
+      btn.disabled = false;
+    }
+  }
+}
+
 function findChange(path, group) {
   const { staged, unstaged } = changeGroups();
   const list = group === 'staged' ? staged : unstaged;
   return list.find(change => change.path === path) || null;
 }
 
+/**
+ * 视口/面板过窄时，收紧仓库下拉的最大宽度：
+ * 右侧既不能超出面板（.workspace-panel overflow:hidden 会裁切），
+ * 也要避开固定在视口右侧的入口轨道（side-rail，宽 28px + 留白）。
+ * 打开时测量一次；缩放时由 resize 监听重新夹紧。
+ */
+function clampRepoMenuWidth() {
+  const menu = $('gitRepoMenu');
+  if (!menu) return;
+  menu.style.maxWidth = '';
+  const rect = menu.getBoundingClientRect();
+  if (!rect.width) return;
+  const panel = $('workspacePanel');
+  const panelRight = panel ? panel.getBoundingClientRect().right : window.innerWidth;
+  const railReserve = 32; // side-rail 28px + 4px 间隙
+  const rightLimit = Math.min(panelRight, window.innerWidth - railReserve);
+  const available = rightLimit - rect.left - 4;
+  if (available > 0) {
+    menu.style.maxWidth = `${Math.floor(available)}px`;
+  }
+}
+
 function closeRepoMenu() {
   state.reposOpen = false;
+  state.repoQuery = '';
   const menu = $('gitRepoMenu');
-  if (menu) menu.style.display = 'none';
+  if (menu) {
+    menu.style.display = 'none';
+    menu.style.maxWidth = '';
+  }
+  const search = $('gitRepoSearch');
+  if (search) search.value = '';
 }
 
 function renderRepoMenu() {
   const menu = $('gitRepoMenu');
   if (!menu) return;
-  menu.innerHTML = state.repos.map((repo) => {
+  const keyword = String(state.repoQuery || '').trim().toLowerCase();
+  const filtered = keyword
+    ? state.repos.filter((repo) => `${repo.name} ${repo.root}`.toLowerCase().includes(keyword))
+    : state.repos;
+
+  // 仓库较少时不展示搜索框，直接点选即可
+  const searchWrap = $('gitRepoSearchWrap');
+  if (searchWrap) {
+    searchWrap.style.display = state.repos.length > REPO_SEARCH_THRESHOLD ? '' : 'none';
+  }
+
+  const rowsHtml = filtered.map((repo) => {
     const isCurrent = !!state.repo && repo.root === state.repo.root;
     return `
       <button class="git-repo-item${isCurrent ? ' current' : ''}" data-repo="${escapeHtml(repo.root)}" title="${escapeHtml(repo.root)}">
@@ -1860,6 +2034,15 @@ function renderRepoMenu() {
         ${isCurrent ? '<span class="git-repo-item-check">✓</span>' : ''}
       </button>`;
   }).join('');
+  const body = keyword && filtered.length === 0
+    ? `<div class="git-repo-empty">${escapeHtml(t('gitView.repoNoMatch'))}</div>`
+    : rowsHtml;
+
+  // 优先写入独立列表容器（搜索框保持静态，避免输入时失焦）；
+  // 容器不存在时退化为直接写入菜单，兼容旧结构。
+  const list = $('gitRepoList');
+  if (list) list.innerHTML = body;
+  else menu.innerHTML = body;
 }
 
 function toggleRepoMenu() {
@@ -1869,11 +2052,22 @@ function toggleRepoMenu() {
     return;
   }
   closeBranchMenu();
+  state.repoQuery = '';
+  const search = $('gitRepoSearch');
+  if (search) search.value = '';
   renderRepoMenu();
   const menu = $('gitRepoMenu');
   if (!menu) return;
   menu.style.display = '';
   state.reposOpen = true;
+  // 窄视图下收紧宽度，避免右侧被面板裁切或被入口轨道遮挡
+  clampRepoMenuWidth();
+  // 仓库较多时打开即聚焦搜索框，方便快速过滤
+  if (state.repos.length > REPO_SEARCH_THRESHOLD) {
+    setTimeout(() => {
+      if (state.reposOpen && search) search.focus();
+    }, 0);
+  }
 }
 
 function selectRepo(repoRoot) {
@@ -2076,45 +2270,32 @@ async function showBranchManageDialog() {
   overlay.className = 'modal-overlay show';
   overlay.innerHTML = `
     <div class="modal-container git-branch-manage-dialog">
-      <div class="modal-title">${escapeHtml(t('gitView.manageBranchesTitle'))}</div>
-      <div class="git-branch-manage-list">
-        ${branches.length === 0 ? `<div class="git-branch-empty">${escapeHtml(t('gitView.branchMenuEmpty'))}</div>` : branches.map((item) => {
-          const isCurrent = item.name === current;
-          return `
-          <div class="git-branch-manage-row" data-branch="${escapeHtml(item.name)}">
-            <div class="git-branch-manage-info">
-              <div class="git-branch-manage-name">
-                ${escapeHtml(item.name)}
-                ${isCurrent ? `<span class="git-branch-manage-current">${escapeHtml(t('gitView.branchCurrentBadge'))}</span>` : ''}
-              </div>
-              ${item.subject ? `<div class="git-branch-manage-sub">${escapeHtml(item.subject)}</div>` : ''}
-              ${item.upstream ? `<div class="git-branch-manage-sub">↗ ${escapeHtml(item.upstream)}</div>` : ''}
-            </div>
-            <div class="git-branch-manage-actions">
-              ${isCurrent ? '' : `<button class="git-branch-manage-action" data-manage-action="checkout" type="button">${escapeHtml(t('gitView.branchActionCheckout'))}</button>`}
-              <button class="git-branch-manage-more" data-manage-more type="button" title="${escapeHtml(t('gitView.branchMoreActions'))}" aria-label="${escapeHtml(t('gitView.branchMoreActions'))}">⋯</button>
-            </div>
-          </div>`;
-        }).join('')}
+      <div class="modal-title">
+        <span>${escapeHtml(t('gitView.manageBranchesTitle'))}</span>
+        <span class="git-branch-manage-count" data-manage-count>${branches.length}</span>
       </div>
-      ${remoteBranches.length > 0 ? `
+      <div class="git-branch-manage-search-wrap">
+        <input class="git-branch-manage-search" type="text" autocomplete="off"
+          placeholder="${escapeHtml(t('gitView.branchSearchPlaceholder'))}"
+          aria-label="${escapeHtml(t('gitView.branchSearchPlaceholder'))}" />
+      </div>
+      <div class="git-branch-manage-list" data-manage-list="local"></div>
+      <div class="git-branch-manage-remote" data-manage-section="remote" style="display:none">
         <div class="git-branch-section-title">${escapeHtml(t('gitView.remoteBranchesTitle'))}</div>
-        <div class="git-branch-manage-list">
-          ${remoteBranches.map(item => `
-            <div class="git-branch-manage-row">
-              <div class="git-branch-manage-info">
-                <div class="git-branch-manage-name">${escapeHtml(item.name)}</div>
-                ${item.subject ? `<div class="git-branch-manage-sub">${escapeHtml(item.subject)}</div>` : ''}
-              </div>
-              <button class="git-branch-manage-action danger" data-remote-delete="${escapeHtml(item.name)}" type="button">${escapeHtml(t('gitView.remoteBranchDelete'))}</button>
-            </div>`).join('')}
-        </div>` : ''}
+        <div class="git-branch-manage-list" data-manage-list="remote"></div>
+      </div>
       <div class="modal-actions">
         <button class="modal-btn-cancel" type="button">${escapeHtml(t('gitView.cancel'))}</button>
       </div>
     </div>`;
   document.body.appendChild(overlay);
   const close = () => overlay.remove();
+
+  const searchInput = overlay.querySelector('.git-branch-manage-search');
+  const localListEl = overlay.querySelector('[data-manage-list="local"]');
+  const remoteListEl = overlay.querySelector('[data-manage-list="remote"]');
+  const remoteSection = overlay.querySelector('[data-manage-section="remote"]');
+  const countEl = overlay.querySelector('[data-manage-count]');
 
   // 行内「⋯」下拉：合并/比较/上游/重命名/删除都收进菜单，避免每行铺满按钮
   let rowMenu = null;
@@ -2167,6 +2348,74 @@ async function showBranchManageDialog() {
   overlay.querySelectorAll('.git-branch-manage-list').forEach((el) => {
     el.addEventListener('scroll', closeRowMenu);
   });
+
+  // 按关键字过滤本地 + 远程分支；标题旁的计数在检索时显示「命中/总数」
+  const renderLocalRow = (item) => {
+    const isCurrent = item.name === current;
+    return `
+      <div class="git-branch-manage-row" data-branch="${escapeHtml(item.name)}">
+        <div class="git-branch-manage-info">
+          <div class="git-branch-manage-name">
+            ${escapeHtml(item.name)}
+            ${isCurrent ? `<span class="git-branch-manage-current">${escapeHtml(t('gitView.branchCurrentBadge'))}</span>` : ''}
+          </div>
+          ${item.subject ? `<div class="git-branch-manage-sub">${escapeHtml(item.subject)}</div>` : ''}
+          ${item.upstream ? `<div class="git-branch-manage-sub">↗ ${escapeHtml(item.upstream)}</div>` : ''}
+        </div>
+        <div class="git-branch-manage-actions">
+          ${isCurrent ? '' : `<button class="git-branch-manage-action" data-manage-action="checkout" type="button">${escapeHtml(t('gitView.branchActionCheckout'))}</button>`}
+          <button class="git-branch-manage-more" data-manage-more type="button" title="${escapeHtml(t('gitView.branchMoreActions'))}" aria-label="${escapeHtml(t('gitView.branchMoreActions'))}">⋯</button>
+        </div>
+      </div>`;
+  };
+  const renderRemoteRow = (item) => `
+    <div class="git-branch-manage-row">
+      <div class="git-branch-manage-info">
+        <div class="git-branch-manage-name">${escapeHtml(item.name)}</div>
+        ${item.subject ? `<div class="git-branch-manage-sub">${escapeHtml(item.subject)}</div>` : ''}
+      </div>
+      <button class="git-branch-manage-action danger" data-remote-delete="${escapeHtml(item.name)}" type="button">${escapeHtml(t('gitView.remoteBranchDelete'))}</button>
+    </div>`;
+  const filterByKeyword = (list, keyword) => {
+    if (!keyword) return list;
+    return list.filter((item) => `${item.name} ${item.subject || ''} ${item.upstream || ''}`.toLowerCase().includes(keyword));
+  };
+  const renderManageLists = () => {
+    closeRowMenu();
+    const keyword = String(searchInput.value || '').trim().toLowerCase();
+    const localFiltered = filterByKeyword(branches, keyword);
+    const remoteFiltered = filterByKeyword(remoteBranches, keyword);
+
+    localListEl.innerHTML = localFiltered.length
+      ? localFiltered.map(renderLocalRow).join('')
+      : `<div class="git-branch-empty">${escapeHtml(branches.length === 0 ? t('gitView.branchMenuEmpty') : t('gitView.branchNoMatch'))}</div>`;
+
+    if (remoteBranches.length > 0) {
+      remoteSection.style.display = '';
+      remoteListEl.innerHTML = remoteFiltered.length
+        ? remoteFiltered.map(renderRemoteRow).join('')
+        : `<div class="git-branch-empty">${escapeHtml(t('gitView.branchNoMatch'))}</div>`;
+    } else {
+      remoteSection.style.display = 'none';
+    }
+
+    if (countEl) {
+      countEl.textContent = keyword ? `${localFiltered.length}/${branches.length}` : String(branches.length);
+    }
+  };
+  renderManageLists();
+
+  if (searchInput) {
+    searchInput.addEventListener('input', renderManageLists);
+    searchInput.addEventListener('keydown', (event) => {
+      if (event.key === 'Escape') {
+        event.stopPropagation();
+        closeRowMenu();
+        close();
+      }
+    });
+    setTimeout(() => searchInput.focus(), 0);
+  }
 
   overlay.querySelector('.modal-btn-cancel').addEventListener('click', () => {
     closeRowMenu();
@@ -2464,17 +2713,95 @@ async function runDeleteRemoteBranch(fullName) {
   }
 }
 
-function closeMoreMenu() {
-  state.moreOpen = false;
-  const menu = $('gitMoreMenu');
-  if (!menu) return;
-  menu.style.display = 'none';
-  // 关闭时收起分组，下次打开保持紧凑
-  menu.querySelectorAll('.git-more-children.open').forEach(el => el.classList.remove('open'));
-  menu.querySelectorAll('.git-more-group.open').forEach((el) => {
+let activeMoreFlyout = '';
+let flyoutCloseTimer = null;
+
+function clearFlyoutCloseTimer() {
+  if (flyoutCloseTimer) {
+    clearTimeout(flyoutCloseTimer);
+    flyoutCloseTimer = null;
+  }
+}
+
+/**
+ * 收起当前展开的二级菜单（不关闭一级菜单）。
+ */
+function closeMoreFlyout() {
+  clearFlyoutCloseTimer();
+  activeMoreFlyout = '';
+  document.querySelectorAll('.git-more-group.open').forEach((el) => {
     el.classList.remove('open');
     el.setAttribute('aria-expanded', 'false');
   });
+  document.querySelectorAll('.git-more-children.open').forEach((el) => el.classList.remove('open'));
+}
+
+/**
+ * 计算二级菜单位置：相对工具栏定位（与主菜单同基准），
+ * 优先放在空间足够的一侧（左/右），并夹紧在面板/视口范围内，
+ * 避免被面板裁切或被右侧入口轨道（side-rail）遮挡。
+ */
+function positionMoreFlyout(children, group) {
+  const toolbar = $('workspaceGitToolbar');
+  if (!toolbar || !children || !group) return;
+  children.style.position = 'absolute';
+  children.style.left = '0px';
+  children.style.top = '0px';
+  const groupRect = group.getBoundingClientRect();
+  const toolbarRect = toolbar.getBoundingClientRect();
+  const flyRect = children.getBoundingClientRect();
+  if (!groupRect.width || !flyRect.width) return; // 未布局（如 jsdom）
+  const gap = 4;
+  const margin = 8;
+  const spaceRight = window.innerWidth - groupRect.right - gap - margin;
+  const spaceLeft = groupRect.left - gap - margin;
+  let left;
+  if (spaceRight >= flyRect.width || spaceRight >= spaceLeft) {
+    // 右侧放得下，或右侧空间不小于左侧 → 放右侧
+    left = groupRect.right - toolbarRect.left + gap;
+  } else {
+    left = groupRect.left - toolbarRect.left - flyRect.width - gap;
+  }
+  // 水平夹紧：避开面板右边界与右侧入口轨道（32px），也不越过左边界
+  const panel = $('workspacePanel');
+  const panelRight = panel ? panel.getBoundingClientRect().right : window.innerWidth;
+  const rightLimit = Math.min(panelRight, window.innerWidth - 32) - toolbarRect.left - margin;
+  const leftLimit = margin;
+  const maxLeft = Math.max(leftLimit, rightLimit - flyRect.width);
+  left = Math.min(Math.max(left, leftLimit), maxLeft);
+  // 垂直：与触发项顶部对齐，夹紧在视口内
+  const viewTop = groupRect.top;
+  const clampedViewTop = Math.min(Math.max(viewTop, margin), Math.max(margin, window.innerHeight - flyRect.height - margin));
+  const top = clampedViewTop - toolbarRect.top;
+  children.style.left = `${Math.round(left)}px`;
+  children.style.top = `${Math.round(top)}px`;
+}
+
+/**
+ * 展开指定分组的二级菜单（互斥：同时只展开一个）。
+ */
+function openMoreFlyout(key) {
+  const menu = $('gitMoreMenu');
+  const children = document.querySelector(`.git-more-children[data-more-children="${key}"]`);
+  const group = menu ? menu.querySelector(`.git-more-group[data-more-group="${key}"]`) : null;
+  if (!children || !group) return;
+  // 已是当前展开项：仅校正位置，避免鼠标在分组项内部移动时反复收起/展开
+  if (activeMoreFlyout !== key) {
+    closeMoreFlyout();
+    activeMoreFlyout = key;
+    children.classList.add('open');
+    group.classList.add('open');
+    group.setAttribute('aria-expanded', 'true');
+  }
+  positionMoreFlyout(children, group);
+}
+
+function closeMoreMenu() {
+  state.moreOpen = false;
+  closeMoreFlyout();
+  const menu = $('gitMoreMenu');
+  if (!menu) return;
+  menu.style.display = 'none';
 }
 
 /**
@@ -2983,12 +3310,34 @@ function clearHistorySearch() {
 }
 
 /**
- * 「清空」按钮只在存在筛选条件时显示
+ * 「清空」按钮只在存在筛选条件时显示；折叠时用角标提示已生效的筛选条件个数
  */
 function updateHistoryClearButton() {
   const btn = $('gitHistoryClear');
-  if (!btn) return;
-  btn.style.display = hasHistoryFilters() ? '' : 'none';
+  if (btn) btn.style.display = hasHistoryFilters() ? '' : 'none';
+  // 角标只统计折叠区里的 4 个条件（分支/作者/起止日期），不含顶部检索框
+  const badge = $('gitHistoryFilterBadge');
+  if (badge) {
+    const count = [state.historyBranch, state.historyAuthor, state.historySince, state.historyUntil]
+      .filter(Boolean).length;
+    badge.textContent = String(count);
+    badge.style.display = count > 0 ? '' : 'none';
+  }
+}
+
+/**
+ * 展开 / 收起历史的更多搜索条件（分支、作者、日期范围）
+ */
+function toggleHistoryFilters() {
+  const filters = $('gitHistoryFilters');
+  const toggle = $('gitHistoryFilterToggle');
+  if (!filters || !toggle) return;
+  state.historyFiltersOpen = !state.historyFiltersOpen;
+  const open = state.historyFiltersOpen;
+  filters.style.display = open ? '' : 'none';
+  toggle.setAttribute('aria-expanded', open ? 'true' : 'false');
+  const label = toggle.querySelector('.git-history-filter-toggle-label');
+  if (label) label.textContent = t(open ? 'gitView.historyCollapseFilters' : 'gitView.historyExpandFilters');
 }
 
 function reloadHistory() {
@@ -3291,6 +3640,40 @@ async function addIgnorePattern(pattern) {
   }
 }
 
+/**
+ * 给文件历史 / Blame 这类内容型弹窗接入全屏切换：在容器右上角注入切换按钮，
+ * 点击时在 .modal-container 上切换 .fullscreen 类（具体铺满视口的样式由 CSS 声明）。
+ * 同时支持 Esc 关闭。监听器挂在 overlay 自身，overlay 被移除时随之释放，避免泄漏。
+ */
+function setupDialogFullscreen(overlay, close) {
+  const container = overlay.querySelector('.modal-container');
+  if (!container) return;
+  const expandSvg = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" width="14" height="14"><path d="M8 3H5a2 2 0 0 0-2 2v3m18 0V5a2 2 0 0 0-2-2h-3m0 18h3a2 2 0 0 0 2-2v-3M3 16v3a2 2 0 0 0 2 2h3"/></svg>';
+  const collapseSvg = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" width="14" height="14"><path d="M8 3v3a2 2 0 0 1-2 2H3m18 0h-3a2 2 0 0 1-2-2V3m0 18v-3a2 2 0 0 1 2-2h3M3 16h3a2 2 0 0 1 2 2v3"/></svg>';
+  const btn = document.createElement('button');
+  btn.type = 'button';
+  btn.className = 'git-dialog-fullscreen-btn';
+  btn.title = t('gitView.fullscreen');
+  btn.setAttribute('aria-label', t('gitView.fullscreen'));
+  btn.innerHTML = expandSvg;
+  btn.addEventListener('click', (event) => {
+    event.stopPropagation();
+    const isFull = container.classList.toggle('fullscreen');
+    btn.innerHTML = isFull ? collapseSvg : expandSvg;
+    const label = isFull ? t('gitView.exitFullscreen') : t('gitView.fullscreen');
+    btn.title = label;
+    btn.setAttribute('aria-label', label);
+  });
+  container.appendChild(btn);
+
+  overlay.tabIndex = -1;
+  overlay.style.outline = 'none';
+  overlay.addEventListener('keydown', (event) => {
+    if (event.key === 'Escape' && overlay.isConnected) close();
+  });
+  overlay.focus();
+}
+
 async function showFileHistory(filePath) {
   if (!state.repo || state.busy) return;
   const overlay = document.createElement('div');
@@ -3310,6 +3693,7 @@ async function showFileHistory(filePath) {
   overlay.addEventListener('click', (event) => {
     if (event.target === overlay) close();
   });
+  setupDialogFullscreen(overlay, close);
 
   const list = overlay.querySelector('.git-file-history-list');
   const result = await gitFileHistory(state.repo.root, filePath);
@@ -3358,6 +3742,7 @@ async function showBlame(filePath) {
   overlay.addEventListener('click', (event) => {
     if (event.target === overlay) close();
   });
+  setupDialogFullscreen(overlay, close);
 
   const list = overlay.querySelector('.git-blame-list');
   const result = await gitBlame(state.repo.root, filePath);
@@ -4453,19 +4838,38 @@ function init() {
 
   const moreMenu = $('gitMoreMenu');
   if (moreMenu) {
-    moreMenu.addEventListener('click', (event) => {
-      event.stopPropagation();
-      // 分组项只展开/收起，不触发具体操作
+    // 鼠标移入分组项：自动展开对应二级菜单（互斥），省去先点一级再点二级
+    moreMenu.addEventListener('mouseover', (event) => {
       const group = event.target.closest('.git-more-group');
       if (!group || !moreMenu.contains(group)) return;
-      const key = group.dataset.moreGroup;
-      const children = moreMenu.querySelector(`[data-more-children="${key}"]`);
-      if (!children) return;
-      const open = children.classList.toggle('open');
-      group.classList.toggle('open', open);
-      group.setAttribute('aria-expanded', open ? 'true' : 'false');
+      clearFlyoutCloseTimer();
+      openMoreFlyout(group.dataset.moreGroup);
+    });
+    // 鼠标离开一级菜单：延时收起，留出跨越间隙移入二级菜单的时间
+    moreMenu.addEventListener('mouseleave', () => {
+      clearFlyoutCloseTimer();
+      flyoutCloseTimer = setTimeout(closeMoreFlyout, 120);
+    });
+    // 一级菜单滚动时收起二级菜单（触发项位置已变，避免错位）
+    moreMenu.addEventListener('scroll', closeMoreFlyout);
+    // 点击分组项也展开（触屏 / 无悬停场景兜底）
+    moreMenu.addEventListener('click', (event) => {
+      event.stopPropagation();
+      const group = event.target.closest('.git-more-group');
+      if (!group || !moreMenu.contains(group)) return;
+      clearFlyoutCloseTimer();
+      openMoreFlyout(group.dataset.moreGroup);
     });
   }
+
+  // 二级菜单：移入保持展开，移出延时收起
+  document.querySelectorAll('.git-more-children').forEach((children) => {
+    children.addEventListener('mouseenter', clearFlyoutCloseTimer);
+    children.addEventListener('mouseleave', () => {
+      clearFlyoutCloseTimer();
+      flyoutCloseTimer = setTimeout(closeMoreFlyout, 120);
+    });
+  });
 
   [
     ['gitMoreStashSave', handleStashSave],
@@ -4512,6 +4916,13 @@ function init() {
   // 面板宽度变化时重新夹紧更多菜单，避免 fixed 定位停留在旧位置
   window.addEventListener('resize', () => {
     if (state.moreOpen) positionMoreMenu();
+    if (activeMoreFlyout) {
+      const group = document.querySelector(`.git-more-group[data-more-group="${activeMoreFlyout}"]`);
+      const children = document.querySelector(`.git-more-children[data-more-children="${activeMoreFlyout}"]`);
+      if (group && children) positionMoreFlyout(children, group);
+    }
+    if (state.reposOpen) clampRepoMenuWidth();
+    layoutCommitActions($('workspacePreviewContent'));
   });
 
   const repoBtn = $('gitRepoBtn');
@@ -4651,11 +5062,27 @@ function init() {
     });
   }
 
+  const historyFilterToggle = $('gitHistoryFilterToggle');
+  if (historyFilterToggle) {
+    historyFilterToggle.addEventListener('click', () => toggleHistoryFilters());
+  }
+
   const previewContent = $('workspacePreviewContent');
   if (previewContent) {
     previewContent.addEventListener('click', (event) => {
+      // 点到溢出区外时收起提交操作的溢出菜单
+      const inActions = event.target.closest('[data-actions-row], [data-actions-overflow]');
+      if (!inActions) closeCommitActionsOverflow(previewContent);
+
+      const moreTrigger = event.target.closest('[data-actions-more]');
+      if (moreTrigger) {
+        event.stopPropagation();
+        toggleCommitActionsOverflow(previewContent);
+        return;
+      }
       const btn = event.target.closest('[data-commit-action]');
       if (!btn || !state.repo) return;
+      closeCommitActionsOverflow(previewContent);
       const hash = btn.dataset.hash;
       if (!hash) return;
       const action = btn.dataset.commitAction;
@@ -4700,6 +5127,20 @@ function init() {
     });
   }
 
+  const repoSearch = $('gitRepoSearch');
+  if (repoSearch) {
+    repoSearch.addEventListener('input', () => {
+      state.repoQuery = repoSearch.value;
+      renderRepoMenu();
+    });
+    repoSearch.addEventListener('keydown', (event) => {
+      if (event.key === 'Escape') {
+        event.stopPropagation();
+        closeRepoMenu();
+      }
+    });
+  }
+
   document.addEventListener('click', (event) => {
     if (state.branchesOpen) {
       const branchWrap = $('gitBranchWrap');
@@ -4722,6 +5163,12 @@ function init() {
 
   const commitBtn = $('gitCommitBtn');
   if (commitBtn) commitBtn.addEventListener('click', () => runCommit());
+
+  const aiGenBtn = $('gitAiGenerateBtn');
+  if (aiGenBtn) {
+    aiGenBtn.title = t('gitView.aiGenerateTitle');
+    aiGenBtn.addEventListener('click', () => runGenerateCommitMessage());
+  }
 
   const messageInput = $('gitCommitMessage');
   if (messageInput) {
@@ -4825,8 +5272,17 @@ export function resetGitView() {
   state.lastStatusSignature = '';
   state.amend = false;
   clearHistorySearch();
+  state.historyFiltersOpen = false;
   const historySearchWrap = $('gitHistorySearchWrap');
   if (historySearchWrap) historySearchWrap.style.display = 'none';
+  const historyFilters = $('gitHistoryFilters');
+  if (historyFilters) historyFilters.style.display = 'none';
+  const historyFilterToggle = $('gitHistoryFilterToggle');
+  if (historyFilterToggle) {
+    historyFilterToggle.setAttribute('aria-expanded', 'false');
+    const toggleLabel = historyFilterToggle.querySelector('.git-history-filter-toggle-label');
+    if (toggleLabel) toggleLabel.textContent = t('gitView.historyExpandFilters');
+  }
   const conflictBanner = $('gitConflictBanner');
   if (conflictBanner) conflictBanner.style.display = 'none';
   closeBranchMenu();

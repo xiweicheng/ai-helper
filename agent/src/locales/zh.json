@@ -505,6 +505,7 @@
     "noPaths": "没有需要处理的文件",
     "statusFailed": "读取 Git 状态失败: {message}",
     "diffFailed": "读取差异失败: {message}",
+    "commitDiffFailed": "读取提交差异失败: {message}",
     "stageFailed": "暂存失败: {message}",
     "unstageFailed": "取消暂存失败: {message}",
     "discardFailed": "撤销改动失败: {message}",

@@ -505,6 +505,7 @@
     "noPaths": "No files to process",
     "statusFailed": "Failed to read Git status: {message}",
     "diffFailed": "Failed to read diff: {message}",
+    "commitDiffFailed": "Failed to read commit diff: {message}",
     "stageFailed": "Failed to stage files: {message}",
     "unstageFailed": "Failed to unstage files: {message}",
     "discardFailed": "Failed to discard changes: {message}",

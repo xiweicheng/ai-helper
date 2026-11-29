@@ -836,6 +836,15 @@ export async function gitDiff(repoRoot, filePath, staged) {
 }
 
 /**
+ * 汇总用于生成提交信息的 diff（有已暂存则取暂存区，否则取全部工作区改动）
+ * @param {string} repoRoot 仓库根
+ * @returns {Promise<{ success: boolean, diff?: string, staged?: boolean, truncated?: boolean, error?: string }>}
+ */
+export async function gitGetCommitDiff(repoRoot) {
+  return agentRequest('/api/git/commit-diff', { repo: repoRoot });
+}
+
+/**
  * 暂存文件
  */
 export async function gitStage(repoRoot, paths) {

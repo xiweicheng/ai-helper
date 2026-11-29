@@ -81,6 +81,7 @@ import {
   normalizeScopedPath,
   getStatus as getGitStatus,
   getDiff as getGitDiff,
+  getCommitDiff as getGitCommitDiff,
   stagePaths,
   unstagePaths,
   discardPaths,
@@ -1749,6 +1750,14 @@ export function startServer() {
             return jsonResponse(res, 500, { success: false, error: t('git.diffFailed', { message: result.error }) });
           }
           return jsonResponse(res, 200, { success: true, ...result, path: normalized.rel });
+        }
+
+        if (action === 'commit-diff') {
+          const result = await getGitCommitDiff(repo.root);
+          if (result.error) {
+            return jsonResponse(res, 500, { success: false, error: t('git.commitDiffFailed', { message: result.error }) });
+          }
+          return jsonResponse(res, 200, { success: true, ...result });
         }
 
         if (action === 'stage' || action === 'unstage' || action === 'discard') {
