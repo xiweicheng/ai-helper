@@ -1007,8 +1007,9 @@ function resizeCommitInput() {
 
 function canCommit() {
   const message = ($('gitCommitMessage')?.value || '').trim();
-  const { staged } = changeGroups();
-  return !!state.repo && state.view === 'changes' && (staged.length > 0 || state.amend) && !!message;
+  // 提交语义：有暂存 → 只提交暂存；无暂存 → 提交全部变更（Agent 端自动 add -A）。
+  // 因此只要存在变更（或 amend）且填了提交信息，提交按钮就可用
+  return !!state.repo && state.view === 'changes' && (state.changes.length > 0 || state.amend) && !!message;
 }
 
 /**
@@ -1917,6 +1918,22 @@ function closeCommitActionsOverflow(root) {
 }
 
 /**
+ * 单次提交支持的操作：详情页操作按钮与历史列表右键菜单共用同一份定义，避免两处漂移
+ */
+function commitActionItems(hash) {
+  return [
+    { action: 'revert', label: t('gitView.revertCommit') },
+    { action: 'cherry-pick', label: t('gitView.cherryPickCommit') },
+    { action: 'branch-at', label: t('gitView.createBranchAt') },
+    { action: 'checkout', label: t('gitView.checkoutCommit') },
+    { action: 'reset', label: t('gitView.resetTitle', { ref: hash.slice(0, 7) }) },
+    { action: 'compare', label: t('gitView.compareWithHead') },
+    { action: 'copy-hash', label: t('gitView.copyHash') },
+    { action: 'open-web', label: t('gitView.openInWeb') },
+  ];
+}
+
+/**
  * 打开单次提交详情
  */
 async function openCommit(hash) {
@@ -1947,14 +1964,7 @@ async function openCommit(hash) {
       ${result.body ? `<div class="git-commit-detail-body">${escapeHtml(result.body)}</div>` : ''}
       <div class="git-commit-detail-actions">
         <div class="git-commit-detail-actions-row" data-actions-row>
-          <button class="git-commit-detail-btn" type="button" data-commit-action="revert" data-hash="${escapeHtml(result.hash)}">${escapeHtml(t('gitView.revertCommit'))}</button>
-          <button class="git-commit-detail-btn" type="button" data-commit-action="cherry-pick" data-hash="${escapeHtml(result.hash)}">${escapeHtml(t('gitView.cherryPickCommit'))}</button>
-          <button class="git-commit-detail-btn" type="button" data-commit-action="branch-at" data-hash="${escapeHtml(result.hash)}">${escapeHtml(t('gitView.createBranchAt'))}</button>
-          <button class="git-commit-detail-btn" type="button" data-commit-action="checkout" data-hash="${escapeHtml(result.hash)}">${escapeHtml(t('gitView.checkoutCommit'))}</button>
-          <button class="git-commit-detail-btn" type="button" data-commit-action="reset" data-hash="${escapeHtml(result.hash)}">${escapeHtml(t('gitView.resetTitle', { ref: result.shortHash }))}</button>
-          <button class="git-commit-detail-btn" type="button" data-commit-action="compare" data-hash="${escapeHtml(result.hash)}">${escapeHtml(t('gitView.compareWithHead'))}</button>
-          <button class="git-commit-detail-btn" type="button" data-commit-action="copy-hash" data-hash="${escapeHtml(result.hash)}">${escapeHtml(t('gitView.copyHash'))}</button>
-          <button class="git-commit-detail-btn" type="button" data-commit-action="open-web" data-hash="${escapeHtml(result.hash)}">${escapeHtml(t('gitView.openInWeb'))}</button>
+          ${commitActionItems(result.hash).map(item => `<button class="git-commit-detail-btn" type="button" data-commit-action="${item.action}" data-hash="${escapeHtml(result.hash)}">${escapeHtml(item.label)}</button>`).join('')}
           <button class="git-commit-detail-more-btn" type="button" data-actions-more aria-expanded="false" style="display:none;" title="${escapeHtml(t('gitView.commitMoreActions'))}">⋯ <span class="git-commit-detail-more-label">${escapeHtml(t('gitView.commitMoreActions'))}</span></button>
         </div>
         <div class="git-commit-detail-overflow" data-actions-overflow style="display:none;"></div>
@@ -3781,23 +3791,8 @@ function closeContextMenu() {
   }
 }
 
-function openChangeContextMenu(event, item) {
-  const change = findChange(item.dataset.path, item.dataset.group);
-  if (!change || !state.repo) return;
-  event.preventDefault();
-  closeContextMenu();
-  const filePath = change.path;
-  const base = filePath.split('/').pop() || '';
-  const dot = base.lastIndexOf('.');
-  const ext = dot > 0 ? base.slice(dot + 1) : '';
-  const menu = document.createElement('div');
-  menu.className = 'git-context-menu';
-  menu.innerHTML = `
-    <button class="git-context-item" type="button" data-context="history">${escapeHtml(t('gitView.fileHistory'))}</button>
-    <button class="git-context-item" type="button" data-context="blame">${escapeHtml(t('gitView.blame'))}</button>
-    <div class="git-more-divider"></div>
-    <button class="git-context-item" type="button" data-context="ignore-file">${escapeHtml(t('gitView.ignoreFile'))}</button>
-    ${ext ? `<button class="git-context-item" type="button" data-context="ignore-ext">${escapeHtml(t('gitView.ignoreExt', { ext }))}</button>` : ''}`;
+/** 右键菜单定位：贴光标，但不超出视口 */
+function placeContextMenu(menu, event) {
   document.body.appendChild(menu);
   const margin = 8;
   const left = Math.max(margin, Math.min(event.clientX, window.innerWidth - menu.offsetWidth - margin));
@@ -3805,7 +3800,107 @@ function openChangeContextMenu(event, item) {
   menu.style.left = `${left}px`;
   menu.style.top = `${top}px`;
   state.contextMenu = menu;
+}
+
+/**
+ * 单次提交操作的统一入口：详情页按钮与历史列表右键菜单都走这里
+ */
+function runCommitAction(action, hash) {
+  if (!state.repo || !hash) return;
+  if (action === 'revert') confirmRevertCommit(hash);
+  else if (action === 'cherry-pick') confirmCherryPick(hash);
+  else if (action === 'branch-at') createBranchAtCommit(hash);
+  else if (action === 'checkout') confirmCheckoutCommit(hash);
+  else if (action === 'reset') showResetDialog(hash, hash.slice(0, 7));
+  else if (action === 'compare') showCompareDiff(hash, 'HEAD', hash.slice(0, 7), state.repo.branch || 'HEAD');
+  else if (action === 'copy-hash') copyCommitHash(hash);
+  else if (action === 'open-web') openCommitInWeb(hash);
+}
+
+/**
+ * 历史提交列表右键菜单：与点进提交详情后的操作按钮完全一致，不必先进详情
+ */
+function openCommitContextMenu(event, hash) {
+  if (!state.repo || !hash) return;
+  event.preventDefault();
+  event.stopPropagation();
+  closeContextMenu();
+  const menu = document.createElement('div');
+  menu.className = 'git-context-menu';
+  menu.innerHTML = commitActionItems(hash)
+    .map(item => `<button class="git-context-item" type="button" data-commit-action="${item.action}">${escapeHtml(item.label)}</button>`)
+    .join('');
+  placeContextMenu(menu, event);
   menu.addEventListener('click', (clickEvent) => {
+    const btn = clickEvent.target.closest('[data-commit-action]');
+    if (!btn) return;
+    const action = btn.dataset.commitAction;
+    closeContextMenu();
+    runCommitAction(action, hash);
+  });
+}
+
+/**
+ * 单文件变更操作：行内按钮与右键菜单共用同一份实现（按钮保留，菜单只是多一份入口）
+ * @param {'stage'|'unstage'|'discard'} action
+ */
+function runChangeAction(action, path, group) {
+  if (action === 'stage') {
+    runStage([path]);
+    return;
+  }
+  if (action === 'unstage') {
+    runUnstage([path]);
+    return;
+  }
+  if (action !== 'discard') return;
+  const change = findChange(path, group);
+  if (!change) return;
+  const untracked = change.kind === 'untracked';
+  confirmModal({
+    title: t('gitView.discardTitle'),
+    message: t(untracked ? 'gitView.discardUntrackedMessage' : 'gitView.discardMessage', { count: 1 }),
+    confirmText: t('gitView.discardConfirm'),
+    danger: true,
+    onConfirm: () => runDiscard([path]),
+  });
+}
+
+function openChangeContextMenu(event, item) {
+  const change = findChange(item.dataset.path, item.dataset.group);
+  if (!change || !state.repo) return;
+  event.preventDefault();
+  closeContextMenu();
+  const filePath = change.path;
+  const group = item.dataset.group;
+  const base = filePath.split('/').pop() || '';
+  const dot = base.lastIndexOf('.');
+  const ext = dot > 0 ? base.slice(dot + 1) : '';
+  // 行内右侧按钮对应的操作：已暂存 = 取消暂存；未暂存 = 暂存（+ 丢弃更改）
+  const canDiscard = group === 'unstaged' && (change.kind === 'tracked' || change.kind === 'untracked');
+  const stageItems = group === 'staged'
+    ? `<button class="git-context-item" type="button" data-change-action="unstage">${escapeHtml(t('gitView.unstage'))}</button>`
+    : `<button class="git-context-item" type="button" data-change-action="stage">${escapeHtml(t('gitView.stage'))}</button>`
+      + (canDiscard ? `<button class="git-context-item" type="button" data-change-action="discard">${escapeHtml(t('gitView.discard'))}</button>` : '');
+  const menu = document.createElement('div');
+  menu.className = 'git-context-menu';
+  menu.innerHTML = `
+    ${stageItems}
+    <div class="git-more-divider"></div>
+    <button class="git-context-item" type="button" data-context="history">${escapeHtml(t('gitView.fileHistory'))}</button>
+    <button class="git-context-item" type="button" data-context="blame">${escapeHtml(t('gitView.blame'))}</button>
+    <div class="git-more-divider"></div>
+    <button class="git-context-item" type="button" data-context="ignore-file">${escapeHtml(t('gitView.ignoreFile'))}</button>
+    ${ext ? `<button class="git-context-item" type="button" data-context="ignore-ext">${escapeHtml(t('gitView.ignoreExt', { ext }))}</button>` : ''}`;
+  placeContextMenu(menu, event);
+  menu.addEventListener('click', (clickEvent) => {
+    const changeBtn = clickEvent.target.closest('[data-change-action]');
+    if (changeBtn) {
+      const action = changeBtn.dataset.changeAction;
+      closeContextMenu();
+      runChangeAction(action, filePath, group);
+      return;
+    }
     const btn = clickEvent.target.closest('[data-context]');
     if (!btn) return;
     const action = btn.dataset.context;
@@ -4953,21 +5048,10 @@ function handleListClick(event) {
     if (!item) return;
 
     const path = item.dataset.path;
-    if (action === 'stage') runStage([path]);
-    else if (action === 'unstage') runUnstage([path]);
-    else if (action === 'ours' || action === 'theirs') {
+    if (action === 'stage' || action === 'unstage' || action === 'discard') {
+      runChangeAction(action, path, groupName || item.dataset.group);
+    } else if (action === 'ours' || action === 'theirs') {
       runResolveConflict(path, action);
-    } else if (action === 'discard') {
-      const change = findChange(path, groupName || item.dataset.group);
-      if (!change) return;
-      const untracked = change.kind === 'untracked';
-      confirmModal({
-        title: t('gitView.discardTitle'),
-        message: t(untracked ? 'gitView.discardUntrackedMessage' : 'gitView.discardMessage', { count: 1 }),
-        confirmText: t('gitView.discardConfirm'),
-        danger: true,
-        onConfirm: () => runDiscard([path]),
-      });
     }
     return;
   }
@@ -4999,6 +5083,12 @@ function init() {
   if (content) {
     content.addEventListener('click', handleListClick);
     content.addEventListener('contextmenu', (event) => {
+      // 历史提交：右键直接给出与提交详情相同的一组操作
+      const commitItem = event.target.closest('.git-commit-item');
+      if (commitItem) {
+        openCommitContextMenu(event, commitItem.dataset.hash);
+        return;
+      }
       const item = event.target.closest('.git-change-item');
       if (!item) return;
       openChangeContextMenu(event, item);
@@ -5300,15 +5390,7 @@ function init() {
       closeCommitActionsOverflow(previewContent);
       const hash = btn.dataset.hash;
       if (!hash) return;
-      const action = btn.dataset.commitAction;
-      if (action === 'revert') confirmRevertCommit(hash);
-      else if (action === 'cherry-pick') confirmCherryPick(hash);
-      else if (action === 'branch-at') createBranchAtCommit(hash);
-      else if (action === 'checkout') confirmCheckoutCommit(hash);
-      else if (action === 'reset') showResetDialog(hash, hash.slice(0, 7));
-      else if (action === 'compare') showCompareDiff(hash, 'HEAD', hash.slice(0, 7), state.repo.branch || 'HEAD');
-      else if (action === 'copy-hash') copyCommitHash(hash);
-      else if (action === 'open-web') openCommitInWeb(hash);
+      runCommitAction(btn.dataset.commitAction, hash);
     });
   }
 

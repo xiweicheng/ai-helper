@@ -847,7 +847,9 @@ export async function discardPaths(repoRoot, rawPaths, tFn) {
 }
 
 /**
- * 提交已暂存改动
+ * 提交改动
+ * 有暂存改动时只提交暂存部分；没有任何暂存改动时自动 `git add -A`（含未跟踪文件）再提交，
+ * 这样面板里只要有变更、填了消息就能直接提交，不必先手动 stage。
  * @param {string} repoRoot
  * @param {string} message
  * @param {{ amend?: boolean }} [options]
@@ -856,6 +858,22 @@ export async function commitChanges(repoRoot, message, options = {}) {
   const msg = String(message || '').trim();
   if (!msg) return { ok: false, error: 'empty_message' };
   if (msg.length > 5000) return { ok: false, error: 'message_too_long' };
+  // amend 不自动暂存：避免把无关的工作区改动裹进上一次提交
+  if (!options.amend) {
+    // diff --cached --quiet：退出码 0 = 无暂存改动，1 = 有暂存改动（此时 ok=false）
+    const staged = await runGit(['diff', '--cached', '--quiet'], repoRoot, { timeoutMs: 15000 });
+    if (staged.ok) {
+      const add = await runGit(['add', '-A'], repoRoot, { timeoutMs: 60000 });
+      if (!add.ok) {
+        return {
+          ok: false,
+          stdout: add.stdout,
+          stderr: add.stderr,
+          error: add.stderr || add.stdout || 'git add failed',
+        };
+      }
+    }
+  }
   const args = options.amend ? ['commit', '--amend', '-m', msg] : ['commit', '-m', msg];
   const res = await runGit(args, repoRoot, { timeoutMs: 60000 });
   return {
