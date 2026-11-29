@@ -181,6 +181,10 @@ registerTranslations('zh', {
     reflogResetHere: '重置到此处',
     reflogBranchHere: '建分支',
     reflogView: '查看',
+    reflogSearchPlaceholder: '搜索操作记录',
+    reflogNoMatch: '没有匹配的记录',
+    reflogLoadMore: '加载更多（剩余 {count} 条）',
+    reflogTruncated: '仅显示最近 {count} 条记录',
     worktreeManage: '工作区（Worktree）…',
     worktreeManageTitle: '工作区管理',
     worktreeMainBadge: '主',
@@ -232,6 +236,10 @@ registerTranslations('zh', {
     tagDeleted: '已删除标签 {tag}',
     tagEmpty: '暂无标签',
     tagDeleteConfirm: '确定删除标签 {tag}？',
+    tagSearchPlaceholder: '搜索标签',
+    tagNoMatch: '没有匹配的标签',
+    tagLoadMore: '加载更多（剩余 {count} 个）',
+    tagTruncated: '标签过多，仅显示前 {count} 个',
     tagFailed: '操作标签失败',
     operationMerge: '合并',
     operationRebase: '变基',
@@ -550,6 +558,10 @@ registerTranslations('en', {
     reflogResetHere: 'Reset to here',
     reflogBranchHere: 'New branch',
     reflogView: 'View',
+    reflogSearchPlaceholder: 'Search reflog',
+    reflogNoMatch: 'No matching entries',
+    reflogLoadMore: 'Load more ({count} remaining)',
+    reflogTruncated: 'Showing only the latest {count} entries',
     worktreeManage: 'Worktrees…',
     worktreeManageTitle: 'Worktrees',
     worktreeMainBadge: 'Main',
@@ -601,6 +613,10 @@ registerTranslations('en', {
     tagDeleted: 'Deleted tag {tag}',
     tagEmpty: 'No tags yet',
     tagDeleteConfirm: 'Delete tag {tag}?',
+    tagSearchPlaceholder: 'Search tags',
+    tagNoMatch: 'No matching tags',
+    tagLoadMore: 'Load more ({count} remaining)',
+    tagTruncated: 'Too many tags; showing first {count}',
     tagFailed: 'Tag operation failed',
     operationMerge: 'Merge',
     operationRebase: 'Rebase',
@@ -3772,8 +3788,11 @@ function confirmCherryPick(hash) {
 }
 
 /**
- * 标签弹窗：列表 + 新建 + 推送 + 删除
+ * 标签弹窗：检索 + 分批渲染 + 新建 + 推送 + 删除
+ * Agent 端最多返回 200 个标签；前端按页渲染，搜索时对已加载的标签做过滤。
  */
+const TAG_PAGE_SIZE = 50;
+
 async function showTagDialog() {
   closeMoreMenu();
   if (!state.repo || state.busy) return;
@@ -3784,6 +3803,16 @@ async function showTagDialog() {
     <div class="modal-container git-tag-dialog">
       <div class="modal-title">${escapeHtml(t('gitView.tagsTitle'))}</div>
       <button class="git-tag-create" id="gitTagCreateBtn" type="button">＋ ${escapeHtml(t('gitView.tagCreate'))}</button>
+      <div class="git-tag-search-wrap">
+        <div class="git-search-field">
+          <input class="git-tag-search" type="text" autocomplete="off"
+            placeholder="${escapeHtml(t('gitView.tagSearchPlaceholder'))}"
+            aria-label="${escapeHtml(t('gitView.tagSearchPlaceholder'))}" />
+          <button class="git-search-clear" type="button" data-search-clear title="${escapeHtml(t('gitView.clearSearchInput'))}" aria-label="${escapeHtml(t('gitView.clearSearchInput'))}" style="display:none;">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M18 6L6 18M6 6l12 12"/></svg>
+          </button>
+        </div>
+      </div>
       <div class="git-tag-list" id="gitTagList"></div>
       <div class="modal-actions">
         <button class="modal-btn-cancel" type="button">${escapeHtml(t('gitView.cancel'))}</button>
@@ -3792,22 +3821,38 @@ async function showTagDialog() {
   document.body.appendChild(overlay);
 
   const list = overlay.querySelector('#gitTagList');
+  const searchInput = overlay.querySelector('.git-tag-search');
   const close = () => overlay.remove();
   attachDialogClose(overlay, close);
 
-  const refresh = async () => {
-    list.innerHTML = `<div class="git-branch-empty">${escapeHtml(t('gitView.loading'))}</div>`;
-    const result = await gitTags(root);
-    if (!result || !result.success) {
-      list.innerHTML = `<div class="git-branch-empty">${escapeHtml((result && result.error) || t('gitView.tagFailed'))}</div>`;
-      return;
-    }
-    const tags = Array.isArray(result.tags) ? result.tags : [];
-    if (tags.length === 0) {
+  let allTags = [];
+  let truncated = false;
+  let query = '';
+  let shownCount = TAG_PAGE_SIZE;
+
+  const filteredTags = () => {
+    if (!query) return allTags;
+    return allTags.filter((tag) => {
+      const name = String(tag.name || '').toLowerCase();
+      const subject = String(tag.subject || '').toLowerCase();
+      return name.includes(query) || subject.includes(query);
+    });
+  };
+
+  const renderTags = ({ preserveScroll = false } = {}) => {
+    const prevScroll = preserveScroll ? list.scrollTop : 0;
+    if (allTags.length === 0) {
       list.innerHTML = `<div class="git-branch-empty">${escapeHtml(t('gitView.tagEmpty'))}</div>`;
       return;
     }
-    list.innerHTML = tags.map((tag) => {
+    const visible = filteredTags();
+    if (visible.length === 0) {
+      list.innerHTML = `<div class="git-branch-empty">${escapeHtml(t('gitView.tagNoMatch'))}</div>`;
+      return;
+    }
+
+    const page = visible.slice(0, shownCount);
+    let html = page.map((tag) => {
       const meta = [tag.subject, formatCommitTime(tag.timestamp)].filter(Boolean).join(' · ');
       return `
         <div class="git-tag-row" data-tag="${escapeHtml(tag.name)}">
@@ -3819,7 +3864,62 @@ async function showTagDialog() {
           <button class="git-tag-action danger" data-tag-action="delete" type="button">${escapeHtml(t('gitView.tagDelete'))}</button>
         </div>`;
     }).join('');
+
+    const rest = visible.length - page.length;
+    if (rest > 0) {
+      html += `<button class="git-tag-loadmore" type="button" data-tag-loadmore>${escapeHtml(t('gitView.tagLoadMore', { count: rest }))}</button>`;
+    }
+    if (truncated) {
+      html += `<div class="git-tag-note">${escapeHtml(t('gitView.tagTruncated', { count: allTags.length }))}</div>`;
+    }
+    list.innerHTML = html;
+    list.scrollTop = prevScroll;
   };
+
+  const loadMore = () => {
+    if (shownCount >= filteredTags().length) return;
+    shownCount += TAG_PAGE_SIZE;
+    renderTags({ preserveScroll: true });
+  };
+
+  const refresh = async () => {
+    list.innerHTML = `<div class="git-branch-empty">${escapeHtml(t('gitView.loading'))}</div>`;
+    const result = await gitTags(root);
+    if (!result || !result.success) {
+      list.innerHTML = `<div class="git-branch-empty">${escapeHtml((result && result.error) || t('gitView.tagFailed'))}</div>`;
+      return;
+    }
+    allTags = Array.isArray(result.tags) ? result.tags : [];
+    truncated = !!result.truncated;
+    shownCount = TAG_PAGE_SIZE;
+    renderTags();
+  };
+
+  searchInput.addEventListener('input', () => {
+    query = searchInput.value.trim().toLowerCase();
+    shownCount = TAG_PAGE_SIZE;
+    renderTags();
+  });
+  searchInput.addEventListener('keydown', (event) => {
+    if (event.key === 'Escape' && searchInput.value) {
+      event.stopPropagation();
+      searchInput.value = '';
+      query = '';
+      shownCount = TAG_PAGE_SIZE;
+      syncSearchClear();
+      renderTags();
+    }
+  });
+  const syncSearchClear = bindSearchClearEl(searchInput, () => {
+    query = '';
+    shownCount = TAG_PAGE_SIZE;
+    renderTags();
+  });
+
+  // 滚到接近底部时自动补一页，避免只能靠按钮继续加载
+  list.addEventListener('scroll', () => {
+    if (list.scrollTop + list.clientHeight >= list.scrollHeight - 24) loadMore();
+  });
 
   overlay.querySelector('.modal-btn-cancel').addEventListener('click', close);
   overlay.querySelector('#gitTagCreateBtn').addEventListener('click', async () => {
@@ -3846,6 +3946,10 @@ async function showTagDialog() {
   overlay.addEventListener('click', async (event) => {
     if (event.target === overlay) {
       close();
+      return;
+    }
+    if (event.target.closest('[data-tag-loadmore]')) {
+      loadMore();
       return;
     }
     const btn = event.target.closest('[data-tag-action]');
@@ -5454,13 +5558,17 @@ async function showWorktreeDialog() {
 }
 
 /**
- * Reflog 恢复弹窗：查看最近操作记录，支持查看提交、建分支、重置找回
+ * Reflog 恢复弹窗：查看操作记录（检索 + 分批渲染），支持查看提交、建分支、重置找回。
+ * Agent 端最多返回最近 200 条，前端每页渲染 50 条。
  */
+const REFLOG_PAGE_SIZE = 50;
+const REFLOG_MAX_ENTRIES = 200;
+
 async function showReflogDialog() {
   closeMoreMenu();
   if (!state.repo || state.busy) return;
   const root = state.repo.root;
-  const result = await gitReflog(root, 50);
+  const result = await gitReflog(root, REFLOG_MAX_ENTRIES);
   if (!result || !result.success) {
     showToast((result && result.error) || t('gitView.reflogLoadFailed'), 'error');
     return;
@@ -5471,36 +5579,120 @@ async function showReflogDialog() {
   overlay.innerHTML = `
     <div class="modal-container git-reflog-dialog">
       <div class="modal-title">${escapeHtml(t('gitView.reflogTitle'))}</div>
-      <div class="git-reflog-list">
-        ${entries.length === 0
-          ? `<div class="git-branch-empty">${escapeHtml(t('gitView.reflogEmpty'))}</div>`
-          : entries.map(entry => `
-            <div class="git-reflog-row" data-reflog-hash="${escapeHtml(entry.hash)}">
-              <div class="git-reflog-info">
-                <div class="git-reflog-subject">${escapeHtml(entry.subject || entry.selector)}</div>
-                <div class="git-reflog-meta">
-                  <code>${escapeHtml(entry.shortHash)}</code>
-                  <span>${escapeHtml(entry.selector)}</span>
-                </div>
-              </div>
-              <div class="git-reflog-actions">
-                <button class="git-ignore-action" type="button" data-reflog-action="view">${escapeHtml(t('gitView.reflogView'))}</button>
-                <button class="git-ignore-action" type="button" data-reflog-action="branch">${escapeHtml(t('gitView.reflogBranchHere'))}</button>
-                <button class="git-ignore-action danger" type="button" data-reflog-action="reset">${escapeHtml(t('gitView.reflogResetHere'))}</button>
-              </div>
-            </div>`).join('')}
+      <div class="git-reflog-search-wrap">
+        <div class="git-search-field">
+          <input class="git-reflog-search" type="text" autocomplete="off"
+            placeholder="${escapeHtml(t('gitView.reflogSearchPlaceholder'))}"
+            aria-label="${escapeHtml(t('gitView.reflogSearchPlaceholder'))}" />
+          <button class="git-search-clear" type="button" data-search-clear title="${escapeHtml(t('gitView.clearSearchInput'))}" aria-label="${escapeHtml(t('gitView.clearSearchInput'))}" style="display:none;">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M18 6L6 18M6 6l12 12"/></svg>
+          </button>
+        </div>
       </div>
+      <div class="git-reflog-list" id="gitReflogList"></div>
       <div class="modal-actions">
         <button class="modal-btn-cancel" type="button">${escapeHtml(t('gitView.cancel'))}</button>
       </div>
     </div>`;
   document.body.appendChild(overlay);
+
+  const list = overlay.querySelector('#gitReflogList');
+  const searchInput = overlay.querySelector('.git-reflog-search');
   const close = () => overlay.remove();
   attachDialogClose(overlay, close);
+
+  let query = '';
+  let shownCount = REFLOG_PAGE_SIZE;
+
+  const filteredEntries = () => {
+    if (!query) return entries;
+    return entries.filter((entry) => {
+      const haystack = [entry.subject, entry.selector, entry.shortHash, entry.hash]
+        .filter(Boolean).join(' ').toLowerCase();
+      return haystack.includes(query);
+    });
+  };
+
+  const renderEntries = ({ preserveScroll = false } = {}) => {
+    const prevScroll = preserveScroll ? list.scrollTop : 0;
+    if (entries.length === 0) {
+      list.innerHTML = `<div class="git-branch-empty">${escapeHtml(t('gitView.reflogEmpty'))}</div>`;
+      return;
+    }
+    const visible = filteredEntries();
+    if (visible.length === 0) {
+      list.innerHTML = `<div class="git-branch-empty">${escapeHtml(t('gitView.reflogNoMatch'))}</div>`;
+      return;
+    }
+
+    const page = visible.slice(0, shownCount);
+    let html = page.map(entry => `
+      <div class="git-reflog-row" data-reflog-hash="${escapeHtml(entry.hash)}">
+        <div class="git-reflog-info">
+          <div class="git-reflog-subject">${escapeHtml(entry.subject || entry.selector)}</div>
+          <div class="git-reflog-meta">
+            <code>${escapeHtml(entry.shortHash)}</code>
+            <span>${escapeHtml(entry.selector)}</span>
+          </div>
+        </div>
+        <div class="git-reflog-actions">
+          <button class="git-ignore-action" type="button" data-reflog-action="view">${escapeHtml(t('gitView.reflogView'))}</button>
+          <button class="git-ignore-action" type="button" data-reflog-action="branch">${escapeHtml(t('gitView.reflogBranchHere'))}</button>
+          <button class="git-ignore-action danger" type="button" data-reflog-action="reset">${escapeHtml(t('gitView.reflogResetHere'))}</button>
+        </div>
+      </div>`).join('');
+
+    const rest = visible.length - page.length;
+    if (rest > 0) {
+      html += `<button class="git-reflog-loadmore" type="button" data-reflog-loadmore>${escapeHtml(t('gitView.reflogLoadMore', { count: rest }))}</button>`;
+    }
+    if (entries.length >= REFLOG_MAX_ENTRIES) {
+      html += `<div class="git-reflog-note">${escapeHtml(t('gitView.reflogTruncated', { count: entries.length }))}</div>`;
+    }
+    list.innerHTML = html;
+    list.scrollTop = prevScroll;
+  };
+
+  const loadMore = () => {
+    if (shownCount >= filteredEntries().length) return;
+    shownCount += REFLOG_PAGE_SIZE;
+    renderEntries({ preserveScroll: true });
+  };
+
+  searchInput.addEventListener('input', () => {
+    query = searchInput.value.trim().toLowerCase();
+    shownCount = REFLOG_PAGE_SIZE;
+    renderEntries();
+  });
+  searchInput.addEventListener('keydown', (event) => {
+    if (event.key === 'Escape' && searchInput.value) {
+      event.stopPropagation();
+      searchInput.value = '';
+      query = '';
+      shownCount = REFLOG_PAGE_SIZE;
+      syncSearchClear();
+      renderEntries();
+    }
+  });
+  const syncSearchClear = bindSearchClearEl(searchInput, () => {
+    query = '';
+    shownCount = REFLOG_PAGE_SIZE;
+    renderEntries();
+  });
+
+  // 滚到接近底部时自动补一页
+  list.addEventListener('scroll', () => {
+    if (list.scrollTop + list.clientHeight >= list.scrollHeight - 24) loadMore();
+  });
+
   overlay.querySelector('.modal-btn-cancel').addEventListener('click', close);
   overlay.addEventListener('click', (event) => {
     if (event.target === overlay) {
       close();
+      return;
+    }
+    if (event.target.closest('[data-reflog-loadmore]')) {
+      loadMore();
       return;
     }
     const btn = event.target.closest('[data-reflog-action]');
@@ -5521,6 +5713,8 @@ async function showReflogDialog() {
       showResetDialog(hash, shortHash);
     }
   });
+
+  renderEntries();
 }
 
 function buildStatusSignature(repo, repos) {

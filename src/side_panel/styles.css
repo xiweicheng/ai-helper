@@ -15281,12 +15281,21 @@ body {
 }
 
 /* 分支管理弹窗：分支检索框 */
-.git-branch-manage-search-wrap {
+.git-branch-manage-search-wrap,
+.git-tag-search-wrap,
+.git-reflog-search-wrap {
   flex-shrink: 0;
   margin-bottom: 4px;
 }
 
-.git-branch-manage-search {
+/* 标签检索框与上方「新建标签」按钮拉开间距 */
+.git-tag-search-wrap {
+  margin-top: 8px;
+}
+
+.git-branch-manage-search,
+.git-tag-search,
+.git-reflog-search {
   width: 100%;
   height: 26px;
   /* 右侧留出 × 清空按钮的位置 */
@@ -15301,11 +15310,15 @@ body {
   font-family: inherit;
 }
 
-.git-branch-manage-search:focus {
+.git-branch-manage-search:focus,
+.git-tag-search:focus,
+.git-reflog-search:focus {
   border-color: var(--info-500);
 }
 
-.git-branch-manage-search::placeholder {
+.git-branch-manage-search::placeholder,
+.git-tag-search::placeholder,
+.git-reflog-search::placeholder {
   color: var(--text-tertiary);
 }
 
@@ -15521,6 +15534,32 @@ body {
   max-height: 300px;
   margin-top: 8px;
   overflow-y: auto;
+}
+
+/* 标签分批加载：列表底部「加载更多」与截断提示 */
+.git-tag-loadmore {
+  width: 100%;
+  margin: 6px 0;
+  padding: 6px;
+  border: 1px dashed var(--border-default);
+  border-radius: 5px;
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 11px;
+  text-align: center;
+  cursor: pointer;
+}
+
+.git-tag-loadmore:hover {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}
+
+.git-tag-note {
+  padding: 6px 4px;
+  font-size: 11px;
+  color: var(--text-tertiary);
+  text-align: center;
 }
 
 .git-tag-row {
@@ -17502,6 +17541,32 @@ body {
   display: flex;
   gap: 4px;
   flex-shrink: 0;
+}
+
+/* reflog 分批加载：列表底部「加载更多」与截断提示 */
+.git-reflog-loadmore {
+  width: 100%;
+  margin: 6px 0;
+  padding: 6px;
+  border: 1px dashed var(--border-default);
+  border-radius: 5px;
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 11px;
+  text-align: center;
+  cursor: pointer;
+}
+
+.git-reflog-loadmore:hover {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}
+
+.git-reflog-note {
+  padding: 6px 4px;
+  font-size: 11px;
+  color: var(--text-tertiary);
+  text-align: center;
 }
 
 .git-commit-detail-actions-row {
