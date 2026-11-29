@@ -76,6 +76,7 @@ registerTranslations('zh', {
     // 复制提示
     copiedFileName: '已复制文件名: {name}',
     copiedPath: '已复制路径: {path}',
+    copyPathToHere: 'Ctrl/Cmd + 单击复制到这一层的路径',
     copyFailed: '复制失败',
     copiedToClipboard: '已复制到剪贴板',
     copyFailedManual: '复制失败，请手动选择复制',
@@ -334,6 +335,7 @@ registerTranslations('en', {
     // Copy messages
     copiedFileName: 'Copied file name: {name}',
     copiedPath: 'Copied path: {path}',
+    copyPathToHere: 'Ctrl/Cmd + Click to copy the path up to this level',
     copyFailed: 'Copy failed',
     copiedToClipboard: 'Copied to clipboard',
     copyFailedManual: 'Copy failed, please select and copy manually',
@@ -649,8 +651,10 @@ export function initWorkspacePanel() {
           <button class="workspace-panel-switch-btn" id="workspaceSwitchBtn" title="${t('workspace.switchWorkdir')}">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" width="14" height="14">
               <path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/>
-              <line x1="12" y1="11" x2="12" y2="17"/>
-              <polyline points="9 14 12 17 15 14"/>
+              <path d="M7.5 11.5H15"/>
+              <polyline points="12.6 9.3 15 11.5 12.6 13.7"/>
+              <path d="M16.5 15.5H9"/>
+              <polyline points="11.4 13.3 9 15.5 11.4 17.7"/>
             </svg>
           </button>
           <div class="workspace-panel-breadcrumb" id="workspaceBreadcrumb"></div>
@@ -1073,6 +1077,33 @@ function bindEvents() {
       e.stopPropagation();
       switchPanelView(tab.dataset.view);
     });
+  }
+
+  // 面包屑复制：Ctrl/Cmd + 单击某一级，复制「到这一层为止」的完整路径（点当前段即当前目录全路径）。
+  // 用捕获阶段拦截：段上的导航监听在目标阶段触发，捕获期 stopPropagation 可避免 Ctrl+Click 同时跳转目录
+  const breadcrumbEl = document.getElementById('workspaceBreadcrumb');
+  if (breadcrumbEl) {
+    breadcrumbEl.addEventListener('click', (e) => {
+      if (!e.ctrlKey && !e.metaKey) return;
+      const seg = e.target.closest('[data-copy-path]');
+      if (!seg) return;
+      e.preventDefault();
+      e.stopPropagation();
+      const path = seg.dataset.copyPath;
+      if (!path) return;
+      navigator.clipboard.writeText(path).then(() => {
+        showToast(t('workspace.copiedPath', { path }));
+      }).catch(() => {
+        showToast(t('workspace.copyFailed'), 'error');
+      });
+    }, true);
+    // macOS 下 Ctrl+Click 会弹系统右键菜单，复制场景下屏蔽
+    breadcrumbEl.addEventListener('contextmenu', (e) => {
+      if (e.ctrlKey && e.target.closest('[data-copy-path]')) {
+        e.preventDefault();
+        e.stopPropagation();
+      }
+    }, true);
   }
 
   // 全屏：嵌入模式下同样只是覆盖，退出后回到原分栏；浮窗模式退出后重新夹取位置
@@ -5778,13 +5809,15 @@ function updateBreadcrumb() {
     const isLast = i === parts.length - 1;
     // workspaceRoot 之上的路径段不可点击（无权限）
     const isClickable = !normRoot || accumulatedPath === normRoot || accumulatedPath.startsWith(normRoot + '/');
+    // 每一段都带完整层级路径：Ctrl/Cmd + 单击复制到这一层（含无导航权限的上级段与当前段）
+    const copyAttrs = `data-copy-path="${escapeHtml(accumulatedPath)}" title="${t('workspace.copyPathToHere')}"`;
     if (i > 0) html += '<span class="workspace-breadcrumb-sep">/</span>';
     if (isLast) {
-      html += `<span class="workspace-breadcrumb-current">${escapeHtml(parts[i])}</span>`;
+      html += `<span class="workspace-breadcrumb-current" ${copyAttrs}>${escapeHtml(parts[i])}</span>`;
     } else if (isClickable) {
-      html += `<span class="workspace-breadcrumb-link" data-path="${escapeHtml(accumulatedPath)}">${escapeHtml(parts[i])}</span>`;
+      html += `<span class="workspace-breadcrumb-link" data-path="${escapeHtml(accumulatedPath)}" ${copyAttrs}>${escapeHtml(parts[i])}</span>`;
     } else {
-      html += `<span class="workspace-breadcrumb-disabled">${escapeHtml(parts[i])}</span>`;
+      html += `<span class="workspace-breadcrumb-disabled" ${copyAttrs}>${escapeHtml(parts[i])}</span>`;
     }
   }
   el.innerHTML = html || '<span class="workspace-breadcrumb-current">/</span>';
