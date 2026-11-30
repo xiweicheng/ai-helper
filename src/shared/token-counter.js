@@ -572,6 +572,28 @@ function sanitizeContentForApi(str) {
 const API_ALLOWED_FIELDS = new Set(['role', 'content', 'tool_calls', 'tool_call_id', 'name', 'reasoning_content', 'prefix']);
 
 /**
+ * 只保留 API 需要的字段（用于跨上下文 IPC 传输）
+ *
+ * 面板 messageHistory 的条目上挂着完整 executionLog（单条工具观测约 24KB）等仅用于渲染的字段，
+ * 而 token 预算只统计 content，这些字段既不计入预算、后台 filterApiMessages 里也会全部丢弃，
+ * 却要随 CALL_API 一起过 chrome.runtime.sendMessage。几十轮问答后单条消息就会撞上 64MiB 硬上限。
+ * 发送前投影一次即可，不修改原始历史对象。
+ * @param {Array} messages
+ * @returns {Array}
+ */
+export function pickApiFields(messages) {
+  if (!Array.isArray(messages)) return messages;
+  return messages.map((msg) => {
+    const picked = {};
+    if (!msg) return picked;
+    for (const key of API_ALLOWED_FIELDS) {
+      if (key in msg) picked[key] = msg[key];
+    }
+    return picked;
+  });
+}
+
+/**
  * 过滤消息中的内部字段，确保消息格式符合 API 要求
  * 同时扫描并修复 assistant(tool_calls) 与 tool 消息的配对关系
  * @param {Array} messages - 原始消息数组

@@ -794,26 +794,11 @@ function createSessionListItem(session, { index, highlightIndex, onSelect }) {
     item.classList.add('highlighted');
   }
 
-  // 后台任务已完成、等待查看的会话：静态完成标记
+  // 状态优先级：执行中 > 已完成待查看 > 默认图标。
+  // 两者都占用图标槽，出现状态时顶替默认图标，不会同时展示
   const isRunning = session.isGenerating || state.generatingSessionIds.has(session.id);
   const isCompletedPending = state.completedSessionIds.has(session.id) && session.id !== state.activeSessionId
     && !isRunning;
-  if (isCompletedPending) {
-    const completedDot = document.createElement('span');
-    completedDot.className = 'session-dropdown-item-completed';
-    completedDot.title = t('session.taskCompleted');
-    item.appendChild(completedDot);
-  }
-
-  // 有排队任务的会话：在标题前显示条数徽标
-  const queuedCount = getQueuedCount(session.id);
-  if (queuedCount > 0) {
-    const queueDot = document.createElement('span');
-    queueDot.className = 'session-dropdown-item-queue';
-    queueDot.textContent = String(queuedCount > 99 ? '99+' : queuedCount);
-    queueDot.title = t('queue.badgeTitle', { count: queuedCount });
-    item.appendChild(queueDot);
-  }
 
   // 会话图标槽：固定 13×13 占位。执行中时槽内换成脉动圆点，
   // 由它顶替原图标的位置——标题起点不变，状态消失后图标原地回来，文字不会左右跳
@@ -823,8 +808,25 @@ function createSessionListItem(session, { index, highlightIndex, onSelect }) {
     const runningDot = document.createElement('span');
     runningDot.className = 'session-dropdown-item-running';
     iconSpan.appendChild(runningDot);
+  } else if (isCompletedPending) {
+    // 后台任务已完成、等待查看：静态完成圆点顶替默认图标
+    const completedDot = document.createElement('span');
+    completedDot.className = 'session-dropdown-item-completed';
+    completedDot.title = t('session.taskCompleted');
+    iconSpan.appendChild(completedDot);
   } else {
     iconSpan.innerHTML = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>';
+  }
+
+  // 有排队任务的会话：数量角标叠在图标右上角。绝对定位不参与布局，
+  // 图标位置和标题起点不会因队列状态变化而左右移动
+  const queuedCount = getQueuedCount(session.id);
+  if (queuedCount > 0) {
+    const queueDot = document.createElement('span');
+    queueDot.className = 'session-dropdown-item-queue';
+    queueDot.textContent = queuedCount > 9 ? '9+' : String(queuedCount);
+    queueDot.title = t('queue.badgeTitle', { count: queuedCount });
+    iconSpan.appendChild(queueDot);
   }
   item.appendChild(iconSpan);
 

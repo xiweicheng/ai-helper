@@ -7,7 +7,11 @@ import { removeDocImageSnapshot } from '../side_panel/doc-images.js';
 import state from '../side_panel/state.js';
 import logger from '../shared/logger.js';
 import { t, registerTranslations } from '../shared/i18n.js';
-import { unbindSessionWorkdirRemote } from '../shared/workdir-scope.js';
+import {
+  bindSessionWorkdirRemote,
+  getProxyAgentConfig,
+  unbindSessionWorkdirRemote,
+} from '../shared/workdir-scope.js';
 
 registerTranslations('zh', {
   session: {
@@ -1028,6 +1032,21 @@ export async function duplicateSession(sourceSessionId, upToMessageId = null) {
 
   await idb.putSession(newSession);
   await idb.setActiveSessionId(newSessionId);
+
+  // 目录绑定必须同时落到代理端注册表：执行请求里的 X-AIH-Workdir 只有等于
+  // 「该会话的注册值」才会被采纳，只复制扩展端记录会出现 chip 显示复制后的目录、
+  // 实际执行/文件面板仍跑在代理默认目录。
+  // 换过代理的旧绑定不注册（记录保留，切回原代理仍生效），与 resolveWorkdirForSession 语义一致。
+  if (newSession.workdir && newSession.workdirAgentId) {
+    try {
+      const cfg = await getProxyAgentConfig();
+      if (cfg && cfg.id === newSession.workdirAgentId) {
+        await bindSessionWorkdirRemote(newSessionId, newSession.workdir);
+      }
+    } catch (err) {
+      logger.debug('[SessionStore] bind duplicated session workdir failed:', err?.message || err);
+    }
+  }
 
   return newSession;
 }

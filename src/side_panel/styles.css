@@ -3612,6 +3612,7 @@ body {
 /* 会话图标（聊天气泡） */
 .session-dropdown-item-icon {
   flex-shrink: 0;
+  position: relative;
   /* 固定槽宽 = 图标 13px，执行中换成圆点时占位不变，标题起点不会左右移动 */
   width: 13px;
   height: 13px;
@@ -3635,14 +3636,12 @@ body {
   transition: padding-right 0.15s ease;
 }
 
-/* 下拉列表项的“任务已完成”标记 */
+/* 下拉列表项的“任务已完成”标记：嵌在图标槽中央，顶替默认图标 */
 .session-dropdown-item-completed {
   width: 6px;
   height: 6px;
   border-radius: 50%;
   background: var(--success-500);
-  flex-shrink: 0;
-  margin-right: 6px;
   box-shadow: 0 0 0 2px rgba(var(--success-rgb), 0.18);
 }
 
@@ -3655,18 +3654,21 @@ body {
   animation: sessionPulse 1.5s ease-in-out infinite;
 }
 
-/* 下拉列表项的“有排队任务”条数徽标 */
+/* 下拉列表项的“有排队任务”条数角标：绝对定位在会话图标右上肩，
+   只压住图标边缘、落在图标与标题之间的空隙里，不参与 flex 布局，
+   也不遮挡图标槽内的执行中/已完成圆点 */
 .session-dropdown-item-queue {
-  flex-shrink: 0;
-  min-width: 14px;
-  height: 14px;
-  padding: 0 4px;
-  margin-right: 6px;
+  position: absolute;
+  top: -4px;
+  left: 8px;
+  min-width: 13px;
+  height: 13px;
+  padding: 0 3px;
   border-radius: 7px;
   background: var(--brand-500);
   color: #fff;
   font-size: 9px;
-  line-height: 14px;
+  line-height: 13px;
   text-align: center;
   font-variant-numeric: tabular-nums;
 }

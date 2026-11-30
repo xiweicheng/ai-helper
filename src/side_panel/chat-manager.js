@@ -13,7 +13,7 @@ import { renderSessionTabs, handleDuplicateSession } from './session-manager-ui.
 import { restoreChatScroll } from './scroll-memory.js';
 import { ICON_COPY_16, ICON_IMAGE_24, ICON_CLOCK_24, ICON_QUOTE_1024, ICON_EXPORT_1024, ICON_WORD_1024, ICON_PDF_1024, ICON_DROPDOWN_ARROW } from './icons.js';
 import { loadAndShowPrototype } from './ui-prototype.js';
-import { estimateTokens, estimateMessagesTokens, assessContextPressure, getContextWindow, trimMessagesByBudget, compressQuotedContext } from '../shared/token-counter.js';
+import { estimateTokens, estimateMessagesTokens, assessContextPressure, getContextWindow, trimMessagesByBudget, compressQuotedContext, pickApiFields } from '../shared/token-counter.js';
 import { selectHistoryForSend, applyCompactionInjection } from '../shared/context-usage.js';
 import { renderCompactionDivider, runCompaction, computeCurrentUsage } from './context-indicator.js';
 import { runAutoCompactionBeforeSend } from './auto-compaction.js';
@@ -4565,7 +4565,9 @@ export async function callApi(messages, model, useTools = false, apiParams = {},
         type: 'CALL_API',
         // 跨会话接力：目标会话可能不是面板当前显示的那个（callApi 入口已解析好 mySessionId）
         sessionId: mySessionId,
-        messages: messages,
+        // 只投 API 字段：历史条目上的 executionLog 等渲染字段不计入 token 预算，
+        // 全量下发会让单条消息随问答轮数膨胀到 chrome.runtime.sendMessage 的 64MiB 上限
+        messages: pickApiFields(messages),
         model: model,
         useTools: useTools,
         tabId: state.currentTabId,
