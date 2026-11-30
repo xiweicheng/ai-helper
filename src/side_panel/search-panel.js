@@ -415,7 +415,7 @@ async function searchAllSessions(query, content, count) {
   const currentSessionId = state.activeSessionId;
   const allSessions = await getAllSessions();
   // 归档会话不在搜索结果里出现（它们只在归档区可见，与 loadSessions 的默认过滤对齐）
-  const visibleSessions = (allSessions || []).filter((s) => !s.archivedAt);
+  const visibleSessions = (allSessions || []).filter((s) => !s.archivedAt && !s.deletedAt);
   
   if (cancelSearch) return;
 

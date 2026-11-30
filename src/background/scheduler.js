@@ -303,7 +303,7 @@ async function loadAgent(agentId) {
 async function resolveHostSession(task) {
   if (task.sessionId) {
     const s = await getSession(task.sessionId);
-    if (s && !s.archivedAt) return { session: s, created: false };
+    if (s && !s.archivedAt && !s.deletedAt) return { session: s, created: false };
   }
   const s = await createScheduledSession(task);
   return { session: s, created: true };

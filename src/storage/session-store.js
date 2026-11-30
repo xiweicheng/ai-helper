@@ -111,7 +111,9 @@ export async function loadSessions({ includeArchived = false, withActiveHistory 
     const all = await idb.getAllSessions();
     summaries = all.map((s) => idb.buildSessionSummary(s)).filter(Boolean);
   }
-  const list = includeArchived ? summaries : summaries.filter((s) => !s.archivedAt);
+  // 回收站里的会话对列表、标签栏、导出、搜索一律不可见，只有回收站面板能拿到
+  const visible = summaries.filter((s) => !s.deletedAt);
+  const list = includeArchived ? visible : visible.filter((s) => !s.archivedAt);
   // 按 order 排序，没有 order 的按 createdAt 兜底
   list.sort((a, b) => {
     if (a.order !== undefined && b.order !== undefined) return a.order - b.order;
@@ -455,6 +457,8 @@ export async function importSessions(sessionsData) {
 export async function appendMessageToSession(sessionId, message) {
   const session = await idb.getSession(sessionId);
   if (!session) return false;
+  // 会话已进回收站：后台任务/定时任务的迟到写入不能再往里堆，避免“看不见却在长”的数据
+  if (session.deletedAt) return false;
 
   session.messageHistory = session.messageHistory || [];
   const entry = {
@@ -534,6 +538,11 @@ export async function switchToSession(sessionId) {
   const [targetSession] = await Promise.all([idb.getSession(sessionId), savePromise]);
   if (!targetSession) {
     logger.error('[SessionStore] find not  to session:', sessionId);
+    return false;
+  }
+  // 回收站会话对普通入口不可见：收藏/外部跳转拿到旧 id 时不能把它“复活”成当前会话
+  if (targetSession.deletedAt) {
+    logger.warn('[SessionStore] refuse to switch to trashed session:', sessionId);
     return false;
   }
 
@@ -815,7 +824,7 @@ async function nextSessionOrder() {
   const all = await idb.getAllSessions();
   let max = -1;
   for (const s of all) {
-    if (s.archivedAt) continue;
+    if (s.archivedAt || s.deletedAt) continue;
     if (typeof s.order === 'number' && s.order > max) max = s.order;
   }
   return max + 1;
@@ -833,6 +842,8 @@ export async function archiveSession(sessionId) {
   if (!sessionId) return false;
   const session = await idb.getSession(sessionId);
   if (!session) return false;
+  // 回收站里的会话不能直接归档：先恢复再归档，否则会同时带两个互斥标记
+  if (session.deletedAt) return false;
   if (session.archivedAt) return true;
   session.archivedAt = new Date().toISOString();
   // 归档的会话不可能正在生成（调用方已拦截），这里顺手清掉可能残留的脏标记
@@ -872,6 +883,165 @@ export async function listArchivedSessions() {
   return all
     .filter((s) => s.archivedAt)
     .sort((a, b) => new Date(b.archivedAt || 0) - new Date(a.archivedAt || 0));
+}
+
+// ==================== 回收站（软删除，保留 30 天） ====================
+//
+// 删除 = 打 deletedAt，从标签栏 / 会话列表 / 搜索里消失，消息、收藏、目录绑定保留
+// （checkpoint 例外：删掉以防后台自动续跑）；到期（默认 30 天）后由后台闹钟或
+// 面板懒清理物理清除。与归档的区别：归档可无限期保留并随时恢复，回收站只是限时后悔药。
+
+/** 回收站保留天数（与 UI 文案、清理阈值共用） */
+export const TRASH_RETENTION_DAYS = 30;
+
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+/**
+ * 移入回收站：只写 deletedAt，消息 / 收藏 / 目录绑定原样保留。
+ *
+ * ReAct checkpoint 必须删掉：回收站会话对用户不可见，但后台 auto-resume 是按
+ * checkpoint 扫描续跑的——留着它等于让一个“已删除”的会话在后台继续跑、继续烧 token。
+ * 队列条目与完成标记由调用方（side_panel/session-manager.js）负责清理。
+ *
+ * @param {string} sessionId
+ * @returns {Promise<boolean>}
+ */
+export async function trashSession(sessionId) {
+  if (!sessionId) return false;
+  const session = await idb.getSession(sessionId);
+  if (!session) return false;
+  if (session.deletedAt) return true;
+  session.deletedAt = new Date().toISOString();
+  session.isGenerating = false;
+  // 归档与回收站互斥：从归档态直接删除时不能留下两个标记
+  if (session.archivedAt) delete session.archivedAt;
+
+  const ok = await idb.putSession(session);
+  if (!ok) return false;
+
+  // 断掉后台自动续跑：checkpoint 是“任务中断可续”的唯一凭据
+  await cleanupCheckpointForSession(sessionId);
+
+  // 删掉的是当前会话：必须同步迁移活跃指向，否则面板会停在一个列表里不存在的会话上
+  const activeId = await idb.getActiveSessionId();
+  if (activeId === sessionId) {
+    await idb.setActiveSessionId(await nextActiveIdAfterRemoval(sessionId));
+  }
+  return true;
+}
+
+/**
+ * 某个会话离开列表（进回收站）后应激活的会话：优先右侧紧邻，其次左侧，都没有则 null。
+ * 与 deleteStoreSession 的“就近激活”口径一致，但排除归档 / 回收站会话。
+ */
+async function nextActiveIdAfterRemoval(removedId) {
+  const all = await idb.getAllSessions();
+  const sorted = [...all].sort((a, b) => {
+    if (a.order !== undefined && b.order !== undefined) return a.order - b.order;
+    if (a.order !== undefined) return -1;
+    if (b.order !== undefined) return 1;
+    return new Date(a.createdAt) - new Date(b.createdAt);
+  });
+  const removedIndex = sorted.findIndex((s) => s.id === removedId);
+  const remaining = sorted.filter((s) => s.id !== removedId && !s.archivedAt && !s.deletedAt);
+  if (remaining.length === 0) return null;
+  const fallbackIndex = Math.min(removedIndex < 0 ? 0 : removedIndex, remaining.length - 1);
+  return remaining[fallbackIndex].id;
+}
+
+/**
+ * 从回收站恢复为普通会话（回到标签栏末尾）
+ * @param {string} sessionId
+ * @returns {Promise<boolean>}
+ */
+export async function restoreTrashedSession(sessionId) {
+  if (!sessionId) return false;
+  const session = await idb.getSession(sessionId);
+  if (!session || !session.deletedAt) return false;
+  delete session.deletedAt;
+  session.order = await nextSessionOrder();
+  return idb.putSession(session);
+}
+
+/**
+ * 回收站列表（按删除时间倒序，最新的在最前）
+ * @returns {Promise<Array>}
+ */
+export async function listTrashedSessions() {
+  await init();
+  let summaries = null;
+  try {
+    summaries = await idb.getAllSessionSummaries();
+  } catch (e) {
+    logger.error('[SessionStore] read session summaries failed, fallback to full read:', e.message);
+  }
+  const all = summaries ?? await idb.getAllSessions();
+  return all
+    .filter((s) => s.deletedAt)
+    .sort((a, b) => new Date(b.deletedAt || 0) - new Date(a.deletedAt || 0));
+}
+
+/**
+ * 物理清除回收站中超过保留期的会话。
+ *
+ * 供后台闹钟（Service Worker 唤醒）与面板启动/删除时的懒清理共用，因此只做
+ * 存储层能做的事：会话记录、书签、checkpoint、会话维度存储 key、图片快照中转。
+ * 队列条目 / 附件 / 目标镜像在“移入回收站”时就已清理，这里无需重复。
+ *
+ * @param {{retentionDays?: number, now?: number}} [options]
+ * @returns {Promise<number>} 实际清除的会话数
+ */
+export async function purgeExpiredTrash({ retentionDays = TRASH_RETENTION_DAYS, now = Date.now() } = {}) {
+  await init();
+  let summaries = null;
+  try {
+    summaries = await idb.getAllSessionSummaries();
+  } catch (e) {
+    logger.warn('[SessionStore] purge read summaries failed, fallback to full read:', e.message);
+  }
+  const all = summaries ?? await idb.getAllSessions();
+  const cutoff = now - retentionDays * DAY_MS;
+  const expired = all.filter((s) => {
+    if (!s.deletedAt) return false;
+    const deletedAt = new Date(s.deletedAt).getTime();
+    return Number.isFinite(deletedAt) && deletedAt <= cutoff;
+  });
+  if (expired.length === 0) return 0;
+
+  // 书签一次性读出来，避免每个会话各扫一遍全表
+  let bookmarks = [];
+  try { bookmarks = await idb.getAllBookmarks(); } catch { /* 书签清理失败不阻断主流程 */ }
+
+  let purged = 0;
+  for (const session of expired) {
+    try {
+      await removeDocImageSnapshot(session.id);
+      for (const bm of bookmarks) {
+        if (bm.sessionId === session.id) await idb.deleteBookmark(bm.id);
+      }
+      await idb.deleteSession(session.id);
+      await cleanupCheckpointForSession(session.id);
+      try {
+        chrome.storage.local.remove(SESSION_SCOPED_KEY_PREFIXES.map((p) => p + session.id));
+      } catch { /* chrome.storage 不可用时忽略，key 由启动孤儿清理兜底 */ }
+      // 回收站期间保留目录绑定是为了恢复；物理清除时必须解绑，避免代理端留下永久授权
+      unbindSessionWorkdirRemote(session.id).catch(() => {});
+      purged++;
+    } catch (e) {
+      logger.warn('[SessionStore] purge trashed session failed:', session.id, e?.message || e);
+    }
+  }
+
+  // 当前活跃会话被清掉时解除指向，避免点开面板切到一个不存在的会话
+  try {
+    const activeId = await idb.getActiveSessionId();
+    if (activeId && expired.some((s) => s.id === activeId)) {
+      await idb.setActiveSessionId(null);
+    }
+  } catch { /* 非关键 */ }
+
+  if (purged > 0) logger.info(`[SessionStore] purged ${purged} expired trashed session(s)`);
+  return purged;
 }
 
 /**

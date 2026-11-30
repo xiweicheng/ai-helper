@@ -10,6 +10,7 @@ import { goalIsRunning } from '../shared/goal.js';
 import { preselectTools } from './tool-preselector.js';
 import { recordTokenUsage } from './token-recorder.js';
 import { rehydrateAlarms, handleScheduledTaskCommand, finishScheduledRunFromResume, isScheduledSessionRunning } from './scheduler.js';
+import { initTrashSweeper } from './session-trash-sweeper.js';
 import { restoreDetachWindowId } from './detach-window.js';
 import { initNotifier, notifyTaskFeedback, notifyPanelDetached, notifyAutoResumeExhausted, shouldNotifyPanelDetached } from './notifier.js';
 import { initPanelVisibility, isPanelVisibleToUser } from './panel-visibility.js';
@@ -87,6 +88,9 @@ const i18nReady = initI18n();
 
 // 启动时重建定时任务闹钟（SW 空闲被回收后由 chrome.alarms 唤醒，需从 DB 恢复）
 rehydrateAlarms();
+
+// 回收站到期清理：补齐周期闹钟并顺跑一次（浏览器重启可能清空闹钟）
+initTrashSweeper();
 
 // 【方案 B：长任务自动续跑】主任务执行期由 reactLoop 包装器注册 30s 周期闹钟（auto-resume.js）；
 // SW 被系统回收后闹钟唤醒 SW，本处理扫描残留 checkpoint 自动续跑：

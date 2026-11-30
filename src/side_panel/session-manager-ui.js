@@ -23,7 +23,13 @@ import {
   isSessionArchivable,
   loadArchivedSessions,
   restoreSession,
-  deleteArchivedSession
+  deleteArchivedSession,
+  trashSession,
+  loadTrashedSessions,
+  restoreTrashedSession,
+  deleteTrashedSession,
+  purgeExpiredTrash,
+  TRASH_RETENTION_DAYS
 } from './session-manager.js';
 import { getQueuedCount, getRecent } from './queue-store.js';
 import logger from '../shared/logger.js';
@@ -32,20 +38,21 @@ import { t, registerTranslations } from '../shared/i18n.js';
 registerTranslations('zh', {
   session: {
     newSession: '新会话',
-    closeSession: '关闭会话',
+    closeSession: '删除会话',
+    delete: '删除',
     taskCompleted: '任务已完成',
     noMatch: '未找到匹配的会话',
     rename: '重命名',
     duplicate: '复制会话',
-    confirmCloseMessageWithTitle: '确定要关闭会话 "{title}" 吗？',
-    confirmCloseAllMessage: '确定要关闭所有 {count} 个会话吗？',
-    confirmCloseAllTitle: '关闭全部会话',
+    confirmCloseMessageWithTitle: '确定要删除会话 "{title}" 吗？\n会话将移入回收站，保留 {days} 天，可在「收纳箱 → 回收站」中恢复。',
+    confirmCloseAllMessage: '确定要删除所有 {count} 个会话吗？\n会话将移入回收站，保留 {days} 天，到期后自动清理。',
+    confirmCloseAllTitle: '删除全部会话',
     forkedFrom: '已从 "{title}" 分叉',
     forkedSession: '已复制会话 "{title}"',
     operationFailed: '操作失败：{message}',
     sessionListTitle: '会话列表',
-    closeGroupAll: '全部关闭',
-    confirmCloseGroupMessage: '确定要关闭“{group}”下的 {count} 个会话吗？',
+    closeGroupAll: '全部删除',
+    confirmCloseGroupMessage: '确定要删除“{group}”下的 {count} 个会话吗？\n会话将移入回收站，保留 {days} 天，到期后自动清理。',
     today: '今天',
     yesterday: '昨天',
     last7Days: '近 7 天',
@@ -54,13 +61,28 @@ registerTranslations('zh', {
     yesterdayFormat: '昨天 {hour}:{minute}',
     daysAgo: '{count} 天前',
     archive: '归档会话',
-    archiveEntry: '归档区',
-    archiveEntryTitle: '查看归档会话',
-    archivePanelTitle: '归档区',
+    archiveEntry: '收纳箱',
+    archiveEntryTitle: '查看归档与回收站',
+    archivePanelTitle: '收纳箱',
     archiveSearchPlaceholder: '搜索归档会话...',
     archiveEmpty: '暂无归档会话',
     archiveNoMatch: '未找到匹配的归档会话',
     archiveHint: '归档只是移出视野，随时可以恢复',
+    storageTabArchive: '归档',
+    storageTabTrash: '回收站',
+    trashSearchPlaceholder: '搜索已删除会话...',
+    trashEmpty: '回收站是空的',
+    trashNoMatch: '未找到匹配的会话',
+    trashHint: '删除的会话保留 {days} 天，到期自动清理',
+    trashDeletedAt: '删除于 {time}',
+    trashRemaining: '{days} 天后清理',
+    trashExpiringToday: '今天到期',
+    trashRestored: '已恢复会话「{title}」',
+    trashDeleted: '已彻底删除会话「{title}」',
+    trashClear: '清空回收站',
+    confirmClearTrashTitle: '清空回收站',
+    confirmClearTrashMessage: '回收站中的 {count} 个会话将被彻底删除，消息与执行记录都无法恢复。确定继续吗？',
+    trashCleared: '已清空回收站',
     archiveBusyRunning: '该会话任务还在执行，完成后再归档',
     archiveBusyQueued: '该会话还有排队任务，先清空队列再归档',
     archived: '已归档到归档区',
@@ -84,20 +106,21 @@ registerTranslations('zh', {
 registerTranslations('en', {
   session: {
     newSession: 'New Session',
-    closeSession: 'Close Session',
+    closeSession: 'Delete Session',
+    delete: 'Delete',
     taskCompleted: 'Task completed',
     noMatch: 'No matching sessions found',
     rename: 'Rename',
     duplicate: 'Duplicate',
-    confirmCloseMessageWithTitle: 'Are you sure you want to close session "{title}"?',
-    confirmCloseAllMessage: 'Are you sure you want to close all {count} sessions?',
-    confirmCloseAllTitle: 'Close All Sessions',
+    confirmCloseMessageWithTitle: 'Delete session "{title}"?\nIt will be moved to Trash and kept for {days} days. You can restore it from Storage → Trash.',
+    confirmCloseAllMessage: 'Delete all {count} sessions?\nThey will be moved to Trash and kept for {days} days.',
+    confirmCloseAllTitle: 'Delete All Sessions',
     forkedFrom: 'Forked from "{title}"',
     forkedSession: 'Duplicated session "{title}"',
     operationFailed: 'Operation failed: {message}',
     sessionListTitle: 'Sessions',
-    closeGroupAll: 'Close all',
-    confirmCloseGroupMessage: 'Are you sure you want to close {count} sessions in "{group}"?',
+    closeGroupAll: 'Delete all',
+    confirmCloseGroupMessage: 'Delete {count} sessions in "{group}"?\nThey will be moved to Trash and kept for {days} days.',
     today: 'Today',
     yesterday: 'Yesterday',
     last7Days: 'Last 7 days',
@@ -106,13 +129,28 @@ registerTranslations('en', {
     yesterdayFormat: 'Yesterday {hour}:{minute}',
     daysAgo: '{count}d ago',
     archive: 'Archive session',
-    archiveEntry: 'Archived',
-    archiveEntryTitle: 'View archived sessions',
-    archivePanelTitle: 'Archived sessions',
+    archiveEntry: 'Storage',
+    archiveEntryTitle: 'View archived sessions and trash',
+    archivePanelTitle: 'Storage',
     archiveSearchPlaceholder: 'Search archived sessions...',
     archiveEmpty: 'No archived sessions',
     archiveNoMatch: 'No archived sessions found',
     archiveHint: 'Archiving only hides a session — you can restore it anytime',
+    storageTabArchive: 'Archived',
+    storageTabTrash: 'Trash',
+    trashSearchPlaceholder: 'Search deleted sessions...',
+    trashEmpty: 'Trash is empty',
+    trashNoMatch: 'No matching sessions',
+    trashHint: 'Deleted sessions are kept for {days} days, then removed automatically',
+    trashDeletedAt: 'Deleted {time}',
+    trashRemaining: '{days} days left',
+    trashExpiringToday: 'Clears today',
+    trashRestored: 'Session "{title}" restored',
+    trashDeleted: 'Session "{title}" permanently deleted',
+    trashClear: 'Empty trash',
+    confirmClearTrashTitle: 'Empty trash',
+    confirmClearTrashMessage: 'All {count} sessions in Trash will be permanently deleted. This cannot be undone. Continue?',
+    trashCleared: 'Trash emptied',
     archiveBusyRunning: 'This session is still running. Archive it when it finishes',
     archiveBusyQueued: 'This session still has queued tasks. Clear the queue first',
     archived: 'Moved to archive',
@@ -255,12 +293,8 @@ export async function renderSessionTabs(prefetchedData = null) {
     closeBtn.title = t('session.closeSession');
     closeBtn.addEventListener('click', async (e) => {
       e.stopPropagation();
-      // 判断会话是否有对话记录：当前会话用 state.messageHistory，其它用摘要里的 messageCount
-      const msgCount = session.id === state.activeSessionId
-        ? (state.messageHistory?.length || 0)
-        : (session.messageCount ?? session.messageHistory?.length ?? 0);
-      // 空会话直接关闭，无需弹框确认
-      if (msgCount === 0) {
+      // 空会话没有回收价值：直接物理删除，不弹确认也不占回收站
+      if (isSessionEmpty(session)) {
         notifyDroppedJobs(await deleteSessionCountingJobs(session.id));
         await reloadAfterDelete();
         return;
@@ -318,12 +352,14 @@ export async function renderSessionTabs(prefetchedData = null) {
       showTabContextMenu(e, session);
     });
 
-    // 中键点击直接关闭会话
+    // 中键点击直接删除会话（保持原有的“无确认”手感：有内容进回收站，空会话物理删除）
     tab.addEventListener('mousedown', async (e) => {
       if (e.button !== 1) return;
       e.preventDefault();
       e.stopPropagation();
-      notifyDroppedJobs(await deleteSessionCountingJobs(session.id));
+      notifyDroppedJobs(isSessionEmpty(session)
+        ? await deleteSessionCountingJobs(session.id)
+        : await moveSessionToTrashCountingJobs(session.id));
       await reloadAfterDelete();
     });
 
@@ -432,14 +468,16 @@ function checkOverflow(scrollContainer) {
  */
 async function refreshMoreBtnArchivedState(scrollContainer) {
   const token = ++archivedCountToken;
-  let list;
+  let archived;
+  let trashed;
   try {
-    list = await loadArchivedSessions();
+    [archived, trashed] = await Promise.all([loadArchivedSessions(), loadTrashedSessions()]);
   } catch {
     return;
   }
   if (token !== archivedCountToken) return;
-  archivedCountForMoreBtn = list.length;
+  // 收纳箱里只要有归档或回收站条目，就必须给三点按钮留入口
+  archivedCountForMoreBtn = archived.length + trashed.length;
   checkOverflow(scrollContainer);
 }
 
@@ -953,6 +991,30 @@ async function deleteSessionCountingJobs(sessionId) {
   return count;
 }
 
+/**
+ * 把会话移入回收站并统计被一并丢弃的队列条数。
+ * 顺手触发一次过期清理：用户每次执行删除都会顺带扫掉超过 30 天的旧条目，
+ * 不必等后台闹钟，也不依赖面板长期开着。
+ */
+async function moveSessionToTrashCountingJobs(sessionId) {
+  const count = getQueuedCount(sessionId) + getRecent(sessionId).length;
+  await trashSession(sessionId);
+  void purgeExpiredTrash();
+  return count;
+}
+
+/**
+ * 空会话判断：当前会话看内存历史，其它会话看摘要里的 messageCount。
+ * 空会话删除不弹确认、不进回收站（没有可恢复的内容）。
+ */
+function isSessionEmpty(session) {
+  if (!session) return true;
+  const msgCount = session.id === state.activeSessionId
+    ? (state.messageHistory?.length || 0)
+    : (session.messageCount ?? session.messageHistory?.length ?? 0);
+  return msgCount === 0;
+}
+
 function notifyDroppedJobs(count) {
   if (count <= 0) return;
   showToast(t('queue.sessionDropped', { count }), 'info', 3000);
@@ -964,20 +1026,19 @@ async function handleDropdownCloseSession(sessionId) {
   const session = allSessions.find(s => s.id === sessionId);
   if (!session) return;
 
-  // 判断会话是否有对话记录：当前会话用 state.messageHistory，其它用摘要里的 messageCount
-  const msgCount = sessionId === state.activeSessionId
-    ? (state.messageHistory?.length || 0)
-    : (session.messageCount ?? session.messageHistory?.length ?? 0);
-  // 空会话直接关闭，无需弹框确认
-  if (msgCount > 0) {
+  // 空会话直接物理删除，无需弹框确认
+  const empty = isSessionEmpty(session);
+  if (!empty) {
     const confirmed = await showCustomConfirm(
-      t('session.confirmCloseMessageWithTitle', { title: session.title }),
+      t('session.confirmCloseMessageWithTitle', { title: session.title, days: TRASH_RETENTION_DAYS }),
       t('session.closeSession')
     );
     if (!confirmed) return;
   }
 
-  notifyDroppedJobs(await deleteSessionCountingJobs(sessionId));
+  notifyDroppedJobs(empty
+    ? await deleteSessionCountingJobs(sessionId)
+    : await moveSessionToTrashCountingJobs(sessionId));
   await reloadAfterDelete();
   // 刷新下拉列表（重新过滤 + 排序）
   filterDropdownSessions(document.getElementById('sessionDropdownSearch')?.value || '');
@@ -988,15 +1049,17 @@ async function handleCloseAllSessions() {
   if (sessions.length === 0) return;
 
   const confirmed = await showCustomConfirm(
-    t('session.confirmCloseAllMessage', { count: sessions.length }),
+    t('session.confirmCloseAllMessage', { count: sessions.length, days: TRASH_RETENTION_DAYS }),
     t('session.confirmCloseAllTitle')
   );
   if (!confirmed) return;
 
-  // 逐个删除所有会话
+  // 逐个删除所有会话：空会话物理删，有内容的进回收站
   let droppedTotal = 0;
   for (const session of sessions) {
-    droppedTotal += await deleteSessionCountingJobs(session.id);
+    droppedTotal += isSessionEmpty(session)
+      ? await deleteSessionCountingJobs(session.id)
+      : await moveSessionToTrashCountingJobs(session.id);
   }
   notifyDroppedJobs(droppedTotal);
   await reloadAfterDelete();
@@ -1011,14 +1074,16 @@ async function handleGroupCloseAll(groupKey, groupLabel) {
   if (groupSessions.length === 0) return;
 
   const confirmed = await showCustomConfirm(
-    t('session.confirmCloseGroupMessage', { group: groupLabel, count: groupSessions.length }),
+    t('session.confirmCloseGroupMessage', { group: groupLabel, count: groupSessions.length, days: TRASH_RETENTION_DAYS }),
     t('session.closeSession')
   );
   if (!confirmed) return;
 
   let droppedTotal = 0;
   for (const session of groupSessions) {
-    droppedTotal += await deleteSessionCountingJobs(session.id);
+    droppedTotal += isSessionEmpty(session)
+      ? await deleteSessionCountingJobs(session.id)
+      : await moveSessionToTrashCountingJobs(session.id);
   }
   notifyDroppedJobs(droppedTotal);
   await reloadAfterDelete();
@@ -1473,6 +1538,7 @@ async function initSessionSidebar() {
 function showCustomConfirm(message, title) {
   return new Promise((resolve) => {
     const modal = document.getElementById('sessionDeleteModal');
+    const titleEl = document.getElementById('sessionDeleteTitle');
     const messageEl = document.getElementById('sessionDeleteMessage');
     const confirmBtn = document.getElementById('sessionDeleteConfirmBtn');
     const cancelBtn = document.getElementById('sessionDeleteCancelBtn');
@@ -1483,6 +1549,8 @@ function showCustomConfirm(message, title) {
       return;
     }
 
+    // 弹窗被多种确认复用（删除 / 清空回收站 / 彻底删除），标题必须跟着调用方走
+    if (titleEl && title) titleEl.textContent = title;
     messageEl.textContent = message;
 
     const cleanup = () => {
@@ -1510,16 +1578,20 @@ function showCustomConfirm(message, title) {
   });
 }
 
-// ==================== 会话归档区 ====================
+// ==================== 收纳箱（归档区 + 回收站） ====================
 //
-// 归档 = 给会话打 archivedAt，从标签栏 / 「全部会话」/ 全局搜索里消失，但消息、
-// 目录绑定、checkpoint 全部保留。归档区是唯一能看到并操作它们的入口（恢复 / 彻底删除）。
+// 归档 = 打 archivedAt，永久保留、随时恢复；回收站 = 打 deletedAt，保留 30 天后自动清理。
+// 两者都是“移出视野”的会话，共用一个面板的两个 Tab，避免底部入口越堆越多。
 
+/** 当前 Tab：'archive' | 'trash' */
+let storageTab = 'archive';
 /** 归档面板列表缓存（仅用于计数徽标与测试断言） */
 let archivedListCache = [];
-/** 归档面板搜索词 */
+/** 回收站列表缓存 */
+let trashedListCache = [];
+/** 收纳箱搜索词（两个 Tab 共用输入框） */
 let archiveSearchText = '';
-/** 归档面板与入口是否已绑事件（renderSessionTabs 反复调用，只能绑一次） */
+/** 收纳箱面板与入口是否已绑事件（renderSessionTabs 反复调用，只能绑一次） */
 let archivePanelInited = false;
 
 /**
@@ -1576,24 +1648,30 @@ async function switchAwayFromArchived(archivedId) {
   await reloadAfterDelete();
 }
 
-/** 刷新归档区入口计数：文字入口用「归档区(N)」括号形式（与「关闭全部(N)」统一） */
+/** 刷新收纳箱入口计数：文字入口只显示「收纳箱」，不展示数量（数量会随语言切换丢失） */
 async function refreshArchiveEntryCount() {
   const labelEls = ['sessionArchiveEntryLabel', 'sessionSidebarArchiveLabel']
     .map((id) => document.getElementById(id));
   if (!labelEls.some(Boolean)) return;
-  const list = await loadArchivedSessions();
-  archivedListCache = list;
-  // 归档数变化会改变三点按钮的显隐条件（溢出 ∥ 有归档）；
-  // 计数与徽标都更新后必须重算，否则归档后按钮消失 / 清空归档后残留
-  archivedCountForMoreBtn = list.length;
+  let archived = [];
+  let trashed = [];
+  try {
+    [archived, trashed] = await Promise.all([loadArchivedSessions(), loadTrashedSessions()]);
+  } catch (e) {
+    logger.warn('[SessionManager] refresh storage entry failed:', e?.message || e);
+    return;
+  }
+  archivedListCache = archived;
+  trashedListCache = trashed;
+  // 归档 / 回收站条目数变化会改变三点按钮的显隐条件（溢出 ∥ 有归档 ∥ 有删除）
+  archivedCountForMoreBtn = archived.length + trashed.length;
   const scrollContainer = document.getElementById('sessionTabsScroll');
   if (scrollContainer) checkOverflow(scrollContainer);
-  // 归档区入口只显示文案，不展示归档数量（数量对用户无意义，还会因语言切换而丢失）
   const labelText = t('session.archiveEntry');
   labelEls.forEach((el) => { if (el) el.textContent = labelText; });
 }
 
-/** 打开归档面板（覆盖在会话列表面板之上） */
+/** 打开收纳箱面板（覆盖在会话列表面板之上） */
 async function openArchivePanel() {
   const panel = document.getElementById('sessionArchivePanel');
   if (!panel) return;
@@ -1602,10 +1680,41 @@ async function openArchivePanel() {
   const searchInput = document.getElementById('sessionArchiveSearch');
   if (searchInput) searchInput.value = '';
   updateArchiveSearchClear();
+  setStorageTab(storageTab);
+  // 打开面板时顺手清理过期条目（后台闹钟之外的懒清理兜底），清完再渲染
+  try { await purgeExpiredTrash(); } catch { /* 清理失败不阻断面板打开 */ }
   await renderArchiveList();
   panel.classList.add('show');
   // 全屏面板不叠两层：会话列表面板先收起，返回时再拉起来
   closeDropdown();
+}
+
+/** 切换「归档 / 回收站」Tab，并同步搜索框占位、空态与底部提示 */
+function setStorageTab(tab) {
+  storageTab = tab === 'trash' ? 'trash' : 'archive';
+  const isTrash = storageTab === 'trash';
+
+  const archiveTabBtn = document.getElementById('sessionStorageTabArchive');
+  const trashTabBtn = document.getElementById('sessionStorageTabTrash');
+  if (archiveTabBtn) archiveTabBtn.classList.toggle('active', !isTrash);
+  if (trashTabBtn) trashTabBtn.classList.toggle('active', isTrash);
+
+  const searchInput = document.getElementById('sessionArchiveSearch');
+  if (searchInput) {
+    searchInput.placeholder = isTrash
+      ? t('session.trashSearchPlaceholder')
+      : t('session.archiveSearchPlaceholder');
+  }
+
+  const hintEl = document.getElementById('sessionStorageHint');
+  if (hintEl) {
+    hintEl.textContent = isTrash
+      ? t('session.trashHint', { days: TRASH_RETENTION_DAYS })
+      : t('session.archiveHint');
+  }
+
+  const clearBtn = document.getElementById('sessionTrashClearBtn');
+  if (clearBtn) clearBtn.style.display = isTrash ? 'inline-flex' : 'none';
 }
 
 function closeArchivePanel() {
@@ -1618,8 +1727,19 @@ function updateArchiveSearchClear() {
   if (clearBtn) clearBtn.style.display = archiveSearchText ? 'flex' : 'none';
 }
 
-/** 渲染归档列表（按归档时间分组，复用会话列表的时间分组键） */
+/** 按当前 Tab 渲染收纳箱列表（输入框搜索两个 Tab 共用） */
 async function renderArchiveList() {
+  const archiveListEl = document.getElementById('sessionArchiveList');
+  const trashListEl = document.getElementById('sessionTrashList');
+  const isTrash = storageTab === 'trash';
+  if (archiveListEl) archiveListEl.style.display = isTrash ? 'none' : '';
+  if (trashListEl) trashListEl.style.display = isTrash ? '' : 'none';
+  if (isTrash) return renderTrashList();
+  return renderArchivedList();
+}
+
+/** 渲染归档列表（按归档时间分组，复用会话列表的时间分组键） */
+async function renderArchivedList() {
   const listEl = document.getElementById('sessionArchiveList');
   if (!listEl) return;
   const all = await loadArchivedSessions();
@@ -1716,6 +1836,163 @@ function createArchivedItem(session) {
   return item;
 }
 
+/** 回收站剩余天数（向上取整到天，最少 0） */
+function trashRemainingDays(deletedAt) {
+  const ts = new Date(deletedAt || 0).getTime();
+  if (!Number.isFinite(ts)) return TRASH_RETENTION_DAYS;
+  const elapsed = Math.max(0, Date.now() - ts);
+  return Math.max(0, TRASH_RETENTION_DAYS - Math.floor(elapsed / (24 * 60 * 60 * 1000)));
+}
+
+/** 渲染回收站列表（按删除时间倒序，直接平铺不分组） */
+async function renderTrashList() {
+  const listEl = document.getElementById('sessionTrashList');
+  if (!listEl) return;
+  const all = await loadTrashedSessions();
+  trashedListCache = all;
+
+  const keyword = archiveSearchText.trim().toLowerCase();
+  const filtered = keyword
+    ? all.filter((s) => (s.title || '').toLowerCase().includes(keyword))
+    : all;
+
+  listEl.innerHTML = '';
+
+  const clearBtn = document.getElementById('sessionTrashClearBtn');
+  if (clearBtn) {
+    clearBtn.style.display = 'inline-flex';
+    clearBtn.disabled = all.length === 0;
+  }
+
+  if (filtered.length === 0) {
+    const emptyEl = document.createElement('div');
+    emptyEl.className = 'session-dropdown-empty';
+    emptyEl.textContent = keyword ? t('session.trashNoMatch') : t('session.trashEmpty');
+    listEl.appendChild(emptyEl);
+    return;
+  }
+
+  filtered.forEach((session) => listEl.appendChild(createTrashedItem(session)));
+}
+
+/** 回收站行：点行 = 恢复并进入会话；右侧两个按钮 = 恢复 / 彻底删除 */
+function createTrashedItem(session) {
+  const item = document.createElement('div');
+  item.className = 'session-dropdown-item session-archive-item';
+  item.dataset.sessionId = session.id;
+  item.title = session.title || t('session.newSession');
+
+  const iconSpan = document.createElement('span');
+  iconSpan.className = 'session-dropdown-item-icon';
+  iconSpan.innerHTML = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg>';
+  item.appendChild(iconSpan);
+
+  const titleSpan = document.createElement('span');
+  titleSpan.className = 'session-dropdown-item-title';
+  titleSpan.textContent = session.title || t('session.newSession');
+  item.appendChild(titleSpan);
+
+  const days = trashRemainingDays(session.deletedAt);
+  const timeSpan = document.createElement('span');
+  timeSpan.className = 'session-dropdown-item-time';
+  timeSpan.textContent = `${t('session.trashDeletedAt', { time: formatSessionTime(session.deletedAt) })} · ${
+    days <= 0 ? t('session.trashExpiringToday') : t('session.trashRemaining', { days })
+  }`;
+  item.appendChild(timeSpan);
+
+  const actionsWrapper = document.createElement('span');
+  actionsWrapper.className = 'session-dropdown-item-actions';
+
+  const restoreBtn = document.createElement('span');
+  restoreBtn.className = 'session-dropdown-item-restore';
+  restoreBtn.title = t('session.restoreTitle');
+  restoreBtn.innerHTML = '<svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 14 4 9 9 4"/><path d="M20 20v-7a4 4 0 0 0-4-4H4"/></svg>';
+  restoreBtn.addEventListener('click', async (e) => {
+    e.stopPropagation();
+    await restoreTrashedFlow(session.id);
+  });
+  actionsWrapper.appendChild(restoreBtn);
+
+  const deleteBtn = document.createElement('span');
+  deleteBtn.className = 'session-dropdown-item-delete';
+  deleteBtn.title = t('session.deleteForever');
+  deleteBtn.innerHTML = '&#10005;';
+  deleteBtn.addEventListener('click', async (e) => {
+    e.stopPropagation();
+    await deleteTrashedFlow(session);
+  });
+  actionsWrapper.appendChild(deleteBtn);
+
+  item.appendChild(actionsWrapper);
+
+  item.addEventListener('click', async () => {
+    await restoreTrashedFlow(session.id, { enter: true });
+  });
+  return item;
+}
+
+/** 从回收站恢复；enter=true 表示恢复后直接进入该会话 */
+async function restoreTrashedFlow(sessionId, { enter = false } = {}) {
+  const restored = await restoreTrashedSession(sessionId);
+  if (!restored) {
+    showToast(t('session.operationFailed', { message: 'not found' }), 'error');
+    await renderArchiveList();
+    return;
+  }
+  const sessionsData = await loadSessions();
+  state.sessions = sessionsData.list;
+  const target = sessionsData.list.find((s) => s.id === sessionId);
+  const title = target?.title || t('session.newSession');
+
+  closeArchivePanel();
+  await renderArchiveList();
+  await refreshArchiveEntryCount();
+  // 其它入口（停靠条 / 会话列表）同步一次恢复结果
+  document.dispatchEvent(new CustomEvent('session-restored', { detail: { sessionId } }));
+
+  if (enter) {
+    await handleSessionSwitch(sessionId);
+  } else {
+    renderSessionTabs(sessionsData);
+  }
+  showToast(t('session.trashRestored', { title }), 'success');
+}
+
+/** 彻底删除回收站中的单个会话（二次确认） */
+async function deleteTrashedFlow(session) {
+  const title = session.title || t('session.newSession');
+  const confirmed = await showCustomConfirm(
+    t('session.confirmDeleteForeverMessage', { title }),
+    t('session.confirmDeleteForeverTitle')
+  );
+  if (!confirmed) return;
+
+  await deleteTrashedSession(session.id);
+  await renderArchiveList();
+  await refreshArchiveEntryCount();
+  document.dispatchEvent(new CustomEvent('session-deleted', { detail: { sessionId: session.id } }));
+  showToast(t('session.trashDeleted', { title }), 'success');
+}
+
+/** 清空回收站（逐个走彻底删除链路，避免绕过清理） */
+async function clearTrashFlow() {
+  const list = await loadTrashedSessions();
+  if (list.length === 0) return;
+  const confirmed = await showCustomConfirm(
+    t('session.confirmClearTrashMessage', { count: list.length }),
+    t('session.confirmClearTrashTitle')
+  );
+  if (!confirmed) return;
+
+  for (const session of list) {
+    await deleteTrashedSession(session.id);
+    document.dispatchEvent(new CustomEvent('session-deleted', { detail: { sessionId: session.id } }));
+  }
+  await renderArchiveList();
+  await refreshArchiveEntryCount();
+  showToast(t('session.trashCleared'), 'success');
+}
+
 /** 恢复归档会话；enter=true 表示恢复后直接进入该会话 */
 async function restoreArchivedFlow(sessionId, { enter = false } = {}) {
   const restored = await restoreSession(sessionId);
@@ -1778,6 +2055,39 @@ function initArchivePanel() {
   const closeBtn = document.getElementById('sessionArchiveCloseBtn');
   if (closeBtn) closeBtn.addEventListener('click', () => closeArchivePanel());
 
+  // 「归档 / 回收站」两个 Tab
+  const archiveTabBtn = document.getElementById('sessionStorageTabArchive');
+  const trashTabBtn = document.getElementById('sessionStorageTabTrash');
+  if (archiveTabBtn) {
+    archiveTabBtn.addEventListener('click', () => {
+      if (storageTab === 'archive') return;
+      archiveSearchText = '';
+      const input = document.getElementById('sessionArchiveSearch');
+      if (input) input.value = '';
+      updateArchiveSearchClear();
+      setStorageTab('archive');
+      void renderArchiveList();
+    });
+  }
+  if (trashTabBtn) {
+    trashTabBtn.addEventListener('click', () => {
+      if (storageTab === 'trash') return;
+      archiveSearchText = '';
+      const input = document.getElementById('sessionArchiveSearch');
+      if (input) input.value = '';
+      updateArchiveSearchClear();
+      setStorageTab('trash');
+      void purgeExpiredTrash()
+        .catch(() => {})
+        .then(() => renderArchiveList());
+    });
+  }
+
+  const trashClearBtn = document.getElementById('sessionTrashClearBtn');
+  if (trashClearBtn) {
+    trashClearBtn.addEventListener('click', () => { void clearTrashFlow(); });
+  }
+
   const searchInput = document.getElementById('sessionArchiveSearch');
   const clearBtn = document.getElementById('sessionArchiveSearchClear');
   if (searchInput) {
@@ -1805,11 +2115,14 @@ function initArchivePanel() {
     });
   }
 
-  // 归档/彻底删除发生在别处（右键菜单、会话列表行操作）时，面板开着就同步刷新
+  // 归档 / 删除 / 恢复发生在别处（右键菜单、会话列表行操作）时，面板开着就同步刷新
   document.addEventListener('session-archived', () => {
     if (panel.classList.contains('show')) void renderArchiveList();
   });
   document.addEventListener('session-deleted', () => {
+    if (panel.classList.contains('show')) void renderArchiveList();
+  });
+  document.addEventListener('session-restored', () => {
     if (panel.classList.contains('show')) void renderArchiveList();
   });
 }
@@ -2084,6 +2397,7 @@ function showRenameModal(session) {
  */
 function showDeleteModal(session, onDeleted) {
   const modal = document.getElementById('sessionDeleteModal');
+  const titleEl = document.getElementById('sessionDeleteTitle');
   const messageEl = document.getElementById('sessionDeleteMessage');
   const confirmBtn = document.getElementById('sessionDeleteConfirmBtn');
   const cancelBtn = document.getElementById('sessionDeleteCancelBtn');
@@ -2091,7 +2405,11 @@ function showDeleteModal(session, onDeleted) {
 
   if (!modal || !messageEl) return;
 
-  messageEl.textContent = t('session.confirmCloseMessageWithTitle', { title: session.title });
+  if (titleEl) titleEl.textContent = t('session.confirmCloseTitle');
+  messageEl.textContent = t('session.confirmCloseMessageWithTitle', {
+    title: session.title,
+    days: TRASH_RETENTION_DAYS,
+  });
 
   const cleanup = () => {
     modal.classList.remove('show');
@@ -2101,7 +2419,8 @@ function showDeleteModal(session, onDeleted) {
   };
 
   const onConfirm = async () => {
-    notifyDroppedJobs(await deleteSessionCountingJobs(session.id));
+    // 弹窗只对非空会话弹出，统一进回收站（30 天内可恢复）
+    notifyDroppedJobs(await moveSessionToTrashCountingJobs(session.id));
     if (onDeleted) await onDeleted();
     cleanup();
   };
@@ -2152,15 +2471,11 @@ function showTabContextMenu(event, session) {
   });
   menu.appendChild(archiveItem);
 
-  // 关闭会话（原"删除"，统一命名为"关闭会话"；空会话无需确认）
+  // 删除会话（有内容进回收站保留 30 天；空会话无回收价值，直接物理删除）
   const deleteItem = createMenuItem(t('session.closeSession'), '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg>', async () => {
     menu.remove();
-    // 判断会话是否有对话记录：当前会话用 state.messageHistory，其它用摘要里的 messageCount
-    const msgCount = session.id === state.activeSessionId
-      ? (state.messageHistory?.length || 0)
-      : (session.messageCount ?? session.messageHistory?.length ?? 0);
-    // 空会话直接关闭，无需弹框确认
-    if (msgCount === 0) {
+    // 空会话直接删除，无需弹框确认
+    if (isSessionEmpty(session)) {
       notifyDroppedJobs(await deleteSessionCountingJobs(session.id));
       await reloadAfterDelete();
       return;
@@ -2235,7 +2550,7 @@ async function reloadAfterDelete() {
 }
 
 /**
- * 关闭当前会话（高层：删除 → 重新加载，无活跃会话则自动新建）
+ * 删除当前会话（高层：删除 → 重新加载，无活跃会话则自动新建）
  * 供快捷键调用，无需手动刷新 UI。
  */
 export async function closeCurrentSession() {
@@ -2243,9 +2558,8 @@ export async function closeCurrentSession() {
   if (!sid) return;
   const session = state.sessions?.find(s => s.id === sid);
   if (!session) return;
-  // 与 Tab 关闭按钮一致：空会话直接关闭，非空会话弹确认
-  const msgCount = state.messageHistory?.length || 0;
-  if (msgCount === 0) {
+  // 与 Tab 关闭按钮一致：空会话直接物理删除，非空会话弹确认后进回收站
+  if (isSessionEmpty(session)) {
     notifyDroppedJobs(await deleteSessionCountingJobs(sid));
     await reloadAfterDelete();
     return;

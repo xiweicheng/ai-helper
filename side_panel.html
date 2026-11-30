@@ -201,11 +201,11 @@
       </div>
       <div class="session-sidebar-list" id="sessionSidebarList"></div>
       <div class="session-sidebar-footer">
-        <button class="session-archive-entry" id="sessionSidebarArchiveEntry" data-i18n-title="session.archiveEntryTitle" title="查看归档会话">
+        <button class="session-archive-entry" id="sessionSidebarArchiveEntry" data-i18n-title="session.archiveEntryTitle" title="查看归档与回收站">
           <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 8v13H3V8"/><rect x="1" y="3" width="22" height="5"/><line x1="10" y1="12" x2="14" y2="12"/></svg>
-          <span class="session-archive-entry-label" id="sessionSidebarArchiveLabel" data-i18n="session.archiveEntry">归档区</span>
+          <span class="session-archive-entry-label" id="sessionSidebarArchiveLabel" data-i18n="session.archiveEntry">收纳箱</span>
         </button>
-        <button class="session-dropdown-close-all" id="sessionSidebarCloseAll" data-i18n="session.closeAll">关闭全部</button>
+        <button class="session-dropdown-close-all" id="sessionSidebarCloseAll" data-i18n="session.closeAll">删除全部</button>
       </div>
     </div>
     <!-- 展开态右缘宽度拖拽把手 -->
@@ -253,24 +253,28 @@
     </div>
     <div class="session-dropdown-list" id="sessionDropdownList"></div>
     <div class="session-dropdown-footer">
-      <button class="session-archive-entry" id="sessionArchiveEntry" data-i18n-title="session.archiveEntryTitle" title="查看归档会话">
+      <button class="session-archive-entry" id="sessionArchiveEntry" data-i18n-title="session.archiveEntryTitle" title="查看归档与回收站">
         <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 8v13H3V8"/><rect x="1" y="3" width="22" height="5"/><line x1="10" y1="12" x2="14" y2="12"/></svg>
-        <span class="session-archive-entry-label" id="sessionArchiveEntryLabel" data-i18n="session.archiveEntry">归档区</span>
+        <span class="session-archive-entry-label" id="sessionArchiveEntryLabel" data-i18n="session.archiveEntry">收纳箱</span>
       </button>
-      <button class="session-dropdown-close-all" id="sessionDropdownCloseAll" data-i18n="session.closeAll">关闭全部</button>
+      <button class="session-dropdown-close-all" id="sessionDropdownCloseAll" data-i18n="session.closeAll">删除全部</button>
     </div>
   </div>
 
-  <!-- 归档区面板（全屏覆盖，会话列表面板底部的「归档区」入口进入，层级高于会话列表） -->
+  <!-- 收纳箱面板（全屏覆盖：归档 + 回收站；入口在会话列表底部，层级高于会话列表） -->
   <div class="session-dropdown session-archive-panel" id="sessionArchivePanel">
     <div class="session-dropdown-header">
       <button class="session-archive-back" id="sessionArchiveBackBtn" data-i18n-title="session.backToSessionList" title="返回会话列表">
         <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="19" y1="12" x2="5" y2="12"/><polyline points="12 19 5 12 12 5"/></svg>
       </button>
-      <span class="session-dropdown-header-title" data-i18n="session.archivePanelTitle">归档区</span>
+      <span class="session-dropdown-header-title" data-i18n="session.archivePanelTitle">收纳箱</span>
       <button class="session-dropdown-header-close" id="sessionArchiveCloseBtn" data-i18n-title="common.close" title="关闭">
         <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
       </button>
+    </div>
+    <div class="session-storage-tabs" role="tablist">
+      <button class="session-storage-tab active" id="sessionStorageTabArchive" role="tab" data-i18n="session.storageTabArchive">归档</button>
+      <button class="session-storage-tab" id="sessionStorageTabTrash" role="tab" data-i18n="session.storageTabTrash">回收站</button>
     </div>
     <div class="session-dropdown-search">
       <svg class="session-dropdown-search-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
@@ -282,8 +286,10 @@
       </button>
     </div>
     <div class="session-dropdown-list" id="sessionArchiveList"></div>
+    <div class="session-dropdown-list" id="sessionTrashList" style="display:none;"></div>
     <div class="session-archive-footer">
-      <span class="session-archive-hint" data-i18n="session.archiveHint">归档只是移出视野，随时可以恢复</span>
+      <span class="session-archive-hint" id="sessionStorageHint" data-i18n="session.archiveHint">归档只是移出视野，随时可以恢复</span>
+      <button class="session-trash-clear" id="sessionTrashClearBtn" style="display:none;">清空回收站</button>
     </div>
   </div>
   
@@ -1112,11 +1118,11 @@
   <div class="modal-overlay" id="sessionDeleteModal" style="z-index: 10004;">
     <div class="modal-container">
       <button class="prompt-modal-close" id="sessionDeleteCloseBtn" data-i18n-title="common.close" title="关闭">×</button>
-      <div class="modal-title" data-i18n="session.confirmCloseTitle">确认关闭会话</div>
-      <div class="modal-message" id="sessionDeleteMessage" data-i18n="session.confirmCloseMessage">确定要关闭该会话吗？此操作不可撤销。</div>
+      <div class="modal-title" id="sessionDeleteTitle" data-i18n="session.confirmCloseTitle">确认删除会话</div>
+      <div class="modal-message" id="sessionDeleteMessage" data-i18n="session.confirmCloseMessage">确定要删除该会话吗？会话将移入回收站保留 30 天。</div>
       <div class="modal-actions">
         <button class="modal-btn cancel" id="sessionDeleteCancelBtn" data-i18n="common.cancel">取消</button>
-        <button class="modal-btn confirm" id="sessionDeleteConfirmBtn" data-i18n="common.close">关闭</button>
+        <button class="modal-btn confirm" id="sessionDeleteConfirmBtn" data-i18n="session.delete">删除</button>
       </div>
     </div>
   </div>

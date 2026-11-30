@@ -133,14 +133,47 @@ export async function switchToSession(sessionId) {
  * 附件跟条目同生命周期，一并清理（失败也不阻塞删除，只多占磁盘）。
  */
 export async function deleteSession(sessionId) {
+  await detachSessionSideEffects(sessionId);
+  const ok = await store.deleteStoreSession(sessionId);
+  if (ok) {
+    // 与回收站删除同一事件语义：停靠条等外部 UI 立刻移除该会话条目
+    try {
+      document.dispatchEvent(new CustomEvent('session-deleted', { detail: { sessionId } }));
+    } catch { /* background 无 document */ }
+  }
+  return ok;
+}
+
+/**
+ * 把会话移入回收站（软删除）。
+ *
+ * 与彻底删除共用同一套“会话离开列表”的副作用清理（队列、附件、目标镜像、完成标记），
+ * 区别只在落库：这里只打 deletedAt，消息 / 收藏 / 目录绑定保留，30 天内可恢复。
+ * ReAct checkpoint 在存储层一并删除，防止后台 auto-resume 把已删除会话续跑起来。
+ */
+export async function trashSession(sessionId) {
+  await detachSessionSideEffects(sessionId);
+  const ok = await store.trashSession(sessionId);
+  if (ok) {
+    // 停靠条 / 其它外部 UI 以该事件为准移除条目（与归档的 session-archived 同语义）
+    try {
+      document.dispatchEvent(new CustomEvent('session-deleted', { detail: { sessionId } }));
+    } catch { /* background 无 document */ }
+  }
+  return ok;
+}
+
+/**
+ * 会话离开列表（删除 / 进回收站）时必须清理的会话维度副作用。
+ * 目标镜像的权威在后台（chrome.storage.local.sessionGoals），面板删不到它。
+ * 不通知一声，已删会话的目标会作为孤儿条目永久留着——既看不见也删不掉，
+ * 和队列条目是同一类“沉默的僵尸数据”。失败不阻塞删除（最多少清一条）。
+ */
+async function detachSessionSideEffects(sessionId) {
   const jobCount = await queueStore.dropSession(sessionId);
   if (jobCount > 0) {
     void queueAttachments.deleteSessionAttachments(sessionId);
   }
-  const result = await store.deleteStoreSession(sessionId);
-  // 目标镜像的权威在后台（chrome.storage.local.sessionGoals），面板删不到它。
-  // 不通知一声，已删会话的目标会作为孤儿条目永久留着——既看不见也删不掉，
-  // 和上面队列条目是同一类“沉默的僵尸数据”。失败不阻塞删除（最多少清一条）。
   try {
     chrome.runtime.sendMessage({ type: 'DROP_GOAL', sessionId }, () => {
       if (chrome.runtime.lastError) {
@@ -155,7 +188,7 @@ export async function deleteSession(sessionId) {
     state.completedSessionIds.delete(sessionId);
     await persistCompletedSessions();
   }
-  return result;
+  return jobCount;
 }
 
 /**
@@ -250,6 +283,34 @@ export async function restoreSession(sessionId) {
  */
 export async function deleteArchivedSession(sessionId) {
   return deleteSession(sessionId);
+}
+
+// ==================== 回收站 ====================
+//
+// 删除 = 打 deletedAt（软删除，默认保留 30 天）；恢复 = 清标记回列表末尾；
+// 彻底删除 / 到期清理 = 走物理删除链路。
+
+/** 回收站保留天数（UI 文案与清理阈值共用） */
+export const TRASH_RETENTION_DAYS = store.TRASH_RETENTION_DAYS;
+
+/** 回收站列表（按删除时间倒序） */
+export async function loadTrashedSessions() {
+  return store.listTrashedSessions();
+}
+
+/** 从回收站恢复为普通会话 */
+export async function restoreTrashedSession(sessionId) {
+  return store.restoreTrashedSession(sessionId);
+}
+
+/** 彻底删除回收站中的会话（复用永久删除的完整清理链路） */
+export async function deleteTrashedSession(sessionId) {
+  return deleteSession(sessionId);
+}
+
+/** 清理超过保留期的回收站会话（后台闹钟 / 面板懒清理共用） */
+export async function purgeExpiredTrash(options) {
+  return store.purgeExpiredTrash(options);
 }
 
 /**

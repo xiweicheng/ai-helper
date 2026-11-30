@@ -600,8 +600,8 @@ export function searchActiveSessionsMessages(sessionId) {
     });
   }
   return getAllSessions().then((all) => {
-    // 归档会话对用户已隐藏（只在归档区可见），搜索里再挖得出来就自相矛盾了
-    const sessions = all.filter((s) => !s.archivedAt);
+    // 归档 / 回收站会话对用户已隐藏（只在收纳箱里可见），搜索里再挖得出来就自相矛盾了
+    const sessions = all.filter((s) => !s.archivedAt && !s.deletedAt);
     const results = [];
     sessions.forEach((session) => {
       const label = session.title || t('db.sessionLabel', { id: session.id?.slice(0, 8) });

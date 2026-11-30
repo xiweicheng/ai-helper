@@ -7483,6 +7483,11 @@ body {
   line-height: 1.5;
 }
 
+/* 会话删除确认：文案里带换行（第一行确认，第二行说明回收站保留期） */
+#sessionDeleteMessage {
+  white-space: pre-line;
+}
+
 .modal-actions {
   display: flex;
   gap: 12px;
@@ -21185,6 +21190,77 @@ body.voice-recording-active .input-container {
 .session-archive-hint {
   font-size: 11px;
   color: var(--text-tertiary);
+}
+
+/* 收纳箱：归档 / 回收站 Tab */
+.session-storage-tabs {
+  display: flex;
+  gap: 4px;
+  padding: 6px 12px 0;
+  border-bottom: 1px solid var(--border-default);
+}
+
+.session-storage-tab {
+  position: relative;
+  flex: 1;
+  padding: 6px 8px;
+  border: none;
+  border-radius: 6px 6px 0 0;
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 12px;
+  cursor: pointer;
+  transition: background 0.15s ease, color 0.15s ease;
+}
+
+.session-storage-tab:hover {
+  background: var(--brand-soft-bg);
+  color: var(--brand-700);
+}
+
+.session-storage-tab.active {
+  color: var(--brand-700);
+  font-weight: 600;
+}
+
+.session-storage-tab.active::after {
+  content: '';
+  position: absolute;
+  left: 8px;
+  right: 8px;
+  bottom: -1px;
+  height: 2px;
+  border-radius: 2px;
+  background: var(--brand-700);
+}
+
+/* 收纳箱底部：提示 + 清空回收站 */
+.session-archive-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.session-trash-clear {
+  flex-shrink: 0;
+  border: none;
+  background: transparent;
+  color: var(--danger-500);
+  font-size: 11px;
+  cursor: pointer;
+  padding: 2px 4px;
+  border-radius: 4px;
+}
+
+.session-trash-clear:hover {
+  background: rgba(var(--danger-rgb), 0.1);
+}
+
+.session-trash-clear:disabled {
+  opacity: 0.4;
+  cursor: default;
+  background: transparent;
 }
 
 /* 归档行的归档时间：让位给右侧操作按钮（与普通行的时间一致的交互） */

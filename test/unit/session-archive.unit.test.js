@@ -198,9 +198,9 @@ describe('归档语义层（源码守卫）', () => {
     expect(body).toContain('delete targetSession.archivedAt');
   });
 
-  it('全局搜索与「全部会话」都不返回归档会话', () => {
-    expect(read('src/storage/db.js')).toContain('all.filter((s) => !s.archivedAt)');
-    expect(read('src/side_panel/search-panel.js')).toContain('!s.archivedAt');
+  it('全局搜索与「全部会话」都不返回归档 / 回收站会话', () => {
+    expect(read('src/storage/db.js')).toContain('all.filter((s) => !s.archivedAt && !s.deletedAt)');
+    expect(read('src/side_panel/search-panel.js')).toContain('!s.archivedAt && !s.deletedAt');
   });
 });
 
@@ -338,7 +338,7 @@ describe('归档面板接线（源码守卫）', () => {
     // 否则归档后按钮消失 / 清空归档后残留
     const entryIdx = src.indexOf('async function refreshArchiveEntryCount');
     const entryBody = src.slice(entryIdx, entryIdx + 900);
-    expect(entryBody).toContain('archivedCountForMoreBtn = list.length');
+    expect(entryBody).toContain('archivedCountForMoreBtn = archived.length + trashed.length');
     expect(entryBody).toContain('checkOverflow(scrollContainer)');
   });
 });
