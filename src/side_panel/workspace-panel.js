@@ -178,6 +178,7 @@ registerTranslations('zh', {
     movedToTarget: '"{name}" 已移动到 "{target}"',
     movedMultiple: '已将 {count} 项移动到 "{target}"',
     moveBatchResult: '移动完成：成功 {moved} 项，失败 {failed} 项',
+    moveBatchResultWithError: '移动完成：成功 {moved} 项，失败 {failed} 项：{error}',
     moveFailed: '移动失败: {error}',
     searching: '搜索中...',
     // 删除确认
@@ -441,6 +442,7 @@ registerTranslations('en', {
     movedToTarget: '"{name}" moved to "{target}"',
     movedMultiple: 'Moved {count} items to "{target}"',
     moveBatchResult: 'Move finished: {moved} succeeded, {failed} failed',
+    moveBatchResultWithError: 'Move finished: {moved} succeeded, {failed} failed: {error}',
     moveFailed: 'Move failed: {error}',
     searching: 'Searching...',
     // Delete confirmation
@@ -2596,6 +2598,8 @@ function selectRange(path, additive) {
   const hi = Math.max(startIdx, endIdx);
   if (!additive) selectedPaths.clear();
   for (let i = lo; i <= hi; i++) selectedPaths.add(ordered[i]);
+  // 锚点失效时把本次点击登记为新锚点，否则后续 Shift+单击会一直退化为单选
+  if (anchorIdx < 0) selectionAnchor = path;
   syncSelectionDom();
 }
 
@@ -5796,7 +5800,7 @@ async function uploadFiles(fileList) {
 async function movePathsToDir(srcPaths, destDir, options = {}) {
   const normDest = normalizePath(destDir).replace(/\/+$/, '');
   const destName = destDir.split(/[\\/]/).filter(Boolean).pop() || destDir;
-  const movable = [];
+  const candidates = [];
   let failed = 0;
   let lastError = '';
 
@@ -5812,8 +5816,16 @@ async function movePathsToDir(srcPaths, destDir, options = {}) {
       lastError = t('workspace.cannotMoveToSubdir');
       continue;
     }
-    movable.push(srcPath);
+    candidates.push({ srcPath, normSrc });
   }
+
+  // 同一批里可能同时选中某目录及其子项（搜索模式下结果跨目录）：
+  // 子项会随父目录一起被搬走，不能重复移动，否则父目录移走后子路径失效会误报失败
+  const movable = candidates
+    .filter(({ normSrc }) => !candidates.some(({ normSrc: other }) => (
+      other !== normSrc && normSrc.startsWith(other + '/')
+    )))
+    .map(({ srcPath }) => srcPath);
 
   let moved = 0;
   if (movable.length > 0) {
@@ -5840,7 +5852,9 @@ async function movePathsToDir(srcPaths, destDir, options = {}) {
       ? t(options.singleSuccessKey || 'workspace.movedToTarget', { name: movable[0].split(/[\\/]/).pop(), target: destName })
       : t('workspace.movedMultiple', { count: moved, target: destName }), 'success');
   } else if (failed > 0) {
-    showToast(t('workspace.moveBatchResult', { moved, failed }) + (lastError ? `：${lastError}` : ''), 'error');
+    showToast(lastError
+      ? t('workspace.moveBatchResultWithError', { moved, failed, error: lastError })
+      : t('workspace.moveBatchResult', { moved, failed }), 'error');
   }
   return { moved, failed };
 }

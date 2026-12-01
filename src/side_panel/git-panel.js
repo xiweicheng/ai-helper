@@ -322,6 +322,7 @@ registerTranslations('zh', {
     viewSelectedChanges: '查看选中 {count} 个提交的变更',
     copySelectedHashes: '复制所选 {count} 个提交的哈希',
     hashesCopied: '已复制 {count} 个提交的哈希',
+    selectionTooMany: '一次最多查看 {limit} 个提交的变更，请缩小选择范围',
     squashMenu: '合并最近提交…',
     squashTitle: '合并最近提交',
     squashCount: '合并数量',
@@ -709,6 +710,7 @@ registerTranslations('en', {
     viewSelectedChanges: 'View changes in {count} selected commits',
     copySelectedHashes: 'Copy hashes of {count} selected commits',
     hashesCopied: 'Copied {count} commit hashes',
+    selectionTooMany: 'You can view changes for at most {limit} commits at a time',
     squashMenu: 'Squash recent commits…',
     squashTitle: 'Squash recent commits',
     squashCount: 'Commit count',
@@ -849,6 +851,8 @@ registerTranslations('en', {
 
 const MAX_DIFF_LINES = 4000;
 const HISTORY_LIMIT = 50;
+// 历史多选「查看变更」允许的最大提交数：每个提交都要单独请求 git show，数量过大时串行等待过久
+const MAX_SELECTION_DIFF_COMMITS = 20;
 const HISTORY_MAX = 300;
 // 「所有分支」筛选项的哨兵值：对应 git log --all
 const ALL_REFS = '__all__';
@@ -1788,18 +1792,23 @@ async function openHistorySelectionDiff() {
     .filter(item => state.historySelection.includes(item.hash))
     .reverse();
   if (selected.length < 2) return;
+  if (selected.length > MAX_SELECTION_DIFF_COMMITS) {
+    showToast(t('gitView.selectionTooMany', { limit: MAX_SELECTION_DIFF_COMMITS }), 'info');
+    return;
+  }
   const content = preparePreview({
     fileName: t('gitView.historySelectionTitle', { count: selected.length }),
     subtitle: t('gitView.historySelectionSubtitle'),
     path: root,
   });
   if (!content) return;
+  const token = previewToken;
   content.innerHTML = `<div class="workspace-panel-loading">${t('gitView.loadingDiff')}</div>`;
   const parts = [];
   for (const commit of selected) {
     const result = await gitShow(root, commit.hash);
-    // 期间切了仓库：丢弃本次拼接结果
-    if (!state.repo || state.repo.root !== root) return;
+    // 期间切了仓库或打开了别的预览：丢弃本次拼接结果
+    if (!state.repo || state.repo.root !== root || token !== previewToken) return;
     if (!result || !result.success) {
       content.innerHTML = `<div class="workspace-panel-error">${escapeHtml((result && result.error) || t('gitView.commitDetailFailed'))}</div>`;
       return;
@@ -1811,6 +1820,7 @@ async function openHistorySelectionDiff() {
       </div>`);
     parts.push(renderDiffHtml(result.diff || '', { truncated: !!result.truncated }));
   }
+  if (token !== previewToken) return;
   content.innerHTML = parts.join('');
 }
 
@@ -2286,10 +2296,14 @@ async function openSourceFromList(change, group) {
 /**
  * 预览浮层公共部分：显示、清空、隐藏文件操作按钮
  */
+// 预览代次：每次 preparePreview 递增，异步写入前比对，避免迟到的结果覆盖后来打开的预览
+let previewToken = 0;
+
 function preparePreview({ fileName, subtitle, path }) {
   const overlay = $('workspacePreviewArea');
   const content = $('workspacePreviewContent');
   if (!overlay || !content) return null;
+  previewToken += 1;
 
   // 复用预览层的任何入口（diff / 提交详情）都先收起源文件浮层，避免叠在别的文件上
   closeSourceViewer();
