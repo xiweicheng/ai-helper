@@ -4004,9 +4004,11 @@ document.addEventListener('DOMContentLoaded', async () => {
       if (workspaceData) {
         e.preventDefault();
         try {
-          const { path } = JSON.parse(workspaceData);
-          if (path) {
-            attachFilesForQuestion([path]);
+          const data = JSON.parse(workspaceData);
+          // 多选拖拽带 paths 数组；单项拖拽回退 path 字段
+          const paths = Array.isArray(data.paths) && data.paths.length ? data.paths : (data.path ? [data.path] : []);
+          if (paths.length) {
+            attachFilesForQuestion(paths);
             return;
           }
         } catch (err) {

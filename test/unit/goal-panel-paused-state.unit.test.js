@@ -20,11 +20,13 @@ const DOM = `
     <button id="goalBarPauseBtn"></button>
     <button id="goalBarResumeBtn"></button>
     <button id="goalBarClearBtn"></button>
+    <button id="goalBarCloseBtn" style="display: none;"></button>
   </div>
   <div id="toastContainer"></div>
 `;
 
 let nextGoalResp = null;
+let sentMessages = [];
 
 const flush = () => new Promise((r) => setTimeout(r, 0));
 
@@ -52,7 +54,10 @@ describe('目标条：暂停 ≠ 彻底停下', () => {
   // 每个用例重建 body 会让 renderGoalBar 往已脱离文档的旧节点上写。
   beforeAll(async () => {
     document.body.innerHTML = DOM;
-    chrome.runtime.sendMessage = (message, cb) => cb(nextGoalResp);
+    chrome.runtime.sendMessage = (message, cb) => {
+      sentMessages.push(message);
+      cb(nextGoalResp);
+    };
     chrome.storage.local.get = (keys, cb) => cb({ goalConfig: { enabled: true } });
     panel = await import('../../src/side_panel/goal-panel.js');
     state = (await import('../../src/side_panel/state.js')).default;
@@ -61,6 +66,7 @@ describe('目标条：暂停 ≠ 彻底停下', () => {
 
   beforeEach(() => {
     nextGoalResp = null;
+    sentMessages = [];
     document.getElementById('toastContainer').innerHTML = '';
     state.activeSessionId = 's1';
     state.goalMode = false;
@@ -127,5 +133,31 @@ describe('目标条：暂停 ≠ 彻底停下', () => {
     document.getElementById('goalBarPauseBtn').click();
     await flush();
     expect(document.getElementById('toastContainer').textContent).toBe('');
+  });
+
+  test('关闭叉只在目标模式开启时显示', () => {
+    state.goalMode = true;
+    panel.renderGoalBar();
+    expect(document.getElementById('goalBarCloseBtn').style.display).toBe('');
+
+    state.goalMode = false;
+    state.goalSnapshot = makeGoal();
+    panel.renderGoalBar();
+    expect(document.getElementById('goalBarCloseBtn').style.display).toBe('none');
+  });
+
+  test('点关闭叉复用开关关闭逻辑并暂停未结束目标', async () => {
+    state.goalMode = true;
+    state.goalSnapshot = makeGoal({ status: 'active', autoApprove: true });
+    nextGoalResp = { goal: makeGoal({ status: 'paused' }) };
+    panel.renderGoalBar();
+
+    document.getElementById('goalBarCloseBtn').click();
+    await flush();
+
+    expect(state.goalMode).toBe(false);
+    expect(document.getElementById('goalModeBtn').checked).toBe(false);
+    expect(sentMessages).toContainEqual({ type: 'SET_GOAL', sessionId: 's1', action: 'pause' });
+    expect(state.goalSnapshot.status).toBe('paused');
   });
 });

@@ -659,6 +659,7 @@ export default {
     pause: '暂停',
     resume: '继续',
     clear: '清除',
+    close: '关闭目标模式',
     editTitle: '编辑目标',
     editPrompt: '用一句话描述要达成的目标，越具体越好：',
     disabledHint: '目标模式已在设置中关闭',

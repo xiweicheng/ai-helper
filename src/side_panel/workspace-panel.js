@@ -56,7 +56,7 @@ registerTranslations('zh', {
     clearSearch: '清除',
     search: '搜索',
     searchPlaceholder: '搜索...',
-    selectAllToggle: '全选/取消全选',
+    selectAllToggle: '全选/取消全选（Ctrl/Cmd+单击多选，Shift+单击范围选择）',
     // 表头
     colName: '文件名',
     colSize: '大小',
@@ -77,6 +77,8 @@ registerTranslations('zh', {
     copiedFileName: '已复制文件名: {name}',
     copiedPath: '已复制路径: {path}',
     copyPathToHere: 'Ctrl/Cmd + 单击复制到这一层的路径',
+    copyName: '复制文件名',
+    copyPath: '复制完整路径',
     copyFailed: '复制失败',
     copiedToClipboard: '已复制到剪贴板',
     copyFailedManual: '复制失败，请手动选择复制',
@@ -174,6 +176,8 @@ registerTranslations('zh', {
     moving: '移动中...',
     movedToDir: '"{name}" 已移动到目标目录',
     movedToTarget: '"{name}" 已移动到 "{target}"',
+    movedMultiple: '已将 {count} 项移动到 "{target}"',
+    moveBatchResult: '移动完成：成功 {moved} 项，失败 {failed} 项',
     moveFailed: '移动失败: {error}',
     searching: '搜索中...',
     // 删除确认
@@ -315,7 +319,7 @@ registerTranslations('en', {
     clearSearch: 'Clear',
     search: 'Search',
     searchPlaceholder: 'Search...',
-    selectAllToggle: 'Select All / Deselect All',
+    selectAllToggle: 'Select All / Deselect All (Ctrl/Cmd+Click to multi-select, Shift+Click for range)',
     // Column headers
     colName: 'Name',
     colSize: 'Size',
@@ -336,6 +340,8 @@ registerTranslations('en', {
     copiedFileName: 'Copied file name: {name}',
     copiedPath: 'Copied path: {path}',
     copyPathToHere: 'Ctrl/Cmd + Click to copy the path up to this level',
+    copyName: 'Copy file name',
+    copyPath: 'Copy full path',
     copyFailed: 'Copy failed',
     copiedToClipboard: 'Copied to clipboard',
     copyFailedManual: 'Copy failed, please select and copy manually',
@@ -433,6 +439,8 @@ registerTranslations('en', {
     moving: 'Moving...',
     movedToDir: '"{name}" moved to target directory',
     movedToTarget: '"{name}" moved to "{target}"',
+    movedMultiple: 'Moved {count} items to "{target}"',
+    moveBatchResult: 'Move finished: {moved} succeeded, {failed} failed',
     moveFailed: 'Move failed: {error}',
     searching: 'Searching...',
     // Delete confirmation
@@ -586,6 +594,9 @@ let currentSort = { field: 'name', asc: true };
 let panelView = 'files';
 // 选中要下载的文件/目录集合
 let selectedPaths = new Set();
+// Shift 范围选择的锚点（最后一次单选/切换的项路径）；
+// 导航后无需清空：selectRange 会校验锚点是否仍在当前列表，不在则以点击项为起点
+let selectionAnchor = null;
 // 下载进行中标记
 let downloadInProgress = false;
 let uploadInProgress = false;
@@ -1865,6 +1876,8 @@ function setDirCache(path, value) {
  * 加载目录内容（带 LRU 缓存）
  */
 async function loadDirectory(dirPath) {
+  // Git 视图的内容由 git-panel 负责，文件列表的迟到渲染不能覆盖它
+  if (panelView === 'git') return;
   const content = document.getElementById('workspacePanelContent');
   content.innerHTML = `<div class="workspace-panel-loading">${t('common.loading')}</div>`;
 
@@ -1877,6 +1890,8 @@ async function loadDirectory(dirPath) {
   }
 
   const result = await listDirectory(dirPath);
+  // 请求期间已切到别的目录或 Git 视图：丢弃过期结果，避免覆盖当前界面
+  if (dirPath !== currentPath || panelView === 'git') return;
   if (!result.success) {
     showError(result.error || t('workspace.loadDirFailed'));
     return;
@@ -1995,8 +2010,9 @@ function renderVirtualScroll() {
     }
   }
 
-  // 更新键盘焦点
-  updateFocusVisual();
+  // 更新键盘焦点（仅恢复焦点样式：此处由滚轮滚动驱动，绝不能反向调整 scrollTop，
+  // 否则聚焦/选中项会像"锚"一样把列表拉回，用户滚不到其他区域）
+  updateFocusVisual({ ensureVisible: false });
   // 恢复行内进度条（虚拟滚动重渲染后 DOM 被重建，需要恢复活跃的进度条）
   restoreInlineProgress();
   // 记录本次渲染的滚动位置（scroll 事件去重基准）
@@ -2007,6 +2023,8 @@ function renderVirtualScroll() {
  * 按当前排序渲染条目（大目录自动启用虚拟滚动）
  */
 function renderCurrentEntries() {
+  // Git 视图内容由 git-panel 负责，任何遗留的文件列表渲染都不能覆盖它
+  if (panelView === 'git') return;
   const content = document.getElementById('workspacePanelContent');
   let entries = [];
 
@@ -2081,12 +2099,16 @@ function getFileItems() {
 
 /**
  * 更新键盘导航的视觉焦点
+ * @param {{ensureVisible?: boolean}} [options]
+ *   ensureVisible=true（默认）：聚焦项不在可视区时滚动到它（键盘上下导航需要）。
+ *   虚拟滚动的 renderVirtualScroll 重渲染后恢复焦点样式时必须传 false——
+ *   否则滚轮每滚一屏都会被强制拉回聚焦项，表现为"多选后列表滚不动"。
  */
-function updateFocusVisual() {
+function updateFocusVisual({ ensureVisible = true } = {}) {
   const content = document.getElementById('workspacePanelContent');
 
   // 虚拟滚动模式下：如果聚焦项不在当前渲染范围内，先滚动到该位置再渲染
-  if (virtualScrollState && focusedIndex >= 0) {
+  if (virtualScrollState && focusedIndex >= 0 && ensureVisible) {
     const { sorted, itemHeight } = virtualScrollState;
     if (focusedIndex >= sorted.length) return;
     const scrollTop = content.scrollTop;
@@ -2118,7 +2140,9 @@ function updateFocusVisual() {
     // 非虚拟滚动模式：idx 直接对应 focusedIndex
     if (focusedIndex < items.length) {
       items[focusedIndex].classList.add('keyboard-focused');
-      items[focusedIndex].scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+      if (ensureVisible) {
+        items[focusedIndex].scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+      }
     }
   }
 }
@@ -2162,12 +2186,15 @@ function handleFileListDragStart(e) {
   const path = item.dataset.path;
   const type = item.dataset.type;
   if (!path) return;
+  // 多选时整组拖出：聊天输入框一次性附加全部选中文件
+  const paths = getDragSourcePaths(path);
 
   e.dataTransfer.effectAllowed = 'copy';
   e.dataTransfer.setData('application/x-workspace-file', JSON.stringify({
     path,
     name: item.dataset.name,
-    type
+    type,
+    paths
   }));
 }
 
@@ -2221,6 +2248,7 @@ async function handleFileListKeydown(e) {
       const item = getFocusedItem();
       if (!item) return;
       toggleSelection(item.path);
+      selectionAnchor = item.path;
       // 空格选择后自动下移一项，方便连续多选
       moveFocus(1);
       break;
@@ -2234,7 +2262,7 @@ async function handleFileListKeydown(e) {
 
 /**
  * 执行单个文件项操作：行内按钮与右键菜单共用同一份实现（按钮保留，菜单只是多一个入口）
- * @param {'preview'|'info'|'download'|'ask'|'delete'|'rename'} action
+ * @param {'preview'|'info'|'download'|'ask'|'delete'|'rename'|'copyName'|'copyPath'} action
  */
 async function runFileItemAction(action, path, name, type) {
   if (action === 'preview') {
@@ -2249,6 +2277,16 @@ async function runFileItemAction(action, path, name, type) {
     await handleDeleteFile(path, name, type);
   } else if (action === 'rename') {
     await handleRenameFile(path, name, type);
+  } else if (action === 'copyName' || action === 'copyPath') {
+    // 行内 Ctrl/Cmd 单击已让给多选，复制文件名/路径统一走右键菜单
+    const text = action === 'copyName' ? name : path;
+    try {
+      await navigator.clipboard.writeText(text);
+      showToast(t(action === 'copyName' ? 'workspace.copiedFileName' : 'workspace.copiedPath',
+        action === 'copyName' ? { name } : { path }));
+    } catch {
+      showToast(t('workspace.copyFailed'), 'error');
+    }
   }
 }
 
@@ -2279,6 +2317,8 @@ const FILE_MENU_ICONS = {
   rename: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" width="13" height="13"><path d="M17 3a2.828 2.828 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5L17 3z"/></svg>',
   ask: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" width="13" height="13"><circle cx="12" cy="12" r="10"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>',
   delete: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="13" height="13"><path d="M3 6h18M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"/></svg>',
+  copyName: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" width="13" height="13"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>',
+  copyPath: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" width="13" height="13"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>',
 };
 
 function fileContextActions(type, name) {
@@ -2286,6 +2326,8 @@ function fileContextActions(type, name) {
   return [
     ...(canPreview ? [{ action: 'preview', label: t('workspace.previewBtn') }] : []),
     { action: 'info', label: t('workspace.details') },
+    { action: 'copyName', label: t('workspace.copyName') },
+    { action: 'copyPath', label: t('workspace.copyPath') },
     { action: 'download', label: t('workspace.download') },
     { action: 'rename', label: t('workspace.rename') },
     { action: 'ask', label: t('workspace.askFile') },
@@ -2396,11 +2438,16 @@ async function handleFileListClick(e) {
     updateFocusVisual();
   }
 
-  // 处理 checkbox 选择
+  // 处理 checkbox 选择（Shift + 单击 = 范围选择，与行点击规则一致）
   const selectEl = e.target.closest('.workspace-file-select');
   if (selectEl) {
     e.stopPropagation();
-    toggleSelection(path);
+    if (e.shiftKey) {
+      selectRange(path, e.ctrlKey || e.metaKey);
+    } else {
+      toggleSelection(path);
+      selectionAnchor = path;
+    }
     return;
   }
 
@@ -2410,37 +2457,33 @@ async function handleFileListClick(e) {
     return;
   }
 
-  // Ctrl/Cmd + 单击：复制文件名
-  if ((e.ctrlKey || e.metaKey) && !e.shiftKey) {
+  // Ctrl/Cmd + 单击：切换选中（多选）；Ctrl/Cmd + Shift + 单击：从锚点追加范围选择
+  if (e.ctrlKey || e.metaKey) {
     e.stopPropagation();
-    navigator.clipboard.writeText(item.dataset.name).then(() => {
-      showToast(t('workspace.copiedFileName', { name: item.dataset.name }));
-    }).catch(() => {
-      showToast(t('workspace.copyFailed'), 'error');
-    });
+    if (e.shiftKey) {
+      selectRange(path, true);
+    } else {
+      toggleSelection(path);
+      selectionAnchor = path;
+    }
     return;
   }
 
-  // Ctrl/Cmd + Shift + 单击：复制完整路径
-  if ((e.ctrlKey || e.metaKey) && e.shiftKey) {
+  // Shift + 单击：从锚点到当前项的范围选择（替换原有选择）
+  if (e.shiftKey) {
     e.stopPropagation();
-    navigator.clipboard.writeText(path).then(() => {
-      showToast(t('workspace.copiedPath', { path }));
-    }).catch(() => {
-      showToast(t('workspace.copyFailed'), 'error');
-    });
+    selectRange(path, false);
     return;
   }
 
-  // 点击目录：进入
-  if (type === 'directory') {
-    e.stopPropagation();
-    pushPathHistory(currentPath);
-    await navigateToPath(path);
-    return;
-  }
-
-  // 点击文件：不做任何操作（预览和下载有各自独立的按钮）
+  // 普通单击 = 单选（文件/目录统一）：清空其他选择、只选中该项，并登记为 Shift 范围选择锚点。
+  // 目录不再单击进入——否则目录一被点击就导航走了，永远无法作为多选的起点/成员；
+  // 进入目录改用双击（与文件双击预览一致），键盘 Enter 同样可进入。
+  e.stopPropagation();
+  selectionAnchor = path;
+  selectedPaths.clear();
+  selectedPaths.add(path);
+  syncSelectionDom();
 }
 
 /**
@@ -2512,15 +2555,61 @@ function toggleSelectAll() {
   } else {
     for (const p of allPaths) selectedPaths.add(p);
   }
+  syncSelectionDom();
+}
+
+/**
+ * 当前列表展示顺序的完整路径数组（排序与虚拟滚动共用的 sortedEntriesCache，
+ * 两种渲染模式下都是全量列表，因此范围选择在虚拟滚动下也正确）
+ */
+function getOrderedVisiblePaths() {
+  return sortedEntriesCache.map(e => isSearchMode ? e.fullPath : normalizePath(`${currentPath}/${e.name}`));
+}
+
+/**
+ * 把 selectedPaths 同步到 DOM（行高亮 + 复选框 + 全选态 + 工具栏计数）
+ */
+function syncSelectionDom() {
   updateDownloadBtn();
   updateSelectAllState();
-  // 增量更新所有行
   for (const item of document.querySelectorAll('.workspace-file-item')) {
     const isSelected = selectedPaths.has(item.dataset.path);
     item.classList.toggle('selected', isSelected);
     const cb = item.querySelector('.workspace-checkbox');
     if (cb) cb.classList.toggle('checked', isSelected);
   }
+}
+
+/**
+ * Shift 范围选择：从锚点到 path 之间的所有项
+ * @param {string} path 本次点击的项
+ * @param {boolean} additive true = 在现有选择上追加（Ctrl/Cmd+Shift），false = 替换原选择
+ */
+function selectRange(path, additive) {
+  const ordered = getOrderedVisiblePaths();
+  const endIdx = ordered.indexOf(path);
+  if (endIdx < 0) return;
+  // 锚点失效（未设置或已不在当前列表）时退化为只选当前项
+  const anchorIdx = selectionAnchor ? ordered.indexOf(selectionAnchor) : -1;
+  const startIdx = anchorIdx >= 0 ? anchorIdx : endIdx;
+  const lo = Math.min(startIdx, endIdx);
+  const hi = Math.max(startIdx, endIdx);
+  if (!additive) selectedPaths.clear();
+  for (let i = lo; i <= hi; i++) selectedPaths.add(ordered[i]);
+  syncSelectionDom();
+}
+
+/**
+ * 拖拽源路径集合：拖动的项属于多选集时拖动全部选中项，否则只拖动该项。
+ * 返回顺序按列表展示顺序，选中集里可能残留的列表外路径追加在末尾（不静默丢弃）
+ */
+function getDragSourcePaths(path) {
+  if (!selectedPaths.has(path) || selectedPaths.size <= 1) return [path];
+  const ordered = getOrderedVisiblePaths().filter(p => selectedPaths.has(p));
+  for (const p of selectedPaths) {
+    if (!ordered.includes(p)) ordered.push(p);
+  }
+  return ordered;
 }
 
 /**
@@ -5697,6 +5786,66 @@ async function uploadFiles(fileList) {
 }
 
 /**
+ * 批量移动文件/目录到目标目录（目录行与面包屑的 drop 共用）。
+ * 逐项做合法性校验并调用 moveFs，完成后统一刷新列表与提示。
+ * @param {string[]} srcPaths 源路径列表（多选拖拽时为整组）
+ * @param {string} destDir 目标目录
+ * @param {{singleSuccessKey?: string}} [options] 单条移动成功时的 i18n key（目录行/面包屑文案略不同）
+ * @returns {Promise<{moved:number, failed:number}>}
+ */
+async function movePathsToDir(srcPaths, destDir, options = {}) {
+  const normDest = normalizePath(destDir).replace(/\/+$/, '');
+  const destName = destDir.split(/[\\/]/).filter(Boolean).pop() || destDir;
+  const movable = [];
+  let failed = 0;
+  let lastError = '';
+
+  for (const srcPath of srcPaths) {
+    if (!srcPath) continue;
+    const normSrc = normalizePath(srcPath);
+    // 拖到自身、或源已在目标目录（同级移动无意义）：静默跳过，不计失败
+    if (normSrc === normDest) continue;
+    if (normSrc.slice(0, normSrc.lastIndexOf('/')) === normDest) continue;
+    // 目标在源目录内部：禁止（会把目录移进自己的子目录）
+    if (normDest.startsWith(normSrc + '/')) {
+      failed += 1;
+      lastError = t('workspace.cannotMoveToSubdir');
+      continue;
+    }
+    movable.push(srcPath);
+  }
+
+  let moved = 0;
+  if (movable.length > 0) {
+    showToast(t('workspace.moving'), 'info');
+    for (const srcPath of movable) {
+      try {
+        const result = await moveFs(srcPath, destDir);
+        if (result.success) moved += 1;
+        else { failed += 1; lastError = result.error || ''; }
+      } catch (err) {
+        failed += 1;
+        lastError = err.message;
+      }
+    }
+  }
+
+  if (moved > 0) {
+    invalidateDirCache(currentPath);
+    invalidateDirCache(destDir);
+    await refreshCurrent();
+  }
+  if (moved > 0 && failed === 0) {
+    showToast(movable.length === 1 && srcPaths.length === 1
+      ? t(options.singleSuccessKey || 'workspace.movedToTarget', { name: movable[0].split(/[\\/]/).pop(), target: destName })
+      : t('workspace.movedMultiple', { count: moved, target: destName }), 'success');
+  } else if (failed > 0) {
+    showToast(t('workspace.moveBatchResult', { moved, failed }) + (lastError ? `：${lastError}` : ''), 'error');
+  }
+  return { moved, failed };
+}
+
+/**
  * 设置拖拽支持（外部上传 + 内部文件移动）
  */
 function setupDragDrop() {
@@ -5710,13 +5859,32 @@ function setupDragDrop() {
     if (!item) return;
     const path = item.dataset.path;
     const name = item.dataset.name;
+    // 多选时整组移动：path/name 保留首项（向后兼容），paths 为完整源列表
+    const paths = getDragSourcePaths(path);
     // 设置拖拽数据，标记为内部移动
-    e.dataTransfer.setData('application/x-workspace-move', JSON.stringify({ path, name }));
+    e.dataTransfer.setData('application/x-workspace-move', JSON.stringify({ path, name, paths }));
     e.dataTransfer.effectAllowed = 'move';
-    item.classList.add('dragging');
+    // 多选拖拽时所有选中行都显示拖拽态，让用户看到"拖的是一组"
+    const draggingEls = paths.length > 1
+      ? getFileItems().filter(el => paths.includes(el.dataset.path))
+      : [item];
+    draggingEls.forEach(el => el.classList.add('dragging'));
+    // 多选时自定义拖拽幻象：默认幻象只有被按住的那一行，看起来像只拖了一个。
+    // 换成"首项 + 数量徽章"的小卡片（负偏移让卡片落在光标右下，不遮挡悬停目标行）
+    let dragGhost = null;
+    if (paths.length > 1) {
+      dragGhost = document.createElement('div');
+      dragGhost.className = 'workspace-drag-ghost';
+      dragGhost.innerHTML = `<span class="workspace-drag-ghost-icon">${getFileIcon(name, item.dataset.type)}</span>`
+        + `<span class="workspace-drag-ghost-name">${escapeHtml(name)}</span>`
+        + `<span class="workspace-drag-ghost-count">${paths.length}</span>`;
+      document.body.appendChild(dragGhost);
+      e.dataTransfer.setDragImage(dragGhost, -8, -8);
+    }
     // 拖拽结束后清理
     const onDragEnd = () => {
-      item.classList.remove('dragging');
+      draggingEls.forEach(el => el.classList.remove('dragging'));
+      if (dragGhost) dragGhost.remove();
       item.removeEventListener('dragend', onDragEnd);
     };
     item.addEventListener('dragend', onDragEnd);
@@ -5763,34 +5931,13 @@ function setupDragDrop() {
     panel.classList.remove('drag-over');
 
     if (dirItem && e.dataTransfer.types.includes('application/x-workspace-move')) {
-      // 内部拖拽：移动文件到目录
+      // 内部拖拽：移动文件到目录（多选时整组移动）
       try {
         const moveData = JSON.parse(e.dataTransfer.getData('application/x-workspace-move'));
-        const srcPath = moveData.path;
+        const srcPaths = Array.isArray(moveData.paths) && moveData.paths.length ? moveData.paths : [moveData.path];
         const destDir = dirItem.dataset.path;
-        const srcName = moveData.name;
-
-        // 归一化后比较，兼容 Windows 反斜杠路径
-        const normSrc = normalizePath(srcPath);
-        const normDest = normalizePath(destDir);
-        if (normSrc === normDest) return; // 不能拖到自己上
-        if (normSrc.startsWith(normDest + '/')) {
-          showToast(t('workspace.cannotMoveToSubdir'), 'error');
-          return;
-        }
-
-        showToast(t('workspace.moving'), 'info');
-        const result = await moveFs(srcPath, destDir);
-        if (result.success) {
-          showToast(t('workspace.movedToDir', { name: srcName }), 'success');
-          invalidateDirCache(currentPath);
-          invalidateDirCache(destDir);
-          const destDirName = destDir.split(/[\\/]/).pop();
-          await refreshCurrent();
-          scrollToNewFile(destDirName);
-        } else {
-          showToast(t('workspace.moveFailed', { error: result.error }), 'error');
-        }
+        const { moved } = await movePathsToDir(srcPaths, destDir, { singleSuccessKey: 'workspace.movedToDir' });
+        if (moved > 0) scrollToNewFile(destDir.split(/[\\/]/).pop());
       } catch (err) {
         showToast(t('workspace.moveFailed', { error: err.message }), 'error');
       }
@@ -6026,34 +6173,14 @@ function updateBreadcrumb() {
       e.preventDefault();
       e.stopPropagation();
       link.classList.remove('drop-target');
-      
+
       if (!e.dataTransfer.types.includes('application/x-workspace-move')) return;
-      
+
+      // 多选拖拽时整组移动到该面包屑目录
       try {
         const moveData = JSON.parse(e.dataTransfer.getData('application/x-workspace-move'));
-        const srcPath = moveData.path;
-        const destDir = link.dataset.path;
-        const srcName = moveData.name;
-        
-        // 归一化后比较，兼容 Windows 反斜杠路径
-        const normSrc = normalizePath(srcPath);
-        const normDest = normalizePath(destDir);
-        if (normSrc === normDest) return;
-        if (normDest.startsWith(normSrc + '/')) {
-          showToast(t('workspace.cannotMoveToSubdir'), 'error');
-          return;
-        }
-
-        showToast(t('workspace.moving'), 'info');
-        const result = await moveFs(srcPath, destDir);
-        if (result.success) {
-          showToast(t('workspace.movedToTarget', { name: srcName, target: destDir.split(/[\\/]/).pop() }), 'success');
-          invalidateDirCache(currentPath);
-          invalidateDirCache(destDir);
-          await refreshCurrent();
-        } else {
-          showToast(t('workspace.moveFailed', { error: result.error }), 'error');
-        }
+        const srcPaths = Array.isArray(moveData.paths) && moveData.paths.length ? moveData.paths : [moveData.path];
+        await movePathsToDir(srcPaths, link.dataset.path);
       } catch (err) {
         showToast(t('workspace.moveFailed', { error: err.message }), 'error');
       }

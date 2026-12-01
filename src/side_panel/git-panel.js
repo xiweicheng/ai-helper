@@ -311,7 +311,17 @@ registerTranslations('zh', {
     createBranchAtDone: '已基于 {ref} 创建分支 {branch}',
     compareWithHead: '与当前分支比较',
     compareTitle: '提交对比',
+    branchCompareTitle: '分支比较',
     compareBranch: '比较',
+    historySelectedCount: '已选 {count} 个提交',
+    historySelectionClear: '取消选择',
+    historySelectionView: '查看变更',
+    historySelectionTitle: '{count} 个提交的变更',
+    historySelectionSubtitle: '所选提交合并预览',
+    viewChanges: '查看变更',
+    viewSelectedChanges: '查看选中 {count} 个提交的变更',
+    copySelectedHashes: '复制所选 {count} 个提交的哈希',
+    hashesCopied: '已复制 {count} 个提交的哈希',
     squashMenu: '合并最近提交…',
     squashTitle: '合并最近提交',
     squashCount: '合并数量',
@@ -688,7 +698,17 @@ registerTranslations('en', {
     createBranchAtDone: 'Created branch {branch} at {ref}',
     compareWithHead: 'Compare with current branch',
     compareTitle: 'Commit comparison',
+    branchCompareTitle: 'Branch comparison',
     compareBranch: 'Compare',
+    historySelectedCount: '{count} commits selected',
+    historySelectionClear: 'Clear selection',
+    historySelectionView: 'View changes',
+    historySelectionTitle: 'Changes in {count} commits',
+    historySelectionSubtitle: 'Combined preview of selected commits',
+    viewChanges: 'View changes',
+    viewSelectedChanges: 'View changes in {count} selected commits',
+    copySelectedHashes: 'Copy hashes of {count} selected commits',
+    hashesCopied: 'Copied {count} commit hashes',
     squashMenu: 'Squash recent commits…',
     squashTitle: 'Squash recent commits',
     squashCount: 'Commit count',
@@ -870,6 +890,9 @@ const state = {
   historyUntil: '',
   historyFiltersOpen: false,
   historyBranchesRepo: '',
+  // 历史提交多选：hash 按历史列表顺序保存，anchor 用于 Shift 连选
+  historySelection: [],
+  historySelectionAnchor: '',
   changesView: 'list',
   collapsedDirs: {},
   contextMenu: null,
@@ -1189,6 +1212,7 @@ function renderTreeNodes(node, group, depth, basePath) {
  * 渲染变更列表（列表 / 目录树两种视图）
  */
 function renderChangesView() {
+  if (!isGitMode()) return;
   if (!state.repo) return;
   const { staged, unstaged } = changeGroups();
   if (staged.length === 0 && unstaged.length === 0) {
@@ -1227,6 +1251,7 @@ function renderLoading(message) {
  * 渲染空状态/错误
  */
 function renderEmpty(message, options = {}) {
+  if (!isGitMode()) return;
   const content = $('workspacePanelContent');
   if (!content) return;
   const actions = [];
@@ -1381,6 +1406,9 @@ export async function loadGitStatus(options = {}) {
 
   try {
     const result = await gitStatus(state.repoRoot || undefined);
+    // 请求期间已切离 Git 视图（切会话常伴随按会话恢复「文件」视图）：
+    // 迟到的回包不能再渲染，否则会用 Git 列表覆盖文件列表，出现「文件 tab + Git 内容」的错位
+    if (!isGitMode()) return;
     if (!result || result.success === false) {
       // 未安装 git / 未配对等：统一走空态，避免面板里出现一长串原始错误
       state.repo = null;
@@ -1644,6 +1672,7 @@ function renderGraphSvg(layout, row) {
 }
 
 function renderHistory() {
+  if (!isGitMode()) return;
   if (!state.repo) return;
   if (state.history.length === 0) {
     renderEmpty(t(hasHistoryFilters() ? 'gitView.historySearchEmpty' : 'gitView.historyEmpty'));
@@ -1661,11 +1690,12 @@ function renderHistory() {
     <div class="git-history${showGraph ? ' with-graph' : ''}">
       ${state.history.map((commit, index) => {
         const subject = commit.subject || commit.shortHash;
+        const selected = state.historySelection.includes(commit.hash);
         const graphHtml = showGraph && graphLayout.rows[index]
           ? renderGraphSvg(graphLayout, graphLayout.rows[index])
           : '';
         return `
-        <div class="git-commit-item" data-hash="${escapeHtml(commit.hash)}" title="${escapeHtml(subject)}">
+        <div class="git-commit-item${selected ? ' selected' : ''}" data-hash="${escapeHtml(commit.hash)}" data-selected="${selected ? '1' : '0'}" aria-selected="${selected ? 'true' : 'false'}" title="${escapeHtml(subject)}">
           ${graphHtml}
           <div class="git-commit-body">
             <div class="git-commit-row">
@@ -1683,6 +1713,105 @@ function renderHistory() {
       }).join('')}
       ${moreBtn}
     </div>`;
+  updateHistorySelectionView();
+}
+
+/**
+ * 刷新历史提交的选中态与多选操作条（不重渲染列表，避免丢失滚动位置）
+ */
+function updateHistorySelectionView() {
+  const content = $('workspacePanelContent');
+  if (!content) return;
+  content.querySelectorAll('.git-commit-item').forEach((el) => {
+    const selected = state.historySelection.includes(el.dataset.hash);
+    el.classList.toggle('selected', selected);
+    el.dataset.selected = selected ? '1' : '0';
+    el.setAttribute('aria-selected', selected ? 'true' : 'false');
+  });
+  const history = content.querySelector('.git-history');
+  let bar = content.querySelector('.git-history-selection-bar');
+  const count = state.historySelection.length;
+  if (count < 2) {
+    if (bar) bar.remove();
+    return;
+  }
+  if (!bar) {
+    bar = document.createElement('div');
+    bar.className = 'git-history-selection-bar';
+    if (history) history.insertBefore(bar, history.firstChild);
+    else content.appendChild(bar);
+  }
+  bar.innerHTML = `
+    <span class="git-history-selection-count">${escapeHtml(t('gitView.historySelectedCount', { count }))}</span>
+    <button class="git-history-selection-btn" type="button" data-history-selection-view>${escapeHtml(t('gitView.historySelectionView'))}</button>
+    <button class="git-history-selection-btn" type="button" data-history-selection-clear>${escapeHtml(t('gitView.historySelectionClear'))}</button>`;
+}
+
+/**
+ * 历史提交单击：普通点击单选、Ctrl/Cmd 追加或取消、Shift 连选。
+ * 双击才进入提交变更预览（见 init 里的 dblclick 监听）。
+ */
+function handleCommitSelectionClick(event, hash) {
+  const order = state.history.map(item => item.hash);
+  const index = order.indexOf(hash);
+  if (index < 0) return;
+  if (event.shiftKey && state.historySelectionAnchor) {
+    const anchorIndex = order.indexOf(state.historySelectionAnchor);
+    if (anchorIndex >= 0) {
+      const from = Math.min(anchorIndex, index);
+      const to = Math.max(anchorIndex, index);
+      state.historySelection = order.slice(from, to + 1);
+      updateHistorySelectionView();
+      return;
+    }
+  }
+  if (event.ctrlKey || event.metaKey) {
+    const next = new Set(state.historySelection);
+    if (next.has(hash)) next.delete(hash);
+    else next.add(hash);
+    state.historySelection = order.filter(item => next.has(item));
+  } else {
+    state.historySelection = [hash];
+  }
+  state.historySelectionAnchor = hash;
+  updateHistorySelectionView();
+}
+
+/**
+ * 查看所选提交的变更：只拼接选中提交各自的 diff，按时间从早到晚展示
+ */
+async function openHistorySelectionDiff() {
+  if (!state.repo) return;
+  const root = state.repo.root;
+  // state.history 为新→旧，展示时按旧→新拼接
+  const selected = state.history
+    .filter(item => state.historySelection.includes(item.hash))
+    .reverse();
+  if (selected.length < 2) return;
+  const content = preparePreview({
+    fileName: t('gitView.historySelectionTitle', { count: selected.length }),
+    subtitle: t('gitView.historySelectionSubtitle'),
+    path: root,
+  });
+  if (!content) return;
+  content.innerHTML = `<div class="workspace-panel-loading">${t('gitView.loadingDiff')}</div>`;
+  const parts = [];
+  for (const commit of selected) {
+    const result = await gitShow(root, commit.hash);
+    // 期间切了仓库：丢弃本次拼接结果
+    if (!state.repo || state.repo.root !== root) return;
+    if (!result || !result.success) {
+      content.innerHTML = `<div class="workspace-panel-error">${escapeHtml((result && result.error) || t('gitView.commitDetailFailed'))}</div>`;
+      return;
+    }
+    parts.push(`
+      <div class="git-history-selection-commit">
+        <code>${escapeHtml(result.shortHash || commit.shortHash)}</code>
+        <span>${escapeHtml(result.subject || commit.subject || '')}</span>
+      </div>`);
+    parts.push(renderDiffHtml(result.diff || '', { truncated: !!result.truncated }));
+  }
+  content.innerHTML = parts.join('');
 }
 
 function currentHistoryFilters() {
@@ -1715,8 +1844,8 @@ async function loadHistory(options = {}) {
     const result = hasFilters
       ? await gitLog(root, state.historyLimit, filters)
       : await gitLog(root, state.historyLimit);
-    // 过期响应：请求期间切换了仓库/视图，不能再写入当前界面
-    if (requestId !== state.historyRequestId || !state.repo || state.repo.root !== root || state.view !== 'history') {
+    // 过期响应：请求期间切换了仓库/视图或已离开 Git 视图，不能再写入当前界面
+    if (requestId !== state.historyRequestId || !state.repo || state.repo.root !== root || state.view !== 'history' || !isGitMode()) {
       return;
     }
     if (!result || !result.success) {
@@ -1727,6 +1856,8 @@ async function loadHistory(options = {}) {
     state.historyGraph = !!result.graph;
     state.historyHasMore = !!result.hasMore;
     state.historyLoaded = true;
+    state.historySelection = [];
+    state.historySelectionAnchor = '';
     renderHistory();
   } finally {
     if (requestId === state.historyRequestId) state.loadingHistory = false;
@@ -1749,7 +1880,7 @@ async function loadMoreHistory() {
     const result = hasFilters
       ? await gitLog(root, nextLimit, filters)
       : await gitLog(root, nextLimit);
-    if (requestId !== state.historyRequestId || !state.repo || state.repo.root !== root || state.view !== 'history') {
+    if (requestId !== state.historyRequestId || !state.repo || state.repo.root !== root || state.view !== 'history' || !isGitMode()) {
       return;
     }
     if (!result || !result.success) {
@@ -2966,6 +3097,17 @@ async function promptCreateBranch() {
   }
 }
 
+/**
+ * 分支管理弹窗打开时暴露的刷新入口：子弹窗（确认框 / 输入框 / 合并 / 上游等）
+ * 中的操作完成后刷新分支列表，弹窗保持打开，无需重新进入分支管理。
+ */
+let branchManageDialogRefresh = null;
+
+function refreshBranchManageDialog() {
+  if (!branchManageDialogRefresh) return;
+  Promise.resolve(branchManageDialogRefresh()).catch(() => {});
+}
+
 async function showBranchManageDialog() {
   closeBranchMenu();
   if (!state.repo || state.busy) return;
@@ -2975,9 +3117,9 @@ async function showBranchManageDialog() {
     showToast((result && result.error) || t('gitView.branchLoadFailed'), 'error');
     return;
   }
-  const branches = Array.isArray(result.branches) ? result.branches : [];
-  const remoteBranches = Array.isArray(result.remotes) ? result.remotes : [];
-  const current = result.current || '';
+  let branches = Array.isArray(result.branches) ? result.branches : [];
+  let remoteBranches = Array.isArray(result.remotes) ? result.remotes : [];
+  let current = result.current || '';
   const overlay = document.createElement('div');
   overlay.className = 'modal-overlay show';
   overlay.innerHTML = `
@@ -3006,7 +3148,12 @@ async function showBranchManageDialog() {
       </div>
     </div>`;
   document.body.appendChild(overlay);
-  const close = () => overlay.remove();
+  let refreshManage = null;
+  const close = () => {
+    if (branchManageDialogRefresh === refreshManage) branchManageDialogRefresh = null;
+    closeRowMenu();
+    overlay.remove();
+  };
   attachDialogClose(overlay, close);
 
   const searchInput = overlay.querySelector('.git-branch-manage-search');
@@ -3092,7 +3239,10 @@ async function showBranchManageDialog() {
         <div class="git-branch-manage-name">${escapeHtml(item.name)}</div>
         ${item.subject ? `<div class="git-branch-manage-sub">${escapeHtml(item.subject)}</div>` : ''}
       </div>
-      <button class="git-branch-manage-action danger" data-remote-delete="${escapeHtml(item.name)}" type="button">${escapeHtml(t('gitView.remoteBranchDelete'))}</button>
+      <div class="git-branch-manage-actions">
+        <button class="git-branch-manage-action" data-remote-merge="${escapeHtml(item.name)}" type="button">${escapeHtml(t('gitView.branchActionMerge'))}</button>
+        <button class="git-branch-manage-action danger" data-remote-delete="${escapeHtml(item.name)}" type="button">${escapeHtml(t('gitView.remoteBranchDelete'))}</button>
+      </div>
     </div>`;
   const filterByKeyword = (list, keyword) => {
     if (!keyword) return list;
@@ -3126,6 +3276,18 @@ async function showBranchManageDialog() {
     }
   };
   renderManageLists();
+
+  // 子弹窗中的操作（删除 / 重命名 / 合并 / 上游 / 检出等）完成后重新拉取分支，保持列表最新
+  refreshManage = async () => {
+    if (!overlay.isConnected) return;
+    const res = await gitBranches(root);
+    if (!res || !res.success) return;
+    branches = Array.isArray(res.branches) ? res.branches : [];
+    remoteBranches = Array.isArray(res.remotes) ? res.remotes : [];
+    current = res.current || '';
+    renderManageLists();
+  };
+  branchManageDialogRefresh = refreshManage;
 
   if (searchInput) {
     const syncClear = bindSearchClearEl(searchInput, () => renderManageLists());
@@ -3164,12 +3326,20 @@ async function showBranchManageDialog() {
       return;
     }
     if (rowMenu && !rowMenu.contains(event.target)) closeRowMenu();
+    const remoteMergeBtn = event.target.closest('[data-remote-merge]');
+    if (remoteMergeBtn) {
+      closeRowMenu();
+      const fullName = remoteMergeBtn.dataset.remoteMerge;
+      if (!fullName) return;
+      const target = current || (state.repo && state.repo.branch) || '';
+      showMergeDialog(fullName, target);
+      return;
+    }
     const remoteBtn = event.target.closest('[data-remote-delete]');
     if (remoteBtn) {
       closeRowMenu();
       const fullName = remoteBtn.dataset.remoteDelete;
       if (!fullName) return;
-      close();
       confirmModal({
         title: t('gitView.remoteBranchDeleteTitle'),
         message: t('gitView.remoteBranchDeleteConfirm', { branch: fullName }),
@@ -3188,30 +3358,25 @@ async function showBranchManageDialog() {
     closeRowMenu();
 
     if (action === 'checkout') {
-      close();
       requestCheckout(branch);
       return;
     }
     if (action === 'merge') {
-      close();
       const target = current || (state.repo && state.repo.branch) || '';
       showMergeDialog(branch, target);
       return;
     }
     if (action === 'compare') {
-      close();
       const target = current || (state.repo && state.repo.branch) || 'HEAD';
-      showCompareDiff(branch, target, branch, target);
+      showCompareDiffDialog(branch, target, branch, target);
       return;
     }
     if (action === 'upstream') {
-      close();
       const branchInfo = branches.find(item => item.name === branch);
       showUpstreamDialog(branch, (branchInfo && branchInfo.upstream) || '', remoteBranches);
       return;
     }
     if (action === 'rename') {
-      close();
       const newName = await showInputDialog(
         t('gitView.renameBranchTitle'),
         branch,
@@ -3222,7 +3387,6 @@ async function showBranchManageDialog() {
       return;
     }
     if (action === 'delete') {
-      close();
       confirmDeleteBranch(branch);
     }
   });
@@ -3260,6 +3424,7 @@ async function runDeleteBranch(branch, force) {
     }
     showToast(t('gitView.deleteBranchDone', { branch }), 'success');
     await loadGitStatus({ silent: true });
+    refreshBranchManageDialog();
   } finally {
     setBusy(false);
   }
@@ -3277,6 +3442,7 @@ async function runRenameBranch(branch, newName) {
     showToast(t('gitView.renameBranchDone', { branch: result.branch || newName }), 'success');
     state.historyLoaded = false;
     await loadGitStatus({ silent: true });
+    refreshBranchManageDialog();
   } finally {
     setBusy(false);
   }
@@ -3294,6 +3460,7 @@ async function runMergeBranch(branch, options = {}) {
     showToast(t(options.squash ? 'gitView.mergeSquashed' : 'gitView.mergeDone', { branch }), 'success');
     state.historyLoaded = false;
     await loadGitStatus({ silent: true });
+    refreshBranchManageDialog();
   } finally {
     setBusy(false);
   }
@@ -3419,6 +3586,7 @@ async function runSetUpstream(branch, upstream) {
       : t('gitView.branchUpstreamUnset'), 'success');
     state.historyBranchesRepo = '';
     await loadGitStatus({ silent: true });
+    refreshBranchManageDialog();
   } finally {
     setBusy(false);
   }
@@ -3440,6 +3608,7 @@ async function runDeleteRemoteBranch(fullName) {
     showToast(t('gitView.remoteBranchDeleted', { branch: fullName }), 'success');
     state.historyBranchesRepo = '';
     await loadGitStatus({ silent: true });
+    refreshBranchManageDialog();
   } finally {
     setBusy(false);
   }
@@ -4479,20 +4648,46 @@ function runCommitAction(action, hash) {
   else if (action === 'reset') showResetDialog(hash, hash.slice(0, 7));
   else if (action === 'compare') showCompareDiff(hash, 'HEAD', hash.slice(0, 7), state.repo.branch || 'HEAD');
   else if (action === 'copy-hash') copyCommitHash(hash);
+  else if (action === 'copy-selected-hashes') copySelectedCommitHashes();
   else if (action === 'open-web') openCommitInWeb(hash);
+  else if (action === 'view-diff') {
+    // 右键多层选中时看合并变更，否则只看这一条提交
+    if (state.historySelection.length > 1 && state.historySelection.includes(hash)) openHistorySelectionDiff();
+    else openCommit(hash);
+  }
 }
 
 /**
- * 历史提交列表右键菜单：与点进提交详情后的操作按钮完全一致，不必先进详情
+ * 历史提交列表右键菜单：单选时与提交详情页操作按钮一致；
+ * 多选时只保留支持多提交的项（查看合并变更 / 批量复制哈希），
+ * 避免单条语义的操作被误认为会作用于整个选择集。
  */
 function openCommitContextMenu(event, hash) {
   if (!state.repo || !hash) return;
   event.preventDefault();
   event.stopPropagation();
+  // 右键未选中的提交：先把它变成当前选择，菜单文案与后续操作都基于新的选择集
+  if (!state.historySelection.includes(hash)) {
+    state.historySelection = [hash];
+    state.historySelectionAnchor = hash;
+    updateHistorySelectionView();
+  }
   closeContextMenu();
+  const selectionCount = state.historySelection.length;
+  const multiSelected = selectionCount > 1;
+  const viewDiffLabel = multiSelected
+    ? t('gitView.viewSelectedChanges', { count: selectionCount })
+    : t('gitView.viewChanges');
   const menu = document.createElement('div');
   menu.className = 'git-context-menu';
-  menu.innerHTML = commitActionItems(hash)
+  const items = [{ action: 'view-diff', label: viewDiffLabel }];
+  if (multiSelected) {
+    // 多选时只保留支持多提交的项；其余操作按单条提交语义会让人误解，先隐藏
+    items.push({ action: 'copy-selected-hashes', label: t('gitView.copySelectedHashes', { count: selectionCount }) });
+  } else {
+    items.push(...commitActionItems(hash));
+  }
+  menu.innerHTML = items
     .map(item => `<button class="git-context-item" type="button" data-commit-action="${item.action}">${escapeHtml(item.label)}</button>`)
     .join('');
   placeContextMenu(menu, event);
@@ -4902,6 +5097,47 @@ async function showCompareDiff(base, head, baseLabel, headLabel) {
   content.innerHTML = renderDiffHtml(result.diff, { truncated: !!result.truncated });
 }
 
+/**
+ * 分支管理里的「比较分支」用独立弹窗展示 diff。
+ * 分支管理弹窗一直保持打开，比较结果必须叠在它之上；如果复用面板预览区，
+ * 预览会被分支管理遮罩挡住，看起来像层级错乱。
+ */
+async function showCompareDiffDialog(base, head, baseLabel, headLabel) {
+  if (!state.repo) return;
+  const overlay = document.createElement('div');
+  overlay.className = 'modal-overlay show';
+  overlay.innerHTML = `
+    <div class="modal-container git-compare-dialog">
+      <div class="modal-title">${escapeHtml(t('gitView.branchCompareTitle'))}</div>
+      <div class="git-compare-sub">${escapeHtml(`${baseLabel || base} ↔ ${headLabel || head}`)}</div>
+      <div class="git-compare-body"><div class="workspace-panel-loading">${escapeHtml(t('gitView.loadingDiff'))}</div></div>
+      <div class="modal-actions">
+        <button class="modal-btn-cancel" type="button">${escapeHtml(t('gitView.closeDialog'))}</button>
+      </div>
+    </div>`;
+  document.body.appendChild(overlay);
+  const close = () => overlay.remove();
+  attachDialogClose(overlay, close);
+  overlay.querySelector('.modal-btn-cancel').addEventListener('click', close);
+  overlay.addEventListener('click', (event) => {
+    if (event.target === overlay) close();
+  });
+  setupDialogFullscreen(overlay, close);
+
+  const body = overlay.querySelector('.git-compare-body');
+  const result = await gitCompare(state.repo.root, base, head);
+  if (!overlay.isConnected) return;
+  if (!result || !result.success) {
+    body.innerHTML = `<div class="workspace-panel-error">${escapeHtml((result && result.error) || t('gitView.compareFailed'))}</div>`;
+    return;
+  }
+  if (!result.diff) {
+    body.innerHTML = `<div class="workspace-panel-empty">${escapeHtml(t('gitView.diffEmpty'))}</div>`;
+    return;
+  }
+  body.innerHTML = renderDiffHtml(result.diff, { truncated: !!result.truncated });
+}
+
 async function copyCommitHash(hash) {
   if (!hash) {
     showToast(t('gitView.hashMissing'), 'error');
@@ -4910,6 +5146,25 @@ async function copyCommitHash(hash) {
   try {
     await navigator.clipboard.writeText(hash);
     showToast(t('gitView.hashCopied'), 'success');
+  } catch {
+    showToast(t('gitView.operationFailed', { message: 'clipboard' }), 'error');
+  }
+}
+
+/**
+ * 批量复制所选提交的哈希（按历史列表顺序，每行一个）
+ */
+async function copySelectedCommitHashes() {
+  const hashes = state.history
+    .filter(item => state.historySelection.includes(item.hash))
+    .map(item => item.hash);
+  if (hashes.length === 0) {
+    showToast(t('gitView.hashMissing'), 'error');
+    return;
+  }
+  try {
+    await navigator.clipboard.writeText(hashes.join('\n'));
+    showToast(t('gitView.hashesCopied', { count: hashes.length }), 'success');
   } catch {
     showToast(t('gitView.operationFailed', { message: 'clipboard' }), 'error');
   }
@@ -5764,6 +6019,7 @@ async function doCheckout(branch) {
     state.historyLoaded = false;
     state.history = [];
     await loadGitStatus({ silent: true });
+    refreshBranchManageDialog();
   } finally {
     setBusy(false);
   }
@@ -5810,9 +6066,22 @@ function switchView(view) {
 }
 
 function handleListClick(event) {
+  if (event.target.closest('[data-history-selection-view]')) {
+    event.stopPropagation();
+    openHistorySelectionDiff();
+    return;
+  }
+  if (event.target.closest('[data-history-selection-clear]')) {
+    event.stopPropagation();
+    state.historySelection = [];
+    state.historySelectionAnchor = '';
+    updateHistorySelectionView();
+    return;
+  }
+
   const commitItem = event.target.closest('.git-commit-item');
   if (commitItem && commitItem.dataset.hash) {
-    openCommit(commitItem.dataset.hash);
+    handleCommitSelectionClick(event, commitItem.dataset.hash);
     return;
   }
 
@@ -5899,6 +6168,15 @@ function init() {
   const content = $('workspacePanelContent');
   if (content) {
     content.addEventListener('click', handleListClick);
+    // Shift+单击用于范围多选：拦掉 mousedown 默认行为，避免浏览器顺带把仓库文字选中
+    content.addEventListener('mousedown', (event) => {
+      if (event.shiftKey && event.target.closest('.git-commit-item')) event.preventDefault();
+    });
+    // 双击提交才进入变更预览；单击留给多选
+    content.addEventListener('dblclick', (event) => {
+      const commitItem = event.target.closest('.git-commit-item');
+      if (commitItem && commitItem.dataset.hash) openCommit(commitItem.dataset.hash);
+    });
     content.addEventListener('contextmenu', (event) => {
       // 历史提交：右键直接给出与提交详情相同的一组操作
       const commitItem = event.target.closest('.git-commit-item');
@@ -6408,6 +6686,8 @@ async function syncRepoToSession(sessionId) {
   state.history = [];
   state.historyGraph = false;
   state.collapsedDirs = {};
+  state.historySelection = [];
+  state.historySelectionAnchor = '';
   clearHistorySearch();
   closeBranchMenu();
   closeRepoMenu();
@@ -6485,6 +6765,8 @@ export function resetGitView() {
   state.historyHasMore = false;
   state.historyLimit = HISTORY_LIMIT;
   state.collapsedDirs = {};
+  state.historySelection = [];
+  state.historySelectionAnchor = '';
   state.branches = [];
   state.branchesRemotes = [];
   state.lastStatusSignature = '';

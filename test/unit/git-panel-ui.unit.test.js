@@ -638,7 +638,7 @@ describe('git-panel 渲染与 diff 预览', () => {
     expect(content.querySelectorAll('.git-commit-item')).toHaveLength(1);
     expect(content.textContent).toContain('feat: add git view');
 
-    content.querySelector('.git-commit-item').dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    content.querySelector('.git-commit-item').dispatchEvent(new MouseEvent('dblclick', { bubbles: true }));
     await flush();
 
     expect(mocks.gitShow).toHaveBeenCalledWith('/repo', 'abcdef1234567890');
@@ -1320,42 +1320,44 @@ describe('git-panel 渲染与 diff 预览', () => {
       item.dispatchEvent(new MouseEvent('click', { bubbles: true }));
       await flush();
     };
+    // 子弹窗叠加在分支管理弹窗之上，取最后追加的遮罩层即最上层弹窗
+    const topOverlay = () => [...document.querySelectorAll('.modal-overlay')].pop();
 
     await showGitView();
 
-    // 合并到当前分支
     await openManage();
-    let dialog = document.querySelector('.git-branch-manage-dialog');
+    const dialog = document.querySelector('.git-branch-manage-dialog');
     expect(dialog).toBeTruthy();
     expect(dialog.querySelectorAll('.git-branch-manage-row')).toHaveLength(2);
+
+    // 合并到当前分支：打开合并选项弹窗时，分支管理弹窗不应被销毁
     await pickAction(dialog, 'dev', 'merge');
-    document.querySelector('.modal-overlay .modal-btn-confirm')
+    expect(document.querySelector('.git-branch-manage-dialog')).toBe(dialog);
+    topOverlay().querySelector('.modal-btn-confirm')
       .dispatchEvent(new MouseEvent('click', { bubbles: true }));
     await flush();
     expect(mocks.gitMergeBranch).toHaveBeenCalledWith('/repo', 'dev', { noFf: false, squash: false });
+    expect(document.querySelector('.git-branch-manage-dialog')).toBe(dialog);
 
     // 重命名
-    await openManage();
-    dialog = document.querySelector('.git-branch-manage-dialog');
     await pickAction(dialog, 'dev', 'rename');
-    const input = document.querySelector('.modal-overlay .modal-input');
+    const input = topOverlay().querySelector('.modal-input');
     input.value = 'dev2';
-    document.querySelector('.modal-overlay .modal-btn-confirm')
+    topOverlay().querySelector('.modal-btn-confirm')
       .dispatchEvent(new MouseEvent('click', { bubbles: true }));
     await flush();
     expect(mocks.gitRenameBranch).toHaveBeenCalledWith('/repo', 'dev', 'dev2');
 
     // 删除：未合并时二次确认强制删除
-    await openManage();
-    dialog = document.querySelector('.git-branch-manage-dialog');
     await pickAction(dialog, 'dev', 'delete');
-    document.querySelector('.modal-overlay .modal-btn-confirm')
+    topOverlay().querySelector('.modal-btn-confirm')
       .dispatchEvent(new MouseEvent('click', { bubbles: true }));
     await flush();
     expect(mocks.gitDeleteBranch).toHaveBeenNthCalledWith(1, '/repo', 'dev', false);
 
-    const forceModal = document.querySelector('.modal-overlay');
-    expect(forceModal).toBeTruthy();
+    const forceModal = topOverlay();
+    expect(forceModal).not.toBe(dialog);
+    expect(forceModal.querySelector('.modal-btn-confirm')).toBeTruthy();
     forceModal.querySelector('.modal-btn-confirm')
       .dispatchEvent(new MouseEvent('click', { bubbles: true }));
     await flush();
@@ -1518,7 +1520,7 @@ describe('git-panel 渲染与 diff 预览', () => {
     document.getElementById('gitTabHistory').dispatchEvent(new MouseEvent('click', { bubbles: true }));
     await flush();
     await flush();
-    document.querySelector('.git-commit-item').dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    document.querySelector('.git-commit-item').dispatchEvent(new MouseEvent('dblclick', { bubbles: true }));
     await flush();
 
     const preview = document.getElementById('workspacePreviewContent');
@@ -1532,7 +1534,7 @@ describe('git-panel 渲染与 diff 预览', () => {
     expect(mocks.gitRevert).toHaveBeenCalledWith('/repo', 'abcdef1234567890');
 
     // 重新打开详情验证 cherry-pick
-    document.querySelector('.git-commit-item').dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    document.querySelector('.git-commit-item').dispatchEvent(new MouseEvent('dblclick', { bubbles: true }));
     await flush();
     preview.querySelector('[data-commit-action="cherry-pick"]')
       .dispatchEvent(new MouseEvent('click', { bubbles: true }));
@@ -1565,7 +1567,7 @@ describe('git-panel 渲染与 diff 预览', () => {
     await flush();
 
     // 默认 jsdom 无法测量（clientWidth 为 0）→ 全部 8 个按钮内联，「更多」隐藏
-    document.querySelector('.git-commit-item').dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    document.querySelector('.git-commit-item').dispatchEvent(new MouseEvent('dblclick', { bubbles: true }));
     await flush();
     const preview = document.getElementById('workspacePreviewContent');
     const row = preview.querySelector('[data-actions-row]');
@@ -2229,7 +2231,7 @@ describe('git-panel 渲染与 diff 预览', () => {
     const openDetail = async () => {
       document.getElementById('gitTabHistory').dispatchEvent(new MouseEvent('click', { bubbles: true }));
       await flush();
-      document.querySelector('.git-commit-item').dispatchEvent(new MouseEvent('click', { bubbles: true }));
+      document.querySelector('.git-commit-item').dispatchEvent(new MouseEvent('dblclick', { bubbles: true }));
       await flush();
     };
 

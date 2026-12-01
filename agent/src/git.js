@@ -2028,11 +2028,14 @@ export async function mergeBranch(repoRoot, name, options = {}) {
   }
   const info = await getBranches(repoRoot);
   if (info.error) return { ok: false, code: 'failed', error: info.error };
-  if (!info.branches.some(item => item.name === branch)) {
+  // 本地分支和远程跟踪分支（如 origin/dev）都可以合并到当前分支
+  const isLocal = info.branches.some(item => item.name === branch);
+  const isRemote = (info.remotes || []).some(item => item.name === branch);
+  if (!isLocal && !isRemote) {
     return { ok: false, code: 'not_found', error: 'branch not found' };
   }
   if (info.detached) return { ok: false, code: 'detached_head', error: 'detached head' };
-  if (info.current === branch) {
+  if (isLocal && info.current === branch) {
     return { ok: false, code: 'same_branch', error: 'cannot merge current branch' };
   }
   const args = ['merge', '--no-edit'];

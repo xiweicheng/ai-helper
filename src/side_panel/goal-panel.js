@@ -85,6 +85,7 @@ export function renderGoalBar() {
   const goalIdle = enabled && !!goal && (goal.status === 'paused' || goal.status === 'budget_limited');
   if (els.group) els.group.dataset.goalIdle = goalIdle ? '1' : '';
   const shouldShow = enabled || (goal && !isFinished(goal));
+  els.close.style.display = enabled ? '' : 'none';
   els.bar.style.display = shouldShow ? '' : 'none';
   if (!shouldShow) return;
 
@@ -360,6 +361,7 @@ export function initGoalPanel() {
     pause: el('goalBarPauseBtn'),
     resume: el('goalBarResumeBtn'),
     clear: el('goalBarClearBtn'),
+    close: el('goalBarCloseBtn'),
   };
 
   els.toggle.checked = !!state.goalMode;
@@ -395,6 +397,11 @@ export function initGoalPanel() {
         }
       }
     }
+  });
+
+  // 与直接熄灭 🎯 走同一条路径：暂停未结束目标、收回放行授权，并同步更多菜单里的镜像开关。
+  els.close.addEventListener('click', () => {
+    if (els.toggle.checked) els.toggle.click();
   });
 
   els.edit.addEventListener('click', async () => {

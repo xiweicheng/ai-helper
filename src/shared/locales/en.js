@@ -659,6 +659,7 @@ export default {
     pause: 'Pause',
     resume: 'Resume',
     clear: 'Clear',
+    close: 'Turn off goal mode',
     editTitle: 'Edit goal',
     editPrompt: 'Describe the goal in one sentence, as specific as possible:',
     disabledHint: 'Goal mode is disabled in settings',

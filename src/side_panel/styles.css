@@ -2755,7 +2755,7 @@ body {
   display: flex;
   align-items: center;
   gap: 8px;
-  margin: 0 0 6px;
+  margin: 0 8px 6px;
   padding: 6px 10px;
   min-width: 0;
   border: 1px solid rgba(var(--brand-rgb), 0.28);
@@ -2844,6 +2844,18 @@ body {
   color: var(--danger-500);
   border-color: rgba(var(--danger-rgb), 0.4);
   background: rgba(var(--danger-rgb), 0.1);
+}
+.goal-bar-close {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: none;
+  border-radius: 4px;
+  font-size: 18px;
+  line-height: 1;
 }
 
 /* 隐藏标签区域滚动条 */
@@ -7201,10 +7213,18 @@ body {
   padding-right: 28px;
 }
 
-/* 同时有全屏按钮（文件历史 / Blame）时，把 × 让到全屏按钮左侧，避免重叠 */
+/* 同时有全屏按钮（文件历史 / Blame / 分支比较）时：× 固定在最右侧，全屏按钮让到它左侧，避免重叠 */
 .modal-container.has-close-btn:has(.git-dialog-fullscreen-btn) > .modal-close-btn {
   top: 12px;
+  right: 12px;
+}
+
+.modal-container.has-close-btn:has(.git-dialog-fullscreen-btn) > .git-dialog-fullscreen-btn {
   right: 44px;
+}
+
+.modal-container.has-close-btn:has(.git-dialog-fullscreen-btn) > .modal-title {
+  padding-right: 72px;
 }
 
 .modal-container {
@@ -15514,6 +15534,33 @@ body {
   color: var(--danger-500);
 }
 
+/* 分支比较：叠加在分支管理弹窗之上，独立滚动展示 diff */
+.git-compare-dialog {
+  width: min(760px, 92vw);
+  max-width: 760px;
+  max-height: 82vh;
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+}
+
+.git-compare-sub {
+  margin-top: 4px;
+  color: var(--text-secondary);
+  font-size: 12px;
+  word-break: break-all;
+}
+
+.git-compare-body {
+  flex: 1;
+  min-height: 160px;
+  margin: 10px 0;
+  overflow: auto;
+  border: 1px solid var(--border-default);
+  border-radius: 6px;
+  background: var(--bg-primary);
+}
+
 /* 标签弹窗 */
 .git-tag-dialog {
   width: 420px;
@@ -16370,6 +16417,9 @@ body {
 /* Git 提交历史 */
 .git-history {
   padding: 4px 6px 10px;
+  /* 列表行支持 Shift/Ctrl 多选：禁止浏览器原生文本选择，避免 Shift+单击把文字选中 */
+  user-select: none;
+  -webkit-user-select: none;
 }
 
 /* 拓扑模式：固定行高且去掉上下 padding，保证分支线跨行连续 */
@@ -16448,6 +16498,78 @@ body {
 
 .git-commit-item:hover {
   background: var(--bg-hover);
+}
+
+/* 历史提交多选：选中行高亮 + 顶部操作条（单击选择、双击预览） */
+.git-commit-item.selected {
+  background: rgba(var(--info-rgb), 0.18);
+  box-shadow: inset 3px 0 0 var(--info-500);
+}
+
+.git-commit-item.selected:hover {
+  background: rgba(var(--info-rgb), 0.24);
+}
+
+.git-history-selection-bar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  position: sticky;
+  top: 0;
+  z-index: 3;
+  margin: 0 0 4px;
+  padding: 4px 6px;
+  border-radius: 5px;
+  background: var(--bg-surface);
+  box-shadow: 0 2px 6px var(--shadow-md);
+}
+
+.git-history-selection-count {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 11px;
+  color: var(--text-secondary);
+}
+
+.git-history-selection-btn {
+  flex-shrink: 0;
+  padding: 3px 8px;
+  border: 1px solid var(--border-default);
+  border-radius: 5px;
+  background: var(--bg-surface);
+  color: var(--text-primary);
+  font-family: inherit;
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.git-history-selection-btn:hover {
+  background: var(--bg-hover);
+}
+
+.git-history-selection-btn[data-history-selection-view] {
+  border-color: transparent;
+  background: var(--brand-fill);
+  color: var(--text-inverse);
+}
+
+.git-history-selection-commit {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  margin-top: 8px;
+  padding: 6px 8px;
+  border-radius: 5px;
+  background: var(--bg-sunken);
+  font-size: 12px;
+  color: var(--text-primary);
+}
+
+.git-history-selection-commit code {
+  color: var(--text-secondary);
 }
 
 .git-commit-row {
@@ -17028,9 +17150,10 @@ body {
   color: var(--info-500);
 }
 
-/* 文件历史 / Blame 弹窗：全屏态铺满视口，列表区自适应填充剩余高度 */
+/* 文件历史 / Blame / 分支比较弹窗：全屏态铺满视口，内容区自适应填充剩余高度 */
 .git-file-history-dialog.fullscreen,
-.git-blame-dialog.fullscreen {
+.git-blame-dialog.fullscreen,
+.git-compare-dialog.fullscreen {
   width: 100vw;
   max-width: none;
   height: 100vh;
@@ -17042,7 +17165,8 @@ body {
 }
 
 .git-file-history-dialog.fullscreen .git-file-history-list,
-.git-blame-dialog.fullscreen .git-blame-list {
+.git-blame-dialog.fullscreen .git-blame-list,
+.git-compare-dialog.fullscreen .git-compare-body {
   flex: 1;
   min-height: 0;
   max-height: none;
@@ -18033,6 +18157,48 @@ body {
   background: rgba(var(--info-rgb), 0.12) !important;
   border-color: var(--info-500) !important;
   box-shadow: inset 0 0 0 2px var(--info-500);
+}
+
+/* 多选拖拽的自定义幻象（setDragImage）：首项名 + 数量徽章。
+   必须挂在文档内且不可 display:none（否则快照为空），用负坐标离屏 */
+.workspace-drag-ghost {
+  position: fixed;
+  top: -1000px;
+  left: 0;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 260px;
+  padding: 6px 10px;
+  background: rgba(var(--surface-rgb), 1);
+  border: 1px solid var(--info-500);
+  border-radius: 6px;
+  box-shadow: 0 4px 16px rgba(var(--overlay-rgb), 0.25);
+  font-size: 12px;
+  color: var(--text-primary);
+  pointer-events: none;
+  z-index: 99999;
+}
+
+.workspace-drag-ghost-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.workspace-drag-ghost-count {
+  flex-shrink: 0;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: 9px;
+  background: var(--info-500);
+  color: var(--text-on-brand);
+  font-size: 11px;
+  font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
 }
 
 .workspace-file-size {
