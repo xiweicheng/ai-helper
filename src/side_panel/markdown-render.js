@@ -797,6 +797,57 @@ function getMermaidErrorDetail(err) {
 
 const MERMAID_RENDER_MAX_RETRIES = 2;
 
+/** 语法类错误可尝试改写源码修复；「No diagram type detected」属版本能力缺失，改写无效 */
+const MERMAID_SYNTAX_ERROR_RE = /(Parse error|syntax error|Lexical error)/i;
+
+/** 取图类型：跳过 %%{init}%% 指令与 %% 注释后的第一条语句，如 flowchart / xychart-beta */
+function getMermaidDiagramType(source) {
+  const firstLine = source.split('\n').map((line) => line.trim()).find((line) => line && !line.startsWith('%%'));
+  return firstLine ? firstLine.split(/[\s{]/)[0].toLowerCase() : '';
+}
+
+/**
+ * 修复 AI 生成源码里「已确认会导致解析失败、且改写后能正常解析」的写法。
+ * 只做确定性替换；无可修复项时原样返回，由调用方按失败处理。
+ */
+export function repairMermaidSource(source) {
+  if (typeof source !== 'string' || !source) return source;
+
+  const diagramType = getMermaidDiagramType(source);
+  let fixed = source;
+
+  // 流程图标签里的 \" 不是合法转义，双引号要用实体 #quot;
+  fixed = fixed.replace(/\\"/g, '#quot;');
+
+  // click 的 URL 不能用反引号包裹，否则会被词法成 MD_STR
+  fixed = fixed.replace(/^(\s*click\s+\S+\s+)"`([^`]*)`"/gm, '$1"$2"');
+
+  // xychart 的 x 轴分类标签必须加引号，裸中文会词法失败
+  if (diagramType === 'xychart-beta' || diagramType === 'xychart') {
+    fixed = fixed.replace(/^(\s*x-axis\s+)\[(.*)\]\s*$/gm, (match, prefix, inner) => {
+      const labels = inner.split(',').map((label) => label.trim()).filter(Boolean);
+      if (labels.length === 0) return match;
+      const quoted = labels.map((label) => (/^".*"$/.test(label) ? label : `"${label.replace(/"/g, '')}"`));
+      return `${prefix}[${quoted.join(', ')}]`;
+    });
+  }
+
+  // requirement 的 id/text 值不支持裸中文和连字符，统一加引号
+  if (diagramType === 'requirementdiagram') {
+    fixed = fixed.replace(/^(\s*(?:id|text)\s*:\s*)(.+)$/gm, (match, prefix, value) => {
+      const trimmed = value.trim();
+      return /^".*"$/.test(trimmed) ? match : `${prefix}"${trimmed.replace(/"/g, '#quot;')}"`;
+    });
+  }
+
+  // mindmap 里节点名恰好是 Mindmap 时会被词法成关键字（首行图类型无缩进，不受影响）
+  if (diagramType === 'mindmap') {
+    fixed = fixed.replace(/^(\s+)mindmap\s*$/gim, '$1"Mindmap"');
+  }
+
+  return fixed;
+}
+
 /**
  * 取容器里「真正的图表 SVG」。
  * 不能直接用 container.querySelector('svg')：工具栏的复制按钮里也有一个 svg 图标，
@@ -813,9 +864,10 @@ function getChartSvg(container) {
 /**
  * 渲染单个 mermaid 容器（带重试）
  * 注意：mermaid.run() 失败时会修改 DOM 内容（替换为错误展示），
- * 因此需要在渲染前保存原始内容，重试时恢复
+ * 因此需要在渲染前保存原始内容，重试时恢复。
+ * 语法错误会先用 repairMermaidSource 改写一次再重试；data-raw-code 始终保持原始源码。
  */
-async function renderSingleMermaid(container, retries = MERMAID_RENDER_MAX_RETRIES) {
+export async function renderSingleMermaid(container, retries = MERMAID_RENDER_MAX_RETRIES) {
   // 已有图表 SVG（例如从虚拟 DOM 缓存恢复），跳过重渲染，直接复用
   if (getChartSvg(container)) {
     return { success: true };
@@ -824,11 +876,14 @@ async function renderSingleMermaid(container, retries = MERMAID_RENDER_MAX_RETRI
   // 保存原始内容：优先使用 data-raw-code 属性（不受 DOM 修改影响）
   const rawCode = container.getAttribute('data-raw-code');
   const originalContent = rawCode ? decodeURIComponent(rawCode) : (container.textContent || '');
+  let source = originalContent;
+  let repairTried = false;
 
   for (let attempt = 0; attempt <= retries; attempt++) {
-    // 重试前恢复原始内容（mermaid.run 失败会修改 DOM）
+    // 重试前恢复内容（mermaid.run 失败会修改 DOM）；不清理 data-processed 会被跳过
     if (attempt > 0) {
-      container.textContent = originalContent;
+      container.textContent = source;
+      container.removeAttribute('data-processed');
     }
 
     try {
@@ -837,6 +892,23 @@ async function renderSingleMermaid(container, retries = MERMAID_RENDER_MAX_RETRI
       return { success: true };
     } catch (err) {
       const detail = getMermaidErrorDetail(err);
+      // AI 生成的语法常有可确定性修复的写法问题，先改写一次再重试
+      if (!repairTried && MERMAID_SYNTAX_ERROR_RE.test(detail)) {
+        repairTried = true;
+        const repairedSource = repairMermaidSource(originalContent);
+        if (repairedSource && repairedSource !== originalContent) {
+          source = repairedSource;
+          container.textContent = source;
+          container.removeAttribute('data-processed');
+          try {
+            await withSvgSizeGuard(() => mermaid.run({ nodes: [container] }));
+            logger.debug('[SidePanel] Mermaid rendered after source repair');
+            return { success: true };
+          } catch (repairErr) {
+            logger.debug('[SidePanel] Mermaid still failed after source repair:', getMermaidErrorDetail(repairErr));
+          }
+        }
+      }
       // 某些错误重试无意义（如语法错误），直接返回失败
       const noRetry = /(Parse error|syntax error|Lexical error|No diagram type detected)/i;
       if (noRetry.test(detail) || attempt >= retries) {

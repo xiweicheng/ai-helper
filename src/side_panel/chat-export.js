@@ -4,9 +4,9 @@
 // 刻意不接扩展主题——导出物需在任意宿主环境保持白底可读，且多为 var() 无效上下文（对象字面量/canvas）。
 
 import { showToast } from './utils.js';
-import { formatMarkdown, tableRowCells, extractTableBlocks } from './markdown-render.js';
+import { formatMarkdown, tableRowCells, extractTableBlocks, renderSingleMermaid } from './markdown-render.js';
 import { resolveExportFileName, normalizeExportMarkdown } from './export-filename.js';
-import { loadPdfExportLibs, loadHtml2Canvas, withSvgSizeGuard } from './libs-loader.js';
+import { loadPdfExportLibs, loadHtml2Canvas } from './libs-loader.js';
 import logger from '../shared/logger.js';
 import { t, registerTranslations } from '../shared/i18n.js';
 
@@ -573,10 +573,11 @@ export async function renderMermaidInContainer(container) {
   for (const el of mermaidElements) {
     // 跳过已渲染的（已有 SVG 子元素）
     if (el.querySelector('svg')) continue;
-    try {
-      await withSvgSizeGuard(() => mermaid.run({ nodes: [el] }));
-    } catch (e) {
-      logger.warn('[SidePanel] exporthour mermaid render failed:', e);
+    // 复用主渲染路径：失败时自动修复一次源码再重试
+    // 语法错误属用户内容问题，与聊天渲染一致只打 debug，避免进扩展「错误」页
+    const result = await renderSingleMermaid(el);
+    if (!result.success) {
+      logger.debug('[SidePanel] exporthour mermaid render failed:', result.detail);
     }
   }
 }

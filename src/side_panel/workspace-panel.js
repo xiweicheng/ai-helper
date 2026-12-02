@@ -24,11 +24,11 @@ import state from './state.js';
 import { isWorkdirSwitchBlocked } from './workdir-switch-lock.js';
 import { renderFilePreviews } from './file-extract.js';
 import { renderImagePreviews } from './image-helpers.js';
-import { formatMarkdown, tableRowCells, extractTableBlocks, renderMermaidCharts, addCodeCopyButtons, addMermaidControls, addTableToolbarEvents, cleanTableForClipboard } from './markdown-render.js';
+import { formatMarkdown, tableRowCells, extractTableBlocks, renderMermaidCharts, addCodeCopyButtons, addMermaidControls, addTableToolbarEvents, cleanTableForClipboard, renderSingleMermaid } from './markdown-render.js';
 import { hideMessageToc } from './message-toc.js';
 // chat-export 的 mermaid/docx 辅助改为按需加载：它的顶层 docx 依赖会把 MB 级代码
 // 拖进 side_panel 首屏 chunk（PERF-05）
-import { loadPdfExportLibs, loadHtml2Canvas, withSvgSizeGuard } from './libs-loader.js';
+import { loadPdfExportLibs, loadHtml2Canvas } from './libs-loader.js';
 
 import DOMPurify from 'dompurify';
 import { t, registerTranslations, getLanguage } from '../shared/i18n.js';
@@ -4896,15 +4896,10 @@ async function renderMermaidChartsInContainer(container) {
   const mermaidElements = container.querySelectorAll('.mermaid');
   for (const el of mermaidElements) {
     if (el.querySelector('svg')) continue;
-    const rawCode = el.getAttribute('data-raw-code');
-    const originalContent = rawCode ? decodeURIComponent(rawCode) : (el.textContent || '');
-    try {
-      await withSvgSizeGuard(() => mermaid.run({ nodes: [el] }));
-      if (typeof addMermaidControls === 'function') {
-        addMermaidControls(el);
-      }
-    } catch (err) {
-      el.textContent = originalContent;
+    // 复用主渲染路径：失败时自动修复一次源码再重试
+    const result = await renderSingleMermaid(el);
+    if (result.success && typeof addMermaidControls === 'function') {
+      addMermaidControls(el);
     }
   }
 }
