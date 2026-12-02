@@ -293,7 +293,8 @@ describe('「继续执行」入口：单一实现 + 选择器兼容 budget 语�
   });
 
   test('会话重建路径透传 resumable（写死 false 会把入口整条丢掉）', () => {
-    expect(PANEL_INDEX_SRC).toMatch(/restoreMessageFromHtml\(msg\.htmlContent, msg\.messageId, msg\.resumable\)/);
+    // 第 4 个参数 suppressCompactionDivider 只控制分隔条渲染时机，不影响 resumable 透传
+    expect(PANEL_INDEX_SRC).toMatch(/restoreMessageFromHtml\(msg\.htmlContent, msg\.messageId, msg\.resumable(?:, true)?\)/);
     expect(PANEL_INDEX_SRC).toMatch(/addMessage\([^;]*msg\.resumable \|\| false, msg\.timestamp \?\? null\);/);
   });
 

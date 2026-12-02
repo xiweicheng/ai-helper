@@ -6,7 +6,7 @@
 import { showToast } from './utils.js';
 import { formatMarkdown, tableRowCells, extractTableBlocks } from './markdown-render.js';
 import { resolveExportFileName, normalizeExportMarkdown } from './export-filename.js';
-import { loadPdfExportLibs, loadHtml2Canvas } from './libs-loader.js';
+import { loadPdfExportLibs, loadHtml2Canvas, withSvgSizeGuard } from './libs-loader.js';
 import logger from '../shared/logger.js';
 import { t, registerTranslations } from '../shared/i18n.js';
 
@@ -574,7 +574,7 @@ export async function renderMermaidInContainer(container) {
     // 跳过已渲染的（已有 SVG 子元素）
     if (el.querySelector('svg')) continue;
     try {
-      await mermaid.run({ nodes: [el] });
+      await withSvgSizeGuard(() => mermaid.run({ nodes: [el] }));
     } catch (e) {
       logger.warn('[SidePanel] exporthour mermaid render failed:', e);
     }

@@ -78,7 +78,9 @@ function iconForRoot(kind) {
  * @param {string} [options.platformName] 平台展示名（Windows/macOS/Linux）
  * @param {string} [options.hostname] Agent 主机名
  * @param {Function} options.listDirs (path) => Promise<payload>
- * @param {Function} options.onSelect (path) => void
+ * @param {Function} options.onSelect (path) => void 选中并关闭视图
+ * @param {Function} [options.onHighlight] (path) => void 单击/键盘选中即回填（不关闭视图）
+ * @param {Function} [options.onSwitch] (path) => void 行内 ✓：选中并直接完成切换
  * @param {Function} [options.onClose] 视图关闭后回调（恢复列表视图）
  * @param {boolean} [options.canUseNative] 是否展示「改用系统对话框」
  * @param {Function} [options.onUseNative] 点击原生弹窗入口
@@ -92,6 +94,8 @@ export function createWorkdirBrowserView(options) {
     hostname = '',
     listDirs,
     onSelect,
+    onHighlight,
+    onSwitch,
     onClose,
     canUseNative = false,
     onUseNative,
@@ -200,11 +204,11 @@ export function createWorkdirBrowserView(options) {
       const selected = state.selectedPath && item.path === state.selectedPath;
       const icon = rootMode ? iconForRoot(item.kind) : '📁';
       const linkTag = item.link ? `<span class="wdb-link">${escapeHtml(t('workspace.browseLinkTag'))}</span>` : '';
-      // 行内快捷入口：悬停或选中该行时出现在最右侧，作用等同底部「选择此目录」
+      // 行内快捷入口：悬停或选中该行时出现在最右侧，点击直接完成切换（一步到位）
       // （根节点层是导航入口，不提供选择动作）
       const pickBtn = rootMode
         ? ''
-        : `<span class="wdb-pick" role="button" data-pick="1" title="${escapeHtml(t('workspace.browseChooseDir'))}" aria-label="${escapeHtml(t('workspace.browseChooseDir'))}">✓</span>`;
+        : `<span class="wdb-pick" role="button" data-pick="1" title="${escapeHtml(t('workspace.browseSwitchDir'))}" aria-label="${escapeHtml(t('workspace.browseSwitchDir'))}">✓</span>`;
       return `<button type="button" class="wdb-item${selected ? ' selected' : ''}" role="option" aria-selected="${selected ? 'true' : 'false'}" data-path="${escapeHtml(item.path)}" data-root="${rootMode ? '1' : '0'}" title="${escapeHtml(item.path)}">`
         + `<span class="wdb-item-icon">${icon}</span>`
         + `<span class="wdb-item-name">${escapeHtml(item.name)}</span>${linkTag}${pickBtn}</button>`;
@@ -251,6 +255,9 @@ export function createWorkdirBrowserView(options) {
       itemEl.classList.toggle('selected', on);
       itemEl.setAttribute('aria-selected', on ? 'true' : 'false');
     });
+    // 单击/键盘选中即回填到弹窗的路径输入框，用户随后点「切换」即可；
+    // 不关闭视图，双击进入下一层与底部按钮都不受影响
+    if (typeof onHighlight === 'function') onHighlight(path);
     renderFooter();
   }
 
@@ -303,14 +310,14 @@ export function createWorkdirBrowserView(options) {
     load(btn.dataset.path);
   });
 
-  // 目录项：单击选中、双击进入下一层（与系统目录列表习惯一致）、行内 ✓ 快捷回填；
-  // 根节点层单击即进入。底部「选择此目录」保留为第二个回填入口。
+  // 目录项：单击即回填路径输入框（不关视图）、双击进入下一层（与系统目录列表习惯一致）、
+  // 行内 ✓ 直接完成切换；根节点层单击即进入。底部「选择此目录」为回填并返回。
   refs.list.addEventListener('click', (e) => {
     const isRepeat = e.detail >= 2;
     const pickBtn = e.target.closest('.wdb-pick');
     if (pickBtn) {
       const host = pickBtn.closest('.wdb-item');
-      if (host) choosePath(host.dataset.path);
+      if (host) switchPath(host.dataset.path);
       return;
     }
     const itemEl = e.target.closest('.wdb-item');
@@ -378,6 +385,16 @@ export function createWorkdirBrowserView(options) {
     if (!path) return;
     if (typeof onSelect === 'function') onSelect(path);
     close();
+  }
+  /** 行内 ✓：选中并直接完成切换；未提供 onSwitch 时退回「回填并返回」 */
+  function switchPath(path) {
+    if (!path) return;
+    close();
+    if (typeof onSwitch === 'function') {
+      onSwitch(path);
+      return;
+    }
+    if (typeof onSelect === 'function') onSelect(path);
   }
   refs.choose.addEventListener('click', () => {
     choosePath(state.selectedPath || state.currentPath);

@@ -52,7 +52,6 @@ let migrated = false;
  */
 export async function init() {
   if (migrated) return;
-  await idb.ensureMigration();
   migrated = true;
 
   // 清理会话已删除但 key 仍残留的 session 维度存储
@@ -68,8 +67,11 @@ const SESSION_SCOPED_KEY_PREFIXES = ['scrollPosition_', 'gitSelectedRepo_', 'wor
  */
 async function cleanupOrphanSessionKeys() {
   try {
-    const sessions = await idb.getAllSessions();
-    const validIds = new Set(sessions.map(s => s.id));
+    // 只需要 id：优先读摘要库，避免把回收站里的大历史整体反序列化（启动热路径）
+    let sessions = null;
+    try { sessions = await idb.getAllSessionSummaries(); } catch { /* 回退全量读 */ }
+    const list = sessions ?? await idb.getAllSessions();
+    const validIds = new Set(list.map(s => s.id));
     // 'default' 是 scrollPosition 的 fallback key，始终保留
     validIds.add('default');
 
@@ -215,10 +217,11 @@ export async function saveCurrentSession() {
     return false;
   }
 
-  // 保存前的历史指纹：只有对话内容真的变化才刷新 updatedAt。
-  // switchToSession 会保存「切走的会话」，但用户只是点开看一眼不算一次更新；
-  // 以前无条件写 now，导致按「最近更新」排序时每点一次会话列表顺序就跳一次。
-  const historyBefore = historySignature(currentSession.messageHistory);
+  // 保存前的快照：用于「无变化就不写库」的脏检查。
+  // 背景：switchToSession 会先保存「切走的会话」，用户只是点开看一眼并不会改任何东西；
+  // 以前无条件读整条 + 写整条（messageHistory 可能到 MB 级），切会话时产生严重写放大。
+  const before = snapshotPersistedFields(currentSession);
+  const sigBefore = historySignature(currentSession.messageHistory);
 
   // 更新当前会话数据
   currentSession.model = state.currentModel;
@@ -241,7 +244,12 @@ export async function saveCurrentSession() {
     currentSession.workdirAgentId = state.sessionWorkdir ? (state.workdirAgentId || null) : null;
   }
 
-  currentSession.messageHistory = serializeMessageHistory(state.messageHistory);
+  const newHistory = serializeMessageHistory(state.messageHistory);
+  // 先做 O(n) 的轻量指纹比较；指纹相同才做逐字段深比较（纯切换才走深比较），
+  // 避免「每次切换都把整段历史重写一遍」。
+  const sigChanged = historySignature(state.messageHistory) !== sigBefore;
+  const historyChanged = sigChanged || !samePersistedHistory(currentSession.messageHistory, newHistory);
+  currentSession.messageHistory = newHistory;
 
   // 更新标题（取第一条用户消息的前 50 个字符）
   // 分叉/复制的会话保留其自定义标题（含"- 分叉"/"- 副本"后缀），不自动覆盖
@@ -253,9 +261,14 @@ export async function saveCurrentSession() {
     }
   }
 
+  // 没有任何持久化字段变化：不落库（纯切换 / 重绘 / 打开看一眼）
+  if (!historyChanged && isSamePersistedFields(before, snapshotPersistedFields(currentSession))) {
+    return true;
+  }
+
   // 会话时间戳语义是「最近一次对话更新」，不是「最近一次保存」。
   // 纯切换 / 重绘触发的保存不改历史，就不该把时间改成 now（否则排序会来回跳）。
-  if (historySignature(currentSession.messageHistory) !== historyBefore) {
+  if (historyChanged) {
     currentSession.updatedAt = new Date().toISOString();
   }
 
@@ -263,6 +276,80 @@ export async function saveCurrentSession() {
   if (!saved) {
     logger.error('[SessionStore] putSession failed, sessionId:', state.activeSessionId);
     return false;
+  }
+  return true;
+}
+
+/**
+ * 保存脏检查用的标量字段快照（不含 messageHistory，历史单独用指纹+深比较）
+ */
+function snapshotPersistedFields(session) {
+  return {
+    model: session.model,
+    useTools: session.useTools,
+    enabledTools: JSON.stringify(session.enabledTools ?? null),
+    agentId: session.agentId ?? null,
+    temperature: session.temperature,
+    topP: session.topP,
+    compaction: JSON.stringify(session.contextCompaction ?? null),
+    goalMode: !!session.goalMode,
+    workdir: session.workdir ?? null,
+    workdirAgentId: session.workdirAgentId ?? null,
+    title: session.title,
+  };
+}
+
+/** 两份标量快照是否完全一致 */
+function isSamePersistedFields(a, b) {
+  return a.model === b.model
+    && a.useTools === b.useTools
+    && a.enabledTools === b.enabledTools
+    && a.agentId === b.agentId
+    && a.temperature === b.temperature
+    && a.topP === b.topP
+    && a.compaction === b.compaction
+    && a.goalMode === b.goalMode
+    && a.workdir === b.workdir
+    && a.workdirAgentId === b.workdirAgentId
+    && a.title === b.title;
+}
+
+/**
+ * 逐字段比较磁盘历史与即将写入的历史（字段口径与 serializeMessageHistory 一致）。
+ * 只在轻量指纹相同后才调用，属「可能无变化」路径的确认，避免把同长度但内容不同的
+ * 编辑误判为无变化而丢写。
+ */
+function samePersistedHistory(a, b) {
+  const x = Array.isArray(a) ? a : [];
+  const y = Array.isArray(b) ? b : [];
+  if (x.length !== y.length) return false;
+  for (let i = 0; i < x.length; i++) {
+    const p = x[i] || {};
+    const q = y[i] || {};
+    if (p.role !== q.role) return false;
+    // content 可能是字符串，也可能是多模态数组（文本 + 图片）。数组从 IndexedDB 读回后
+    // 一定是新对象，不能用引用比较，否则含附件的会话会被永久判为「有变化」而反复整条写库。
+    if (Array.isArray(p.content) || Array.isArray(q.content)) {
+      if (JSON.stringify(p.content ?? null) !== JSON.stringify(q.content ?? null)) return false;
+    } else if ((p.content || '') !== (q.content || '')) {
+      return false;
+    }
+    if ((p.htmlContent || '') !== (q.htmlContent || '')) return false;
+    if ((p.messageId || '') !== (q.messageId || '')) return false;
+    if ((p.callId || '') !== (q.callId || '')) return false;
+    if ((p.timestamp || '') !== (q.timestamp || '')) return false;
+    if ((p.reflectionScore ?? null) !== (q.reflectionScore ?? null)) return false;
+    if (!!p.wasRevised !== !!q.wasRevised) return false;
+    if (!!p.resumable !== !!q.resumable) return false;
+    if (!!p.resumed !== !!q.resumed) return false;
+    const pe = p.executionLog || [];
+    const qe = q.executionLog || [];
+    if (pe.length !== qe.length) return false;
+    if (pe.length && JSON.stringify(pe) !== JSON.stringify(qe)) return false;
+    const pb = p.contextBubbles;
+    const qb = q.contextBubbles;
+    if ((pb?.length || 0) !== (qb?.length || 0)) return false;
+    if (pb?.length && JSON.stringify(pb) !== JSON.stringify(qb)) return false;
   }
   return true;
 }
@@ -648,7 +735,11 @@ export async function switchToSession(sessionId) {
  * 删除指定会话
  */
 export async function deleteStoreSession(sessionId) {
-  const allSessions = await idb.getAllSessions();
+  // 仅用于计算「就近激活」的相邻会话：摘要足够（order/createdAt 都是标量字段），
+  // 不读 messageHistory，避免删除时把全部会话正文拉进内存。
+  let summaries = null;
+  try { summaries = await idb.getAllSessionSummaries(); } catch { /* 回退全量读 */ }
+  const allSessions = summaries ?? await idb.getAllSessions();
   const activeId = await idb.getActiveSessionId();
 
   // 同步清理该会话的文档图片快照中转存储（失败不阻断删除）
@@ -821,7 +912,10 @@ export async function reorderSessions(orderedIds) {
  * 恢复归档会话时用它落位，避免与既有 order 撞号后排序结果不确定。
  */
 async function nextSessionOrder() {
-  const all = await idb.getAllSessions();
+  // 只取 order：摘要即可，避免为算一个序号读全部历史
+  let summaries = null;
+  try { summaries = await idb.getAllSessionSummaries(); } catch { /* 回退全量读 */ }
+  const all = summaries ?? await idb.getAllSessions();
   let max = -1;
   for (const s of all) {
     if (s.archivedAt || s.deletedAt) continue;
@@ -935,7 +1029,10 @@ export async function trashSession(sessionId) {
  * 与 deleteStoreSession 的“就近激活”口径一致，但排除归档 / 回收站会话。
  */
 async function nextActiveIdAfterRemoval(removedId) {
-  const all = await idb.getAllSessions();
+  // 只用于挑相邻会话：摘要字段（order/createdAt/archivedAt/deletedAt）足够
+  let summaries = null;
+  try { summaries = await idb.getAllSessionSummaries(); } catch { /* 回退全量读 */ }
+  const all = summaries ?? await idb.getAllSessions();
   const sorted = [...all].sort((a, b) => {
     if (a.order !== undefined && b.order !== undefined) return a.order - b.order;
     if (a.order !== undefined) return -1;

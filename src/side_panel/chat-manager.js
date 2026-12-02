@@ -536,7 +536,8 @@ async function _loadChatHistoryImpl() {
       
       // 如果有保存的 HTML 内容（流式消息），直接恢复完整 DOM
       if (msg.htmlContent) {
-        restoreMessageFromHtml(msg.htmlContent, msg.messageId, msg.resumable);
+        // 分隔条由下方循环结束后统一渲染一次
+        restoreMessageFromHtml(msg.htmlContent, msg.messageId, msg.resumable, true);
       } else {
         const attachedFiles = (msg.contextBubbles || []).filter(b => b.type === 'file').map(b => ({
           name: b.name,
@@ -2186,7 +2187,6 @@ export function addMessage(role, content, scroll = true, executionLog = [], refl
     if (declaredList.length) messageDiv.dataset.declaredArtifacts = JSON.stringify(declaredList);
     // 同步预过滤已删除的产物，确保 badge 初始计数准确
     preFilterDeletedArtifacts(artifacts);
-    console.log('[addMessage] executionLog entries:', executionLog?.length, '| agent_file entries:', executionLog?.filter(e => e.nodeType === 'tool_exec' && e.action?.name === 'agent_file').length, '| artifacts:', artifacts.length);
     if (artifacts.length > 0) {
       const artifactsBtn = document.createElement('button');
       artifactsBtn.className = 'artifacts-btn';
@@ -2842,7 +2842,7 @@ function rebindArtifactsButton(messageEl) {
  * 从保存的 HTML 恢复消息（用于流式消息的持久化恢复）
  * @param {string} htmlContent - 消息的 outerHTML
  */
-export function restoreMessageFromHtml(htmlContent, messageId = null, resumable = false) {
+export function restoreMessageFromHtml(htmlContent, messageId = null, resumable = false, suppressCompactionDivider = false) {
   const chatContainer = document.getElementById('chatContainer');
   if (!chatContainer || !htmlContent) return;
 
@@ -3173,8 +3173,9 @@ export function restoreMessageFromHtml(htmlContent, messageId = null, resumable 
   // 随 HTML 一并带回但无人再读）点击即时生效，不再需要"清标志 + 重扫重绑"。
   
   chatContainer.appendChild(messageEl);
-  // 渲染压缩分隔条（恢复渲染后）
-  renderCompactionDivider();
+  // 渲染压缩分隔条（恢复渲染后）。批量重建时由调用方在循环结束后统一调用一次，
+  // 避免每条消息都做一次 document 全表扫描（O(n²)）。
+  if (!suppressCompactionDivider) renderCompactionDivider();
 }
 
 /**

@@ -137,6 +137,20 @@ describe('createWorkdirBrowserView', () => {
     expect(onClose).toHaveBeenCalled();
   });
 
+  it('单击目录行即回填输入框，不关闭视图（用户再点「切换」确认）', async () => {
+    const onHighlight = vi.fn();
+    const { container, view, onSelect, onClose } = buildView({ onHighlight });
+    view.open('C:\\');
+    await flush();
+
+    container.querySelector('.wdb-item').click();
+
+    expect(onHighlight).toHaveBeenCalledWith('C:\\Users');
+    expect(onSelect).not.toHaveBeenCalled();
+    expect(onClose).not.toHaveBeenCalled();
+    expect(view.isOpen()).toBe(true);
+  });
+
   it('双击目录进入下一层（与系统目录列表习惯一致）', async () => {
     const { container, view, onSelect } = buildView();
     view.open('C:\\');
@@ -170,14 +184,28 @@ describe('createWorkdirBrowserView', () => {
     expect(container.querySelector('.wdb-crumb.current').textContent).toBe('C:');
   });
 
-  it('点行内 ✓ 快捷按钮回填并关闭视图（与底部按钮等价）', async () => {
-    const { container, view, onSelect, onClose } = buildView();
+  it('点行内 ✓ 直接完成切换（不填框、不等底部按钮）', async () => {
+    const onSwitch = vi.fn();
+    const { container, view, onSelect, onClose } = buildView({ onSwitch });
     view.open('C:\\');
     await flush();
 
     const pick = container.querySelector('.wdb-item .wdb-pick');
     expect(pick).toBeTruthy();
     pick.click();
+
+    expect(onSwitch).toHaveBeenCalledWith('C:\\Users');
+    expect(onSelect).not.toHaveBeenCalled();
+    expect(view.isOpen()).toBe(false);
+    expect(onClose).toHaveBeenCalled();
+  });
+
+  it('未提供 onSwitch 时，行内 ✓ 退回「回填并返回」', async () => {
+    const { container, view, onSelect, onClose } = buildView();
+    view.open('C:\\');
+    await flush();
+
+    container.querySelector('.wdb-item .wdb-pick').click();
 
     expect(onSelect).toHaveBeenCalledWith('C:\\Users');
     expect(view.isOpen()).toBe(false);

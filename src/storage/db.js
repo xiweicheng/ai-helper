@@ -646,63 +646,6 @@ export function getArchivedSessionsMessages() {
   });
 }
 
-// ==================== 数据迁移 ====================
-
-/**
- * 从 chrome.storage.local 迁移数据到 IndexedDB
- * 迁移后清除 chrome.storage.local 中的大数据 key
- * @returns {Promise<boolean>}
- */
-export function migrateFromChromeStorage() {
-  return new Promise((resolve) => {
-    chrome.storage.local.get(['sessions', 'conversationSessions'], async (result) => {
-      let migrated = false;
-
-      // 迁移活跃会话
-      if (result.sessions?.list?.length > 0) {
-        const { list, activeSessionId } = result.sessions;
-        await putSessions(list);
-        if (activeSessionId) {
-          await setActiveSessionId(activeSessionId);
-        }
-        migrated = true;
-        logger.debug('[IDB] migrated activesession:', list.length, '');
-      }
-
-      // 迁移归档会话
-      if (result.conversationSessions?.sessions?.length > 0) {
-        await replaceArchivedSessions(result.conversationSessions.sessions);
-        migrated = true;
-        logger.debug('[IDB] migrated archivesession:', result.conversationSessions.sessions.length, '');
-      }
-
-      if (migrated) {
-        // 清除 chrome.storage 中的大数据 key，保留其他配置
-        chrome.storage.local.remove(['sessions', 'conversationSessions', 'chatHistory'], () => {
-          logger.debug('[IDB] cleaned chrome.storage.local  olddata');
-        });
-      }
-
-      resolve(migrated);
-    });
-  });
-}
-
-/**
- * 检查 IndexedDB 是否有数据，没有则尝试从 chrome.storage 迁移
- * @returns {Promise<void>}
- */
-export async function ensureMigration() {
-  const sessions = await getAllSessions();
-  if (sessions.length > 0) return; // 已有数据
-
-  const activeId = await getActiveSessionId();
-  if (activeId) return; // 已有活跃会话标记
-
-  // 尝试迁移
-  await migrateFromChromeStorage();
-}
-
 // ==================== React Checkpoints CRUD ====================
 //
 // checkpoint 数据结构：

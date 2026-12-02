@@ -13,11 +13,18 @@ const GIT_TIMEOUT_MS = 20000;
 const MAX_OUTPUT_BYTES = 8 * 1024 * 1024;
 const MAX_DIFF_BYTES = 1024 * 1024;
 const MAX_UNTRACKED_PREVIEW = 512 * 1024;
-// 生成提交信息时送给模型的 diff 上限：过大的 diff 既费 token 也让总结失焦，
-// 截断后由 UI 提示模型「仅基于前 N 字符」。
-const COMMIT_DIFF_MAX_CHARS = 12000;
+// 生成提交信息时送给模型的 diff 上限。改动量大时按「先文件清单、后差异」组装并截断，
+// 保证模型至少知道全部涉及的文件，而不是只看前几个文件。
+const COMMIT_DIFF_MAX_CHARS = 40000;
+// 文件清单（git diff --stat）占用的上限，避免清单本身挤掉差异内容
+const COMMIT_STAT_MAX_CHARS = 4000;
 // 未跟踪文件参与总结时的单文件读取上限（用于总结，远小于预览上限）
 const COMMIT_UNTRACKED_MAX_BYTES = 20 * 1024;
+// 构建产物目录不参与提交信息总结：其 diff 体量大，会挤占源码改动的预算
+const COMMIT_EXCLUDE_PATHSPECS = [
+  ':(exclude,glob)**/dist/**',
+  ':(exclude,glob)**/build/**',
+];
 const DISCOVERY_TTL_MS = 5000;
 // 检测成功：长时间缓存（安装/卸载后需主动 reset）；检测失败：仅短缓存，避免误判后永久锁死，
 // 同时防止连续请求反复 spawn git --version 造成抖动。
@@ -732,46 +739,44 @@ export async function getDiff(repoRoot, rawPath, options = {}) {
  * 汇总用于生成提交信息的 diff：
  *   - 存在已暂存改动 → 只取暂存区（即本次真正会提交的内容）
  *   - 否则取工作区全部改动：已跟踪文件的未暂存 diff + 未跟踪文件内容
- * 结果截断到 COMMIT_DIFF_MAX_CHARS，避免模型上下文爆炸。
+ * 结果先给出全量文件清单，再给出差异内容，并整体截断到 COMMIT_DIFF_MAX_CHARS。
+ * dist/build 等构建产物目录不参与汇总。
  * @param {string} repoRoot
  * @returns {Promise<{ diff: string, staged: boolean, truncated: boolean, error?: string }>}
  */
 export async function getCommitDiff(repoRoot) {
   const baseArgs = ['--no-optional-locks', '-c', 'core.quotepath=false'];
+  const pathspec = ['--', '.', ...COMMIT_EXCLUDE_PATHSPECS];
 
-  const stagedNames = await runGit([...baseArgs, 'diff', '--cached', '--name-only'], repoRoot);
+  const stagedNames = await runGit([...baseArgs, 'diff', '--cached', '--name-only', ...pathspec], repoRoot);
   const hasStaged = stagedNames.ok && stagedNames.stdout.trim().length > 0;
+  const scopeFlag = hasStaged ? ['--cached'] : [];
 
-  let diff = '';
   let truncated = false;
 
-  if (hasStaged) {
-    const res = await runGit(
-      [...baseArgs, 'diff', '--cached', '--no-color', '--no-ext-diff'],
-      repoRoot
-    );
-    if (!res.ok) return { error: res.stderr || res.stdout || 'git diff --cached failed' };
-    diff = res.stdout;
-    truncated = !!res.truncated;
-  } else {
-    const res = await runGit(
-      [...baseArgs, 'diff', '--no-color', '--no-ext-diff'],
-      repoRoot
-    );
-    if (!res.ok) return { error: res.stderr || res.stdout || 'git diff failed' };
-    diff = res.stdout;
-    truncated = !!res.truncated;
+  const res = await runGit(
+    [...baseArgs, 'diff', ...scopeFlag, '--no-color', '--no-ext-diff', ...pathspec],
+    repoRoot
+  );
+  if (!res.ok) {
+    return { error: res.stderr || res.stdout || `git diff${hasStaged ? ' --cached' : ''} failed` };
+  }
+  let patch = res.stdout;
+  truncated = !!res.truncated;
 
-    // 未跟踪文件没有 diff，读取其内容让模型能总结新增文件
+  // 未跟踪文件没有 diff，读取其内容让模型能总结新增文件（仅「全部未暂存」时纳入，与提交语义一致）
+  let untrackedNames = [];
+  if (!hasStaged) {
     const untrackedRes = await runGit(
-      [...baseArgs, 'ls-files', '--others', '--exclude-standard'],
+      [...baseArgs, 'ls-files', '--others', '--exclude-standard', ...pathspec],
       repoRoot
     );
     if (untrackedRes.ok) {
-      const files = untrackedRes.stdout.split('\n').map(s => s.trim()).filter(Boolean);
+      untrackedNames = untrackedRes.stdout.split('\n').map(s => s.trim()).filter(Boolean);
       const chunks = [];
-      for (const rel of files) {
-        if (diff.length >= COMMIT_DIFF_MAX_CHARS) { truncated = true; break; }
+      let patchLen = patch.length;
+      for (const rel of untrackedNames) {
+        if (patchLen >= COMMIT_DIFF_MAX_CHARS) { truncated = true; break; }
         const abs = resolve(repoRoot, rel);
         let size = 0;
         try { size = statSync(abs).size; } catch { continue; }
@@ -779,12 +784,30 @@ export async function getCommitDiff(repoRoot) {
         let content = '';
         try { content = readFileSync(abs, 'utf-8'); } catch { continue; }
         if (content.includes('\0')) continue; // 二进制文件跳过
-        chunks.push(`--- a/${rel}\n+++ b/${rel} (new file)\n${content}`);
+        const chunk = `--- a/${rel}\n+++ b/${rel} (new file)\n${content}`;
+        chunks.push(chunk);
+        patchLen += chunk.length + 2;
       }
-      if (chunks.length) diff += (diff ? '\n' : '') + chunks.join('\n\n');
+      if (chunks.length) patch += (patch ? '\n' : '') + chunks.join('\n\n');
     }
   }
 
+  // 全量文件清单：即使差异内容被截断，模型也能看到所有涉及的文件
+  const statRes = await runGit(
+    [...baseArgs, 'diff', ...scopeFlag, '--stat', '--no-color', ...pathspec],
+    repoRoot
+  );
+  let stat = statRes.ok ? statRes.stdout.trim() : '';
+  if (untrackedNames.length) {
+    stat += (stat ? '\n' : '') + untrackedNames.map(rel => ` ${rel} | new file`).join('\n');
+  }
+  if (stat.length > COMMIT_STAT_MAX_CHARS) {
+    stat = `${stat.slice(0, COMMIT_STAT_MAX_CHARS)}\n…（文件清单过长已截断）`;
+    truncated = true;
+  }
+
+  const header = stat ? `改动文件清单：\n${stat}\n\n差异内容：\n` : '';
+  let diff = stat ? `${header}${patch}` : '';
   if (diff.length > COMMIT_DIFF_MAX_CHARS) {
     diff = diff.slice(0, COMMIT_DIFF_MAX_CHARS);
     truncated = true;

@@ -2,7 +2,7 @@
 import { BUILTIN_TOOLS, TOOL_EXECUTION_MAP, RAW_TOOLS, PARALLELIZABLE_TOOLS, CONFIRMATION_REQUIRED_TOOLS, INTERACTION_PANEL_POLL_MS, PRESELECT_MIN_TOOL_COUNT } from './constants.js';
 import { PLAN_TASK_DONE_CRITERIA_ITEM } from './tools/ai-tools.js';
 import { getStoredConfig } from './config.js';
-import { searchActiveSessionsMessages, getArchivedSessionsMessages, getActiveSessionId, ensureMigration, saveUiPrototype, getUiPrototype, getSession } from '../storage/db.js';
+import { searchActiveSessionsMessages, getArchivedSessionsMessages, getActiveSessionId, saveUiPrototype, getUiPrototype, getSession } from '../storage/db.js';
 import * as AgentClient from './local-agent-client.js';
 import { sendAgentStream, sendAgentStreamDone } from './stream-controller.js';
 import { decodeSecret } from '../shared/secret.js';
@@ -2645,9 +2645,6 @@ async function executeSearchConversationMemory(args, toolCallId, sessionId = nul
   console.log('[Background] exec conversation memorysearch:', 'query=', JSON.stringify(query), 'maxResults=', maxResults, 'scope=', searchScope, 'sessionId=', sessionId);
 
   try {
-    // 确保从 chrome.storage 迁移完成
-    await ensureMigration();
-
     // 收集所有可搜索的消息
     let allMessages = [];
 

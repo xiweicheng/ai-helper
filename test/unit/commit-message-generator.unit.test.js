@@ -17,7 +17,7 @@ vi.mock('../../src/shared/chat-client.js', () => ({
   readStreamEnabledFromStorage: (...args) => mocks.readStreamEnabledFromStorage(...args),
 }));
 
-const { generateCommitMessage, buildCommitMessagePrompt, parseCommitMessage } = await import('../../src/side_panel/commit-message-generator.js');
+const { generateCommitMessage, buildCommitMessagePrompt, parseCommitMessage, extractModelContent } = await import('../../src/side_panel/commit-message-generator.js');
 
 function setStorage(cfg) {
   globalThis.chrome = {
@@ -40,8 +40,12 @@ beforeEach(() => {
 });
 
 describe('parseCommitMessage', () => {
-  it('取首个非空行，忽略后续 body', () => {
-    expect(parseCommitMessage('feat: 加功能\n\n- 细节一\n- 细节二')).toBe('feat: 加功能');
+  it('保留 subject 后的要点列表并压缩多余空行', () => {
+    expect(parseCommitMessage('feat: 加功能\n\n\n- 细节一\n- 细节二\n\n'))
+      .toBe('feat: 加功能\n\n- 细节一\n- 细节二');
+  });
+  it('去掉首个非空行之前的空白', () => {
+    expect(parseCommitMessage('\n\nfix: 修 bug\n- 补充说明')).toBe('fix: 修 bug\n- 补充说明');
   });
   it('去掉整段 markdown 代码围栏', () => {
     expect(parseCommitMessage('```\nfix: 修 bug\n```')).toBe('fix: 修 bug');
@@ -55,6 +59,21 @@ describe('parseCommitMessage', () => {
     expect(parseCommitMessage('')).toBe('');
     expect(parseCommitMessage(null)).toBe('');
     expect(parseCommitMessage(undefined)).toBe('');
+  });
+});
+
+describe('extractModelContent', () => {
+  it('兼容字符串 content', () => {
+    expect(extractModelContent({ choices: [{ message: { content: 'feat: x' } }] })).toBe('feat: x');
+  });
+  it('兼容数组 content 与 choices[0].text', () => {
+    expect(extractModelContent({ choices: [{ message: { content: [{ type: 'text', text: 'fix: ' }, { type: 'text', text: 'a' }] } }] }))
+      .toBe('fix: a');
+    expect(extractModelContent({ choices: [{ text: 'chore: c' }] })).toBe('chore: c');
+  });
+  it('缺失内容返回空串', () => {
+    expect(extractModelContent({})).toBe('');
+    expect(extractModelContent(null)).toBe('');
   });
 });
 
@@ -107,6 +126,38 @@ describe('generateCommitMessage', () => {
     expect(opts.body.model).toBe('gpt-4o');
     expect(opts.headers.Authorization).toBe('Bearer sk-xxx');
     expect(opts.useStream).toBe(true);
+  });
+
+  it('空内容时以非流式重试一次，并透传 staged/truncated', async () => {
+    mocks.gitGetCommitDiff.mockResolvedValue({ success: true, diff: '+x', staged: false, truncated: true });
+    setStorage({ apiBase: 'https://x', modelName: 'deepseek-reasoner', apiKey: 'k' });
+    mocks.callChatCompletion
+      .mockResolvedValueOnce({ ok: true, status: 200, data: { choices: [{ message: { content: '' } }] } })
+      .mockResolvedValueOnce({ ok: true, status: 200, data: { choices: [{ message: { content: 'feat: 新增功能' } }] } });
+
+    const res = await generateCommitMessage('/repo');
+
+    expect(res.ok).toBe(true);
+    expect(res.message).toBe('feat: 新增功能');
+    expect(res.truncated).toBe(true);
+    expect(mocks.callChatCompletion).toHaveBeenCalledTimes(2);
+    expect(mocks.callChatCompletion.mock.calls[1][1].useStream).toBe(false);
+  });
+
+  it('重试后仍为空则返回 emptyResult', async () => {
+    mocks.gitGetCommitDiff.mockResolvedValue({ success: true, diff: '+x', staged: false, truncated: false });
+    setStorage({ apiBase: 'https://x', modelName: 'm' });
+    mocks.callChatCompletion.mockResolvedValue({
+      ok: true,
+      status: 200,
+      data: { choices: [{ message: { content: '   ' } }] },
+    });
+
+    const res = await generateCommitMessage('/repo');
+
+    expect(res.ok).toBe(false);
+    expect(res.error).toBe(t('commitMsg.emptyResult'));
+    expect(mocks.callChatCompletion).toHaveBeenCalledTimes(2);
   });
 
   it('模型返回非 2xx 时返回 generateFailed 错误', async () => {

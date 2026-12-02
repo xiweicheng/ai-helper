@@ -4,8 +4,8 @@
 // 刻意不接主题——导出物（PNG/PDF/复制富文本）需在任意宿主环境保持白底可读，故保持字面量。
 
 import DOMPurify from 'dompurify';
-import { escapeHtml, showToast, copyToClipboard } from './utils.js';
-import { loadMermaid, loadHtml2Canvas, mermaidThemeConfig } from './libs-loader.js';
+import { escapeHtml, showToast, copyToClipboard, checkFilesExistBatched } from './utils.js';
+import { loadMermaid, loadHtml2Canvas, mermaidThemeConfig, withSvgSizeGuard } from './libs-loader.js';
 import logger from '../shared/logger.js';
 import { t, registerTranslations } from '../shared/i18n.js';
 
@@ -21,7 +21,6 @@ registerTranslations('zh', {
     exportTableImage: '导出表格为图片',
     downloadFailed: '下载失败: {message}',
     unknownError: '未知错误',
-    chartRenderFailed: '图表渲染失败: {detail}',
     zoomIn: '放大',
     zoomOut: '缩小',
     reset: '重置',
@@ -61,7 +60,6 @@ registerTranslations('en', {
     exportTableImage: 'Export table as image',
     downloadFailed: 'Download failed: {message}',
     unknownError: 'Unknown error',
-    chartRenderFailed: 'Chart rendering failed: {detail}',
     zoomIn: 'Zoom in',
     zoomOut: 'Zoom out',
     reset: 'Reset',
@@ -800,13 +798,26 @@ function getMermaidErrorDetail(err) {
 const MERMAID_RENDER_MAX_RETRIES = 2;
 
 /**
+ * 取容器里「真正的图表 SVG」。
+ * 不能直接用 container.querySelector('svg')：工具栏的复制按钮里也有一个 svg 图标，
+ * 从缓存/持久化 HTML 恢复出「有工具栏但图表 svg 缺失」的容器时，会把它误判为已渲染，
+ * 进而跳过重渲染、并在 addMermaidControls 里报「SVG not found」。
+ */
+function getChartSvg(container) {
+  const direct = Array.from(container.children || [])
+    .find((el) => el.tagName && el.tagName.toLowerCase() === 'svg');
+  if (direct) return direct;
+  return container.querySelector('.mermaid-svg-wrapper > svg');
+}
+
+/**
  * 渲染单个 mermaid 容器（带重试）
  * 注意：mermaid.run() 失败时会修改 DOM 内容（替换为错误展示），
  * 因此需要在渲染前保存原始内容，重试时恢复
  */
 async function renderSingleMermaid(container, retries = MERMAID_RENDER_MAX_RETRIES) {
-  // 已有 SVG（例如从虚拟 DOM 缓存恢复），跳过重渲染，直接复用
-  if (container.querySelector('svg')) {
+  // 已有图表 SVG（例如从虚拟 DOM 缓存恢复），跳过重渲染，直接复用
+  if (getChartSvg(container)) {
     return { success: true };
   }
 
@@ -821,14 +832,16 @@ async function renderSingleMermaid(container, retries = MERMAID_RENDER_MAX_RETRI
     }
 
     try {
-      await mermaid.run({ nodes: [container] });
+      // 部分图会算出负的 rect 尺寸，钳掉以免浏览器在扩展错误页刷屏
+      await withSvgSizeGuard(() => mermaid.run({ nodes: [container] }));
       return { success: true };
     } catch (err) {
       const detail = getMermaidErrorDetail(err);
       // 某些错误重试无意义（如语法错误），直接返回失败
       const noRetry = /(Parse error|syntax error|Lexical error|No diagram type detected)/i;
       if (noRetry.test(detail) || attempt >= retries) {
-        logger.error('[SidePanel] Mermaid render failed,original content ( before 300chars):', originalContent.substring(0, 300));
+        // 图表语法错误属于用户内容问题：只打 debug（DevTools 可见），不进扩展「错误」页
+        logger.debug('[SidePanel] Mermaid render failed,original content ( before 300chars):', originalContent.substring(0, 300));
         // 恢复原始内容，方便调用方显示友好的错误提示
         container.textContent = originalContent;
         return { success: false, detail, err };
@@ -840,7 +853,19 @@ async function renderSingleMermaid(container, retries = MERMAID_RENDER_MAX_RETRI
 }
 
 export async function renderMermaidCharts() {
-  const mermaidElements = document.querySelectorAll('.mermaid');
+  const allContainers = Array.from(document.querySelectorAll('.mermaid'));
+  if (allContainers.length === 0) {
+    return;
+  }
+
+  // 已渲染（有 svg）的容器无需重跑 mermaid；但从会话 DOM 缓存/持久化 HTML 恢复时，
+  // 工具栏只是死 DOM（事件监听不会随 innerHTML 回来），必须重建，
+  // 否则历史会话右上角的缩放/复制工具条会整条消失。
+  const rendered = allContainers.filter((el) => !!getChartSvg(el));
+  const mermaidElements = allContainers.filter((el) => !getChartSvg(el));
+  for (const container of rendered) {
+    addMermaidControls(container);
+  }
   if (mermaidElements.length === 0) {
     return;
   }
@@ -865,10 +890,8 @@ export async function renderMermaidCharts() {
       logger.debug('[SidePanel] ', i + 1, ' mermaid chart render successful');
       addMermaidControls(container);
     } else {
-      logger.error('[SidePanel] ', i + 1, ' mermaid chart render failed:', result.detail, result.err);
-      if (!container.querySelector('svg') && !container.querySelector('.mermaid-controls')) {
-        container.innerHTML = `<div style="color: #856404; background: #fff3cd; padding: 10px; border-radius: 4px; margin: 10px 0;">${t('markdown.chartRenderFailed', { detail: result.detail })}</div>`;
-      }
+      // 语法错误等渲染失败只在控制台留痕，不在会话里插报错块打扰阅读
+      logger.debug('[SidePanel] ', i + 1, ' mermaid chart render failed:', result.detail, result.err);
     }
   }
   
@@ -887,7 +910,7 @@ export async function rerenderMermaidForTheme() {
   const mermaid = window.mermaid;
   mermaid.initialize(mermaidThemeConfig());
   for (const container of containers) {
-    const svg = container.querySelector('svg');
+    const svg = getChartSvg(container);
     if (!svg) continue; // 未渲染/错误态跳过，下次渲染自然用新主题
     const raw = container.getAttribute('data-raw-code');
     if (!raw) continue;
@@ -900,8 +923,6 @@ export async function rerenderMermaidForTheme() {
     const result = await renderSingleMermaid(container);
     if (result.success) {
       addMermaidControls(container);
-    } else if (!container.querySelector('svg') && !container.querySelector('.mermaid-controls')) {
-      container.innerHTML = `<div style="color: #856404; background: #fff3cd; padding: 10px; border-radius: 4px; margin: 10px 0;">${t('markdown.chartRenderFailed', { detail: result.detail })}</div>`;
     }
   }
 }
@@ -918,17 +939,18 @@ export function formatMessageContent(text) {
  * 为 mermaid 容器添加缩放/拖拽/复制控件
  */
 export function addMermaidControls(container) {
+  // 先确认图表 SVG 真的存在，再移除旧工具栏：
+  // 否则「只有工具栏、图表没渲染出来」的容器会被误删工具栏并打出无意义告警。
+  const svgElement = getChartSvg(container);
+  if (!svgElement) {
+    logger.debug('[SidePanel] skip mermaid controls,no rendered svg:', container.innerHTML.substring(0, 100));
+    return;
+  }
+  
   // 移除旧的工具栏（例如从虚拟 DOM 缓存恢复的，事件监听器已失效）
   const existingControls = container.querySelector('.mermaid-controls');
   if (existingControls) {
     existingControls.remove();
-  }
-  
-  // 等待 SVG 渲染完成
-  const svgElement = container.querySelector('svg');
-  if (!svgElement) {
-    logger.warn('[SidePanel] SVG elementnot found,current content:', container.innerHTML.substring(0, 100));
-    return;
   }
   
   logger.debug('[SidePanel] find to  SVG element,start addingtoolbar');
@@ -950,15 +972,17 @@ export function addMermaidControls(container) {
     svgWrapper.style.transition = 'transform 0.2s ease';
     svgWrapper.style.display = 'inline-block';
     svgWrapper.style.width = '100%';
-    
-    // 将 SVG 移入包装器
+    container.insertBefore(svgWrapper, container.firstChild);
+  }
+  // 缓存恢复可能留下空包装器：新渲染出的 SVG 不在里面时必须重新挂载，
+  // 否则缩放 transform 作用在空包装器上，工具栏按钮看起来失效。
+  if (!svgWrapper.contains(svgElement)) {
     svgElement.style.maxWidth = '100%';
     svgElement.style.height = 'auto';
     svgElement.style.userSelect = 'none';
     svgElement.style.webkitUserSelect = 'none';
     svgWrapper.appendChild(svgElement);
-    container.insertBefore(svgWrapper, container.firstChild);
-    
+
     // 隐藏原始的 mermaid 代码文本（只显示渲染后的 SVG）
     // 只移除文本节点，保留所有元素节点（如工具栏等）
     const nodesToRemove = [];
@@ -1367,9 +1391,9 @@ export async function renderMessageMermaid(messageDiv) {
       if (result.success && currentContainer) {
         logger.debug('[SidePanel] ', i + 1, ' mermaid chart render successful');
         addMermaidControls(currentContainer);
-      } else if (currentContainer && !currentContainer.querySelector('svg') && !currentContainer.querySelector('.mermaid-controls')) {
-        logger.error('[SidePanel] ', i + 1, ' mermaid chart render failed:', result.detail, result.err);
-        currentContainer.innerHTML = `<div style="color: #856404; background: #fff3cd; padding: 10px; border-radius: 4px;">${t('markdown.chartRenderFailed', { detail: result.detail })}</div>`;
+      } else if (currentContainer) {
+        // 失败只在控制台留痕，不在会话里插报错块
+        logger.debug('[SidePanel] ', i + 1, ' mermaid chart render failed:', result.detail, result.err);
       }
     }
     
@@ -1379,7 +1403,7 @@ export async function renderMessageMermaid(messageDiv) {
     const controls = messageDiv.querySelectorAll('.mermaid-controls');
     logger.debug('[SidePanel] toolbar addresult:', controls.length, 'successful');
   } catch (error) {
-    logger.error('[SidePanel] Mermaid overall render failed:', error);
+    logger.debug('[SidePanel] Mermaid overall render failed:', error);
   }
   
   // 添加代码块复制按钮事件
@@ -1775,11 +1799,10 @@ export async function applyFilePathLinks(messageEl, validPaths = []) {
         checkable.push({ token: needCheck[i], path: rp });
       }
       if (checkable.length) {
-        const resp = await chrome.runtime.sendMessage({ type: 'CHECK_FILES_EXIST', paths: checkable.map(x => x.path) });
-        // CHECK_FILES_EXIST 对失败/离线 fail-open（返回 true），故仅在 root 已知+根内+results===true 才判存在
-        if (resp && resp.success && resp.results) {
-          for (const x of checkable) if (resp.results[x.path] === true) existSet.add(normalizeForMatch(x.token));
-        }
+        // 与同批渲染的其他消息合并成一次 IPC（切换会话时可能有上百条消息同时校验）
+        const results = await checkFilesExistBatched(checkable.map(x => x.path));
+        // 对失败/离线 fail-open（无结果），故仅在明确 results===true 才判存在
+        for (const x of checkable) if (results[x.path] === true) existSet.add(normalizeForMatch(x.token));
       }
     } catch { /* 校验失败：仅可信产物路径转链接 */ }
   }

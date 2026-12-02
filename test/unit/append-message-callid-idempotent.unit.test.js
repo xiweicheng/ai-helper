@@ -31,7 +31,6 @@ const SESSIONS = new Map();
 const putSession = vi.fn(async (s) => { SESSIONS.set(s.id, JSON.parse(JSON.stringify(s))); return true; });
 
 vi.mock('../../src/storage/db.js', () => ({
-  ensureMigration: async () => {},
   appendMessageToSession: async () => true,
   getSession: async (id) => (SESSIONS.has(id) ? JSON.parse(JSON.stringify(SESSIONS.get(id))) : null),
   putSession: (...args) => putSession(...args),

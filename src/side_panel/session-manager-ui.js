@@ -2179,7 +2179,9 @@ export async function handleSessionSwitch(sessionId, { focusMessageId = null } =
   const agentToolsKey = `agentEnabledTools_${state.activeAgentId || 'default'}`;
   const agentMcpClosedKey = `agentMcpClosedServers_${state.activeAgentId || 'default'}`;
   const [sessionsData, mcpToolsResult, savedResult, agent] = await Promise.all([
-    loadSessions(),
+    // 目标会话的完整历史已由 switchToSession 读入 state，这里只要列表摘要：
+    // 再读一次整条大历史纯属重复 IO（长会话切换的主要卡顿源之一）。
+    loadSessions({ withActiveHistory: false }),
     chrome.storage.local.get([agentMcpClosedKey, 'ragTools', 'ragToolsIntroduced']),
     chrome.storage.local.get([agentToolsKey, 'enabledTools']),
     state.activeAgentId ? getAgent(state.activeAgentId) : Promise.resolve(null),

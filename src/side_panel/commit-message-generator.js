@@ -48,7 +48,7 @@ export async function readModelConfig() {
 }
 
 /**
- * 构建生成提交信息的提示词。强制 Conventional Commits 单行、中文 subject、不提构建产物。
+ * 构建生成提交信息的提示词。强制 Conventional Commits 首行，允许多行要点补充细节。
  * @param {string} diff
  * @returns {string}
  */
@@ -56,21 +56,36 @@ export function buildCommitMessagePrompt(diff) {
   return `请根据以下 Git diff，生成一条标准化的提交信息。
 
 要求：
-1. 格式为 <type>: <subject>，必要时可加 scope：<type>(<scope>): <subject>。
+1. 第一行为 <type>: <subject>，必要时可加 scope：<type>(<scope>): <subject>。
 2. type 只能取：feat / fix / refactor / docs / style / test / chore / perf / build / ci。
 3. subject 使用中文，简洁概括变更的核心意图，不超过 50 个汉字，句末不加句号。
-4. 不要描述 dist/、build/ 等构建产物目录的变更。
-5. 只输出最终的提交信息，不要输出任何解释、前后缀或代码块。
+4. 若改动涉及多个方面，在 subject 下空一行，用 "- " 列出 3~5 条要点，每条一行，具体说明改了什么（可点名关键文件）。
+5. 不要描述 dist/、build/ 等构建产物目录的变更。
+6. 只输出最终的提交信息，不要输出任何解释、前后缀或代码块。
 
 Git diff：
 ${diff}`;
 }
 
-const SYSTEM_PROMPT = '你是一个 Git 提交信息生成器。根据给定的代码变更，输出一条符合 Conventional Commits 规范的提交信息。只输出提交信息本身，不要解释、不要加引号、不要用代码块包裹。';
+const SYSTEM_PROMPT = '你是一个 Git 提交信息生成器。根据给定的代码变更，输出符合 Conventional Commits 规范的提交信息（首行 subject，必要时补充要点列表）。只输出提交信息本身，不要解释、不要加引号、不要用代码块包裹。';
 
 /**
- * 从模型原始输出中解析出单行提交信息：
- * 去掉 markdown 代码围栏 / 引号 / 首尾空白，取第一个非空行。
+ * 从模型响应中取出文本内容，兼容 content 为字符串/数组以及 choices[0].text 的返回形态。
+ * @param {Object} data
+ * @returns {string}
+ */
+export function extractModelContent(data) {
+  const choice = data?.choices?.[0];
+  const content = choice?.message?.content ?? choice?.text ?? '';
+  if (Array.isArray(content)) {
+    return content.map(part => (typeof part === 'string' ? part : (part?.text || ''))).join('');
+  }
+  return typeof content === 'string' ? content : '';
+}
+
+/**
+ * 从模型原始输出中解析提交信息：
+ * 去掉 markdown 代码围栏 / 引号，保留 subject 与其后的要点列表，压缩多余空行。
  * @param {string} raw
  * @returns {string}
  */
@@ -83,8 +98,22 @@ export function parseCommitMessage(raw) {
   else text = text.replace(/^```[a-zA-Z]*\n?/, '').replace(/\n?```$/, '').trim();
   // 去掉外层成对引号
   text = text.replace(/^["'「『“]+/, '').replace(/["'」』”]+$/, '').trim();
-  const firstLine = text.split('\n').map(s => s.trim()).find(s => s.length > 0) || '';
-  return firstLine;
+
+  const lines = text.split('\n').map(s => s.replace(/\s+$/, ''));
+  const firstIdx = lines.findIndex(s => s.trim().length > 0);
+  if (firstIdx < 0) return '';
+
+  // 保留多行结构，压缩连续空行并去掉尾部空行
+  const out = [];
+  for (const line of lines.slice(firstIdx)) {
+    if (!line.trim()) {
+      if (out.length > 0 && out[out.length - 1] !== '') out.push('');
+      continue;
+    }
+    out.push(line);
+  }
+  while (out.length > 0 && out[out.length - 1] === '') out.pop();
+  return out.join('\n');
 }
 
 /**
@@ -111,30 +140,44 @@ export async function generateCommitMessage(repoRoot, options = {}) {
   const headers = { 'Content-Type': 'application/json' };
   if (apiKey) headers.Authorization = `Bearer ${apiKey}`;
 
-  try {
-    const { ok, status, data, errorText } = await callChatCompletion(`${apiBase}/chat/completions`, {
-      headers,
-      body: {
-        model,
-        max_tokens: 200,
-        temperature: 0.3,
-        messages: [
-          { role: 'system', content: SYSTEM_PROMPT },
-          { role: 'user', content: buildCommitMessagePrompt(diff) },
-        ],
-      },
-      useStream: await readStreamEnabledFromStorage(),
-      signal: options.signal,
-    });
+  const useStream = await readStreamEnabledFromStorage();
+  const request = (attempt) => callChatCompletion(`${apiBase}/chat/completions`, {
+    headers,
+    body: {
+      model,
+      max_tokens: attempt === 1 ? 1024 : 2048,
+      temperature: 0.3,
+      messages: [
+        { role: 'system', content: SYSTEM_PROMPT },
+        { role: 'user', content: buildCommitMessagePrompt(diff) },
+      ],
+    },
+    // 首轮跟随流式开关；空结果重试时改用非流式，规避只回思考增量的网关
+    useStream: attempt === 1 ? useStream : false,
+    signal: options.signal,
+  });
 
-    if (!ok) {
-      return { ok: false, error: t('commitMsg.generateFailed', { detail: errorText || String(status || '') }) };
+  try {
+    let result = await request(1);
+    if (!result.ok) {
+      return { ok: false, error: t('commitMsg.generateFailed', { detail: result.errorText || String(result.status || '') }) };
     }
-    const message = parseCommitMessage(data?.choices?.[0]?.message?.content);
+    let message = parseCommitMessage(extractModelContent(result.data));
+
+    if (!message) {
+      // 推理型模型可能把 token 全花在思考内容上导致 content 为空：非流式 + 更大预算重试一次
+      logger.warn('commit-message: empty content from model, retrying without stream');
+      result = await request(2);
+      if (!result.ok) {
+        return { ok: false, error: t('commitMsg.generateFailed', { detail: result.errorText || String(result.status || '') }) };
+      }
+      message = parseCommitMessage(extractModelContent(result.data));
+    }
+
     if (!message) {
       return { ok: false, error: t('commitMsg.emptyResult') };
     }
-    return { ok: true, message };
+    return { ok: true, message, staged: !!diffRes.staged, truncated: !!diffRes.truncated };
   } catch (err) {
     if (err && err.name === 'AbortError') throw err;
     logger.warn('commit-message: generate failed', String(err?.message || err));

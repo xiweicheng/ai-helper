@@ -5,7 +5,7 @@
 import { t, registerTranslations } from '../shared/i18n.js';
 import { supportsPreview, getFileIcon, downloadFileStream, downloadFilesStream, getWorkspaceRoot, getHomeDir } from './workspace-manager.js';
 import { locateFileInWorkspace, previewArtifactFile, closeWorkspacePreview, resolveWorkspaceAbsolutePath } from './workspace-panel.js';
-import { showToast, copyToClipboard } from './utils.js';
+import { showToast, copyToClipboard, checkFilesExistBatched } from './utils.js';
 import logger from '../shared/logger.js';
 
 // ============================================================
@@ -1714,17 +1714,15 @@ export async function filterInvalidArtifacts(artifacts) {
     const pathsToCheck = [...pathMap.keys()];
     if (pathsToCheck.length === 0) return changed;
 
-    const response = await chrome.runtime.sendMessage({
-      type: 'CHECK_FILES_EXIST',
-      paths: pathsToCheck,
-    });
+    // 与同批渲染的其他消息合并成一次 IPC
+    const results = await checkFilesExistBatched(pathsToCheck);
 
-    if (!response || !response.success || !response.results) return changed;
+    if (!results || Object.keys(results).length === 0) return changed;
 
     // 收集不存在的路径集合
     const nonExistentPaths = new Set();
     for (const [resolved, originals] of pathMap) {
-      if (response.results[resolved] === false) {
+      if (results[resolved] === false) {
         for (const original of originals) nonExistentPaths.add(original);
       }
     }

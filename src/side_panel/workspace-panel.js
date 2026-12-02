@@ -28,7 +28,7 @@ import { formatMarkdown, tableRowCells, extractTableBlocks, renderMermaidCharts,
 import { hideMessageToc } from './message-toc.js';
 // chat-export 的 mermaid/docx 辅助改为按需加载：它的顶层 docx 依赖会把 MB 级代码
 // 拖进 side_panel 首屏 chunk（PERF-05）
-import { loadPdfExportLibs, loadHtml2Canvas } from './libs-loader.js';
+import { loadPdfExportLibs, loadHtml2Canvas, withSvgSizeGuard } from './libs-loader.js';
 
 import DOMPurify from 'dompurify';
 import { t, registerTranslations, getLanguage } from '../shared/i18n.js';
@@ -243,6 +243,7 @@ registerTranslations('zh', {
     browseUp: '上级',
     browseChooseCurrent: '选择当前目录',
     browseChooseDir: '选择此目录',
+    browseSwitchDir: '切换到此目录',
     browseUseNative: '改用系统对话框',
     switchBtn: '切换',
     noAllowedPaths: '暂无允许的目录',
@@ -507,6 +508,7 @@ registerTranslations('en', {
     browseUp: 'Up',
     browseChooseCurrent: 'Choose this directory',
     browseChooseDir: 'Choose selected',
+    browseSwitchDir: 'Switch to this folder',
     browseUseNative: 'Use system dialog',
     switchBtn: 'Switch',
     noAllowedPaths: 'No allowed directories',
@@ -4897,7 +4899,7 @@ async function renderMermaidChartsInContainer(container) {
     const rawCode = el.getAttribute('data-raw-code');
     const originalContent = rawCode ? decodeURIComponent(rawCode) : (el.textContent || '');
     try {
-      await mermaid.run({ nodes: [el] });
+      await withSvgSizeGuard(() => mermaid.run({ nodes: [el] }));
       if (typeof addMermaidControls === 'function') {
         addMermaidControls(el);
       }
@@ -7074,6 +7076,14 @@ export async function showSwitchWorkdirDialog(options = {}) {
       canUseNative: canUseNativePicker,
       onUseNative: () => { runNativePicker(); },
       onSelect: (pickedPath) => { applyPickedPath(pickedPath); },
+      // 单击目录行即回填路径输入框（不关视图、不抢焦点），用户随后点「切换」确认
+      onHighlight: (pickedPath) => { if (pickedPath) manualInput.value = pickedPath; },
+      // 行内 ✓：直接完成切换，不必再点底部「切换」
+      onSwitch: (pickedPath) => {
+        if (!pickedPath) return;
+        manualInput.value = pickedPath;
+        doSwitch(pickedPath);
+      },
       onClose: () => {
         browserContainer.hidden = true;
         if (listEl) listEl.hidden = false;

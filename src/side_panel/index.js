@@ -8,7 +8,7 @@ import { estimateTokens, getContextWindow, compressQuotedContext, normalizeCusto
 import { selectHistoryForSend, applyCompactionInjection } from '../shared/context-usage.js';
 import { addToInputHistory } from './input-history.js';
 import { initMessageToc } from './message-toc.js';
-import { initContextIndicator, runCompaction, computeCurrentUsage, updateContextIndicator } from './context-indicator.js';
+import { initContextIndicator, runCompaction, computeCurrentUsage, updateContextIndicator, renderCompactionDivider } from './context-indicator.js';
 import { runAutoCompactionBeforeSend } from './auto-compaction.js';
 import { initSideRail } from './side-rail.js';
 // 面板重启后重新接入「后台仍在跑」的任务（SW 被回收后点通知回来时唯一能看到实时输出的途径）
@@ -3056,7 +3056,8 @@ document.addEventListener('DOMContentLoaded', async () => {
     } else {
       state.messageHistory.forEach(msg => {
         if (msg.htmlContent) {
-          restoreMessageFromHtml(msg.htmlContent, msg.messageId, msg.resumable);
+          // 分隔条由循环结束后统一渲染一次，避免逐条做 document 全表扫描
+          restoreMessageFromHtml(msg.htmlContent, msg.messageId, msg.resumable, true);
         } else {
           // resumable 必须透传：非流式（无 htmlContent）的软着陆/中断消息重建时
           // 写死 false 会把「继续执行」入口整条丢掉（预算软着陆在非流式下必然命中）
@@ -3068,6 +3069,7 @@ document.addEventListener('DOMContentLoaded', async () => {
       bindReflectionBadgeDelegate();
       renderMermaidCharts();
       addCodeCopyButtons();
+      renderCompactionDivider();
 
       // 初次构建后缓存当前会话 DOM
       const isStreamingSession = state.pendingCallApiSessionIds.has(sessionId);

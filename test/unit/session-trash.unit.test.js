@@ -49,7 +49,6 @@ const deleteBookmark = vi.fn(async (id) => {
 });
 
 vi.mock('../../src/storage/db.js', () => ({
-  ensureMigration: async () => {},
   getSession: async (id) => (SESSIONS.has(id) ? JSON.parse(JSON.stringify(SESSIONS.get(id))) : null),
   putSession: (...args) => putSession(...args),
   getAllSessions: async () => Array.from(SESSIONS.values()).map((s) => JSON.parse(JSON.stringify(s))),

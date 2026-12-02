@@ -567,6 +567,62 @@ export function storageGetLocal(keys, options = {}) {
   }
 }
 
+// ==================== 文件存在性批量检查 ====================
+// 切换/批量渲染会话时，每条消息都会各发一次 CHECK_FILES_EXIST；
+// 这里把同一时间窗口（30ms）内的路径合并成一次 IPC，再按路径把结果分发给调用方。
+// 失败/不可用时返回空对象，调用方沿用各自原有的降级策略。
+const FILE_CHECK_BATCH_MS = 30;
+let fileCheckWaiters = []; // [{ paths: Set<string>, resolve }]
+let fileCheckTimer = null;
+
+/**
+ * 批量检查文件是否存在（同一窗口内自动合并为一次 IPC）
+ * @param {string[]} paths 待检查路径
+ * @returns {Promise<Record<string, boolean>>} path -> 是否存在；失败时返回 {}
+ */
+export function checkFilesExistBatched(paths) {
+  const list = Array.from(new Set((paths || []).filter(Boolean)));
+  if (list.length === 0) return Promise.resolve({});
+  if (!globalThis.chrome?.runtime?.sendMessage) return Promise.resolve({});
+
+  return new Promise((resolve) => {
+    fileCheckWaiters.push({ paths: new Set(list), resolve });
+    if (!fileCheckTimer) {
+      fileCheckTimer = setTimeout(flushFileChecks, FILE_CHECK_BATCH_MS);
+    }
+  });
+}
+
+function flushFileChecks() {
+  fileCheckTimer = null;
+  const waiters = fileCheckWaiters;
+  fileCheckWaiters = [];
+  if (waiters.length === 0) return;
+
+  const allPaths = new Set();
+  waiters.forEach((w) => w.paths.forEach((p) => allPaths.add(p)));
+
+  const settle = (results) => {
+    for (const w of waiters) {
+      const out = {};
+      for (const p of w.paths) {
+        const value = results ? results[p] : undefined;
+        if (value !== undefined) out[p] = value;
+      }
+      w.resolve(out);
+    }
+  };
+
+  try {
+    globalThis.chrome.runtime
+      .sendMessage({ type: 'CHECK_FILES_EXIST', paths: [...allPaths] })
+      .then((resp) => settle(resp && resp.success && resp.results ? resp.results : null))
+      .catch(() => settle(null));
+  } catch {
+    settle(null);
+  }
+}
+
 export function copyToClipboard(text, btn) {
   navigator.clipboard.writeText(text).then(() => {
     const originalHTML = btn.innerHTML;

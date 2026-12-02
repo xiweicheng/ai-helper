@@ -62,6 +62,31 @@ export function loadMermaid() {
 }
 
 /**
+ * mermaid 在超长标签、中文或语法错误占位图等场景会给 <rect> 算出负的 width/height，
+ * 浏览器会把 "A negative value is not valid" 记为扩展错误。
+ * 渲染期间把负值钳为 0：不改变图结构，也不产生错误日志；结束后必定恢复原方法。
+ * @param {() => Promise<any>|any} fn 渲染动作
+ */
+export async function withSvgSizeGuard(fn) {
+  const proto = typeof window !== 'undefined' && window.Element && window.Element.prototype;
+  if (!proto || typeof proto.setAttribute !== 'function') return fn();
+
+  const original = proto.setAttribute;
+  proto.setAttribute = function (name, value) {
+    if ((name === 'width' || name === 'height')
+      && typeof value === 'string' && value.trim().startsWith('-')) {
+      return original.call(this, name, '0');
+    }
+    return original.call(this, name, value);
+  };
+  try {
+    return await fn();
+  } finally {
+    proto.setAttribute = original;
+  }
+}
+
+/**
  * 按需加载 jsPDF 库
  * @returns {Promise<Function>} jsPDF 构造函数
  */

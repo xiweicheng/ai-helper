@@ -371,6 +371,7 @@ registerTranslations('zh', {
     hashMissing: '缺少提交哈希',
     compareFailed: '比较失败',
     commitMessageRequired: '请填写提交信息',
+    commitMsgTruncated: '改动较多，已基于部分差异生成，建议检查补充',
     amend: '修改上次提交',
     amendNoCommit: '没有可修改的提交',
     moreActions: '更多 Git 操作',
@@ -759,6 +760,7 @@ registerTranslations('en', {
     hashMissing: 'Missing commit hash',
     compareFailed: 'Compare failed',
     commitMessageRequired: 'Commit message is required',
+    commitMsgTruncated: 'Many changes detected; generated from partial diff, please review and refine',
     amend: 'Amend last commit',
     amendNoCommit: 'No commit to amend',
     moreActions: 'More Git actions',
@@ -2795,6 +2797,9 @@ async function runGenerateCommitMessage() {
       input.focus();
       // 光标移到末尾，方便用户继续编辑
       try { input.setSelectionRange(result.message.length, result.message.length); } catch { /* 兼容旧环境 */ }
+    }
+    if (result.truncated) {
+      showToast(t('gitView.commitMsgTruncated'), 'info', 4000);
     }
   } finally {
     state.generatingCommit = false;
