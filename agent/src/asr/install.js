@@ -11,45 +11,29 @@
 //   - 状态持久化到 ~/.ai-helper-agent/asr-install-state.json：重启后把「运行中」收敛为「已中止」
 //   - 安装完成后在子进程重新探测依赖（防「装上但加载失败」的假成功）
 //
+// 依赖隔离（2026-12）：安装在 ~/.ai-helper-agent/deps/asr（见 optional-deps.js），
+// 与 RAG 各自独立目录。此前装在代理包自身的 node_modules，`npm -g` 升级代理会按
+// extraneous prune 清空这些依赖（RAG/ASR 之间也会互相清除），每次升级都要重装；
+// 独立目录不参与代理包依赖树，升级不再触碰。
+//
 // 与 RAG 的唯一刻意差异：**不做自动重装**。ASR 包体大（约 300MB+），自动重装会在用户
 // 无感知的情况下拉满带宽；只记录 everSucceeded，状态里提示「依赖已被清理，请点击重新安装」。
 
 import { spawn } from 'child_process';
-import { fileURLToPath } from 'url';
 import { dirname, join } from 'path';
 import { homedir } from 'os';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'fs';
 import { resetAsrDetection, detectAsrAvailable, getLastAsrProbeError } from './detect.js';
 import { stopProcessTree } from '../process-tree.js';
-import { pruneNativeDuplicates, summarizePruneReport } from '../native-lib-guard.js';
-import { logSystem } from '../logger.js';
 import { t as translate, parseAcceptLanguage } from '../i18n.js';
 import { getRegistryUrl } from '../install-mode.js';
-
-/**
- * agent 包根目录（install.js 位于 <agent>/src/asr/，向上两级）
- */
-function getAgentRoot() {
-  return join(dirname(fileURLToPath(import.meta.url)), '..', '..');
-}
+import { getComponentDepsDir, getComponentSpecs, writeComponentManifest } from '../optional-deps.js';
 
 /**
  * 读取包内 package.json 的 asrDependencies（读取失败/字段缺失返回空，由构建方拒绝安装）
  * @returns {Array<[string, string]>}
  */
-function readAsrDependencies() {
-  try {
-    const raw = JSON.parse(readFileSync(join(getAgentRoot(), 'package.json'), 'utf-8'));
-    const deps = raw && typeof raw.asrDependencies === 'object' && raw.asrDependencies !== null
-      ? raw.asrDependencies
-      : {};
-    return Object.entries(deps).filter(([name, spec]) => name && typeof spec === 'string' && spec.trim());
-  } catch {
-    return [];
-  }
-}
-
-const ASR_DEPENDENCY_ENTRIES = readAsrDependencies();
+const ASR_DEPENDENCY_ENTRIES = getComponentSpecs('asr');
 
 // 包名清单（供状态接口/前端展示）
 export const ASR_INSTALL_PACKAGES = ASR_DEPENDENCY_ENTRIES.map(([name]) => name);
@@ -60,62 +44,6 @@ export const ASR_INSTALL_PACKAGES = ASR_DEPENDENCY_ENTRIES.map(([name]) => name)
  */
 export function getAsrInstallSpecs() {
   return ASR_DEPENDENCY_ENTRIES.map(([name, spec]) => `${name}@${spec}`);
-}
-
-/**
- * 取 spec 的包名（兼容 scoped：@scope/pkg@^1.0.0 → @scope/pkg）
- * @param {string} spec
- * @returns {string}
- */
-function specName(spec) {
-  const idx = spec.lastIndexOf('@');
-  return idx > 0 ? spec.slice(0, idx) : spec;
-}
-
-/**
- * 读取「对侧」可选组件（RAG）曾安装成功的依赖 spec，用于合并安装
- *
- * 背景（实测缺陷）：ASR 与 RAG 的可选依赖都以 `npm install --no-save` 装在同一个
- * 包目录里。npm 执行带包名的 install 时会按依赖树重算包目录，把不在本次清单内的
- * 顶层包当作 extraneous 移除——只带自己清单安装，就会把 RAG 整组依赖清掉。
- * 判据用对侧状态文件的 everSucceeded（持久化，不随目录被清而丢失）：只要对方曾经
- * 装成功过，就把它的清单一起带上，既避免互相清除，也顺带恢复已被清掉的对方。
- * @returns {string[]}
- */
-function readPeerPreservedSpecs() {
-  try {
-    const stateFile = join(homedir(), '.ai-helper-agent', 'rag-install-state.json');
-    if (!existsSync(stateFile)) return [];
-    const state = JSON.parse(readFileSync(stateFile, 'utf-8'));
-    if (!state || state.everSucceeded !== true) return [];
-    const raw = JSON.parse(readFileSync(join(getAgentRoot(), 'package.json'), 'utf-8'));
-    const deps = raw && typeof raw.ragDependencies === 'object' && raw.ragDependencies !== null
-      ? raw.ragDependencies
-      : {};
-    return Object.entries(deps)
-      .filter(([name, spec]) => name && typeof spec === 'string' && spec.trim())
-      .map(([name, spec]) => `${name}@${spec}`);
-  } catch {
-    return [];
-  }
-}
-
-/**
- * 合并本组件清单与对侧保全清单（同名包以本组件 spec 为准，本组件顺序在前）
- * @param {string[]} ownSpecs
- * @param {string[]} peerSpecs
- * @returns {string[]}
- */
-function mergePreservedSpecs(ownSpecs, peerSpecs) {
-  const seen = new Set(ownSpecs.map(specName));
-  const merged = [...ownSpecs];
-  for (const spec of peerSpecs) {
-    const name = specName(spec);
-    if (!name || seen.has(name)) continue;
-    seen.add(name);
-    merged.push(spec);
-  }
-  return merged;
 }
 
 /**
@@ -136,17 +64,17 @@ function findWinNpmCli(execPath) {
 export function buildAsrInstallCommand(opts = {}) {
   const isWin = opts.isWin ?? process.platform === 'win32';
   const execPath = opts.execPath ?? process.execPath;
-  const ownSpecs = opts.specs ?? getAsrInstallSpecs();
-  if (ownSpecs.length === 0) {
+  const specs = opts.specs ?? getAsrInstallSpecs();
+  if (specs.length === 0) {
     // 包损坏/被裁剪：拒绝构建（无包名参数的 npm install 会按依赖树重算包目录，不可接受）
     throw new Error('asrDependencies missing in package.json');
   }
-  // 显式注入 specs（测试/诊断）视为精确清单，不做对侧保全
-  const specs = opts.specs ? ownSpecs : mergePreservedSpecs(ownSpecs, readPeerPreservedSpecs());
+  // 独立安装目录：代理包升级（npm -g）不会触碰，与 RAG 目录也互不影响。
+  // 清单由安装入口（runNpmInstall / CLI）在落盘前写入，本函数保持纯命令构建。
+  const cwd = opts.cwd ?? getComponentDepsDir('asr');
   const registryUrl = opts.registry ?? getRegistryUrl();
   const baseArgs = ['install', '--no-save', '--no-audit', '--no-fund'];
   if (registryUrl) baseArgs.push(`--registry=${registryUrl}`);
-  const cwd = opts.cwd ?? getAgentRoot();
   if (isWin) {
     const npmCli = findWinNpmCli(execPath);
     if (npmCli) return { command: execPath, args: [npmCli, ...baseArgs, ...specs], shell: false, cwd };
@@ -352,32 +280,9 @@ async function runInstall(task, t) {
     return;
   }
 
-  // 安装后收口（Windows 必做）：ASR 安装会重算整个包目录的依赖树，可能把 onnxruntime-node
-  // 嵌套装进 @huggingface/transformers/node_modules；两份 onnxruntime.dll 同进程会抢句柄，
-  // 把知识库的本地向量打挂（cannot run %1）。详见 native-lib-guard.js 文件头。
-  //
-  // 先关掉 embedding 子进程：Windows 上已被映射的 onnxruntime.dll 在进程退出前删不掉，
-  // 子进程还活着（在途请求 / 空闲回收窗口内）时删除会拿到 EPERM/EBUSY，
-  // → 嵌套副本没清掉 → 用户「重启代理」也不收敛。
-  try {
-    const { closeEmbedWorker } = await import('../rag/embedding/worker-client.js');
-    await closeEmbedWorker();
-  } catch { /* 从未启动或已关闭 */ }
-
-  const repair = pruneNativeDuplicates(getAgentRoot());
-  const repairSummary = summarizePruneReport(repair);
-  if (repairSummary) {
-    task.logTail.push(`[deps] ${repairSummary}`);
-    if (task.logTail.length > LOG_TAIL_LIMIT) task.logTail = task.logTail.slice(-LOG_TAIL_LIMIT);
-    logSystem('asr_native_dedupe', { removed: repair.removed.length, failed: repair.failed.length });
-  }
-  if (repair.failed.length > 0) {
-    // 删除失败（文件被占/权限）不判安装失败，但必须留下可诊断痕迹：
-    // 否则安装显示 success、磁盘上依旧是两份，问题只能靠用户反馈才能发现
-    logSystem('asr_native_dedupe_failed', { failed: repair.failed });
-  }
-
   // npm 退出码 0 → 子进程重新探测（以真实加载结果为准，避免假成功）
+  // 注：依赖已隔离在 deps/asr 独立目录，安装不会重算 RAG 目录的依赖树，
+  // 因此不再需要共享目录时代的 onnxruntime 去重收口（native-lib-guard）
   task.phase = 'verifying';
   resetAsrDetection();
   const available = await detectAsrAvailable({ force: true });
@@ -408,6 +313,8 @@ function runNpmInstall(task, t) {
     const isWin = process.platform === 'win32';
     let cmd;
     try {
+      // 安装根项目清单必须先落盘（npm 增量安装的依据）
+      writeComponentManifest('asr');
       cmd = buildAsrInstallCommand();
     } catch (err) {
       resolvePromise({ success: false, error: t('asr.installFailed', { message: err.message }) });

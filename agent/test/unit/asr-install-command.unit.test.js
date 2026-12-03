@@ -8,7 +8,7 @@
 // 注意：临时 HOME 隔离必须在动态 import install.js 之前设置（模块加载时读状态文件）
 import { test, describe, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -18,6 +18,7 @@ const home = mkdtempSync(join(tmpdir(), 'asr-install-cmd-'));
 process.env.HOME = home;
 
 const mod = await import('../../src/asr/install.js');
+const { writeComponentManifest, getComponentDepsDir } = await import('../../src/optional-deps.js');
 
 const AGENT_ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 const pkg = JSON.parse(readFileSync(join(AGENT_ROOT, 'package.json'), 'utf-8'));
@@ -54,15 +55,33 @@ describe('ASR 依赖清单：单一事实来源', () => {
 
 describe('buildAsrInstallCommand：跨平台命令构建', () => {
   test('POSIX：直接执行 npm（shell:false），显式携带全部 spec', () => {
+    // 模拟安装入口：先落盘清单，再构建命令（构建函数本身不写盘）
+    writeComponentManifest('asr');
     const cmd = mod.buildAsrInstallCommand({ isWin: false });
     assert.equal(cmd.command, 'npm');
     assert.equal(cmd.shell, false);
     assert.deepEqual(cmd.args.slice(0, 4), ['install', '--no-save', '--no-audit', '--no-fund']);
     const specsStart = cmd.args.findIndex((a) => a === 'sherpa-onnx-node@' + pkg.asrDependencies['sherpa-onnx-node']);
     assert.ok(specsStart > 0, 'args 应包含显式 pkg@spec');
-    // cwd 为包根（package.json 所在目录）
-    const cwdPkg = JSON.parse(readFileSync(join(cmd.cwd, 'package.json'), 'utf-8'));
-    assert.equal(cwdPkg.name, 'ai-helper-agent');
+    // cwd 为独立依赖目录（~/.ai-helper-agent/deps/asr），与 RAG 目录、代理包目录都分离
+    assert.equal(cmd.cwd, join(home, '.ai-helper-agent', 'deps', 'asr'));
+    assert.ok(!cmd.cwd.startsWith(AGENT_ROOT), '安装目录必须在代理包之外');
+    const manifest = JSON.parse(readFileSync(join(cmd.cwd, 'package.json'), 'utf-8'));
+    assert.deepEqual(manifest.dependencies, pkg.asrDependencies);
+  });
+
+  test('构建函数保持纯函数：不写清单、不创建依赖目录', () => {
+    const freshRoot = join(home, 'pure-builder-root');
+    const prevRoot = process.env.AI_HELPER_OPTIONAL_DEPS_ROOT;
+    process.env.AI_HELPER_OPTIONAL_DEPS_ROOT = freshRoot;
+    try {
+      const cmd = mod.buildAsrInstallCommand({ isWin: false });
+      assert.equal(cmd.cwd, join(freshRoot, 'asr'));
+      assert.equal(existsSync(getComponentDepsDir('asr')), false, '构建命令不应创建依赖目录');
+    } finally {
+      if (prevRoot === undefined) delete process.env.AI_HELPER_OPTIONAL_DEPS_ROOT;
+      else process.env.AI_HELPER_OPTIONAL_DEPS_ROOT = prevRoot;
+    }
   });
 
   test('POSIX：--registry 只在存在内网镜像时拼接', () => {

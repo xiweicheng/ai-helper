@@ -10,13 +10,15 @@
 // 协议（stdout 单行 JSON，退出码恒为 0；结果以 JSON 为准）：
 //   {"vectra":{"ok":true},"@huggingface/transformers":{"ok":false,"error":"..."}}
 // 每个包独立 try/catch：一个失败不影响另一个的检测。
+import { importOptional } from '../optional-deps.js';
+
 const TARGETS = ['vectra', '@huggingface/transformers'];
 const ERROR_MAX = 300;
 
 const result = {};
 for (const name of TARGETS) {
   try {
-    await import(name);
+    await importOptional('rag', name);
     result[name] = { ok: true };
   } catch (err) {
     const message = err && err.message ? String(err.message) : String(err);

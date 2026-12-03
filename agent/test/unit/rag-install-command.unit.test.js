@@ -10,7 +10,7 @@
 // 注意：临时 HOME 隔离必须在动态 import install.js 之前设置（模块加载时读取状态文件）
 import { test, describe, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -20,6 +20,7 @@ const home = mkdtempSync(join(tmpdir(), 'rag-install-cmd-'));
 process.env.HOME = home;
 
 const { RAG_INSTALL_PACKAGES, getRagInstallSpecs, buildRagInstallCommand } = await import('../../src/rag/install.js');
+const { writeComponentManifest, getComponentDepsDir } = await import('../../src/optional-deps.js');
 
 // agent 包根目录（测试位于 <agent>/test/unit/，向上两级）
 const AGENT_ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
@@ -55,14 +56,34 @@ describe('RAG 依赖清单：单一事实来源与防回迁', () => {
 
 describe('buildRagInstallCommand：跨平台命令构建', () => {
   test('POSIX：直接执行 npm（shell:false），显式携带全部 spec', () => {
+    // 模拟安装入口：先落盘清单，再构建命令（构建函数本身不写盘）
+    writeComponentManifest('rag');
     const cmd = buildRagInstallCommand({ isWin: false });
     assert.equal(cmd.command, 'npm');
     assert.equal(cmd.shell, false);
     assert.deepEqual(cmd.args.slice(0, 4), ['install', '--no-save', '--no-audit', '--no-fund']);
     assert.deepEqual(cmd.args.slice(4), getRagInstallSpecs());
-    // cwd 为包根（package.json 所在目录）：保证安装根项目 = 包自身，overrides 生效
-    const cwdPkg = JSON.parse(readFileSync(join(cmd.cwd, 'package.json'), 'utf-8'));
-    assert.equal(cwdPkg.name, 'ai-helper-agent');
+    // cwd 为独立依赖目录（~/.ai-helper-agent/deps/rag）：不参与代理包依赖树，
+    // npm -g 升级代理不会清理这里，装好的依赖无需重装
+    assert.equal(cmd.cwd, join(home, '.ai-helper-agent', 'deps', 'rag'));
+    assert.ok(!cmd.cwd.startsWith(AGENT_ROOT), '安装目录必须在代理包之外');
+    const manifest = JSON.parse(readFileSync(join(cmd.cwd, 'package.json'), 'utf-8'));
+    assert.deepEqual(manifest.dependencies, pkg.ragDependencies);
+    assert.deepEqual(manifest.overrides, pkg.overrides, 'overrides 必须随清单写入安装根项目');
+  });
+
+  test('构建函数保持纯函数：不写清单、不创建依赖目录', () => {
+    const freshRoot = join(home, 'pure-builder-root');
+    const prevRoot = process.env.AI_HELPER_OPTIONAL_DEPS_ROOT;
+    process.env.AI_HELPER_OPTIONAL_DEPS_ROOT = freshRoot;
+    try {
+      const cmd = buildRagInstallCommand({ isWin: false });
+      assert.equal(cmd.cwd, join(freshRoot, 'rag'));
+      assert.equal(existsSync(getComponentDepsDir('rag')), false, '构建命令不应创建依赖目录');
+    } finally {
+      if (prevRoot === undefined) delete process.env.AI_HELPER_OPTIONAL_DEPS_ROOT;
+      else process.env.AI_HELPER_OPTIONAL_DEPS_ROOT = prevRoot;
+    }
   });
 
   test('Windows：优先用 node 直执行 npm-cli.js（规避 cmd 的 ^ 转义）', () => {

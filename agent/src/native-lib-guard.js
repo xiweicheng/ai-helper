@@ -121,7 +121,7 @@ function scanNested(packageDir, targets, found, depth) {
 
 /**
  * 列出全部副本（含顶层），按路径深度升序（浅者优先保留）
- * @param {string} agentRoot - agent 包根目录（含 node_modules）
+ * @param {string} depsRoot - 依赖根目录（其下有 node_modules；RAG 为 ~/.ai-helper-agent/deps/rag）
  * @param {{ packages?: string[] }} [opts] 仅测试注入
  * @returns {Array<{ path: string, name: string, version: string|null }>}
  */
@@ -143,7 +143,7 @@ export function listNativeCopies(agentRoot, opts = {}) {
  *
  * 只删 node_modules 内、包名精确匹配的目录；删除失败（Windows 文件被占用等）不抛错，
  * 落到 failed 里由调用方写进安装日志 —— 安装本身不该因为清理失败而判定失败。
- * @param {string} agentRoot - agent 包根目录
+ * @param {string} agentRoot - 依赖根目录（其下有 node_modules）
  * @param {{ packages?: string[], dryRun?: boolean }} [opts]
  * @returns {{ removed: Array<{ path: string, name: string, version: string|null }>,
  *   failed: Array<{ path: string, name: string, error: string }>,

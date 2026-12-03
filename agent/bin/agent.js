@@ -843,10 +843,13 @@ if (command === 'start') {
   if (sub === 'install') {
     console.log(`[Agent] ${t('ragInstalling')}`);
     // 与 API 一键安装共用同一命令构建：显式包名清单（ragDependencies）、
-    // 包目录内安装使 overrides 生效、--no-save 不污染包目录
+    // 在独立依赖目录安装（overrides 生效，且不随代理包 npm -g 升级被清理）
     const { buildRagInstallCommand } = await import('../src/rag/install.js');
+    const { writeComponentManifest } = await import('../src/optional-deps.js');
     let cmd;
     try {
+      // 安装根项目清单必须先落盘（overrides 生效 + npm 增量安装的依据）
+      writeComponentManifest('rag');
       cmd = buildRagInstallCommand();
     } catch (err) {
       console.error(`[Agent] ${err.message}`);
@@ -919,10 +922,13 @@ if (command === 'start') {
   if (sub === 'install') {
     console.log(`[Agent] ${t('asrInstalling')}`);
     // 与 API 一键安装共用同一命令构建：显式包名清单（asrDependencies）、
-    // 包目录内安装使 overrides 生效、--no-save 不污染包目录
+    // 在独立依赖目录安装（不随代理包 npm -g 升级被清理，与 RAG 互不影响）
     const { buildAsrInstallCommand } = await import('../src/asr/install.js');
+    const { writeComponentManifest } = await import('../src/optional-deps.js');
     let cmd;
     try {
+      // 安装根项目清单必须先落盘（npm 增量安装的依据）
+      writeComponentManifest('asr');
       cmd = buildAsrInstallCommand();
     } catch (err) {
       console.error(`[Agent] ${err.message}`);

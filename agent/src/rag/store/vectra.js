@@ -6,9 +6,12 @@
 //   4. queryItems 为位置参数签名 (vector, query, topK, filter?, isBm25?)；query 仅 BM25 路径使用
 //   5. metadata 中记录 documentId/startPos/endPos，为 BM25 混合检索预留（原始文档备份见 documents/）
 
-import { LocalIndex } from 'vectra';
+import { loadOptionalSync } from '../../optional-deps.js';
 import { join } from 'path';
 import { RAG_ROOT } from '../config.js';
+
+// vectra 属于可选依赖：从独立依赖目录加载（见 optional-deps.js）
+const { LocalIndex } = loadOptionalSync('rag', 'vectra');
 
 export class VectraStore {
   /**

@@ -26,6 +26,7 @@
 
 import { createInterface } from 'readline';
 import { MODELS_DIR } from '../config.js';
+import { importOptional } from '../../optional-deps.js';
 
 const DEFAULT_MODEL = 'Xenova/bge-small-zh-v1.5';
 const DEFAULT_REMOTE_HOST = 'https://hf-mirror.com/';
@@ -60,7 +61,7 @@ async function getExtractor(params = {}) {
   }
 
   loading = (async () => {
-    const { env, pipeline } = await import('@huggingface/transformers');
+    const { env, pipeline } = await importOptional('rag', '@huggingface/transformers');
     // 端点与缓存目录必须在模型加载前设置（缓存目录独立于 node_modules，重装不丢模型）
     env.remoteHost = remoteHost;
     env.cacheDir = cacheDir;

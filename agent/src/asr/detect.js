@@ -3,7 +3,7 @@
 // 与 RAG 检测的关键差异（见计划「安装与启用策略」第 4 条）：
 //   - RAG 每次启动都起子进程探测；ASR 否则会给「未装依赖」的绝大多数用户白付一次
 //     onnxruntime 加载（数百 MB 常驻）。因此先做零成本磁盘判定：
-//       asr-config.json / node_modules/sherpa-onnx-node/package.json 任一缺失 → 直接不可用
+//       deps/asr 内 sherpa-onnx-node/package.json 缺失 → 直接不可用
 //   - 只有「看起来装过」才起子进程确认（超时 3s，比 RAG 的 60s 短：这里只 require 一个包）
 //   - 不做自动重装：包体大，只记录 everSucceeded，由用户显式点「重新安装」
 
@@ -13,6 +13,7 @@ import { dirname, join } from 'path';
 import { statSync } from 'fs';
 import { t as translate } from '../i18n.js';
 import { logSystem } from '../logger.js';
+import { resolveOptional } from '../optional-deps.js';
 
 // 默认使用 en（独立调用场景）；server.js 在请求入口处同步请求语言
 let currentLang = 'en';
@@ -48,16 +49,12 @@ const PROBE_SCRIPT = join(dirname(fileURLToPath(import.meta.url)), 'probe-child.
 const PROBE_TIMEOUT_MS = 3_000;
 
 /**
- * agent 包根目录（detect.js 位于 <agent>/src/asr/，向上两级）
- */
-function getAgentRoot() {
-  return join(dirname(fileURLToPath(import.meta.url)), '..', '..');
-}
-
-/**
  * 零成本读取 sherpa-onnx-node/package.json 的 mtime（不存在返回 null）
  * 用 mtime 而不是仅 exists：升级/CLI 重装后文件会被重写，据此识别「包发生了变化」，
  * 从而让失败的检测缓存自愈，无需用户手动点「重新检测」
+ *
+ * 依赖来自可选依赖独立目录（deps/asr）；尚未迁移时 resolveOptional 会回落到包自身
+ * node_modules，两点都指向当前真正可用的那份。
  * @returns {number|null}
  */
 function getAsrPackageMtime() {
@@ -65,7 +62,7 @@ function getAsrPackageMtime() {
   // 否则状态里会出现「ready=false 但 packageOnDisk=true」的矛盾组合
   if (process.env.AI_HELPER_ASR_DEPS === '0') return null;
   try {
-    return statSync(join(getAgentRoot(), 'node_modules', 'sherpa-onnx-node', 'package.json')).mtimeMs;
+    return statSync(resolveOptional('asr', 'sherpa-onnx-node/package.json')).mtimeMs;
   } catch {
     return null;
   }
@@ -152,7 +149,7 @@ export function runAsrProbe(opts = {}) {
  *
  * 判定顺序（零成本优先）：
  *   1. AI_HELPER_ASR_DEPS=1|0 显式覆盖（单测环境隔离 / 现场诊断用）
- *   2. node_modules 内无 sherpa-onnx-node → 直接不可用（不起子进程，同时清掉缓存）
+ *   2. 磁盘上没有 sherpa-onnx-node（deps/asr 或旧安装位置）→ 直接不可用（不起子进程，同时清掉缓存）
  *   3. 已探测过 → 返回缓存；但缓存为「失败」且包 mtime 变了（CLI/升级后重新安装）
  *      → 自动重探一次，避免用户必须手动点「重新检测」
  *   4. 子进程探测（真实反映磁盘状态）

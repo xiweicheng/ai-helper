@@ -6,14 +6,16 @@
 
 import { extname } from 'path';
 import { createRequire } from 'module';
+import { importOptional, loadOptionalSync } from '../../../optional-deps.js';
 
+// xlsx 是代理自身的核心依赖，仍从包内 node_modules 解析
 const require = createRequire(import.meta.url);
 
 /**
  * 解析 docx（mammoth 提取纯文本）
  */
 async function parseDocx(filePath) {
-  const mammoth = require('mammoth');
+  const mammoth = loadOptionalSync('rag', 'mammoth');
   const { value } = await mammoth.extractRawText({ path: filePath });
   return value || '';
 }
@@ -36,7 +38,7 @@ async function parseSpreadsheet(filePath) {
  * 解析其他 Office 格式（pptx/odt/... 走 officeparser 通用解析）
  */
 async function parseGeneric(filePath) {
-  const { parseOffice } = await import('officeparser');
+  const { parseOffice } = await importOptional('rag', 'officeparser');
   const ast = await parseOffice(filePath);
   const out = await ast.to('text');
   return out?.value || '';

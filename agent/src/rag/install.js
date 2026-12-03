@@ -14,12 +14,15 @@
 //     与进程被杀后的重启加载都会把「运行中」收敛为「已中止」，状态不再只存在于内存
 //   - 安装完成后自动重新检测依赖可用性（防止"装上但加载失败"的假成功）
 // 自动恢复（2026-09-29）：
-//   - npm -g 更新代理会清空包目录内手动安装的依赖（实测 npm 对 extraneous 的 prune
-//     行为），曾成功安装过（everSucceeded）的用户在启动检测失败时自动重新安装，
-//     无需任何手动操作
+//   - 依赖目录被删除/安装被中断/Node 版本变化导致不可用时，曾成功安装过
+//     （everSucceeded）的用户在启动检测失败时自动重新安装，无需手动操作
+//
+// 依赖隔离（2026-12）：
+//   - 安装目录改为 ~/.ai-helper-agent/deps/rag（见 optional-deps.js）。此前依赖装在
+//     代理包自身的 node_modules，`npm -g` 升级代理会按 extraneous prune 清空它们，
+//     每次升级都要重装；独立目录不参与代理包的依赖树，升级不再触碰，也无需重装
 
 import { spawn } from 'child_process';
-import { fileURLToPath } from 'url';
 import { dirname, join } from 'path';
 import { homedir } from 'os';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'fs';
@@ -29,32 +32,17 @@ import { pruneNativeDuplicates, summarizePruneReport } from '../native-lib-guard
 import { logSystem } from '../logger.js';
 import { t as translate, parseAcceptLanguage } from '../i18n.js';
 import { getRegistryUrl } from '../install-mode.js';
+import { getComponentDepsDir, getComponentSpecs, writeComponentManifest } from '../optional-deps.js';
 
 // ---- 安装清单（单一事实来源：包自身 package.json 的 ragDependencies 字段） ----
 //
 // 不用 optionalDependencies：npm install -g 会随包自动安装，而全局安装不读包内
 // overrides（npm 11 实测），RAG 传递依赖 onnxruntime-node 会被装到无 darwin-x64
 // 二进制的高版本（Intel Mac 加载失败），形成「装了但不可用」的坏状态。
-// 改为自定义字段后，依赖仅在用户触发一键安装时于包目录内显式安装——此时包自身
-// 是安装根项目，overrides 生效，一次装对（R7 加固）。
+// 改为自定义字段后，依赖只在用户触发一键安装时显式安装到独立目录——该目录的
+// package.json 是安装根项目，overrides 生效，一次装对（R7 加固）。
 
-/**
- * 读取包内 package.json 的 ragDependencies（读取失败/字段缺失返回空，由构建方拒绝安装）
- * @returns {Array<[string, string]>} [name, spec] 二元组列表
- */
-function readRagDependencies() {
-  try {
-    const raw = JSON.parse(readFileSync(join(getAgentRoot(), 'package.json'), 'utf-8'));
-    const deps = raw && typeof raw.ragDependencies === 'object' && raw.ragDependencies !== null
-      ? raw.ragDependencies
-      : {};
-    return Object.entries(deps).filter(([name, spec]) => name && typeof spec === 'string' && spec.trim());
-  } catch {
-    return [];
-  }
-}
-
-const RAG_DEPENDENCY_ENTRIES = readRagDependencies();
+const RAG_DEPENDENCY_ENTRIES = getComponentSpecs('rag');
 
 // 包名清单（供状态接口/前端展示）
 export const RAG_INSTALL_PACKAGES = RAG_DEPENDENCY_ENTRIES.map(([name]) => name);
@@ -65,62 +53,6 @@ export const RAG_INSTALL_PACKAGES = RAG_DEPENDENCY_ENTRIES.map(([name]) => name)
  */
 export function getRagInstallSpecs() {
   return RAG_DEPENDENCY_ENTRIES.map(([name, spec]) => `${name}@${spec}`);
-}
-
-/**
- * 取 spec 的包名（兼容 scoped：@scope/pkg@^1.0.0 → @scope/pkg）
- * @param {string} spec
- * @returns {string}
- */
-function specName(spec) {
-  const idx = spec.lastIndexOf('@');
-  return idx > 0 ? spec.slice(0, idx) : spec;
-}
-
-/**
- * 读取「对侧」可选组件（ASR 语音输入）曾安装成功的依赖 spec，用于合并安装
- *
- * 背景（实测缺陷）：ASR 与 RAG 的可选依赖都以 `npm install --no-save` 装在同一个
- * 包目录里。npm 执行带包名的 install 时会按依赖树重算包目录，把不在本次清单内的
- * 顶层包当作 extraneous 移除——只带自己清单安装，就会把 ASR 整组依赖清掉。
- * 判据用对侧状态文件的 everSucceeded（持久化，不随目录被清而丢失）：只要对方曾经
- * 装成功过，就把它的清单一起带上，既避免互相清除，也顺带恢复已被清掉的对方。
- * @returns {string[]}
- */
-function readPeerPreservedSpecs() {
-  try {
-    const stateFile = join(homedir(), '.ai-helper-agent', 'asr-install-state.json');
-    if (!existsSync(stateFile)) return [];
-    const state = JSON.parse(readFileSync(stateFile, 'utf-8'));
-    if (!state || state.everSucceeded !== true) return [];
-    const raw = JSON.parse(readFileSync(join(getAgentRoot(), 'package.json'), 'utf-8'));
-    const deps = raw && typeof raw.asrDependencies === 'object' && raw.asrDependencies !== null
-      ? raw.asrDependencies
-      : {};
-    return Object.entries(deps)
-      .filter(([name, spec]) => name && typeof spec === 'string' && spec.trim())
-      .map(([name, spec]) => `${name}@${spec}`);
-  } catch {
-    return [];
-  }
-}
-
-/**
- * 合并本组件清单与对侧保全清单（同名包以本组件 spec 为准，本组件顺序在前）
- * @param {string[]} ownSpecs
- * @param {string[]} peerSpecs
- * @returns {string[]}
- */
-function mergePreservedSpecs(ownSpecs, peerSpecs) {
-  const seen = new Set(ownSpecs.map(specName));
-  const merged = [...ownSpecs];
-  for (const spec of peerSpecs) {
-    const name = specName(spec);
-    if (!name || seen.has(name)) continue;
-    seen.add(name);
-    merged.push(spec);
-  }
-  return merged;
 }
 
 /**
@@ -148,18 +80,18 @@ function findWinNpmCli(execPath) {
 export function buildRagInstallCommand(opts = {}) {
   const isWin = opts.isWin ?? process.platform === 'win32';
   const execPath = opts.execPath ?? process.execPath;
-  const ownSpecs = opts.specs ?? getRagInstallSpecs();
-  if (ownSpecs.length === 0) {
+  const specs = opts.specs ?? getRagInstallSpecs();
+  if (specs.length === 0) {
     // 包损坏/被裁剪：拒绝构建（无包名参数的 npm install 会按依赖树重算包目录，不可接受）
     throw new Error('ragDependencies missing in package.json');
   }
-  // 显式注入 specs（测试/诊断）视为精确清单，不做对侧保全
-  const specs = opts.specs ? ownSpecs : mergePreservedSpecs(ownSpecs, readPeerPreservedSpecs());
+  // 独立安装目录：代理包升级（npm -g）不会触碰，装好的依赖无需重装。
+  // 清单由安装入口（runNpmInstall / CLI）在落盘前写入，本函数保持纯命令构建。
+  const cwd = getComponentDepsDir('rag');
   // 如果有探测出的镜像 registry，自动注入（npm -g 用户无 mirrors.json 时此值为 undefined）
   const registryUrl = opts.registry ?? getRegistryUrl();
   const baseArgs = ['install', '--no-save', '--no-audit', '--no-fund'];
   if (registryUrl) baseArgs.push(`--registry=${registryUrl}`);
-  const cwd = getAgentRoot();
   if (isWin) {
     const npmCli = findWinNpmCli(execPath);
     if (npmCli) return { command: execPath, args: [npmCli, ...baseArgs, ...specs], shell: false, cwd };
@@ -197,13 +129,6 @@ let npmChild = null;
 //   trigger: 'manual'|'auto',// 触发来源（auto = 启动时自动恢复）
 //   everSucceeded: boolean,  // 是否曾成功安装过（只增不减；自动恢复的判定依据）
 // }
-
-/**
- * agent 包根目录（install.js 位于 <agent>/src/rag/，向上两级）
- */
-function getAgentRoot() {
-  return join(dirname(fileURLToPath(import.meta.url)), '..', '..');
-}
 
 // ==================== 状态持久化（R3） ====================
 
@@ -438,7 +363,7 @@ async function runInstall(task, t) {
     await closeEmbedWorker();
   } catch { /* 从未启动或已关闭 */ }
 
-  const repair = pruneNativeDuplicates(getAgentRoot());
+  const repair = pruneNativeDuplicates(getComponentDepsDir('rag'));
   const repairSummary = summarizePruneReport(repair);
   if (repairSummary) {
     task.logTail.push(`[deps] ${repairSummary}`);
@@ -484,6 +409,8 @@ function runNpmInstall(task, t) {
     const isWin = process.platform === 'win32';
     let cmd;
     try {
+      // 安装根项目清单必须先落盘（overrides 生效 + npm 增量安装的依据）
+      writeComponentManifest('rag');
       cmd = buildRagInstallCommand();
     } catch (err) {
       // 清单缺失（包损坏/被裁剪）：明确失败，绝不退化为无包名安装
@@ -491,8 +418,9 @@ function runNpmInstall(task, t) {
       return;
     }
 
-    // 显式包名 + 版本范围、包目录内安装（根项目 → 包内 overrides 生效，R7 加固）；
-    // --no-save 保证不写回 package.json / package-lock.json，不污染已安装的包目录
+    // 显式包名 + 版本范围、在独立依赖目录内安装（该目录的 package.json 是根项目 →
+    // overrides 生效，R7 加固；目录不参与代理包依赖树，npm -g 升级不会清理）；
+    // --no-save 保证不写回清单，安装结果只落在 deps/rag 下
     const npm = spawn(cmd.command, cmd.args, {
       shell: cmd.shell,
       detached: !isWin, // POSIX：npm 作为进程组组长，终止时整树组杀（R1/R3）

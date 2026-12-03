@@ -932,7 +932,7 @@ export function startServer() {
       if (agentOperationInProgress) {
         return jsonResponse(res, 409, { success: false, error: t('error.operationInProgress') });
       }
-      // 与 RAG 依赖安装互斥（R2）：两者并发写 node_modules 会互相破坏
+      // 与 RAG 依赖安装互斥（R2）：并发执行 npm 安装会互相影响
       if (getRagInstallStatus().running) {
         return jsonResponse(res, 409, { success: false, error: t('error.ragInstallInProgress') });
       }
@@ -3908,7 +3908,7 @@ export function startServer() {
     stopPairCodeRotation();
     stopPeriodicCleanup();
 
-    // 中止 RAG 依赖安装并回收 npm 进程树（R1/R3）：不留孤儿 npm 继续写 node_modules
+    // 中止 RAG 依赖安装并回收 npm 进程树（R1/R3）：不留孤儿 npm 继续写依赖目录
     try { await stopRagInstall(); } catch {}
 
     // 中止 ASR 依赖安装 + 释放全部流式会话（不留孤儿 npm / 原生引擎句柄）

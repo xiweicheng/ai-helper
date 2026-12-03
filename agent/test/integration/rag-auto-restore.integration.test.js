@@ -4,7 +4,7 @@
 // 注意：HOME 必须在动态 import install.js 之前设置（状态文件路径在模块加载时求值）
 import { test, describe, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, mkdir, writeFile, readFile, chmod, rm } from 'node:fs/promises';
+import { mkdtemp, mkdir, writeFile, readFile, chmod, rm, symlink } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
@@ -35,6 +35,9 @@ await chmod(join(fastBin, 'npm'), 0o755);
 const origPath = process.env.PATH;
 process.env.HOME = home;
 process.env.PATH = `${fakeBin}:${origPath}`;
+// 可选依赖隔离根目录也指向临时目录（否则会写真实 HOME）；成功路径用软链模拟已安装
+const depsRoot = join(home, 'optional-deps');
+process.env.AI_HELPER_OPTIONAL_DEPS_ROOT = depsRoot;
 
 const agentRoot = fileURLToPath(new URL('../../', import.meta.url));
 // 成功路径验证需要真实可加载的 RAG 依赖（repo agent/node_modules 内）
@@ -190,6 +193,10 @@ describe('RAG 启动自动恢复（代理更新后依赖被 npm 清理）', () =
   });
 
   test('安装成功：everSucceeded 持久化到状态文件', { timeout: 60000, skip: !hasRagDeps ? 'repo agent/node_modules 未安装 RAG 依赖' : false }, async (t) => {
+    // 独立依赖目录是权威来源：用软链把 repo 里真实可加载的依赖挂进 deps/rag/node_modules
+    await mkdir(join(depsRoot, 'rag'), { recursive: true });
+    await symlink(join(agentRoot, 'node_modules'), join(depsRoot, 'rag', 'node_modules'), 'junction');
+
     // 预检：当前环境探测必须能通过（依赖真实可加载），否则无法验证成功路径
     const detectMod = await import('../../src/rag/detect.js');
     detectMod.resetRagDetection();

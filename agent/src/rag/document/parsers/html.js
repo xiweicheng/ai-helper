@@ -2,6 +2,7 @@
 // 目标：把网页/HTML 文件转成结构化的纯文本（保留段落/标题/列表边界），供分块与检索
 
 import { readFile } from 'fs/promises';
+import { importOptional } from '../../../optional-deps.js';
 
 // 块级元素：在其后插入换行，保留段落边界（否则 `</p><p>` 文本会连成一片）
 const BLOCK_SELECTOR = 'p, div, section, article, header, footer, h1, h2, h3, h4, h5, h6, li, tr, blockquote, pre, br';
@@ -12,7 +13,7 @@ const BLOCK_SELECTOR = 'p, div, section, article, header, footer, h1, h2, h3, h4
  * @returns {Promise<string>}
  */
 export async function htmlToText(html) {
-  const cheerio = await import('cheerio');
+  const cheerio = await importOptional('rag', 'cheerio');
   const $ = cheerio.load(html || '');
 
   // 去除脚本/样式/头部等非正文内容

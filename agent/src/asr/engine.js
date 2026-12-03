@@ -12,9 +12,7 @@
 // engine 层只依赖 manifest 声明的文件，不猜模型内部结构（M0 探针脚本负责在目标机核对键名）。
 
 import { cpus } from 'os';
-import { createRequire } from 'module';
-
-const require = createRequire(import.meta.url);
+import { loadOptionalSync } from '../optional-deps.js';
 
 // 特征维度（sherpa-onnx 全系列模型固定 80 维 fbank）
 const FEATURE_DIM = 80;
@@ -58,7 +56,7 @@ function loadSherpa() {
     return sherpaModule;
   }
   try {
-    sherpaModule = require('sherpa-onnx-node');
+    sherpaModule = loadOptionalSync('asr', 'sherpa-onnx-node');
   } catch (err) {
     throw new Error(`sherpa-onnx-node load failed: ${err.message}`);
   }

@@ -91,13 +91,17 @@ const sources = new Map(
 
 /** 真的会加载这个包的语句：静态 from / 裸 import / 动态 import('...') / require(...) */
 const IMPORT_RE = new RegExp(`(?:from|import)\\s*\\(?\\s*['"]${PKG}['"]|require\\s*\\(\\s*['"]${PKG}['"]`);
+/** 经由可选依赖加载入口（importOptional('rag', '...')）：等价于一次真实加载 */
+const IMPORT_OPTIONAL_RE = new RegExp(`importOptional\\s*\\(\\s*['"]rag['"]\\s*,\\s*['"]${PKG}['"]`);
 /** 只要出现包名字面量（含 TARGETS 名单、对象键访问） */
 const LITERAL_RE = new RegExp(`['"]${PKG}['"]`);
 
 describe(`源码静态：主进程不 import ${PKG}`, () => {
-  test('只有 embed-worker.mjs 真的 import（静态或动态）', () => {
-    const hits = [...sources.entries()].filter(([, code]) => IMPORT_RE.test(code)).map(([file]) => file);
-    assert.deepEqual(hits, [WORKER_FILE], `主进程模块不得 import ${PKG}，实际命中: ${hits.join(', ') || '无'}`);
+  test('只有 embed-worker.mjs 真的加载（静态/动态 import 或 importOptional）', () => {
+    const hits = [...sources.entries()]
+      .filter(([, code]) => IMPORT_RE.test(code) || IMPORT_OPTIONAL_RE.test(code))
+      .map(([file]) => file);
+    assert.deepEqual(hits, [WORKER_FILE], `主进程模块不得加载 ${PKG}，实际命中: ${hits.join(', ') || '无'}`);
   });
 
   test('包名字面量只出现在三个已知位置（子进程实现 / 子进程名单 / 探测结果键）', () => {
@@ -145,11 +149,11 @@ describe('子进程契约：包只在独立进程里加载', () => {
     assert.equal(IMPORT_RE.test(code), false, 'detect.js 不得 import transformers');
   });
 
-  test('probe-child 按名单动态 import（名字来自变量，不在包加载期求值）', () => {
+  test('probe-child 按名单经 importOptional 动态加载（名字来自变量，不在包加载期求值）', () => {
     const code = sources.get(PROBE_FILE);
     assert.match(code, /const TARGETS = \[[^\]]*'vectra'[^\]]*\]/, 'TARGETS 名单缺失');
     assert.ok(code.includes(`'${PKG}'`), 'TARGETS 必须包含 transformers');
-    assert.match(code, /await import\(name\)/, 'probe-child 必须按变量名动态 import');
+    assert.match(code, /importOptional\(\s*'rag'\s*,\s*name\s*\)/, 'probe-child 必须按变量名动态加载');
     assert.equal(IMPORT_RE.test(code), false, 'probe-child 不得出现包名字面量的 import 语句');
   });
 });
