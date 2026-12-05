@@ -2,7 +2,7 @@
 
 # AI Helper — Full Documentation
 
-Complete technical reference for AI Helper: architecture, all 38 feature areas, the 46 built-in tools, the optional Agent service, configuration options, state management design, and the FAQ.
+Complete technical reference for AI Helper: architecture, all 41 feature areas, the 46 built-in tools, the optional Agent service, configuration options, state management design, and the FAQ.
 
 For a quick overview of what AI Helper can do and how to install it, head back to the [README](../../README.md).
 
@@ -377,6 +377,7 @@ Create and manage multiple custom AI agents, each with independent system prompt
 - **Tool Filtering**: Each agent can have its own toolset to avoid context bloat
 - **Sub-task Dispatch**: `dispatch_task` supports parallel dispatch, sub-agents execute independently and return results
 - **Agent Persistence**: Based on `chrome.storage.local`, persists across restarts
+- **AI Create / Edit Assistant Wizard**: describe the need in natural language and let AI generate a custom assistant (system prompt / toolset, etc.); an existing assistant can also be handed to AI for rewriting / tuning
 
 ### 3. ReAct Inference Loop
 
@@ -491,6 +492,7 @@ Model Context Protocol (MCP) support for dynamically extending third-party tool 
 - Full Markdown support: code blocks (with line numbers, copy button, language tag), tables (export Excel/copy Markdown), quotes, lists
 - **Three-Phase Placeholder Strategy**: Mermaid → Code blocks → Tables extracted as placeholders sequentially, restored after rendering
 - Mermaid diagrams: flowcharts, sequence diagrams, Gantt charts, etc. Zoom (Ctrl+scroll), drag-pan, download PNG, copy to clipboard, view source
+- **Rendering stability**: on failure the source is auto-repaired and retried; `.mermaid` elements are rendered one by one (not in a batch) to avoid a batch DOM-reference invalidation after session switches taking down the whole render; failures only log a debug line and never inject an error block
 - **Table Cell Inline Markdown**: Supports bold, italic, code, strikethrough
 
 ### 13. UI Prototype Preview System
@@ -523,6 +525,7 @@ Auto-appears with frosted-glass style when text is selected on any webpage:
 - **Follow-up Input**: Inline input box for direct follow-up
 - **Result Panel**: Draggable, resizable floating panel with Markdown rendering and lock feature
 - **Suggested Follow-ups**: Auto-generated follow-up buttons in AI responses
+- **Custom Q&A & tool calls**: a "manage" entry in the top-right of the menu configures custom prompts for one-tap custom Q&A after selection; the floating answer panel supports tool calls, so answers are no longer text-only
 - **Configuration**: Icon-only mode, visible count, domain blocklist, temporary hide
 
 ### 16. Execution Log Panel
@@ -551,6 +554,7 @@ Hover over assistant messages to auto-generate floating navigation:
 - Auto-extracts H1-H6 headings
 - Floating panel, smooth scroll to target
 - 1.5s highlight flash effect
+- **Question-density dots**: the message-jump navigator renders density markers along the rail by question count, merging dense clusters and highlighting the current item, so the distribution of questions is obvious at a glance in long sessions; message locating and scroll restoration are adapted to `content-visibility` layouts
 
 ### 19. Long-term Memory System
 
@@ -611,6 +615,9 @@ After connecting to the agent service, you can directly browse and manage the lo
 - **Upload**: Button select and drag & drop upload, streaming HTTP upload (up to 3 concurrent), with progress panel and cancel
 - **Download**: Streaming download with progress bar, cancel support, directories auto-pack to ZIP
 - **Virtual Scrolling**: Auto-enabled when file items exceed 200, only renders visible area, optimizes large directory performance
+- **Right-click action menu**: file / directory rows expose copy path / rename / delete / move and other common actions via right-click
+- **Multi-select drag**: select several files and drag the whole batch to a target directory or breadcrumb node to move them, with per-file success / failure feedback (e.g. cannot move into its own subdirectory)
+- **Per-session memory**: the workspace panel remembers each session's last view (File / Git) and selected repo, restoring them when you switch back; breadcrumbs support `Ctrl` / `⌘` + click to copy that level's path
 
 ### 24. File Preview
 
@@ -826,6 +833,31 @@ An ordinary task is ask-once / answer-once. Goal mode turns one task into a sess
 - **Visible in the execution log**: every evaluation lands in that session's execution log as `nodeType:'reflection'` with a custom node name (🎯 goal evaluation 3/20) — no renderer changes needed.
 - **Only two switches**: the master switch (the single whole-pipeline rollback) and intent detection (a zero-token deterministic regex that recognizes "run in goal mode until done" and turns the goal on for that round, with a revocable toast; weak phrasings only hint and never turn it on for you). Turn budget, time budget, stall threshold, evaluator failure cap and objective verification are fixed internal defaults — users cannot predict the consequences of changing them and a wrong value fails silently.
 - **Deliberately not done**: tiered confirmation dialogs (a goal exists precisely because nobody is watching — a dialog would just time out into a refusal, and real danger is refused by the denylist), cross-session goal ownership and alarm-driven overnight resumption (highest risk, parked for P2), and a `/goal` slash command (`/` is already taken by the prompt picker).
+- **Close button**: the goal bar carries a direct "Close" action to end goal mode without going through the Clear confirmation.
+
+### 39. Git Source-Control Panel (SCM)
+
+A **File / Git** view switch on the workspace panel opens an in-sidebar Git workflow — no need to switch to a terminal. Requires the local Agent and a detected Git repository in the working directory; when none is detected, a "recheck" entry clears the cache and re-probes (and never leaves the button stuck on "checking…").
+
+- **Two tabs**: *Changes* (staged / unstaged grouping, list / tree toggle, stage-all / unstage-all) and *History* (commit list; search by message / author / hash; author filter; paginated load-more; expandable search conditions).
+- **Full branch lifecycle**: switch (local / remote grouping with search), create-and-switch, a manage dialog (switch / merge into current / rename / delete, with actions tucked into a "more" menu to avoid overflow), set / unset upstream, delete remote branches; merge supports `--no-ff` and squash (stage-only, no auto-commit), and deleting an unmerged branch requires forced confirmation.
+- **AI-generated commit messages** (`src/side_panel/commit-message-generator.js`): reads the current diff and model config, calls chat completion to produce a Conventional Commits message, and fills the commit input; committing with nothing staged auto-stages.
+- **History signatures & right-click actions**: commits show a GPG signature badge (signed / bad signature / unverified); right-click on a history commit or file change supports revert (creates an inverse commit) and cherry-pick into the current branch.
+- **Ignore rules / Stash / repo maintenance**: visual add/remove + raw edit for `.gitignore`, plus local ignore rules (`.git/info/exclude`, machine-only, not committed); stash, pull/push; "repo maintenance" covers **reflog recovery** (search / paginate / reset here / create branch / view), **tag management** (create / push / delete / search & paginate), **worktrees** (add / remove / prune / lock & unlock), and **edit remote URL**.
+- **Discovery & memory**: repo discovery uses a TTL cache (`agent/src/git.js` `isGitAvailable`) so switching directories doesn't re-probe on cache hits; the workspace panel remembers each session's last view (File / Git) and selected repo, restoring them when you switch back; breadcrumbs support `Ctrl` / `⌘` + click to copy that level's path.
+
+### 40. Session Recycle Bin (soft delete + 30-day expiry)
+
+Deleting a session is no longer permanent — it is a soft delete into a recycle bin, guarding against accidental deletion. Semantically distinct from the archive area (which keeps sessions forever).
+
+- **Soft delete**: deletion writes `deletedAt`; messages / checkpoint / working-directory binding are kept; sessions with still-running jobs are counted to avoid deleting an in-flight session.
+- **Recycle bin**: a new entry in the "All sessions" panel lists trashed sessions by deletion time, computing remaining days (expires today / N days left); clicking a row restores and jumps into it; single permanent delete and empty-bin are available, all with confirmation and toasts.
+- **Auto-purge on expiry**: `src/background/session-trash-sweeper.js` `purgeExpiredTrash` runs on startup and on a timer, physically removing trashed sessions older than 30 days.
+
+### 41. First-use Onboarding Wizard & Unconfigured-Model Guidance
+
+- On first use with no model configured, an onboarding wizard (`src/side_panel/onboarding-wizard.js` / `onboarding-core.js`) guides the user through API key / model / endpoint setup; with no model configured the chat entry shows explicit guidance instead of failing silently.
+- The wizard is width-limited and centered, with an explicit close button in the top-right (clicking the mask does not auto-close, preventing accidental dismissal that is hard to recover).
 
 ## Built-in Tools (46 Configurable + MCP Dynamic Extensions)
 

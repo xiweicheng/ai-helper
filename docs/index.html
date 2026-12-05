@@ -891,7 +891,7 @@
 
 <!-- Hero -->
 <section class="hero">
-  <div class="hero-badge"><span class="dot"></span><span data-i18n="hero-badge">v1.0 Released · Open Source · MIT License</span></div>
+  <div class="hero-badge"><span class="dot"></span><span data-i18n="hero-badge">v2.10.0 Released · Open Source · MIT License</span></div>
   <h1><span data-i18n="hero-title-1">Make Your Browser</span><br><span data-i18n="hero-title-2">Think &amp; Act</span></h1>
   <div class="hero-subhead" data-i18n="hero-subhead">More Than Chat — A Real Action-Taking AI Assistant</div>
   <p data-i18n="hero-desc">A Chrome intelligent assistant extension built on the ReAct reasoning loop architecture. With 46 built-in tools, it supports browser automation, workspace management, multimodal Q&A, long-term memory, local knowledge base (RAG), multi-agent collaboration, task checkpoint recovery, Skill system, and MCP protocol extension — control your browser and full local development workflow using natural language.</p>
@@ -1803,6 +1803,8 @@
 // --- i18n Engine ---
 (function() {
   var LANG_KEY = 'ai-helper-lang';
+  // Baked-in fallback for the hero-badge version; refreshed from the latest GitHub release at runtime.
+  var LATEST_VERSION = 'v2.10.0';
   var translations = {
     'nav-features':       { en: 'Features', zh: '特性' },
     'nav-tools':          { en: 'Tools', zh: '工具' },
@@ -1813,7 +1815,7 @@
     'nav-docsite':        { en: 'Doc Center', zh: '文档中心' },
     'nav-docs':           { en: 'Docs', zh: '文档' },
     'page-title':         { en: 'AI Helper — Make Your Browser Think', zh: 'AI Helper — 让你的浏览器会思考' },
-    'hero-badge':   { en: 'v1.0 Released \u00b7 Open Source \u00b7 MIT License', zh: 'v1.0 正式发布 \u00b7 开源免费 \u00b7 MIT 协议' },
+    'hero-badge':   { en: '{version} Released \u00b7 Open Source \u00b7 MIT License', zh: '{version} 正式发布 \u00b7 开源免费 \u00b7 MIT 协议' },
     'hero-title-1': { en: 'Make Your Browser', zh: '让你的浏览器' },
     'hero-title-2': { en: 'Think & Act', zh: '会思考、能行动' },
     'hero-subhead': { en: 'More Than Chat — A Real Action-Taking AI Assistant', zh: '不止是对话，更是能真正动手做事的 AI 助手' },
@@ -2037,6 +2039,10 @@
       }
     });
 
+    // Resolve the {version} token in the hero badge (latest release or baked-in fallback)
+    var badgeEl = document.querySelector('[data-i18n="hero-badge"]');
+    if (badgeEl) badgeEl.innerHTML = badgeEl.innerHTML.replace(/\{version\}/g, LATEST_VERSION);
+
     // Update page title
     document.title = translations['page-title'][lang];
 
@@ -2101,6 +2107,16 @@
 
   // Apply saved language on load
   applyLang(getLang());
+
+  // Keep the hero-badge version in sync with the latest GitHub release (graceful fallback to LATEST_VERSION)
+  try {
+    fetch('https://api.github.com/repos/xiweicheng/ai-helper/releases/latest', { headers: { 'Accept': 'application/vnd.github+json' } })
+      .then(function(r) { return r.ok ? r.json() : null; })
+      .then(function(data) {
+        if (data && data.tag_name) { LATEST_VERSION = data.tag_name; applyLang(getLang()); }
+      })
+      .catch(function() {});
+  } catch (e) {}
 })();
 
 // --- Theme Switcher ---

@@ -477,7 +477,7 @@ def build_pdf():
         ["项目负责人", "席维成"],
         ["所在单位", "平安"],
         ["开源协议", "MIT License"],
-        ["版本号", "v2.7.0（已上架 Chrome / Edge 双商店）"],
+        ["版本号", "v2.10.0（已上架 Chrome / Edge 双商店）"],
     ]
     cover_table = create_styled_table(info_data, col_widths=[1.5 * inch, 3.5 * inch])
     story.append(cover_table)
@@ -922,7 +922,7 @@ def build_pdf():
     story.append(h1_divider())
 
     story.append(Paragraph(normalize_text(
-        "AI Helper 已完成 v2.7.0 版本的全部核心功能开发（已上架 Chrome / Edge 双商店），当前功能完成度如下："
+        "AI Helper 已完成 v2.10.0 版本的全部核心功能开发（已上架 Chrome / Edge 双商店），当前功能完成度如下："
     ), styles['body']))
 
     completion_data = [
@@ -946,6 +946,9 @@ def build_pdf():
         ["多会话管理", "已完成", "100%", "标签页 + 归档 + 导出/导入（Word/PDF/图片/JSON）"],
         ["消息搜索与收藏", "已完成", "100%", "全文搜索 + AND/OR 语法 + 书签收藏"],
         ["审计日志", "已完成", "100%", "JSON Lines + 保留最近 30 个日志文件 + API 查询"],
+        ["Git 源代码管理面板", "已完成", "100%", "更改/历史双 Tab + 分支全生命周期 + AI 生成提交信息 + GPG 签名显示 + .gitignore/本地忽略 + stash/reflog/标签/worktree/远程地址"],
+        ["会话回收站", "已完成", "100%", "软删除 deletedAt + 30 天到期后台自动清理 + 恢复并进入/彻底删除/清空"],
+        ["首次使用配置向导", "已完成", "100%", "未配置模型引导 + 限宽居中 + 右上角显式关闭（点遮罩不自动关闭）"],
     ]
     add_small_table(story, create_styled_table(completion_data, col_widths=[1.5 * inch, 0.8 * inch, 0.6 * inch, 3.6 * inch], is_large=True))
 

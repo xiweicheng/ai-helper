@@ -273,7 +273,7 @@ def build_pdf():
         ["作品类型", "开源浏览器扩展（Chrome / Edge，Manifest V3）+ 本地 Agent 服务"],
         ["个人角色", "独立全栈开发（架构设计 / 前后端 / Agent 服务 / 文档与测试）"],
         ["核心技术", "ReAct 推理循环 · 多智能体协作 · MCP 协议 · Content Script 页面操控 · 知识库 RAG · 长期记忆双通道"],
-        ["当前版本", "v2.7.0（已上架 Chrome / Edge 双商店）"],
+        ["当前版本", "v2.10.0（已上架 Chrome / Edge 双商店）"],
         ["开源协议", "MIT License"],
     ]
     add_small_table(story, create_styled_table(info_data, col_widths=[1.2 * inch, 5.3 * inch]))
@@ -412,7 +412,7 @@ def build_pdf():
     links = [
         "<b>在线网站</b>：https://xiweicheng.github.io/ai-helper/",
         "<b>开源仓库</b>：https://github.com/xiweicheng/ai-helper",
-        "<b>商店上架</b>：已上架 Chrome 应用商店与 Microsoft Edge Add-ons（v2.7.0）",
+        "<b>商店上架</b>：已上架 Chrome 应用商店与 Microsoft Edge Add-ons（v2.10.0）",
         "<b>代理端安装</b>：curl -fsSL https://raw.githubusercontent.com/xiweicheng/ai-helper/main/install.sh | bash（Windows 用 install.ps1），或 npm install -g ai-helper-agent",
         "<b>演示视频</b>：产品介绍（约 4 分钟）/ 自动填表 Demo（67 秒），见仓库 docs/videos/",
     ]

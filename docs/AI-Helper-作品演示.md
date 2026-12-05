@@ -22,7 +22,7 @@
 
 主流 AI 对话工具与浏览器是**割裂**的：它看不到你正在浏览的页面，更无法替你操作。数据要手动搬运、表单要逐页填写、长文要人工总结。
 
-AI Helper 把浏览器变成 AI 的**操作系统**：LLM 通过 46 内建工具与 MCP 动态扩展工具，像人一样理解并操作网页，同时借助本地 Agent 获得文件读写、命令执行、本地知识库检索与跨会话长期记忆能力。项目已上架 **Chrome / Edge 双商店**，当前版本 v2.7.0。
+AI Helper 把浏览器变成 AI 的**操作系统**：LLM 通过 46 内建工具与 MCP 动态扩展工具，像人一样理解并操作网页，同时借助本地 Agent 获得文件读写、命令执行、本地知识库检索与跨会话长期记忆能力。项目已上架 **Chrome / Edge 双商店**，当前版本 v2.10.0。
 
 ---
 
@@ -96,6 +96,6 @@ Chrome MV3 · Service Worker · Side Panel API · Content Script · Vite · Inde
 
 - **在线网站**：<https://xiweicheng.github.io/ai-helper/>
 - **开源仓库**：<https://github.com/xiweicheng/ai-helper>
-- **商店上架**：已上架 Chrome 应用商店与 Microsoft Edge Add-ons（v2.7.0）
+- **商店上架**：已上架 Chrome 应用商店与 Microsoft Edge Add-ons（v2.10.0）
 - **代理端安装**：`curl -fsSL https://raw.githubusercontent.com/xiweicheng/ai-helper/main/install.sh | bash`（Windows 用 install.ps1），或 `npm install -g ai-helper-agent`
 - **演示视频**：产品介绍（约 4 分钟）/ 自动填表 Demo（67 秒），见仓库 `docs/videos/`
