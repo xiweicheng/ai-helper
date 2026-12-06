@@ -1519,15 +1519,17 @@ async function toggleEmbedMode() {
     showToast(t('workspace.narrowViewportHint'), 'error');
     return;
   }
-  const panel = document.getElementById('workspacePanel');
-  if (!panel.classList.contains('expanded')) {
-    await openPanel();
-  }
+  // 先同步切嵌入布局再展开：openPanel 内部有 await（取目录/Agent 名），
+  // 反过来会先以浮窗定位显示、加载完成后再跳成嵌入（明显跳动）
   embedWidth = clampEmbedWidth(embedWidth);
   applyEmbedMode();
   embedMode = true;
   embedPreference = true;
   pendingRestoreEmbed = false;
+  const panel = document.getElementById('workspacePanel');
+  if (!panel.classList.contains('expanded')) {
+    await openPanel();
+  }
   await persistEmbedState();
 }
 
@@ -1602,13 +1604,14 @@ async function tryApplyEmbedRestore() {
   const mainRow = document.getElementById('mainRow');
   const avail = mainRow ? mainRow.clientWidth : window.innerWidth;
   if (avail < EMBED_MIN_TOTAL_W) return false; // 宽度尚未就绪
+  // 先同步切嵌入布局再展开：避免恢复时先闪一帧浮窗再跳到嵌入
   embedWidth = clampEmbedWidth(embedWidth);
+  applyEmbedMode();
+  embedMode = true;
   const panel = document.getElementById('workspacePanel');
   if (!panel.classList.contains('expanded')) {
     await openPanel();
   }
-  applyEmbedMode();
-  embedMode = true;
   return true;
 }
 
@@ -1791,11 +1794,13 @@ export async function openWorkspacePanel() {
       showToast(t('workspace.narrowViewportHint'), 'error');
       return;
     }
-    await openPanel();
+    // 先同步切嵌入布局再展开：openPanel 内部有 await（取目录/Agent 名），
+    // 反过来会先以浮窗定位出现、加载完成后再跳成嵌入（可见的跳动）
     embedWidth = clampEmbedWidth(embedWidth);
     applyEmbedMode();
     embedMode = true;
     pendingRestoreEmbed = false;
+    await openPanel();
     await persistEmbedState();
   } else {
     await openPanel();

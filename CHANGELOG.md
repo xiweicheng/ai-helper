@@ -2,6 +2,12 @@
 
 本文件用于追踪项目的核心变更，方便后续总结与发布。
 
+## 2026-12-06
+
+### 修复：工作目录面板从收起状态打开时先闪浮窗再跳成嵌入模式
+
+- **`src/side_panel/workspace-panel.js`**（`openWorkspacePanel` / `tryApplyEmbedRestore` / `toggleEmbedMode`）：偏好为嵌入模式时，先同步套用嵌入布局（移入 `mainRow` + `embedded`）再展开面板；`openPanel()` 内取目录 / Agent 名是异步的，原先等它完成才切嵌入，表现为先短暂显示浮窗定位、随后跳到右侧分栏。
+
 ## 2026-12-03
 
 ### 新增：可选依赖隔离到独立目录，实现 Agent 升级保护
