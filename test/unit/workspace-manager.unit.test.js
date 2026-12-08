@@ -10,6 +10,7 @@ vi.mock('../../src/shared/logger.js', () => ({
 import logger from '../../src/shared/logger.js';
 import {
   getWorkspaceRoot, getHomeDir, getAgentStatusDetail, resetWorkspaceRoot, getAgentConfig, pickDirectory, gitLog,
+  searchFilesRemote,
 } from '../../src/side_panel/workspace-manager.js';
 
 globalThis.chrome = {
@@ -175,5 +176,41 @@ describe('pickDirectory 端点可用性与失败原因透传', () => {
     const r = await pickDirectory();
     expect(r.success).toBe(false);
     expect(r.error).toBe('bad-response');
+  });
+});
+
+describe('searchFilesRemote 文件搜索范围', () => {
+  const realFetch = globalThis.fetch;
+  beforeEach(() => {
+    vi.clearAllMocks();
+    globalThis.chrome.storage.local.get = vi.fn(async () => ({
+      pairedAgents: [{ id: 'a1', name: 'P', url: 'http://127.0.0.1:9', token: 't' }],
+      activeAgentId: 'a1',
+    }));
+    globalThis.fetch = vi.fn(async () => ({
+      ok: true,
+      json: async () => ({ success: true, results: [] }),
+    }));
+  });
+  afterEach(() => {
+    globalThis.fetch = realFetch;
+  });
+
+  it('仅当前目录搜索会向 Agent 传递 recursive:false', async () => {
+    await searchFilesRemote('/ws', 'report', 200, false);
+    const [url, init] = globalThis.fetch.mock.calls[0];
+    expect(url).toContain('/api/fs/search_files');
+    expect(JSON.parse(init.body)).toMatchObject({
+      path: '/ws',
+      pattern: '*report*',
+      recursive: false,
+      maxResults: 200,
+    });
+  });
+
+  it('未指定范围时保持递归搜索，兼容 @文件选择器', async () => {
+    await searchFilesRemote('/ws', 'report', 50);
+    const [, init] = globalThis.fetch.mock.calls[0];
+    expect(JSON.parse(init.body)).toMatchObject({ recursive: true, maxResults: 50 });
   });
 });

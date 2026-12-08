@@ -586,13 +586,13 @@ function isAbsolutePath(p) {
 }
 
 /**
- * 搜索文件（后端递归搜索，单次请求，避免前端多次串行请求）
+ * 搜索文件（后端搜索，单次请求，避免前端多次串行请求）
  */
-export async function searchFilesRemote(dirPath, query, maxResults = 200) {
+export async function searchFilesRemote(dirPath, query, maxResults = 200, recursive = true) {
   const result = await agentRequest('/api/fs/search_files', {
     path: dirPath,
     pattern: `*${query}*`,
-    recursive: true,
+    recursive,
     maxResults
   });
   if (!result.success) return [];

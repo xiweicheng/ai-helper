@@ -56,6 +56,10 @@ registerTranslations('zh', {
     clearSearch: '清除',
     search: '搜索',
     searchPlaceholder: '搜索...',
+    searchRecursive: '递归',
+    searchCurrentDir: '当前',
+    searchRecursiveTitle: '当前范围：当前目录及所有子目录（点击切换为仅当前目录）',
+    searchCurrentDirTitle: '当前范围：仅当前目录（点击切换为包含子目录）',
     selectAllToggle: '全选/取消全选（Ctrl/Cmd+单击多选，Shift+单击范围选择）',
     // 表头
     colName: '文件名',
@@ -321,6 +325,10 @@ registerTranslations('en', {
     clearSearch: 'Clear',
     search: 'Search',
     searchPlaceholder: 'Search...',
+    searchRecursive: 'Recursive',
+    searchCurrentDir: 'Current',
+    searchRecursiveTitle: 'Scope: current directory and all subdirectories (click to search current directory only)',
+    searchCurrentDirTitle: 'Scope: current directory only (click to include subdirectories)',
     selectAllToggle: 'Select All / Deselect All (Ctrl/Cmd+Click to multi-select, Shift+Click for range)',
     // Column headers
     colName: 'Name',
@@ -718,6 +726,7 @@ export function initWorkspacePanel() {
         <span class="workspace-toolbar-selected" id="workspaceSelectedCount" style="display:none;"></span>
         <div class="workspace-search-box">
           <input type="text" id="workspaceSearchInput" placeholder="${t('workspace.searchPlaceholder')}" />
+          <button type="button" id="workspaceSearchScopeBtn" class="workspace-search-scope" title="${t('workspace.searchRecursiveTitle')}">${t('workspace.searchRecursive')}</button>
           <button id="workspaceSearchClear" title="${t('workspace.clearSearch')}" style="display:none;">×</button>
           <button id="workspaceSearchBtn" title="${t('workspace.search')}">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="14" height="14">
@@ -1091,7 +1100,7 @@ export function initWorkspacePanel() {
   document.addEventListener('session-hydrated', () => {
     syncWorkspaceToSession().catch(err => logger.warn('[WorkspacePanel] sync after session hydrated failed', err));
   });
-  loadSearchHistory();
+  loadSearchPreferences();
   updateWorkspaceAgentName();
   setupEmbedDivider();
   setupEmbedResizeObserver();
@@ -1221,7 +1230,7 @@ function bindEvents() {
 
   function shouldCollapseToolbar() {
     const toolbarWidth = toolbar.clientWidth;
-    const minWidthWithButtons = 120 + 28 * 2 + 4 * 3;
+    const minWidthWithButtons = 200 + 28 * 2 + 4 * 3;
     return toolbarWidth < minWidthWithButtons;
   }
 
@@ -1288,6 +1297,7 @@ function bindEvents() {
     searchInput.focus();
     performSearch();
   });
+  document.getElementById('workspaceSearchScopeBtn').addEventListener('click', toggleSearchScope);
   document.getElementById('workspaceSearchClear').addEventListener('click', clearSearch);
 
   // 排序标题点击
@@ -1839,7 +1849,7 @@ async function navigateToPath(path) {
   updateDownloadBtn();
   updateSortIndicators();
   if (isSearchMode && searchQuery) {
-    const results = await searchFilesRemote(path, searchQuery);
+    const results = await searchFilesRemote(path, searchQuery, 200, searchRecursive);
     searchResults = results;
     renderCurrentEntries();
   } else {
@@ -6093,7 +6103,7 @@ async function refreshCurrent(preservedScrollTop) {
   selectedPaths.clear();
   updateDownloadBtn();
   if (isSearchMode && searchQuery) {
-    const results = await searchFilesRemote(currentPath, searchQuery);
+    const results = await searchFilesRemote(currentPath, searchQuery, 200, searchRecursive);
     searchResults = results;
     renderCurrentEntries();
   } else {
@@ -6616,14 +6626,37 @@ let searchResults = [];
 let isSearchMode = false;
 let searchHistory = [];
 let searchHistoryIndex = -1;
+let searchRecursive = true;
 
-// 加载搜索历史
-function loadSearchHistory() {
+// 加载搜索历史与目录范围偏好
+function loadSearchPreferences() {
   try {
-    chrome.storage.local.get(['workspaceSearchHistory'], (result) => {
+    chrome.storage.local.get(['workspaceSearchHistory', 'workspaceSearchRecursive'], (result) => {
       searchHistory = result.workspaceSearchHistory || [];
+      searchRecursive = result.workspaceSearchRecursive !== false;
+      updateSearchScopeButton();
     });
   } catch {}
+}
+
+function updateSearchScopeButton() {
+  const button = document.getElementById('workspaceSearchScopeBtn');
+  if (!button) return;
+  const labelKey = searchRecursive ? 'workspace.searchRecursive' : 'workspace.searchCurrentDir';
+  const titleKey = searchRecursive ? 'workspace.searchRecursiveTitle' : 'workspace.searchCurrentDirTitle';
+  button.textContent = t(labelKey);
+  button.title = t(titleKey);
+  button.setAttribute('aria-label', button.title);
+  button.setAttribute('aria-pressed', String(searchRecursive));
+}
+
+async function toggleSearchScope() {
+  searchRecursive = !searchRecursive;
+  updateSearchScopeButton();
+  try {
+    chrome.storage.local.set({ workspaceSearchRecursive: searchRecursive });
+  } catch {}
+  if (searchQuery) await performSearch();
 }
 
 /**
@@ -6659,7 +6692,7 @@ async function performSearch() {
   searchHistoryIndex = -1;
 
   showToast(t('workspace.searching'), 'info');
-  const results = await searchFilesRemote(currentPath, searchQuery);
+  const results = await searchFilesRemote(currentPath, searchQuery, 200, searchRecursive);
   searchResults = results;
   isSearchMode = true;
   renderCurrentEntries();
