@@ -105,6 +105,9 @@ registerTranslations('zh', {
     more: '更多操作',
     headerMore: '更多',
     copyItem: '复制本条',
+    copyNote: '复制备注',
+    pinTop: '置顶',
+    pinnedToast: '已置顶',
     editItem: '编辑',
     clearCompleted: '清除已完成',
     clearCompletedConfirmTitle: '清除已完成',
@@ -191,6 +194,9 @@ registerTranslations('en', {
     more: 'More actions',
     headerMore: 'More',
     copyItem: 'Copy this',
+    copyNote: 'Copy note',
+    pinTop: 'Move to top',
+    pinnedToast: 'Moved to top',
     editItem: 'Edit',
     clearCompleted: 'Clear completed',
     clearCompletedConfirmTitle: 'Clear completed',
@@ -256,6 +262,7 @@ const ICONS = {
   upload: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 17V5"/><path d="M8 9l4-4 4 4"/><path d="M4 20h16"/></svg>',
   download: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v12"/><path d="M8 13l4 4 4-4"/><path d="M4 20h16"/></svg>',
   chart: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 20V11"/><path d="M10 20V4"/><path d="M16 20v-6"/></svg>',
+  pin: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 3h14"/><path d="m18 13-6-6-6 6"/><path d="M12 7v14"/></svg>',
 };
 
 let containerEl = null;
@@ -641,7 +648,7 @@ function render() {
         <div class="todo-empty-hint">${escapeHtml(t(isDoneTab ? 'todo.emptyDoneHint' : 'todo.emptyHint'))}</div>
       </div>`);
   } else {
-    parts.push(`<div class="todo-list" data-group="${activeTab}">${list.map(todo => renderItem(todo, activeTab)).join('')}</div>`);
+    parts.push(`<div class="todo-list" data-group="${activeTab}">${list.map((todo, index) => renderItem(todo, activeTab, index)).join('')}</div>`);
   }
 
   bodyEl.innerHTML = parts.join('');
@@ -834,10 +841,14 @@ function renderNote(todo) {
   return `<button class="todo-note-toggle${expanded ? ' open' : ''}" data-action="toggle-note" data-id="${escapeAttr(todo.id)}">
       ${ICONS.chevron}<span>${escapeHtml(t('todo.noteToggle'))}</span>
     </button>
-    ${expanded ? `<div class="todo-note">${escapeHtml(todo.note)}</div>` : ''}`;
+    ${expanded ? `<div class="todo-note-wrap">
+      <div class="todo-note">${escapeHtml(todo.note)}</div>
+      <button class="todo-note-copy" data-action="copy-note" data-id="${escapeAttr(todo.id)}"
+        title="${escapeAttr(t('todo.copyNote'))}" aria-label="${escapeAttr(t('todo.copyNote'))}">${ICONS.copy}</button>
+    </div>` : ''}`;
 }
 
-function renderItem(todo, group) {
+function renderItem(todo, group, index = 0) {
   const isDone = todo.status === TODO_STATUS.DONE;
   const editingTitle = titleEditId === todo.id;
   const classes = ['todo-item'];
@@ -850,7 +861,7 @@ function renderItem(todo, group) {
   const draftTitle = draftFor(todo.id, 'title');
   const titleHtml = editingTitle
     ? `<input type="text" class="todo-edit-input" data-id="${escapeAttr(todo.id)}" value="${escapeAttr(draftTitle !== null ? draftTitle : todo.title)}" />`
-    : `<div class="todo-name">${escapeHtml(todo.title)}</div>`;
+    : `<div class="todo-name" title="${escapeAttr(todo.title)}">${escapeHtml(todo.title)}</div>`;
 
   const draftDue = draftFor(todo.id, 'due');
   const dueHtml = dueEditId === todo.id
@@ -877,9 +888,15 @@ function renderItem(todo, group) {
   const restoreAction = isDone
     ? `<button class="todo-act" data-action="restore" data-id="${escapeAttr(todo.id)}" title="${escapeAttr(t('todo.restoreTo', { status: statusLabel(restoreTarget(todo)) }))}" aria-label="${escapeAttr(t('todo.restoreTo', { status: statusLabel(restoreTarget(todo)) }))}">${ICONS.undo}</button>`
     : '';
+  // 置顶只对待办 Tab 有意义：已完成组按完成时间排，没有「头部」可插；
+  // 已经是第一条时按钮无处可去，干脆不渲染
+  const pinAction = group === 'active' && index > 0
+    ? `<button class="todo-act" data-action="pin-item" data-id="${escapeAttr(todo.id)}" title="${escapeAttr(t('todo.pinTop'))}" aria-label="${escapeAttr(t('todo.pinTop'))}">${ICONS.pin}</button>`
+    : '';
   const actions = `
     <div class="todo-item-actions">
       ${restoreAction}
+      ${pinAction}
       <button class="todo-act" data-action="edit-title" data-id="${escapeAttr(todo.id)}" title="${escapeAttr(t('todo.editItem'))}" aria-label="${escapeAttr(t('todo.editItem'))}">${ICONS.edit}</button>
       <button class="todo-act" data-action="copy-item" data-id="${escapeAttr(todo.id)}" title="${escapeAttr(t('todo.copyItem'))}" aria-label="${escapeAttr(t('todo.copyItem'))}">${ICONS.copy}</button>
       <button class="todo-act" data-action="fill-item" data-id="${escapeAttr(todo.id)}" title="${escapeAttr(t('todo.fillInput'))}" aria-label="${escapeAttr(t('todo.fillInput'))}">${ICONS.fill}</button>
@@ -969,6 +986,14 @@ function handleClick(e) {
     case 'copy-item':
       e.stopPropagation();
       copyItem(id);
+      return;
+    case 'copy-note':
+      e.stopPropagation();
+      copyNote(id);
+      return;
+    case 'pin-item':
+      e.stopPropagation();
+      pinToTop(id);
       return;
     case 'header-more':
       e.stopPropagation();
@@ -1728,6 +1753,25 @@ function copyItem(id) {
     return;
   }
   copyText(digest, t('todo.copiedToast'));
+}
+
+/** 复制备注正文（不带标题等其它信息） */
+function copyNote(id) {
+  const todo = findTodo(id);
+  const note = todo && todo.note ? todo.note.trim() : '';
+  if (!note) {
+    showToast(t('todo.emptyDigestToast'), 'info');
+    return;
+  }
+  copyText(note, t('todo.copiedToast'));
+}
+
+/** 置顶：把该条移到待办列表第一位，免去长距离拖拽 */
+function pinToTop(id) {
+  const { active } = getTodoGroups();
+  const index = active.findIndex(item => item.id === id);
+  if (index <= 0) return;
+  persist(reorderActiveTodos(index, 0), t('todo.pinnedToast'));
 }
 
 function copyText(text, successMessage) {
