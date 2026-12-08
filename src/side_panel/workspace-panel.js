@@ -6628,6 +6628,7 @@ let isSearchMode = false;
 let searchHistory = [];
 let searchHistoryIndex = -1;
 let searchRecursive = true;
+let searchRequestId = 0;
 
 // 加载搜索历史与目录范围偏好
 function loadSearchPreferences() {
@@ -6681,6 +6682,7 @@ function handleSearchInput(e) {
 }
 
 async function performSearch() {
+  const requestId = ++searchRequestId;
   if (!searchQuery) {
     isSearchMode = false;
     searchResults = [];
@@ -6689,11 +6691,17 @@ async function performSearch() {
     return;
   }
 
-  addSearchHistory(searchQuery);
+  const path = currentPath;
+  const query = searchQuery;
+  const recursive = searchRecursive;
+  addSearchHistory(query);
   searchHistoryIndex = -1;
 
   showToast(t('workspace.searching'), 'info');
-  const results = await searchFilesRemote(currentPath, searchQuery, 200, searchRecursive);
+  const results = await searchFilesRemote(path, query, 200, recursive);
+  // 连续切换范围/关键词或目录时，旧响应不能覆盖最后一次搜索
+  if (requestId !== searchRequestId || path !== currentPath
+    || query !== searchQuery || recursive !== searchRecursive) return;
   searchResults = results;
   isSearchMode = true;
   renderCurrentEntries();
@@ -6701,6 +6709,7 @@ async function performSearch() {
 }
 
 async function clearSearch() {
+  searchRequestId += 1;
   const searchInput = document.getElementById('workspaceSearchInput');
   const toolbar = document.getElementById('workspaceToolbar');
   const searchBox = toolbar.querySelector('.workspace-search-box');

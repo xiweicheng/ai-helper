@@ -889,6 +889,9 @@ const COMMIT_HISTORY_REPO_LIMIT = 20;
 // 当前会话选中的仓库记忆：按会话 ID 一次性 key 存储（gitSelectedRepo_<sessionId>），
 // 与 scrollPosition_* 同一生命周期约定 —— 删会话时同步清理，启动时回收孤儿 key
 const REPO_MEMORY_PREFIX = 'gitSelectedRepo_';
+// 更改 / 历史 / 分支按会话记忆；删会话时同步清理，启动时回收孤儿 key
+const GIT_VIEW_MEMORY_PREFIX = 'gitActiveSubtab_';
+const GIT_VIEWS = new Set(['changes', 'history', 'branches']);
 // 仓库数量超过该阈值时，仓库下拉才展示搜索框；数量少直接选即可
 const REPO_SEARCH_THRESHOLD = 8;
 
@@ -3151,27 +3154,29 @@ function renderBranchTab() {
   const query = state.branchTabQuery || '';
   content.innerHTML = `
     <div class="git-branch-tab">
-      <div class="git-branch-tab-toolbar">
-        <div class="git-search-field git-branch-tab-search">
-          <span class="git-branch-tab-search-icon" aria-hidden="true">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="M20 20l-4-4"/></svg>
-          </span>
-          <input id="gitBranchTabSearch" type="text" value="${escapeHtml(query)}" autocomplete="off"
-            placeholder="${escapeHtml(t('gitView.branchSearchPlaceholder'))}" aria-label="${escapeHtml(t('gitView.branchSearchPlaceholder'))}" />
-          <span class="git-branch-tab-count" data-branch-tab-count></span>
-          <button class="git-search-clear" type="button" data-search-clear data-branch-tab-search-clear
-            title="${escapeHtml(t('gitView.clearSearchInput'))}" aria-label="${escapeHtml(t('gitView.clearSearchInput'))}" style="display:${query ? '' : 'none'};">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M18 6L6 18M6 6l12 12"/></svg>
+      <div class="git-branch-tab-header">
+        <div class="git-branch-tab-toolbar">
+          <div class="git-search-field git-branch-tab-search">
+            <span class="git-branch-tab-search-icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="M20 20l-4-4"/></svg>
+            </span>
+            <input id="gitBranchTabSearch" type="text" value="${escapeHtml(query)}" autocomplete="off"
+              placeholder="${escapeHtml(t('gitView.branchSearchPlaceholder'))}" aria-label="${escapeHtml(t('gitView.branchSearchPlaceholder'))}" />
+            <span class="git-branch-tab-count" data-branch-tab-count></span>
+            <button class="git-search-clear" type="button" data-search-clear data-branch-tab-search-clear
+              title="${escapeHtml(t('gitView.clearSearchInput'))}" aria-label="${escapeHtml(t('gitView.clearSearchInput'))}" style="display:${query ? '' : 'none'};">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M18 6L6 18M6 6l12 12"/></svg>
+            </button>
+          </div>
+          <button class="git-branch-tab-tool" type="button" data-branch-tab-create title="${escapeHtml(t('gitView.createBranch'))}" aria-label="${escapeHtml(t('gitView.createBranch'))}">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>
+          </button>
+          <button class="git-branch-tab-tool" type="button" data-branch-tab-refresh title="${escapeHtml(t('gitView.branchTabRefresh'))}" aria-label="${escapeHtml(t('gitView.branchTabRefresh'))}">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 11a8 8 0 0 0-14.9-4M4 4v5h5M4 13a8 8 0 0 0 14.9 4M20 20v-5h-5"/></svg>
           </button>
         </div>
-        <button class="git-branch-tab-tool" type="button" data-branch-tab-create title="${escapeHtml(t('gitView.createBranch'))}" aria-label="${escapeHtml(t('gitView.createBranch'))}">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>
-        </button>
-        <button class="git-branch-tab-tool" type="button" data-branch-tab-refresh title="${escapeHtml(t('gitView.branchTabRefresh'))}" aria-label="${escapeHtml(t('gitView.branchTabRefresh'))}">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 11a8 8 0 0 0-14.9-4M4 4v5h5M4 13a8 8 0 0 0 14.9 4M20 20v-5h-5"/></svg>
-        </button>
+        <div class="git-branch-tab-selection-bar" style="display:none;"></div>
       </div>
-      <div class="git-branch-tab-selection-bar" style="display:none;"></div>
       <div class="git-branch-tab-list"></div>
     </div>`;
   renderBranchTabList();
@@ -3186,7 +3191,6 @@ function renderBranchTabRow(item) {
     <div class="git-branch-tab-row${selected ? ' selected' : ''}${isCurrent ? ' current' : ''}"
       data-branch-tab-key="${escapeHtml(key)}" data-branch-tab-ref="${escapeHtml(item.name)}" data-branch-tab-kind="${item.kind}"
       data-selected="${selected ? '1' : '0'}" aria-selected="${selected ? 'true' : 'false'}">
-      <input class="git-branch-tab-checkbox" type="checkbox" data-branch-tab-checkbox ${selected ? 'checked' : ''} aria-label="${escapeHtml(item.name)}" />
       <div class="git-branch-tab-info">
         <div class="git-branch-tab-name-row">
           <span class="git-branch-tab-icon">${BRANCH_ICON}</span>
@@ -3236,13 +3240,11 @@ function updateBranchTabSelection() {
     row.classList.toggle('selected', selected);
     row.dataset.selected = selected ? '1' : '0';
     row.setAttribute('aria-selected', String(selected));
-    const checkbox = row.querySelector('[data-branch-tab-checkbox]');
-    if (checkbox) checkbox.checked = selected;
   });
   const bar = content.querySelector('.git-branch-tab-selection-bar');
   if (!bar) return;
   const selected = branchTabSelectedItems();
-  if (selected.length === 0) {
+  if (selected.length < 2) {
     bar.style.display = 'none';
     bar.innerHTML = '';
     return;
@@ -3271,7 +3273,7 @@ function handleBranchTabSelectionClick(event, row) {
       return;
     }
   }
-  const toggle = event.ctrlKey || event.metaKey || event.target.closest('[data-branch-tab-checkbox]');
+  const toggle = event.ctrlKey || event.metaKey;
   if (toggle) {
     if (state.branchTabSelection.includes(key)) state.branchTabSelection = state.branchTabSelection.filter(item => item !== key);
     else state.branchTabSelection.push(key);
@@ -6496,9 +6498,30 @@ function requestCheckout(branch) {
   });
 }
 
+function viewMemoryKey(sessionId) {
+  return sessionId ? GIT_VIEW_MEMORY_PREFIX + sessionId : '';
+}
+
+function persistViewPreference(view) {
+  const key = viewMemoryKey(panelState.activeSessionId || '');
+  if (!key) return;
+  try {
+    const pending = globalThis.chrome?.storage?.local?.set({ [key]: view });
+    if (pending && typeof pending.catch === 'function') pending.catch(() => {});
+  } catch {
+    // 偏好写不进去只是没有记忆，不影响视图切换
+  }
+}
+
 function switchView(view) {
-  if (state.view === view) return;
+  if (!GIT_VIEWS.has(view)) return;
+  viewRestoreToken += 1;
+  if (state.view === view) {
+    persistViewPreference(view);
+    return;
+  }
   state.view = view;
+  persistViewPreference(view);
   closeContextMenu();
   updateToolbar();
   if (!state.repo) {
@@ -6609,11 +6632,17 @@ function init() {
   // 会话维度记忆：切会话后 Git 要回到该会话上次选中的仓库。
   // 多个会话共用同一工作目录时 workspace-panel 不会重新进入 Git 视图，
   // 所以这里必须自己监听（启动水合完成同理）。
-  const onSessionChanged = (event) => {
+  const onSessionChanged = async (event) => {
     const sessionId = event?.detail?.sessionId || panelState.activeSessionId || '';
-    syncRepoToSession(sessionId).catch(() => {
-      // 对齐失败只影响仓库选择，不影响 Git 其它功能
-    });
+    try {
+      // 同工作目录且文件/Git 主视图不变时，workspace-panel 会提前返回；
+      // 这里仍需恢复该会话的更改/历史/分支，再对齐仓库。
+      await restoreViewPreference();
+      if (sessionId !== (panelState.activeSessionId || '')) return;
+      await syncRepoToSession(sessionId);
+    } catch {
+      // 对齐失败只影响会话偏好和仓库选择，不影响 Git 其它功能
+    }
   };
   document.addEventListener('session-switched', onSessionChanged);
   document.addEventListener('session-hydrated', onSessionChanged);
@@ -7146,6 +7175,22 @@ function init() {
 
 // 切会话时只认最后一次同步结果：异步读存储期间又切走时，旧结果直接丢弃
 let repoSyncToken = 0;
+let viewRestoreToken = 0;
+
+async function restoreViewPreference() {
+  const token = ++viewRestoreToken;
+  const sessionId = panelState.activeSessionId || '';
+  const key = viewMemoryKey(sessionId);
+  if (!key) return;
+  const initialView = state.view;
+  const result = await storageGetLocal([key]);
+  // 读取期间用户已手动切换，或切到了别的会话：旧读取不能覆盖新选择
+  if (token !== viewRestoreToken || state.view !== initialView || !isGitMode()
+    || sessionId !== (panelState.activeSessionId || '')) return;
+  const storedView = result && result[key];
+  state.view = GIT_VIEWS.has(storedView) ? storedView : 'changes';
+  updateToolbar();
+}
 
 /**
  * 把 Git 视图的仓库对齐到指定会话记住的仓库。
@@ -7190,6 +7235,7 @@ async function syncRepoToSession(sessionId) {
  */
 export async function showGitView() {
   init();
+  await restoreViewPreference();
   const content = $('workspacePanelContent');
   if (content) content.scrollTop = 0;
   startAutoRefresh();
@@ -7232,6 +7278,7 @@ export function hideGitView() {
  */
 export function resetGitView() {
   stopAutoRefresh();
+  viewRestoreToken += 1;
   state.repoRoot = '';
   state.repos = [];
   state.repo = null;

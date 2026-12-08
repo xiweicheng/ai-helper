@@ -16205,6 +16205,18 @@ body {
   padding: 6px 8px 12px;
 }
 
+.git-branch-tab-header {
+  position: sticky;
+  top: 0;
+  z-index: 6;
+  display: flex;
+  flex-direction: column;
+  flex-shrink: 0;
+  margin: -6px -8px 0;
+  padding: 6px 8px 0;
+  background: rgba(var(--surface-rgb), 1);
+}
+
 .git-branch-tab-toolbar {
   display: flex;
   align-items: center;
@@ -16372,15 +16384,6 @@ body {
   font-weight: 600;
 }
 
-.git-branch-tab-checkbox {
-  flex-shrink: 0;
-  width: 13px;
-  height: 13px;
-  margin: 0;
-  accent-color: var(--brand-fill);
-  cursor: pointer;
-}
-
 .git-branch-tab-info {
   flex: 1;
   min-width: 0;
@@ -16442,14 +16445,14 @@ body {
   font-size: 16px;
   line-height: 1;
   opacity: 0;
-  visibility: hidden;
+  pointer-events: none;
   transition: opacity 0.12s, color 0.12s;
 }
 
 .git-branch-tab-row:hover .git-branch-manage-more,
 .git-branch-tab-row:focus-within .git-branch-manage-more {
   opacity: 1;
-  visibility: visible;
+  pointer-events: auto;
 }
 
 .git-branch-tab-row .git-branch-manage-more:hover {

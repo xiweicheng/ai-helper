@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 // Git 视图接线守卫：分组渲染、点击行打开 diff 预览
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { readFileSync } from 'node:fs';
 
 const mocks = vi.hoisted(() => ({
   gitStatus: vi.fn(),
@@ -132,23 +133,34 @@ vi.mock('../../src/side_panel/commit-message-generator.js', () => ({
 }));
 
 const { showGitView, hideGitView, resetGitView } = await import('../../src/side_panel/git-panel.js');
+const { default: panelState } = await import('../../src/side_panel/state.js');
 
 const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
 
 // 提交信息记忆的存储桩：get 走回调，set 记录并合并
-const storageState = { map: { '/repo': ['older message', 'previous message'] } };
+const storageState = {
+  map: { '/repo': ['older message', 'previous message'] },
+  preferences: {},
+};
 const storageSets = [];
 globalThis.chrome = {
   storage: {
     local: {
-      get: (_keys, cb) => {
+      get: (keys, cb) => {
         const result = { gitCommitHistory: storageState.map };
+        const requested = Array.isArray(keys) ? keys : [keys];
+        requested.forEach((key) => {
+          if (key in storageState.preferences) result[key] = storageState.preferences[key];
+        });
         if (cb) cb(result);
         return Promise.resolve(result);
       },
       set: (obj) => {
         storageSets.push(obj);
         if (obj.gitCommitHistory) storageState.map = obj.gitCommitHistory;
+        Object.entries(obj).forEach(([key, value]) => {
+          if (key !== 'gitCommitHistory') storageState.preferences[key] = value;
+        });
         return Promise.resolve();
       },
     },
@@ -270,6 +282,7 @@ describe('git-panel 渲染与 diff 预览', () => {
 
   beforeEach(() => {
     resetGitView();
+    storageState.preferences = {};
     mocks.gitStatus.mockReset();
     mocks.gitDiff.mockReset();
     mocks.gitCommit.mockReset();
@@ -764,6 +777,7 @@ describe('git-panel 渲染与 diff 预览', () => {
     await openBranchTab();
     const content = document.getElementById('workspacePanelContent');
     content.querySelector('[data-branch-tab-ref="dev"]').dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    expect(content.querySelector('.git-branch-tab-selection-bar').style.display).toBe('none');
     content.querySelector('[data-branch-tab-create]').click();
     const overlay = document.querySelector('.modal-overlay');
     expect(overlay.querySelector('.modal-title').textContent).toContain('dev');
@@ -1535,6 +1549,12 @@ describe('git-panel 渲染与 diff 预览', () => {
     expect(dialog.querySelector('[data-manage-count]').textContent).toBe('1');
   });
 
+  it('分支固定头部使用与面板一致的不透明背景，避免滚动内容从缝隙透出', () => {
+    const css = readFileSync('src/side_panel/styles.css', 'utf8');
+    const headerStyles = css.match(/\.git-branch-tab-header\s*\{([^}]*)\}/)?.[1] || '';
+    expect(headerStyles).toContain('background: rgba(var(--surface-rgb), 1);');
+  });
+
   it('分支管理 Tab 列出本地和远程分支，支持筛选及 Shift 多选且保留原管理弹窗', async () => {
     setupBranchTabMocks();
     await openBranchTab();
@@ -1542,6 +1562,7 @@ describe('git-panel 渲染与 diff 预览', () => {
     const content = document.getElementById('workspacePanelContent');
     expect(document.getElementById('gitTabBranches').classList.contains('active')).toBe(true);
     expect(content.querySelectorAll('.git-branch-tab-row')).toHaveLength(5);
+    expect(content.querySelector('[data-branch-tab-checkbox]')).toBeNull();
     expect(content.querySelector('[data-branch-tab-section="local"]').textContent).toContain('本地分支');
     expect(content.querySelector('[data-branch-tab-section="remote"]').textContent).toContain('远程分支');
     expect(content.querySelector('[data-branch-tab-ref="main"]').classList.contains('current')).toBe(true);
@@ -1550,6 +1571,10 @@ describe('git-panel 渲染与 diff 预览', () => {
     expect(content.querySelector('.git-branch-tab-summary')).toBeNull();
     expect(content.querySelector('[data-branch-tab-create] svg')).toBeTruthy();
     expect(content.querySelector('[data-branch-tab-refresh] svg')).toBeTruthy();
+    const stickyHeader = content.querySelector('.git-branch-tab-header');
+    expect(stickyHeader).toBeTruthy();
+    expect(stickyHeader.querySelector('.git-branch-tab-toolbar')).toBeTruthy();
+    expect(stickyHeader.querySelector('.git-branch-tab-selection-bar')).toBeTruthy();
 
     const search = content.querySelector('#gitBranchTabSearch');
     search.value = 'dev';
@@ -1568,6 +1593,58 @@ describe('git-panel 渲染与 diff 预览', () => {
     expect(document.querySelector('.git-branch-manage-dialog')).toBeTruthy();
   });
 
+  it('Git 子 Tab 按会话记忆，新会话默认更改且各会话独立恢复', async () => {
+    const previousSessionId = panelState.activeSessionId;
+    try {
+      panelState.activeSessionId = 'session-a';
+      resetGitView();
+      setupBranchTabMocks();
+      await openBranchTab();
+      expect(storageSets.some(obj => obj['gitActiveSubtab_session-a'] === 'branches')).toBe(true);
+
+      resetGitView();
+      await showGitView();
+      expect(document.getElementById('gitTabBranches').classList.contains('active')).toBe(true);
+
+      panelState.activeSessionId = 'session-b';
+      resetGitView();
+      await showGitView();
+      expect(document.getElementById('gitTabChanges').classList.contains('active')).toBe(true);
+      expect(document.getElementById('gitTabBranches').classList.contains('active')).toBe(false);
+
+      panelState.activeSessionId = 'session-a';
+      resetGitView();
+      await showGitView();
+      expect(document.getElementById('gitTabBranches').classList.contains('active')).toBe(true);
+      expect(document.querySelectorAll('.git-branch-tab-row')).toHaveLength(5);
+    } finally {
+      panelState.activeSessionId = previousSessionId;
+    }
+  });
+
+  it('同一工作目录的 Git 视图切换会话时仍恢复各会话的子 Tab', async () => {
+    const previousSessionId = panelState.activeSessionId;
+    try {
+      panelState.activeSessionId = 'session-a';
+      resetGitView();
+      setupBranchTabMocks();
+      await openBranchTab();
+
+      panelState.activeSessionId = 'session-b';
+      document.dispatchEvent(new CustomEvent('session-switched', { detail: { sessionId: 'session-b' } }));
+      for (let i = 0; i < 6; i++) await flush();
+      expect(document.getElementById('gitTabChanges').classList.contains('active')).toBe(true);
+      expect(document.getElementById('gitTabBranches').classList.contains('active')).toBe(false);
+
+      panelState.activeSessionId = 'session-a';
+      document.dispatchEvent(new CustomEvent('session-switched', { detail: { sessionId: 'session-a' } }));
+      for (let i = 0; i < 6; i++) await flush();
+      expect(document.getElementById('gitTabBranches').classList.contains('active')).toBe(true);
+    } finally {
+      panelState.activeSessionId = previousSessionId;
+    }
+  });
+
   it('分支管理 Tab 选择两个分支后可交换方向并比较', async () => {
     setupBranchTabMocks();
     await openBranchTab();
@@ -1576,6 +1653,7 @@ describe('git-panel 渲染与 diff 预览', () => {
     content.querySelector('[data-branch-tab-ref="main"]').dispatchEvent(new MouseEvent('click', { bubbles: true }));
     content.querySelector('[data-branch-tab-ref="dev"]').dispatchEvent(new MouseEvent('click', { bubbles: true, ctrlKey: true }));
     expect(content.querySelectorAll('.git-branch-tab-row.selected')).toHaveLength(2);
+    expect(content.querySelector('.git-branch-tab-selection-bar').style.display).not.toBe('none');
 
     content.querySelector('[data-branch-tab-swap]').click();
     content.querySelector('[data-branch-tab-compare]').click();

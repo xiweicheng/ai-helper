@@ -60,7 +60,7 @@ export async function init() {
 
 // chrome.storage.local 中按会话维度存的一次性 key 前缀：会话删除后即无归属，
 // 启动时必须回收，否则会随会话增删不断残留（存储泄露）
-const SESSION_SCOPED_KEY_PREFIXES = ['scrollPosition_', 'gitSelectedRepo_', 'workspacePanelView_'];
+const SESSION_SCOPED_KEY_PREFIXES = ['scrollPosition_', 'gitSelectedRepo_', 'workspacePanelView_', 'gitActiveSubtab_'];
 
 /**
  * 清理 chrome.storage.local 中无对应会话的 session 维度 key
@@ -747,11 +747,12 @@ export async function deleteStoreSession(sessionId) {
 
   await idb.deleteSession(sessionId);
 
-  // 清理该会话的 scrollPosition、Git 仓库记忆、工作目录视图偏好，防止泄露
+  // 清理该会话的滚动位置、Git 仓库/子 Tab 记忆、工作目录视图偏好，防止泄露
   chrome.storage.local.remove([
     'scrollPosition_' + sessionId,
     'gitSelectedRepo_' + sessionId,
     'workspacePanelView_' + sessionId,
+    'gitActiveSubtab_' + sessionId,
   ]);
 
   // 同步清理该会话的 ReAct checkpoint

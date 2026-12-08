@@ -187,7 +187,8 @@ async function searchFilesNative(rootPath, filePattern, recursive, maxResults, e
 
   async function walk(dir, depth) {
     if (results.length >= maxResults) return;
-    if (!recursive && depth > 1) return;
+    // 根目录的直接子项已在 depth=0 匹配；非递归时 depth=1 不应再读取子目录内容
+    if (!recursive && depth > 0) return;
 
     let entries;
     try { entries = await readdir(dir, { withFileTypes: true }); }
