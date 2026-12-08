@@ -181,6 +181,7 @@ function buildDom() {
     <div id="gitSubtabs" style="display:none;">
       <button id="gitTabChanges" class="active" type="button"></button>
       <button id="gitTabHistory" type="button"></button>
+      <button id="gitTabBranches" type="button"></button>
     </div>
     <div id="gitHistorySearchWrap" style="display:none;">
       <div class="git-history-search-row">
@@ -336,6 +337,42 @@ describe('git-panel 渲染与 diff 预览', () => {
     // 弹窗挂在 body 上，用例之间必须清理，否则会一直挡住自动刷新
     document.querySelectorAll('.modal-overlay').forEach(node => node.remove());
   });
+
+  function setupBranchTabMocks() {
+    mocks.gitStatus.mockResolvedValue({
+      success: true,
+      gitAvailable: true,
+      repos: [{ root: '/repo', name: 'repo', mode: 'root' }],
+      repo: { root: '/repo', name: 'repo', branch: 'main', changes: [] },
+    });
+    mocks.gitBranches.mockResolvedValue({
+      success: true,
+      current: 'main',
+      detached: false,
+      branches: [
+        { name: 'main', upstream: 'origin/main', sha: 'aaa1111', subject: 'main commit' },
+        { name: 'dev', upstream: '', sha: 'bbb2222', subject: 'dev commit' },
+        { name: 'feature', upstream: 'origin/feature', sha: 'ccc3333', subject: 'feature commit' },
+      ],
+      remotes: [
+        { name: 'origin/main', sha: 'aaa1111', subject: 'main commit' },
+        { name: 'origin/dev', sha: 'ddd4444', subject: 'remote dev commit' },
+      ],
+    });
+    mocks.gitCompare.mockResolvedValue({
+      success: true,
+      diff: 'diff --git a/a.js b/a.js\n--- a/a.js\n+++ b/a.js\n@@ -1 +1 @@\n-old\n+new\n',
+    });
+  }
+
+  async function openBranchTab() {
+    await showGitView();
+    const tab = document.getElementById('gitTabBranches');
+    expect(tab).toBeTruthy();
+    tab.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    await flush();
+    await flush();
+  }
 
   it('按已暂存/未暂存分组渲染变更，并展示仓库范围提示', async () => {
     mocks.gitStatus.mockResolvedValue({
@@ -720,6 +757,55 @@ describe('git-panel 渲染与 diff 预览', () => {
     list.querySelector('[data-branch="dev"]').dispatchEvent(new MouseEvent('click', { bubbles: true }));
     await flush();
     expect(mocks.gitCheckout).toHaveBeenCalledWith('/repo', 'dev');
+  });
+
+  it('分支 Tab 单选本地分支后通过顶部新建按钮从该分支创建', async () => {
+    setupBranchTabMocks();
+    await openBranchTab();
+    const content = document.getElementById('workspacePanelContent');
+    content.querySelector('[data-branch-tab-ref="dev"]').dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    content.querySelector('[data-branch-tab-create]').click();
+    const overlay = document.querySelector('.modal-overlay');
+    expect(overlay.querySelector('.modal-title').textContent).toContain('dev');
+    overlay.querySelector('.modal-input').value = 'from-local';
+    overlay.querySelector('.modal-btn-confirm').click();
+    await flush();
+    expect(mocks.gitCreateBranchAt).toHaveBeenCalledWith('/repo', 'bbb2222', 'from-local', true);
+    expect(mocks.gitCreateBranch).not.toHaveBeenCalled();
+  });
+
+  it('分支 Tab 远程分支右键可从其提交创建本地分支', async () => {
+    setupBranchTabMocks();
+    await openBranchTab();
+    const content = document.getElementById('workspacePanelContent');
+    content.querySelector('[data-branch-tab-ref="origin/dev"]').dispatchEvent(new MouseEvent('contextmenu', {
+      bubbles: true, clientX: 20, clientY: 20,
+    }));
+    const action = document.querySelector('[data-branch-tab-action="create-from"]');
+    expect(action).toBeTruthy();
+    action.click();
+    const overlay = document.querySelector('.modal-overlay');
+    expect(overlay.querySelector('.modal-title').textContent).toContain('origin/dev');
+    overlay.querySelector('.modal-input').value = 'from-remote';
+    overlay.querySelector('.modal-btn-confirm').click();
+    await flush();
+    expect(mocks.gitCreateBranchAt).toHaveBeenCalledWith('/repo', 'ddd4444', 'from-remote', true);
+    expect(mocks.gitCreateBranch).not.toHaveBeenCalled();
+  });
+
+  it('分支 Tab 多选时顶部新建按钮保持基于 HEAD 创建', async () => {
+    setupBranchTabMocks();
+    await openBranchTab();
+    const content = document.getElementById('workspacePanelContent');
+    content.querySelector('[data-branch-tab-ref="main"]').dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    content.querySelector('[data-branch-tab-ref="dev"]').dispatchEvent(new MouseEvent('click', { bubbles: true, ctrlKey: true }));
+    content.querySelector('[data-branch-tab-create]').click();
+    const overlay = document.querySelector('.modal-overlay');
+    overlay.querySelector('.modal-input').value = 'from-head';
+    overlay.querySelector('.modal-btn-confirm').click();
+    await flush();
+    expect(mocks.gitCreateBranch).toHaveBeenCalledWith('/repo', 'from-head');
+    expect(mocks.gitCreateBranchAt).not.toHaveBeenCalled();
   });
 
   it('创建分支通过输入弹窗调用后端', async () => {
@@ -1447,6 +1533,135 @@ describe('git-panel 渲染与 diff 预览', () => {
     expect(dialog).toBeTruthy();
     expect(dialog.querySelector('[data-manage-section="remote"]').style.display).toBe('none');
     expect(dialog.querySelector('[data-manage-count]').textContent).toBe('1');
+  });
+
+  it('分支管理 Tab 列出本地和远程分支，支持筛选及 Shift 多选且保留原管理弹窗', async () => {
+    setupBranchTabMocks();
+    await openBranchTab();
+
+    const content = document.getElementById('workspacePanelContent');
+    expect(document.getElementById('gitTabBranches').classList.contains('active')).toBe(true);
+    expect(content.querySelectorAll('.git-branch-tab-row')).toHaveLength(5);
+    expect(content.querySelector('[data-branch-tab-section="local"]').textContent).toContain('本地分支');
+    expect(content.querySelector('[data-branch-tab-section="remote"]').textContent).toContain('远程分支');
+    expect(content.querySelector('[data-branch-tab-ref="main"]').classList.contains('current')).toBe(true);
+    expect(content.querySelector('[data-branch-tab-ref="dev"] .git-branch-tab-sub').getAttribute('title')).toBe('dev commit');
+    expect(content.querySelector('.git-branch-tab-search [data-branch-tab-count]')).toBeTruthy();
+    expect(content.querySelector('.git-branch-tab-summary')).toBeNull();
+    expect(content.querySelector('[data-branch-tab-create] svg')).toBeTruthy();
+    expect(content.querySelector('[data-branch-tab-refresh] svg')).toBeTruthy();
+
+    const search = content.querySelector('#gitBranchTabSearch');
+    search.value = 'dev';
+    search.dispatchEvent(new Event('input', { bubbles: true }));
+    expect(content.querySelectorAll('.git-branch-tab-row')).toHaveLength(2);
+    expect(content.querySelector('[data-branch-tab-count]').textContent).toBe('2/5');
+    content.querySelector('[data-branch-tab-search-clear]').click();
+    expect(content.querySelectorAll('.git-branch-tab-row')).toHaveLength(5);
+
+    content.querySelector('[data-branch-tab-ref="dev"]').dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    content.querySelector('[data-branch-tab-ref="feature"]').dispatchEvent(new MouseEvent('click', { bubbles: true, shiftKey: true }));
+    expect(content.querySelectorAll('.git-branch-tab-row.selected')).toHaveLength(2);
+
+    document.getElementById('gitManageBranchesBtn').dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    await flush();
+    expect(document.querySelector('.git-branch-manage-dialog')).toBeTruthy();
+  });
+
+  it('分支管理 Tab 选择两个分支后可交换方向并比较', async () => {
+    setupBranchTabMocks();
+    await openBranchTab();
+    const content = document.getElementById('workspacePanelContent');
+
+    content.querySelector('[data-branch-tab-ref="main"]').dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    content.querySelector('[data-branch-tab-ref="dev"]').dispatchEvent(new MouseEvent('click', { bubbles: true, ctrlKey: true }));
+    expect(content.querySelectorAll('.git-branch-tab-row.selected')).toHaveLength(2);
+
+    content.querySelector('[data-branch-tab-swap]').click();
+    content.querySelector('[data-branch-tab-compare]').click();
+    await flush();
+
+    expect(mocks.gitCompare).toHaveBeenCalledWith('/repo', 'dev', 'main');
+    expect(document.querySelector('.git-compare-dialog .git-compare-sub').textContent).toContain('dev → main');
+  });
+
+  it('分支管理 Tab 单分支和远程分支右键菜单复用对应操作', async () => {
+    setupBranchTabMocks();
+    await openBranchTab();
+    const content = document.getElementById('workspacePanelContent');
+    const contextMenu = (ref) => {
+      content.querySelector(`[data-branch-tab-ref="${ref}"]`).dispatchEvent(new MouseEvent('contextmenu', {
+        bubbles: true, clientX: 20, clientY: 20,
+      }));
+      return document.querySelector('.git-context-menu');
+    };
+
+    const localMenu = contextMenu('dev');
+    expect(localMenu.querySelector('[data-branch-tab-action="checkout"]')).toBeTruthy();
+    expect(localMenu.querySelector('[data-branch-tab-action="merge"]')).toBeTruthy();
+    expect(localMenu.querySelector('[data-branch-tab-action="compare-current"]')).toBeTruthy();
+    expect(localMenu.querySelector('[data-branch-tab-action="upstream"]')).toBeTruthy();
+    expect(localMenu.querySelector('[data-branch-tab-action="rename"]')).toBeTruthy();
+    expect(localMenu.querySelector('[data-branch-tab-action="delete"]')).toBeTruthy();
+    localMenu.querySelector('[data-branch-tab-action="merge"]').click();
+    expect(document.querySelector('.git-merge-desc').textContent).toContain('dev');
+
+    const remoteMenu = contextMenu('origin/dev');
+    expect(remoteMenu.querySelector('[data-branch-tab-action="checkout-remote"]')).toBeTruthy();
+    expect(remoteMenu.querySelector('[data-branch-tab-action="merge"]')).toBeTruthy();
+    expect(remoteMenu.querySelector('[data-branch-tab-action="compare-current"]')).toBeTruthy();
+    expect(remoteMenu.querySelector('[data-branch-tab-action="delete-remote"]')).toBeTruthy();
+    expect(remoteMenu.querySelector('[data-branch-tab-action="rename"]')).toBeNull();
+    expect(remoteMenu.querySelector('[data-branch-tab-action="upstream"]')).toBeNull();
+  });
+
+  it('分支管理 Tab 批量删除排除当前分支、继续处理失败项且不自动强删', async () => {
+    setupBranchTabMocks();
+    mocks.gitDeleteBranch
+      .mockResolvedValueOnce({ success: true, branch: 'dev' })
+      .mockResolvedValueOnce({ success: false, code: 'not_merged', error: 'not merged' });
+    await openBranchTab();
+    const content = document.getElementById('workspacePanelContent');
+
+    content.querySelector('[data-branch-tab-ref="main"]').dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    content.querySelector('[data-branch-tab-ref="dev"]').dispatchEvent(new MouseEvent('click', { bubbles: true, ctrlKey: true }));
+    content.querySelector('[data-branch-tab-ref="feature"]').dispatchEvent(new MouseEvent('click', { bubbles: true, ctrlKey: true }));
+    content.querySelector('[data-branch-tab-ref="feature"]').dispatchEvent(new MouseEvent('contextmenu', {
+      bubbles: true, clientX: 20, clientY: 20,
+    }));
+    const deleteAction = document.querySelector('[data-branch-tab-action="delete-selected"]');
+    expect(deleteAction).toBeTruthy();
+    expect(deleteAction.textContent).toContain('2');
+    deleteAction.click();
+
+    const confirm = document.querySelector('.modal-overlay');
+    expect(confirm.textContent).toContain('dev');
+    expect(confirm.textContent).toContain('feature');
+    expect(confirm.textContent).not.toContain('main');
+    confirm.querySelector('.modal-btn-confirm').click();
+    for (let i = 0; i < 6; i++) await flush();
+
+    expect(mocks.gitDeleteBranch).toHaveBeenCalledTimes(2);
+    expect(mocks.gitDeleteBranch).toHaveBeenNthCalledWith(1, '/repo', 'dev', false);
+    expect(mocks.gitDeleteBranch).toHaveBeenNthCalledWith(2, '/repo', 'feature', false);
+    expect(document.getElementById('toastContainer').textContent).toContain('成功 1');
+    expect(document.getElementById('toastContainer').textContent).toContain('失败 1');
+  });
+
+  it('分支管理 Tab 多选远程分支不提供批量删除', async () => {
+    setupBranchTabMocks();
+    await openBranchTab();
+    const content = document.getElementById('workspacePanelContent');
+    content.querySelector('[data-branch-tab-ref="origin/main"]').dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    content.querySelector('[data-branch-tab-ref="origin/dev"]').dispatchEvent(new MouseEvent('click', { bubbles: true, ctrlKey: true }));
+    content.querySelector('[data-branch-tab-ref="origin/dev"]').dispatchEvent(new MouseEvent('contextmenu', {
+      bubbles: true, clientX: 20, clientY: 20,
+    }));
+
+    const menu = document.querySelector('.git-context-menu');
+    expect(menu.querySelector('[data-branch-tab-action="compare"]')).toBeTruthy();
+    expect(menu.querySelector('[data-branch-tab-action="delete-selected"]')).toBeNull();
+    expect(menu.querySelector('[data-branch-tab-action="delete-remote"]')).toBeNull();
   });
 
   it('标签弹窗支持新建、推送与删除', async () => {

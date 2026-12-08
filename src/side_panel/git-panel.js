@@ -96,11 +96,23 @@ registerTranslations('zh', {
     remoteBadge: '远程',
     createBranch: '创建新分支',
     createBranchTitle: '创建并切换到新分支',
+    createBranchFromTitle: '从 {branch} 创建并切换新分支',
+    createBranchFromAction: '基于此分支新建',
     createBranchPlaceholder: '输入新分支名称',
     createBranchDone: '已创建并切换到 {branch}',
     createBranchFailed: '创建分支失败',
     manageBranches: '管理',
     manageBranchesTitle: '分支管理',
+    branchesTab: '分支',
+    branchTabSelectedCount: '已选 {count} 个分支',
+    branchTabSwap: '交换方向',
+    branchTabCompareSelected: '比较所选',
+    branchTabClearSelection: '取消选择',
+    branchTabRefresh: '刷新分支列表',
+    branchTabDeleteSelected: '删除所选本地分支 ({count})',
+    branchTabDeleteSelectedTitle: '批量删除本地分支',
+    branchTabDeleteSelectedConfirm: '将删除以下 {count} 个本地分支：\n\n{branches}\n\n未合并分支不会被强制删除。确定继续？',
+    branchTabDeleteResult: '批量删除完成：成功 {success} 个，失败 {failed} 个',
     branchCountTitle: '本地分支 {local} 个 + 远程分支 {remote} 个',
     branchCurrentBadge: '当前',
     branchActionCheckout: '切换',
@@ -485,11 +497,23 @@ registerTranslations('en', {
     remoteBadge: 'remote',
     createBranch: 'Create new branch',
     createBranchTitle: 'Create and checkout a new branch',
+    createBranchFromTitle: 'Create and switch to a new branch from {branch}',
+    createBranchFromAction: 'Create from this branch',
     createBranchPlaceholder: 'Enter a branch name',
     createBranchDone: 'Created and checked out {branch}',
     createBranchFailed: 'Failed to create branch',
     manageBranches: 'Manage',
     manageBranchesTitle: 'Manage branches',
+    branchesTab: 'Branches',
+    branchTabSelectedCount: '{count} branches selected',
+    branchTabSwap: 'Swap direction',
+    branchTabCompareSelected: 'Compare selected',
+    branchTabClearSelection: 'Clear selection',
+    branchTabRefresh: 'Refresh branches',
+    branchTabDeleteSelected: 'Delete selected local branches ({count})',
+    branchTabDeleteSelectedTitle: 'Delete local branches',
+    branchTabDeleteSelectedConfirm: 'Delete these {count} local branches?\n\n{branches}\n\nUnmerged branches will not be force-deleted.',
+    branchTabDeleteResult: 'Batch delete finished: {success} succeeded, {failed} failed',
     branchCountTitle: '{local} local + {remote} remote branches',
     branchCurrentBadge: 'current',
     branchActionCheckout: 'Checkout',
@@ -908,6 +932,11 @@ const state = {
   branchDetached: false,
   branchesOpen: false,
   branchQuery: '',
+  branchTabQuery: '',
+  branchTabSelection: [],
+  branchTabSelectionAnchor: '',
+  branchTabLoading: false,
+  branchTabRequestId: 0,
   reposOpen: false,
   repoQuery: '',
   moreOpen: false,
@@ -1370,8 +1399,10 @@ function updateToolbar() {
   }
   const changesTab = $('gitTabChanges');
   const historyTab = $('gitTabHistory');
+  const branchesTab = $('gitTabBranches');
   if (changesTab) changesTab.classList.toggle('active', state.view === 'changes');
   if (historyTab) historyTab.classList.toggle('active', state.view === 'history');
+  if (branchesTab) branchesTab.classList.toggle('active', state.view === 'branches');
 
   const commitBox = $('workspaceGitCommit');
   if (commitBox) commitBox.style.display = state.repo && state.view === 'changes' ? '' : 'none';
@@ -1458,6 +1489,10 @@ export async function loadGitStatus(options = {}) {
 
     if (state.view === 'history') {
       await loadHistory();
+      return;
+    }
+    if (state.view === 'branches') {
+      await loadBranchTab({ silent: !!options.silent });
       return;
     }
 
@@ -2922,6 +2957,10 @@ function selectRepo(repoRoot) {
   state.historyLoaded = false;
   // 让在途的历史请求失效，并解除 loading 锁，避免新仓库被旧请求挡住
   state.historyRequestId += 1;
+  state.branchTabRequestId += 1;
+  state.branchTabSelection = [];
+  state.branchTabSelectionAnchor = '';
+  state.branchTabQuery = '';
   state.loadingHistory = false;
   state.history = [];
   state.historyGraph = false;
@@ -3047,6 +3086,395 @@ async function toggleBranchMenu() {
   renderBranchMenu();
 }
 
+function branchTabItems() {
+  return [
+    ...state.branches.map(item => ({ ...item, kind: 'local' })),
+    ...state.branchesRemotes.map(item => ({ ...item, kind: 'remote' })),
+  ];
+}
+
+function branchTabKey(item) {
+  return `${item.kind}:${item.name}`;
+}
+
+function branchTabVisibleItems() {
+  const keyword = String(state.branchTabQuery || '').trim().toLowerCase();
+  const items = branchTabItems();
+  if (!keyword) return items;
+  return items.filter(item => `${item.name} ${item.subject || ''} ${item.upstream || ''}`.toLowerCase().includes(keyword));
+}
+
+function branchTabSelectedItems() {
+  const byKey = new Map(branchTabItems().map(item => [branchTabKey(item), item]));
+  return state.branchTabSelection.map(key => byKey.get(key)).filter(Boolean);
+}
+
+function branchTabDeletionCandidates() {
+  const selected = branchTabSelectedItems();
+  if (selected.some(item => item.kind !== 'local')) return [];
+  const current = state.branchCurrent || (state.repo && state.repo.branch) || '';
+  return selected.filter(item => item.name !== current).map(item => item.name);
+}
+
+async function loadBranchTab(options = {}) {
+  if (!state.repo || state.view !== 'branches') return;
+  if (state.branchTabLoading && !options.force) return;
+  const root = state.repo.root;
+  const requestId = ++state.branchTabRequestId;
+  state.branchTabLoading = true;
+  if (!options.silent) renderLoading(t('gitView.loading'));
+  try {
+    const result = await gitBranches(root);
+    if (requestId !== state.branchTabRequestId || state.view !== 'branches'
+      || !state.repo || state.repo.root !== root || !isGitMode()) return;
+    if (!result || !result.success) {
+      renderEmpty((result && result.error) || t('gitView.branchLoadFailed'));
+      return;
+    }
+    state.branches = Array.isArray(result.branches) ? result.branches : [];
+    state.branchesRemotes = Array.isArray(result.remotes) ? result.remotes : [];
+    state.branchCurrent = result.current || '';
+    state.branchDetached = !!result.detached;
+    const validKeys = new Set(branchTabItems().map(branchTabKey));
+    state.branchTabSelection = state.branchTabSelection.filter(key => validKeys.has(key));
+    if (!validKeys.has(state.branchTabSelectionAnchor)) state.branchTabSelectionAnchor = '';
+    renderBranchTab();
+  } finally {
+    if (requestId === state.branchTabRequestId) state.branchTabLoading = false;
+  }
+}
+
+function renderBranchTab() {
+  if (!isGitMode() || !state.repo || state.view !== 'branches') return;
+  const content = $('workspacePanelContent');
+  if (!content) return;
+  const query = state.branchTabQuery || '';
+  content.innerHTML = `
+    <div class="git-branch-tab">
+      <div class="git-branch-tab-toolbar">
+        <div class="git-search-field git-branch-tab-search">
+          <span class="git-branch-tab-search-icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="M20 20l-4-4"/></svg>
+          </span>
+          <input id="gitBranchTabSearch" type="text" value="${escapeHtml(query)}" autocomplete="off"
+            placeholder="${escapeHtml(t('gitView.branchSearchPlaceholder'))}" aria-label="${escapeHtml(t('gitView.branchSearchPlaceholder'))}" />
+          <span class="git-branch-tab-count" data-branch-tab-count></span>
+          <button class="git-search-clear" type="button" data-search-clear data-branch-tab-search-clear
+            title="${escapeHtml(t('gitView.clearSearchInput'))}" aria-label="${escapeHtml(t('gitView.clearSearchInput'))}" style="display:${query ? '' : 'none'};">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M18 6L6 18M6 6l12 12"/></svg>
+          </button>
+        </div>
+        <button class="git-branch-tab-tool" type="button" data-branch-tab-create title="${escapeHtml(t('gitView.createBranch'))}" aria-label="${escapeHtml(t('gitView.createBranch'))}">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>
+        </button>
+        <button class="git-branch-tab-tool" type="button" data-branch-tab-refresh title="${escapeHtml(t('gitView.branchTabRefresh'))}" aria-label="${escapeHtml(t('gitView.branchTabRefresh'))}">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 11a8 8 0 0 0-14.9-4M4 4v5h5M4 13a8 8 0 0 0 14.9 4M20 20v-5h-5"/></svg>
+        </button>
+      </div>
+      <div class="git-branch-tab-selection-bar" style="display:none;"></div>
+      <div class="git-branch-tab-list"></div>
+    </div>`;
+  renderBranchTabList();
+}
+
+function renderBranchTabRow(item) {
+  const key = branchTabKey(item);
+  const selected = state.branchTabSelection.includes(key);
+  const isCurrent = item.kind === 'local' && item.name === (state.branchCurrent || (state.repo && state.repo.branch));
+  const meta = [item.sha, item.author, formatCommitTime(item.updatedAt)].filter(Boolean).join(' · ');
+  return `
+    <div class="git-branch-tab-row${selected ? ' selected' : ''}${isCurrent ? ' current' : ''}"
+      data-branch-tab-key="${escapeHtml(key)}" data-branch-tab-ref="${escapeHtml(item.name)}" data-branch-tab-kind="${item.kind}"
+      data-selected="${selected ? '1' : '0'}" aria-selected="${selected ? 'true' : 'false'}">
+      <input class="git-branch-tab-checkbox" type="checkbox" data-branch-tab-checkbox ${selected ? 'checked' : ''} aria-label="${escapeHtml(item.name)}" />
+      <div class="git-branch-tab-info">
+        <div class="git-branch-tab-name-row">
+          <span class="git-branch-tab-icon">${BRANCH_ICON}</span>
+          <span class="git-branch-tab-name" title="${escapeHtml(item.name)}">${escapeHtml(item.name)}</span>
+          ${isCurrent ? `<span class="git-branch-manage-current">${escapeHtml(t('gitView.branchCurrentBadge'))}</span>` : ''}
+          ${item.kind === 'remote' ? `<span class="git-branch-tab-remote-badge">${escapeHtml(t('gitView.remoteBadge'))}</span>` : ''}
+        </div>
+        ${item.upstream ? `<div class="git-branch-tab-sub">↗ ${escapeHtml(item.upstream)}</div>` : ''}
+        ${item.subject ? `<div class="git-branch-tab-sub" title="${escapeHtml(item.subject)}">${escapeHtml(item.subject)}</div>` : ''}
+        ${meta ? `<div class="git-branch-tab-meta">${escapeHtml(meta)}</div>` : ''}
+      </div>
+      <button class="git-branch-manage-more" type="button" data-branch-tab-more title="${escapeHtml(t('gitView.branchMoreActions'))}" aria-label="${escapeHtml(t('gitView.branchMoreActions'))}">⋯</button>
+    </div>`;
+}
+
+function renderBranchTabList() {
+  const content = $('workspacePanelContent');
+  const list = content && content.querySelector('.git-branch-tab-list');
+  if (!list) return;
+  const visible = branchTabVisibleItems();
+  const local = visible.filter(item => item.kind === 'local');
+  const remote = visible.filter(item => item.kind === 'remote');
+  const empty = `<div class="git-branch-empty">${escapeHtml(t('gitView.branchNoMatch'))}</div>`;
+  const section = (kind, title, items, count) => `
+    <section class="git-branch-tab-section" data-branch-tab-section="${kind}">
+      <div class="git-branch-section-title">${escapeHtml(title)}<span>${count}</span></div>
+      ${items.length ? items.map(renderBranchTabRow).join('') : empty}
+    </section>`;
+  list.innerHTML = [
+    section('local', t('gitView.localBranches'), local, local.length),
+    state.branchesRemotes.length ? section('remote', t('gitView.remoteBranchesTitle'), remote, remote.length) : '',
+  ].join('');
+  const count = content.querySelector('[data-branch-tab-count]');
+  if (count) {
+    const total = state.branches.length + state.branchesRemotes.length;
+    count.textContent = state.branchTabQuery ? `${visible.length}/${total}` : String(total);
+    count.title = t('gitView.branchCountTitle', { local: state.branches.length, remote: state.branchesRemotes.length });
+  }
+  updateBranchTabSelection();
+}
+
+function updateBranchTabSelection() {
+  const content = $('workspacePanelContent');
+  if (!content) return;
+  content.querySelectorAll('.git-branch-tab-row').forEach((row) => {
+    const selected = state.branchTabSelection.includes(row.dataset.branchTabKey);
+    row.classList.toggle('selected', selected);
+    row.dataset.selected = selected ? '1' : '0';
+    row.setAttribute('aria-selected', String(selected));
+    const checkbox = row.querySelector('[data-branch-tab-checkbox]');
+    if (checkbox) checkbox.checked = selected;
+  });
+  const bar = content.querySelector('.git-branch-tab-selection-bar');
+  if (!bar) return;
+  const selected = branchTabSelectedItems();
+  if (selected.length === 0) {
+    bar.style.display = 'none';
+    bar.innerHTML = '';
+    return;
+  }
+  const deletable = branchTabDeletionCandidates();
+  bar.style.display = '';
+  bar.innerHTML = `
+    <span class="git-branch-tab-selection-count">${escapeHtml(t('gitView.branchTabSelectedCount', { count: selected.length }))}</span>
+    ${selected.length === 2 ? `<span class="git-branch-tab-direction">${escapeHtml(selected[0].name)} → ${escapeHtml(selected[1].name)}</span>` : ''}
+    ${selected.length === 2 ? `<button type="button" data-branch-tab-swap>${escapeHtml(t('gitView.branchTabSwap'))}</button>` : ''}
+    ${selected.length === 2 ? `<button type="button" data-branch-tab-compare>${escapeHtml(t('gitView.branchTabCompareSelected'))}</button>` : ''}
+    ${deletable.length && selected.length > 1 ? `<button type="button" class="danger" data-branch-tab-batch-delete>${escapeHtml(t('gitView.branchTabDeleteSelected', { count: deletable.length }))}</button>` : ''}
+    <button type="button" data-branch-tab-clear>${escapeHtml(t('gitView.branchTabClearSelection'))}</button>`;
+}
+
+function handleBranchTabSelectionClick(event, row) {
+  const key = row.dataset.branchTabKey;
+  const order = branchTabVisibleItems().map(branchTabKey);
+  const index = order.indexOf(key);
+  if (index < 0) return;
+  if (event.shiftKey && state.branchTabSelectionAnchor) {
+    const anchorIndex = order.indexOf(state.branchTabSelectionAnchor);
+    if (anchorIndex >= 0) {
+      state.branchTabSelection = order.slice(Math.min(anchorIndex, index), Math.max(anchorIndex, index) + 1);
+      updateBranchTabSelection();
+      return;
+    }
+  }
+  const toggle = event.ctrlKey || event.metaKey || event.target.closest('[data-branch-tab-checkbox]');
+  if (toggle) {
+    if (state.branchTabSelection.includes(key)) state.branchTabSelection = state.branchTabSelection.filter(item => item !== key);
+    else state.branchTabSelection.push(key);
+  } else {
+    state.branchTabSelection = [key];
+  }
+  state.branchTabSelectionAnchor = key;
+  updateBranchTabSelection();
+}
+
+function clearBranchTabSearch() {
+  const input = $('gitBranchTabSearch');
+  if (input) {
+    input.value = '';
+    toggleSearchClear(input);
+  }
+  state.branchTabQuery = '';
+  renderBranchTabList();
+  if (input) input.focus();
+}
+
+function compareBranchTabSelection() {
+  const selected = branchTabSelectedItems();
+  if (selected.length !== 2) return;
+  showCompareDiffDialog(selected[0].name, selected[1].name, selected[0].name, selected[1].name, { directional: true });
+}
+
+function confirmDeleteSelectedBranches() {
+  const branches = branchTabDeletionCandidates();
+  if (!branches.length || !state.repo || state.busy) return;
+  confirmModal({
+    title: t('gitView.branchTabDeleteSelectedTitle'),
+    message: t('gitView.branchTabDeleteSelectedConfirm', { count: branches.length, branches: branches.join('\n') }),
+    confirmText: t('gitView.branchActionDelete'),
+    danger: true,
+    onConfirm: () => runDeleteBranches(branches),
+  });
+}
+
+async function runDeleteBranches(branches) {
+  if (!state.repo || state.busy || !branches.length) return;
+  const root = state.repo.root;
+  let succeeded = 0;
+  let failed = 0;
+  setBusy(true);
+  try {
+    for (const branch of branches) {
+      try {
+        const result = await gitDeleteBranch(root, branch, false);
+        if (result && result.success) succeeded += 1;
+        else failed += 1;
+      } catch {
+        failed += 1;
+      }
+    }
+    showToast(t('gitView.branchTabDeleteResult', { success: succeeded, failed }), failed ? 'info' : 'success');
+    state.historyBranchesRepo = '';
+    await loadGitStatus({ silent: true });
+    refreshBranchManageDialog();
+  } finally {
+    setBusy(false);
+  }
+}
+
+async function runBranchTabAction(action) {
+  const selected = branchTabSelectedItems();
+  if (action === 'compare') {
+    compareBranchTabSelection();
+    return;
+  }
+  if (action === 'delete-selected') {
+    confirmDeleteSelectedBranches();
+    return;
+  }
+  if (selected.length !== 1) return;
+  const item = selected[0];
+  const current = state.branchCurrent || (state.repo && state.repo.branch) || 'HEAD';
+  if (action === 'checkout') requestCheckout(item.name);
+  else if (action === 'create-from') promptCreateBranch(item);
+  else if (action === 'checkout-remote') requestCheckoutRemote(item.name);
+  else if (action === 'merge') showMergeDialog(item.name, current);
+  else if (action === 'compare-current') showCompareDiffDialog(item.name, current, item.name, current);
+  else if (action === 'upstream') showUpstreamDialog(item.name, item.upstream || '', state.branchesRemotes);
+  else if (action === 'rename') {
+    const newName = await showInputDialog(t('gitView.renameBranchTitle'), item.name, t('gitView.renameBranchPlaceholder'));
+    if (newName && newName !== item.name) await runRenameBranch(item.name, newName);
+  } else if (action === 'delete') confirmDeleteBranch(item.name);
+  else if (action === 'delete-remote') {
+    confirmModal({
+      title: t('gitView.remoteBranchDeleteTitle'),
+      message: t('gitView.remoteBranchDeleteConfirm', { branch: item.name }),
+      confirmText: t('gitView.remoteBranchDelete'),
+      danger: true,
+      onConfirm: () => runDeleteRemoteBranch(item.name),
+    });
+  }
+}
+
+function openBranchTabMenu(event, key) {
+  if (!state.repo) return;
+  event.preventDefault();
+  event.stopPropagation();
+  if (!state.branchTabSelection.includes(key)) {
+    state.branchTabSelection = [key];
+    state.branchTabSelectionAnchor = key;
+    updateBranchTabSelection();
+  }
+  closeContextMenu();
+  const selected = branchTabSelectedItems();
+  const items = [];
+  if (selected.length === 2) items.push({ action: 'compare', label: t('gitView.branchTabCompareSelected') });
+  if (selected.length === 1) {
+    const item = selected[0];
+    items.push({ action: 'create-from', label: t('gitView.createBranchFromAction') });
+    const isCurrent = item.kind === 'local' && item.name === (state.branchCurrent || (state.repo && state.repo.branch));
+    if (item.kind === 'remote') {
+      items.push(
+        { action: 'checkout-remote', label: t('gitView.branchActionCheckout') },
+        { action: 'merge', label: t('gitView.branchActionMerge') },
+        { action: 'compare-current', label: t('gitView.compareWithHead') },
+        { action: 'delete-remote', label: t('gitView.remoteBranchDelete'), danger: true },
+      );
+    } else {
+      if (!isCurrent) {
+        items.push(
+          { action: 'checkout', label: t('gitView.branchActionCheckout') },
+          { action: 'merge', label: t('gitView.branchActionMerge') },
+          { action: 'compare-current', label: t('gitView.compareWithHead') },
+        );
+      }
+      items.push({ action: 'upstream', label: t('gitView.branchUpstream') }, { action: 'rename', label: t('gitView.branchActionRename') });
+      if (!isCurrent) items.push({ action: 'delete', label: t('gitView.branchActionDelete'), danger: true });
+    }
+  } else {
+    const deletable = branchTabDeletionCandidates();
+    if (deletable.length) items.push({ action: 'delete-selected', label: t('gitView.branchTabDeleteSelected', { count: deletable.length }), danger: true });
+  }
+  if (!items.length) return;
+  const menu = document.createElement('div');
+  menu.className = 'git-context-menu';
+  menu.innerHTML = items.map(item => `<button class="git-context-item${item.danger ? ' danger' : ''}" type="button" data-branch-tab-action="${item.action}">${escapeHtml(item.label)}</button>`).join('');
+  placeContextMenu(menu, event);
+  menu.addEventListener('click', (clickEvent) => {
+    const btn = clickEvent.target.closest('[data-branch-tab-action]');
+    if (!btn) return;
+    const action = btn.dataset.branchTabAction;
+    closeContextMenu();
+    runBranchTabAction(action);
+  });
+}
+
+function handleBranchTabClick(event) {
+  if (event.target.closest('[data-branch-tab-search-clear]')) {
+    clearBranchTabSearch();
+    return true;
+  }
+  if (event.target.closest('[data-branch-tab-create]')) {
+    const selected = branchTabSelectedItems();
+    promptCreateBranch(selected.length === 1 ? selected[0] : null);
+    return true;
+  }
+  if (event.target.closest('[data-branch-tab-refresh]')) {
+    loadBranchTab({ force: true });
+    return true;
+  }
+  if (event.target.closest('[data-branch-tab-compare]')) {
+    compareBranchTabSelection();
+    return true;
+  }
+  if (event.target.closest('[data-branch-tab-swap]')) {
+    state.branchTabSelection.reverse();
+    updateBranchTabSelection();
+    return true;
+  }
+  if (event.target.closest('[data-branch-tab-batch-delete]')) {
+    confirmDeleteSelectedBranches();
+    return true;
+  }
+  if (event.target.closest('[data-branch-tab-clear]')) {
+    state.branchTabSelection = [];
+    state.branchTabSelectionAnchor = '';
+    updateBranchTabSelection();
+    return true;
+  }
+  const more = event.target.closest('[data-branch-tab-more]');
+  if (more) {
+    const row = more.closest('.git-branch-tab-row');
+    if (row) {
+      state.branchTabSelection = [row.dataset.branchTabKey];
+      state.branchTabSelectionAnchor = row.dataset.branchTabKey;
+      updateBranchTabSelection();
+      openBranchTabMenu(event, row.dataset.branchTabKey);
+    }
+    return true;
+  }
+  const row = event.target.closest('.git-branch-tab-row');
+  if (row) {
+    handleBranchTabSelectionClick(event, row);
+    return true;
+  }
+  return false;
+}
+
 async function runRemoteAction(action, options = {}) {
   if (!state.repo || state.busy) return;
   setBusy(true);
@@ -3092,18 +3520,21 @@ async function requestCheckoutRemote(remoteRef) {
   }
 }
 
-async function promptCreateBranch() {
+async function promptCreateBranch(source = null) {
   if (!state.repo || state.busy) return;
   closeBranchMenu();
+  const hasSource = !!(source && source.sha);
   const name = await showInputDialog(
-    t('gitView.createBranchTitle'),
+    hasSource ? t('gitView.createBranchFromTitle', { branch: source.name }) : t('gitView.createBranchTitle'),
     '',
     t('gitView.createBranchPlaceholder'),
   );
   if (!name) return;
   setBusy(true);
   try {
-    const result = await gitCreateBranch(state.repo.root, name);
+    const result = hasSource
+      ? await gitCreateBranchAt(state.repo.root, source.sha, name, true)
+      : await gitCreateBranch(state.repo.root, name);
     if (!result || !result.success) {
       showToast((result && result.error) || t('gitView.createBranchFailed'), 'error');
       return;
@@ -5121,14 +5552,14 @@ async function showCompareDiff(base, head, baseLabel, headLabel) {
  * 分支管理弹窗一直保持打开，比较结果必须叠在它之上；如果复用面板预览区，
  * 预览会被分支管理遮罩挡住，看起来像层级错乱。
  */
-async function showCompareDiffDialog(base, head, baseLabel, headLabel) {
+async function showCompareDiffDialog(base, head, baseLabel, headLabel, options = {}) {
   if (!state.repo) return;
   const overlay = document.createElement('div');
   overlay.className = 'modal-overlay show';
   overlay.innerHTML = `
     <div class="modal-container git-compare-dialog">
       <div class="modal-title">${escapeHtml(t('gitView.branchCompareTitle'))}</div>
-      <div class="git-compare-sub">${escapeHtml(`${baseLabel || base} ↔ ${headLabel || head}`)}</div>
+      <div class="git-compare-sub">${escapeHtml(`${baseLabel || base} ${options.directional ? '→' : '↔'} ${headLabel || head}`)}</div>
       <div class="git-compare-body"><div class="workspace-panel-loading">${escapeHtml(t('gitView.loadingDiff'))}</div></div>
       <div class="modal-actions">
         <button class="modal-btn-cancel" type="button">${escapeHtml(t('gitView.closeDialog'))}</button>
@@ -6079,12 +6510,15 @@ function switchView(view) {
     ensureHistoryBranches();
     ensureHistoryAuthors();
     loadHistory();
+  } else if (view === 'branches') {
+    loadBranchTab({ force: true });
   } else {
     loadGitStatus();
   }
 }
 
 function handleListClick(event) {
+  if (state.view === 'branches' && handleBranchTabClick(event)) return;
   if (event.target.closest('[data-history-selection-view]')) {
     event.stopPropagation();
     openHistorySelectionDiff();
@@ -6189,7 +6623,24 @@ function init() {
     content.addEventListener('click', handleListClick);
     // Shift+单击用于范围多选：拦掉 mousedown 默认行为，避免浏览器顺带把仓库文字选中
     content.addEventListener('mousedown', (event) => {
-      if (event.shiftKey && event.target.closest('.git-commit-item')) event.preventDefault();
+      if (event.shiftKey && event.target.closest('.git-commit-item, .git-branch-tab-row')) event.preventDefault();
+    });
+    content.addEventListener('input', (event) => {
+      if (event.target.id !== 'gitBranchTabSearch') return;
+      state.branchTabQuery = event.target.value;
+      toggleSearchClear(event.target);
+      renderBranchTabList();
+    });
+    content.addEventListener('keydown', (event) => {
+      if (event.target.id !== 'gitBranchTabSearch' || event.key !== 'Escape') return;
+      event.preventDefault();
+      event.stopPropagation();
+      if (event.target.value) clearBranchTabSearch();
+      else {
+        state.branchTabSelection = [];
+        state.branchTabSelectionAnchor = '';
+        updateBranchTabSelection();
+      }
     });
     // 双击提交才进入变更预览；单击留给多选
     content.addEventListener('dblclick', (event) => {
@@ -6197,6 +6648,11 @@ function init() {
       if (commitItem && commitItem.dataset.hash) openCommit(commitItem.dataset.hash);
     });
     content.addEventListener('contextmenu', (event) => {
+      const branchRow = event.target.closest('.git-branch-tab-row');
+      if (branchRow) {
+        openBranchTabMenu(event, branchRow.dataset.branchTabKey);
+        return;
+      }
       // 历史提交：右键直接给出与提交详情相同的一组操作
       const commitItem = event.target.closest('.git-commit-item');
       if (commitItem) {
@@ -6214,6 +6670,7 @@ function init() {
     refreshBtn.addEventListener('click', (event) => {
       event.stopPropagation();
       if (state.view === 'history') loadHistory({ force: true });
+      else if (state.view === 'branches') loadBranchTab({ force: true });
       else loadGitStatus();
     });
   }
@@ -6373,6 +6830,13 @@ function init() {
     historyTab.addEventListener('click', (event) => {
       event.stopPropagation();
       switchView('history');
+    });
+  }
+  const branchesTab = $('gitTabBranches');
+  if (branchesTab) {
+    branchesTab.addEventListener('click', (event) => {
+      event.stopPropagation();
+      switchView('branches');
     });
   }
 
@@ -6779,6 +7243,11 @@ export function resetGitView() {
   state.history = [];
   state.historyLoaded = false;
   state.historyRequestId += 1;
+  state.branchTabRequestId += 1;
+  state.branchTabSelection = [];
+  state.branchTabSelectionAnchor = '';
+  state.branchTabQuery = '';
+  state.branchTabLoading = false;
   state.loadingHistory = false;
   state.historyGraph = false;
   state.historyHasMore = false;

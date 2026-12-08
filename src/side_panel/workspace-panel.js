@@ -886,6 +886,7 @@ export function initWorkspacePanel() {
       <div class="git-subtabs" id="gitSubtabs" style="display:none;">
         <button class="git-subtab active" id="gitTabChanges" type="button">${t('gitView.changesTab')}</button>
         <button class="git-subtab" id="gitTabHistory" type="button">${t('gitView.historyTab')}</button>
+        <button class="git-subtab" id="gitTabBranches" type="button">${t('gitView.branchesTab')}</button>
       </div>
       <div class="git-history-search-wrap" id="gitHistorySearchWrap" style="display:none;">
         <div class="git-history-search-row">
