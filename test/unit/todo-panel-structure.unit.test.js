@@ -738,18 +738,17 @@ describe('批量导入导出（一个入口 + 一个弹窗）', () => {
     return src.slice(0, src.indexOf('\n}\n'));
   };
 
-  test('头部菜单只剩 统计 / 导出… / 导入…，不再用多级菜单铺开', () => {
+  test('头部菜单包含 新增位置 / 统计 / 导出… / 导入…，不再用多级菜单铺开', () => {
     const header = fnBody('function headerMenuItems(');
     const actions = [...header.matchAll(/action: '([a-z-]+)'/g)].map(m => m[1]);
-    expect(actions).toEqual(['stats', 'export-options', 'import-options']);
+    expect(actions).toEqual(['toggle-add-top', 'stats', 'export-options', 'import-options']);
   });
 
   test('头部菜单每一项都带图标：混排会让文案左缘参差', () => {
-    const rows = fnBody('function headerMenuItems(').split('\n').filter(line => line.includes("action: '"));
-    expect(rows.length).toBe(3);
-    for (const row of rows) {
-      expect(row.trim()).toContain('icon: ICONS.');
-    }
+    const header = fnBody('function headerMenuItems(');
+    // 新增位置是开关项，图标随状态切换；其余三项固定图标
+    expect(header).toContain('icon: addToTop ? ICONS.check : ICONS.circle');
+    expect(header.match(/icon: ICONS\./g)?.length).toBe(3);
   });
 
   test('导出：一个弹窗选完范围与格式，确认后交给 io 层；空范围不导空文件', () => {

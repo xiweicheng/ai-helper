@@ -33,6 +33,17 @@ import { recordTodoStat } from './todo-stats.js';
 
 const listeners = new Set();
 
+// 新增待办的落点：默认追加到列表末尾，用户可在头部「更多」菜单切到顶部
+let insertAtTop = false;
+
+/**
+ * 设置新增待办插入位置
+ * @param {boolean} enabled true = 放到进行中列表顶部
+ */
+export function setNewTodoAtTop(enabled) {
+  insertAtTop = !!enabled;
+}
+
 let writeChain = Promise.resolve();
 
 /**
@@ -105,6 +116,22 @@ export async function addTodo(title, extra = {}) {
   if (!trimmed) return null;
 
   const todo = createTodo(trimmed, extra);
+
+  // 放顶部：把新条目排到进行中组第一，并重排 order 保证整组连续
+  if (insertAtTop) {
+    const { active, done } = groupTodos(state.todos);
+    const ordered = withOrder([todo, ...active]);
+    const ok = await queueWrite(() => putTodos(ordered)).catch(e => {
+      logger.error('[Todo] add to top failed:', e);
+      return false;
+    });
+    if (!ok) return null;
+    state.todos = [...ordered, ...done];
+    emitChange();
+    await recordTodoStat('added', 1, todo.createdAt);
+    return todo;
+  }
+
   todo.order = nextOrder(state.todos);
   state.todos = [...state.todos, todo];
 
@@ -122,6 +149,33 @@ export async function addTodo(title, extra = {}) {
   // 流水失败不拖累新增：recordTodoStat 自己吞异常
   await recordTodoStat('added', 1, todo.createdAt);
   return todo;
+}
+
+/**
+ * 批量新增待办（AI 拆分等一次性多条的场景）
+ * 整批一次落库；开启「放顶部」时整批插到最前，并保持传入顺序，
+ * 不会像逐条 addTodo 那样把先传的条目越挤越靠下。
+ * @param {string[]} titles
+ * @returns {Promise<Object[]>} 成功创建的条目；失败返回空数组
+ */
+export async function addTodos(titles) {
+  const list = (Array.isArray(titles) ? titles : []).map(v => String(v || '').trim()).filter(Boolean);
+  if (list.length === 0) return [];
+
+  const now = Date.now();
+  const created = list.map(title => createTodo(title, {}, now));
+  const { active, done } = groupTodos(state.todos);
+  const ordered = withOrder(insertAtTop ? [...created, ...active] : [...active, ...created]);
+
+  const ok = await queueWrite(() => putTodos(ordered)).catch(e => {
+    logger.error('[Todo] batch add failed:', e);
+    return false;
+  });
+  if (!ok) return [];
+  state.todos = [...ordered, ...done];
+  emitChange();
+  await recordTodoStat('added', created.length, now);
+  return created;
 }
 
 /**
@@ -284,7 +338,26 @@ export async function reorderActiveTodos(fromIndex, toIndex) {
   if (fromIndex === toIndex) return true;
   if (fromIndex < 0 || fromIndex >= active.length) return false;
 
-  const ordered = withOrder(reorderList(active, fromIndex, toIndex));
+  return persistActiveOrder(withOrder(reorderList(active, fromIndex, toIndex)));
+}
+
+/**
+ * 批量置顶：把选中条目按当前顺序挪到最前（其余保持原顺序）
+ * @param {string[]} ids
+ * @returns {Promise<boolean>}
+ */
+export async function moveTodosToTop(ids) {
+  const { active } = getTodoGroups();
+  const picked = new Set(Array.isArray(ids) ? ids : []);
+  const moved = active.filter(item => picked.has(item.id));
+  if (moved.length === 0) return false;
+  if (moved.length === active.length) return true;
+  const rest = active.filter(item => !picked.has(item.id));
+  return persistActiveOrder(withOrder([...moved, ...rest]));
+}
+
+/** 重写进行中组的 order 并落库；失败只回滚 order 字段 */
+async function persistActiveOrder(ordered) {
   const byId = new Map(ordered.map(item => [item.id, item]));
   const previous = state.todos;
   state.todos = state.todos.map(item => byId.get(item.id) || item);
@@ -300,6 +373,61 @@ export async function reorderActiveTodos(fromIndex, toIndex) {
     state.todos = state.todos.map(item => (
       orderById.has(item.id) ? { ...item, order: orderById.get(item.id) } : item
     ));
+    emitChange();
+    return false;
+  }
+  emitChange();
+  return true;
+}
+
+/**
+ * 批量删除
+ * @param {string[]} ids
+ * @returns {Promise<boolean>}
+ */
+export async function removeTodos(ids) {
+  const list = Array.isArray(ids) ? ids.filter(Boolean) : [];
+  if (list.length === 0) return true;
+
+  const idSet = new Set(list);
+  const previous = state.todos;
+  state.todos = state.todos.filter(item => !idSet.has(item.id));
+  const ok = await queueWrite(() => deleteTodos(list)).catch(e => {
+    logger.error('[Todo] batch delete failed:', e);
+    return false;
+  });
+  if (!ok) {
+    state.todos = previous;
+    emitChange();
+    return false;
+  }
+  emitChange();
+  return true;
+}
+
+/**
+ * 恢复被删除的条目（清除已完成的撤销窗口用）
+ * @param {Array<Object>} items
+ * @returns {Promise<boolean>}
+ */
+export async function restoreTodos(items) {
+  const list = (Array.isArray(items) ? items : [])
+    .map(normalizeTodo)
+    .filter(item => item.id && item.title);
+  if (list.length === 0) return true;
+
+  const existing = new Set(state.todos.map(item => item.id));
+  const toAdd = list.filter(item => !existing.has(item.id));
+  if (toAdd.length === 0) return true;
+
+  const previous = state.todos;
+  state.todos = [...state.todos, ...toAdd];
+  const ok = await queueWrite(() => putTodos(toAdd)).catch(e => {
+    logger.error('[Todo] restore failed:', e);
+    return false;
+  });
+  if (!ok) {
+    state.todos = previous;
     emitChange();
     return false;
   }

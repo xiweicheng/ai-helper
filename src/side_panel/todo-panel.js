@@ -19,14 +19,19 @@ import {
 } from './utils.js';
 import {
   addTodo,
+  addTodos,
   updateTodo,
   removeTodo,
+  removeTodos,
+  restoreTodos,
   cycleTodoStatus,
   setTodoStatus,
   restoreTodo,
   setTodoPriority,
   setTodoLink,
+  setNewTodoAtTop,
   reorderActiveTodos,
+  moveTodosToTop,
   clearCompletedTodos,
   importTodos,
   getTodoGroups,
@@ -35,12 +40,16 @@ import {
 } from './todo-manager.js';
 import { downloadTodoExport, pickTodoImportFile, readTodoImportFile } from './todo-io.js';
 import { openExportOptions, openImportOptions } from './todo-io-dialogs.js';
+import { openSplitPreview } from './todo-split-dialog.js';
 import { openTodoStats } from './todo-stats-panel.js';
 import {
   TODO_STATUS,
   TODO_PRIORITY,
+  TODO_SORT,
   nextStatus,
   nextPriority,
+  applyTodoView,
+  parseTodoSplitResult,
   buildItemDigest,
   selectTodosForExport,
   formatRelativeTime,
@@ -51,6 +60,8 @@ import {
   linkLabel,
   restoreTarget,
 } from './todo-model.js';
+import { callChatCompletion } from '../shared/chat-client.js';
+import { readModelConfig, extractModelContent } from './commit-message-generator.js';
 import logger from '../shared/logger.js';
 
 registerTranslations('zh', {
@@ -108,6 +119,40 @@ registerTranslations('zh', {
     copyNote: '复制备注',
     pinTop: '置顶',
     pinnedToast: '已置顶',
+    searchPlaceholder: '搜索标题或备注',
+    sortLabel: '排序方式',
+    sortOptionManual: '手动排序',
+    sortOptionPriority: '按优先级',
+    sortOptionDue: '按截止时间',
+    filterOverdue: '逾期',
+    filterHigh: '高优先级',
+    filterDoing: '处理中',
+    emptyFiltered: '没有匹配的待办',
+    emptyFilteredHint: '换个关键词或清掉筛选试试',
+    batchCount: '已选 {n} 条',
+    batchDone: '完成',
+    batchCancel: '取消',
+    batchDoneToast: '已标记 {n} 条完成',
+    batchDeleteConfirmTitle: '删除待办',
+    batchDeleteConfirmMsg: '确定删除选中的 {n} 条待办吗？',
+    batchDeletedToast: '已删除 {n} 条',
+    undoClearBar: '已清除 {n} 条已完成',
+    restoredClearToast: '已恢复 {n} 条待办',
+    dueQuickLabel: '截止',
+    dueToday: '今天',
+    dueTomorrow: '明天',
+    dueNextWeek: '下周一',
+    dueClear: '清除',
+    dueCustom: '自定义…',
+    aiSplit: 'AI 拆分待办',
+    viewTools: '搜索与筛选',
+    aiSplitEmpty: '先在输入框写一句目标',
+    aiSplitDone: '已生成 {n} 条待办',
+    aiSplitEmptyResult: '模型没有返回可用的待办',
+    aiSplitFailed: 'AI 拆分失败，请重试',
+    addToTop: '新增待办放在顶部',
+    addToTopToast: '新待办将添加到列表顶部',
+    addToBottomToast: '新待办将添加到列表底部',
     editItem: '编辑',
     clearCompleted: '清除已完成',
     clearCompletedConfirmTitle: '清除已完成',
@@ -197,6 +242,40 @@ registerTranslations('en', {
     copyNote: 'Copy note',
     pinTop: 'Move to top',
     pinnedToast: 'Moved to top',
+    searchPlaceholder: 'Search title or note',
+    sortLabel: 'Sort by',
+    sortOptionManual: 'Manual',
+    sortOptionPriority: 'Priority',
+    sortOptionDue: 'Due date',
+    filterOverdue: 'Overdue',
+    filterHigh: 'High priority',
+    filterDoing: 'In progress',
+    emptyFiltered: 'No matching todos',
+    emptyFilteredHint: 'Try another keyword or clear the filters',
+    batchCount: '{n} selected',
+    batchDone: 'Done',
+    batchCancel: 'Cancel',
+    batchDoneToast: 'Marked {n} as done',
+    batchDeleteConfirmTitle: 'Delete todos',
+    batchDeleteConfirmMsg: 'Delete {n} selected todos?',
+    batchDeletedToast: 'Deleted {n} todos',
+    undoClearBar: 'Cleared {n} completed todos',
+    restoredClearToast: 'Restored {n} todos',
+    dueQuickLabel: 'Due',
+    dueToday: 'Today',
+    dueTomorrow: 'Tomorrow',
+    dueNextWeek: 'Next Monday',
+    dueClear: 'Clear',
+    dueCustom: 'Custom…',
+    aiSplit: 'AI split todos',
+    viewTools: 'Search & filters',
+    aiSplitEmpty: 'Type a goal in the input first',
+    aiSplitDone: 'Created {n} todos',
+    aiSplitEmptyResult: 'The model returned no usable todos',
+    aiSplitFailed: 'AI split failed, try again',
+    addToTop: 'Add new todos to top',
+    addToTopToast: 'New todos will be added to the top',
+    addToBottomToast: 'New todos will be added to the bottom',
     editItem: 'Edit',
     clearCompleted: 'Clear completed',
     clearCompletedConfirmTitle: 'Clear completed',
@@ -239,6 +318,10 @@ const TOP_RESERVE = 108;
 const MIN_PANEL_HEIGHT = 220;
 // 撤销条停留时长：够看清并移过去点一下，又不会一直占位
 const UNDO_DURATION_MS = 6000;
+// 检索/过滤区域的开合状态记忆（跨面板开关与浏览器重启）
+const VIEW_TOOLS_KEY = 'todoViewToolsOpen';
+// 新增待办的插入位置：false = 末尾（默认），true = 顶部
+const ADD_TOP_KEY = 'todoAddToTop';
 
 const ICONS = {
   listCheck: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 11l3 3L22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/></svg>',
@@ -263,6 +346,8 @@ const ICONS = {
   download: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v12"/><path d="M8 13l4 4 4-4"/><path d="M4 20h16"/></svg>',
   chart: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 20V11"/><path d="M10 20V4"/><path d="M16 20v-6"/></svg>',
   pin: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 3h14"/><path d="m18 13-6-6-6 6"/><path d="M12 7v14"/></svg>',
+  spark: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8z"/><path d="M18 15l.9 2.1L21 18l-2.1.9L18 21l-.9-2.1L15 18l2.1-.9z"/></svg>',
+  filter: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 5h16l-6 7v6l-4 2v-8z"/></svg>',
 };
 
 let containerEl = null;
@@ -277,6 +362,12 @@ let menuEl = null;
 let tabActiveEl = null;
 let tabDoneEl = null;
 let fullscreenBtnEl = null;
+let searchInputEl = null;
+let sortSelectEl = null;
+let filterChipsEl = null;
+let aiBtnEl = null;
+let viewToolsEl = null;
+let viewToggleBtnEl = null;
 
 // 当前 Tab：'active' | 'done'（不持久化，面板每次打开都回到待办）
 let activeTab = 'active';
@@ -290,6 +381,18 @@ let initialized = false;
 // 刚被标记完成的那一条：{ id, title }，靠它渲染面板内撤销条
 let undoable = null;
 let undoTimer = null;
+// 视图：关键词 / 过滤条件 / 排序，只在内存中保存
+let searchQuery = '';
+let activeFilters = new Set();
+let sortMode = TODO_SORT.MANUAL;
+// 检索/过滤区域默认收起，只在用户点右上角漏斗时展开
+let viewToolsOpen = false;
+// 新增待办是否插到列表顶部（默认追加到末尾）
+let addToTop = false;
+// 多选批量操作
+let selectedIds = new Set();
+let lastSelectedId = null;
+let aiSplitPending = false;
 // 快捷键的作用对象：最后一次聚焦过的条目（焦点跑了也能继续对同一行操作）
 let activeId = null;
 // 面板开着时才监听输入区尺寸变化
@@ -337,6 +440,7 @@ export function initTodoPanel() {
         <span class="todo-panel-icon">${ICONS.listCheck}</span>
         <span class="todo-panel-title" data-i18n="todo.title"></span>
         <div class="todo-panel-actions">
+          <button class="todo-icon-btn todo-view-toggle" data-action="toggle-view-tools" data-i18n-title="todo.viewTools" data-i18n-aria-label="todo.viewTools">${ICONS.filter}</button>
           <button class="todo-icon-btn todo-fullscreen-btn" data-action="toggle-fullscreen">${ICONS.expand}</button>
           <button class="todo-icon-btn" data-action="header-more" data-i18n-title="todo.headerMore" data-i18n-aria-label="todo.headerMore">${ICONS.more}</button>
           <button class="todo-icon-btn" data-action="close" data-i18n-title="common.close" data-i18n-aria-label="common.close">${ICONS.close}</button>
@@ -346,6 +450,11 @@ export function initTodoPanel() {
         <span class="todo-panel-count" id="todoPanelCount"></span>
         <div class="todo-progress"><i id="todoProgressBar" style="width:0%"></i></div>
       </div>
+      <div class="todo-add">
+        <input type="text" class="todo-add-input" id="todoAddInput" data-i18n-placeholder="todo.placeholder" autocomplete="off" />
+        <button class="todo-ai-btn" data-action="ai-split" data-i18n-title="todo.aiSplit" data-i18n-aria-label="todo.aiSplit">${ICONS.spark}</button>
+        <button class="todo-add-btn" data-action="add" data-i18n-title="todo.addTitle" data-i18n-aria-label="todo.addTitle">+</button>
+      </div>
       <div class="todo-tabs" role="tablist">
         <button class="todo-tab active" id="todoTabActive" role="tab" data-action="switch-tab" data-tab="active">
           <span data-i18n="todo.tabActive"></span><span class="todo-tab-count" id="todoTabActiveCount">0</span>
@@ -354,9 +463,20 @@ export function initTodoPanel() {
           <span data-i18n="todo.tabDone"></span><span class="todo-tab-count" id="todoTabDoneCount">0</span>
         </button>
       </div>
-      <div class="todo-add">
-        <input type="text" class="todo-add-input" id="todoAddInput" data-i18n-placeholder="todo.placeholder" autocomplete="off" />
-        <button class="todo-add-btn" data-action="add" data-i18n-title="todo.addTitle" data-i18n-aria-label="todo.addTitle">+</button>
+      <div class="todo-view-tools" id="todoViewTools">
+        <div class="todo-filter-row">
+          <input type="text" class="todo-search-input" id="todoSearchInput" data-i18n-placeholder="todo.searchPlaceholder" autocomplete="off" />
+          <select class="todo-sort-select" id="todoSortSelect" data-i18n-aria-label="todo.sortLabel" data-i18n-title="todo.sortLabel">
+            <option value="manual" data-i18n="todo.sortOptionManual"></option>
+            <option value="priority" data-i18n="todo.sortOptionPriority"></option>
+            <option value="due" data-i18n="todo.sortOptionDue"></option>
+          </select>
+        </div>
+        <div class="todo-filter-chips" id="todoFilterChips">
+          <button class="todo-filter-chip" data-action="toggle-filter" data-filter="overdue" data-i18n="todo.filterOverdue"></button>
+          <button class="todo-filter-chip" data-action="toggle-filter" data-filter="high" data-i18n="todo.filterHigh"></button>
+          <button class="todo-filter-chip" data-action="toggle-filter" data-filter="doing" data-i18n="todo.filterDoing"></button>
+        </div>
       </div>
       <div class="todo-body" id="todoBody"></div>
     </div>
@@ -375,6 +495,12 @@ export function initTodoPanel() {
   tabActiveEl = containerEl.querySelector('#todoTabActive');
   tabDoneEl = containerEl.querySelector('#todoTabDone');
   fullscreenBtnEl = containerEl.querySelector('.todo-fullscreen-btn');
+  searchInputEl = containerEl.querySelector('#todoSearchInput');
+  sortSelectEl = containerEl.querySelector('#todoSortSelect');
+  filterChipsEl = containerEl.querySelector('#todoFilterChips');
+  aiBtnEl = containerEl.querySelector('.todo-ai-btn');
+  viewToolsEl = containerEl.querySelector('#todoViewTools');
+  viewToggleBtnEl = containerEl.querySelector('.todo-view-toggle');
   syncFullscreenButton();
 
   countEl.textContent = t('todo.progressLabel', { done: 0, total: 0 });
@@ -383,6 +509,12 @@ export function initTodoPanel() {
   containerEl.addEventListener('click', handleClick);
   containerEl.addEventListener('change', handleChange);
   containerEl.addEventListener('keydown', handleKeydown);
+  containerEl.addEventListener('input', (e) => {
+    if (e.target !== searchInputEl) return;
+    searchQuery = e.target.value;
+    selectedIds.clear();
+    render();
+  });
   bodyEl.addEventListener('dragstart', handleDragStart);
   bodyEl.addEventListener('dragover', handleDragOver);
   bodyEl.addEventListener('drop', handleDrop);
@@ -441,6 +573,8 @@ export function initTodoPanel() {
     render();
   });
   render();
+  loadViewToolsPreference();
+  loadAddPositionPreference();
 }
 
 // ==================== 开关 ====================
@@ -457,6 +591,13 @@ function togglePanel() {
 function openPanel() {
   activeTab = 'active';
   undoable = null;
+  // 每次打开回到干净视图：上一次的搜索/筛选/多选不该影响这次
+  searchQuery = '';
+  activeFilters.clear();
+  sortMode = TODO_SORT.MANUAL;
+  selectedIds.clear();
+  lastSelectedId = null;
+  if (searchInputEl) searchInputEl.value = '';
   heightFloor = 0;
   panelEl.style.removeProperty('height');
   render();
@@ -623,15 +764,51 @@ function render() {
   updateBadge(active.length);
   updateTabs(active.length, done.length);
   syncFullscreenButton();
+  updateViewControls();
+  syncViewTools();
 
-  const list = activeTab === 'done' ? done : active;
+  const rawList = activeTab === 'done' ? done : active;
+  const viewOptions = activeTab === 'done'
+    ? { query: searchQuery, filters: [], sort: TODO_SORT.MANUAL }
+    : { query: searchQuery, filters: activeFilters, sort: sortMode };
+  const list = applyTodoView(rawList, viewOptions);
+  const filteredOut = rawList.length > 0 && list.length === 0;
+  // 视图被筛选或重排后，拖拽下标与整表对不上：只在「手动 + 无筛选」时允许拖拽
+  const dragEnabled = activeTab === 'active'
+    && sortMode === TODO_SORT.MANUAL
+    && !searchQuery.trim()
+    && activeFilters.size === 0;
+  const activeFirstId = active[0]?.id || null;
+
+  // 视图变化后，已选条目可能已经不存在
+  const existingIds = new Set([...active, ...done].map(todo => todo.id));
+  for (const id of selectedIds) {
+    if (!existingIds.has(id)) selectedIds.delete(id);
+  }
   const parts = [];
   pruneDrafts([...active, ...done]);
 
   if (undoable) {
-    parts.push(`<div class="todo-undo">
+    parts.push(undoable.kind === 'clear'
+      ? `<div class="todo-undo">
+        <span class="todo-undo-text">${escapeHtml(t('todo.undoClearBar', { n: undoable.count }))}</span>
+        <button class="todo-mini-btn" data-action="undo-clear">${escapeHtml(t('todo.undoAction'))}</button>
+      </div>`
+      : `<div class="todo-undo">
         <span class="todo-undo-text">${escapeHtml(t('todo.undoBar', { title: undoable.title }))}</span>
         <button class="todo-mini-btn" data-action="undo-complete" data-id="${escapeAttr(undoable.id)}">${escapeHtml(t('todo.undoAction'))}</button>
+      </div>`);
+  }
+
+  if (selectedIds.size > 0) {
+    parts.push(`<div class="todo-batch-bar">
+        <span class="todo-batch-count">${escapeHtml(t('todo.batchCount', { n: selectedIds.size }))}</span>
+        <div class="todo-batch-actions">
+          ${activeTab === 'active' ? `<button class="todo-mini-btn" data-action="batch-done">${escapeHtml(t('todo.batchDone'))}</button>` : ''}
+          ${activeTab === 'active' ? `<button class="todo-mini-btn" data-action="batch-pin">${escapeHtml(t('todo.pinTop'))}</button>` : ''}
+          <button class="todo-mini-btn ghost" data-action="batch-delete">${escapeHtml(t('todo.delete'))}</button>
+          <button class="todo-mini-btn ghost" data-action="batch-clear">${escapeHtml(t('todo.batchCancel'))}</button>
+        </div>
       </div>`);
   }
 
@@ -644,11 +821,20 @@ function render() {
   if (list.length === 0) {
     const isDoneTab = activeTab === 'done';
     parts.push(`<div class="todo-empty">
-        <div class="todo-empty-title">${escapeHtml(t(isDoneTab ? 'todo.emptyDone' : 'todo.empty'))}</div>
-        <div class="todo-empty-hint">${escapeHtml(t(isDoneTab ? 'todo.emptyDoneHint' : 'todo.emptyHint'))}</div>
+        <div class="todo-empty-title">${escapeHtml(filteredOut ? t('todo.emptyFiltered') : t(isDoneTab ? 'todo.emptyDone' : 'todo.empty'))}</div>
+        <div class="todo-empty-hint">${escapeHtml(filteredOut ? t('todo.emptyFilteredHint') : t(isDoneTab ? 'todo.emptyDoneHint' : 'todo.emptyHint'))}</div>
       </div>`);
   } else {
-    parts.push(`<div class="todo-list" data-group="${activeTab}">${list.map((todo, index) => renderItem(todo, activeTab, index)).join('')}</div>`);
+    parts.push(`<div class="todo-list" data-group="${activeTab}">${list.map(todo => renderItem(todo, activeTab, {
+      pinVisible: activeTab === 'active' && sortMode === TODO_SORT.MANUAL && todo.id !== activeFirstId,
+      draggable: dragEnabled,
+      selected: selectedIds.has(todo.id),
+    })).join('')}</div>`);
+  }
+
+  if (aiBtnEl) {
+    aiBtnEl.disabled = aiSplitPending;
+    aiBtnEl.classList.toggle('loading', aiSplitPending);
   }
 
   bodyEl.innerHTML = parts.join('');
@@ -740,12 +926,268 @@ function stopWatchingInputArea() {
 // ==================== 标记完成的撤销 ====================
 
 function markUndoable(todo) {
-  undoable = { id: todo.id, title: todo.title };
+  undoable = { kind: 'complete', id: todo.id, title: todo.title };
   clearTimeout(undoTimer);
   undoTimer = setTimeout(() => {
     undoable = null;
     render();
   }, UNDO_DURATION_MS);
+}
+
+/** 清除已完成后的撤销窗口：保留整条对象，撤销时原样写回 */
+function markClearUndoable(items) {
+  undoable = { kind: 'clear', count: items.length, items };
+  clearTimeout(undoTimer);
+  undoTimer = setTimeout(() => {
+    undoable = null;
+    render();
+  }, UNDO_DURATION_MS);
+  render();
+}
+
+function undoClearCompleted() {
+  if (!undoable || undoable.kind !== 'clear') return;
+  const items = undoable.items;
+  clearUndo();
+  persist(restoreTodos(items), t('todo.restoredClearToast', { n: items.length }));
+  render();
+}
+
+// ==================== 搜索 / 筛选 / 多选 / AI ====================
+
+/** 同步搜索框、排序下拉与过滤胶囊的视觉状态（骨架在 body 之外，不随 render 重建） */
+function updateViewControls() {
+  if (sortSelectEl) {
+    sortSelectEl.value = sortMode;
+    sortSelectEl.classList.toggle('active', sortMode !== TODO_SORT.MANUAL);
+  }
+  if (filterChipsEl) {
+    filterChipsEl.style.display = activeTab === 'done' ? 'none' : '';
+    filterChipsEl.querySelectorAll('[data-filter]').forEach((btn) => {
+      btn.classList.toggle('active', activeFilters.has(btn.dataset.filter));
+    });
+  }
+}
+
+/** 检索/过滤区域的开合状态（在 body 之外，和排序按钮一起由 render 同步） */
+function syncViewTools() {
+  if (viewToolsEl) viewToolsEl.classList.toggle('open', viewToolsOpen);
+  if (viewToggleBtnEl) {
+    viewToggleBtnEl.classList.toggle('active', viewToolsOpen);
+    viewToggleBtnEl.setAttribute('aria-expanded', String(viewToolsOpen));
+  }
+}
+
+/** 读取检索区域开合偏好：异步到达后只同步开合，不重排列表 */
+function loadViewToolsPreference() {
+  try {
+    chrome.storage?.local?.get?.([VIEW_TOOLS_KEY], (result) => {
+      if (chrome.runtime?.lastError) return;
+      const saved = result && result[VIEW_TOOLS_KEY];
+      if (typeof saved !== 'boolean' || saved === viewToolsOpen) return;
+      viewToolsOpen = saved;
+      syncViewTools();
+    });
+  } catch {
+    // 存储不可用（单测/降级环境）时保持默认收起
+  }
+}
+
+function saveViewToolsPreference() {
+  try {
+    const p = chrome.storage?.local?.set?.({ [VIEW_TOOLS_KEY]: viewToolsOpen });
+    p?.catch?.(() => {});
+  } catch {
+    // 偏好保存失败不影响本次开合
+  }
+}
+
+/** 读取「新增待办放顶部」偏好；默认 false（追加到末尾） */
+function loadAddPositionPreference() {
+  try {
+    chrome.storage?.local?.get?.([ADD_TOP_KEY], (result) => {
+      if (chrome.runtime?.lastError) return;
+      addToTop = !!result?.[ADD_TOP_KEY];
+      setNewTodoAtTop(addToTop);
+    });
+  } catch {
+    // 存储不可用（单测/降级环境）时保持默认追加到末尾
+  }
+}
+
+function toggleAddPosition() {
+  addToTop = !addToTop;
+  setNewTodoAtTop(addToTop);
+  try {
+    const p = chrome.storage?.local?.set?.({ [ADD_TOP_KEY]: addToTop });
+    p?.catch?.(() => {});
+  } catch {
+    // 偏好保存失败不影响本次切换
+  }
+  showToast(t(addToTop ? 'todo.addToTopToast' : 'todo.addToBottomToast'), 'success');
+}
+
+function toggleViewTools() {
+  viewToolsOpen = !viewToolsOpen;
+  saveViewToolsPreference();
+  if (!viewToolsOpen) {
+    // 收起时清掉条件：否则列表被看不见的筛选挡着，用户会以为条目丢了
+    searchQuery = '';
+    activeFilters.clear();
+    sortMode = TODO_SORT.MANUAL;
+    selectedIds.clear();
+    lastSelectedId = null;
+    if (searchInputEl) searchInputEl.value = '';
+  }
+  render();
+}
+
+function toggleFilter(name) {
+  if (!name) return;
+  if (activeFilters.has(name)) activeFilters.delete(name);
+  else activeFilters.add(name);
+  selectedIds.clear();
+  lastSelectedId = null;
+  render();
+}
+
+/** Ctrl/⌘ 点选切换，Shift 点选加一段（以当前渲染顺序为准） */
+function selectRow(id, { toggle = false, range = false } = {}) {
+  if (!id) return;
+  if (range && lastSelectedId && lastSelectedId !== id) {
+    const ids = rowItems().map(el => el.dataset.id);
+    const from = ids.indexOf(lastSelectedId);
+    const to = ids.indexOf(id);
+    if (from !== -1 && to !== -1) {
+      for (let i = Math.min(from, to); i <= Math.max(from, to); i += 1) {
+        selectedIds.add(ids[i]);
+      }
+      lastSelectedId = id;
+      render();
+      return;
+    }
+  }
+  if (toggle && selectedIds.has(id)) selectedIds.delete(id);
+  else selectedIds.add(id);
+  lastSelectedId = id;
+  render();
+}
+
+async function batchMarkDone() {
+  const ids = [...selectedIds].filter(id => findTodo(id)?.status !== TODO_STATUS.DONE);
+  selectedIds.clear();
+  lastSelectedId = null;
+  if (ids.length === 0) {
+    render();
+    return;
+  }
+  const results = await Promise.all(ids.map(id => setTodoStatus(id, TODO_STATUS.DONE)));
+  if (results.some(ok => !ok)) showToast(t('todo.saveFailed'), 'error');
+  else showToast(t('todo.batchDoneToast', { n: ids.length }), 'success');
+}
+
+async function batchDelete() {
+  const ids = [...selectedIds];
+  if (ids.length === 0) return;
+  const ok = await confirmAction(
+    t('todo.batchDeleteConfirmMsg', { n: ids.length }),
+    t('todo.batchDeleteConfirmTitle'),
+  );
+  if (!ok) return;
+  selectedIds.clear();
+  lastSelectedId = null;
+  persist(removeTodos(ids), t('todo.batchDeletedToast', { n: ids.length }));
+}
+
+function batchPin() {
+  const ids = [...selectedIds];
+  if (ids.length === 0) return;
+  selectedIds.clear();
+  lastSelectedId = null;
+  persist(moveTodosToTop(ids), t('todo.pinnedToast'));
+}
+
+/** 快捷截止：今天 / 明天 / 下周一（本地零点） */
+function presetDueAt(preset, now = new Date()) {
+  const start = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+  if (preset === 'today') return start.getTime();
+  if (preset === 'tomorrow') return start.getTime() + 24 * 60 * 60 * 1000;
+  if (preset === 'next-week') {
+    const delta = ((8 - start.getDay()) % 7) || 7;
+    return start.getTime() + delta * 24 * 60 * 60 * 1000;
+  }
+  return null;
+}
+
+function applyDuePreset(id, preset) {
+  const dueAt = preset === 'clear' ? null : presetDueAt(preset);
+  if (preset !== 'clear' && !Number.isFinite(dueAt)) return;
+  persist(updateTodo(id, { dueAt }));
+}
+
+const AI_SPLIT_SYSTEM_PROMPT = '你是待办拆解助手。把用户给出的目标拆成 3~6 条可独立执行的具体待办。要求：每行一条，不要编号、不要项目符号、不要解释，不要输出代码块；使用与用户输入相同的语言；每条不超过 40 个字。';
+
+/** AI 拆分：把输入框里的一句话拆成多条待办，逐条落库 */
+async function aiSplitTodos() {
+  if (aiSplitPending) return;
+  const raw = (addInputEl?.value || '').trim();
+  if (!raw) {
+    showToast(t('todo.aiSplitEmpty'), 'info');
+    addInputEl?.focus();
+    return;
+  }
+
+  aiSplitPending = true;
+  render();
+  try {
+    const { apiBase, apiKey, model } = await readModelConfig();
+    if (!apiBase || !model) {
+      showToast(t('commitMsg.noModelConfig'), 'error');
+      return;
+    }
+    const headers = { 'Content-Type': 'application/json' };
+    if (apiKey) headers.Authorization = `Bearer ${apiKey}`;
+    const result = await callChatCompletion(`${apiBase}/chat/completions`, {
+      headers,
+      body: {
+        model,
+        max_tokens: 512,
+        temperature: 0.3,
+        messages: [
+          { role: 'system', content: AI_SPLIT_SYSTEM_PROMPT },
+          { role: 'user', content: raw },
+        ],
+      },
+      useStream: false,
+    });
+    if (!result.ok) throw new Error(result.errorText || `HTTP ${result.status}`);
+    const titles = parseTodoSplitResult(extractModelContent(result.data));
+    if (titles.length === 0) {
+      showToast(t('todo.aiSplitEmptyResult'), 'error');
+      return;
+    }
+    // 先让用户确认：可改写、删除、补充，点「全部加入」才落库
+    const confirmed = await openSplitPreview(titles);
+    if (!confirmed || confirmed.length === 0) return;
+
+    // 回到待办 Tab 并清掉视图条件：新条目落在底部，被筛选挡住会以为没生成
+    activeTab = 'active';
+    searchQuery = '';
+    activeFilters.clear();
+    if (searchInputEl) searchInputEl.value = '';
+    // 整批插入：开启「放顶部」时也保持弹窗里的先后顺序
+    const added = await addTodos(confirmed);
+    if (added.length === 0) return;
+    if (addInputEl) addInputEl.value = '';
+    showToast(t('todo.aiSplitDone', { n: added.length }), 'success');
+  } catch (e) {
+    logger.warn('[Todo] ai split failed:', e);
+    showToast(t('todo.aiSplitFailed'), 'error');
+  } finally {
+    aiSplitPending = false;
+    render();
+    addInputEl?.focus();
+  }
 }
 
 function clearUndo() {
@@ -848,7 +1290,7 @@ function renderNote(todo) {
     </div>` : ''}`;
 }
 
-function renderItem(todo, group, index = 0) {
+function renderItem(todo, group, { pinVisible = false, draggable = false, selected = false } = {}) {
   const isDone = todo.status === TODO_STATUS.DONE;
   const editingTitle = titleEditId === todo.id;
   const classes = ['todo-item'];
@@ -857,6 +1299,7 @@ function renderItem(todo, group, index = 0) {
   // 左侧竖条只代表优先级；未设置时不出条（CSS 里 background: transparent）
   if (todo.priority) classes.push(`prio-${todo.priority}`);
   if (dueEditId === todo.id) classes.push('editing-due');
+  if (selected) classes.push('selected');
 
   const draftTitle = draftFor(todo.id, 'title');
   const titleHtml = editingTitle
@@ -880,7 +1323,7 @@ function renderItem(todo, group, index = 0) {
       </div>`
     : '';
 
-  const draggable = group === 'active' ? ' draggable="true"' : '';
+  const draggableAttr = draggable ? ' draggable="true"' : '';
   // 编辑态整排操作收起来：它是绝对定位的行尾浮层（还带渐变底），
   // 标题输入框是 width:100%，右端会被按钮压掉一截
   const editing = titleEditId === todo.id || noteEditId === todo.id
@@ -890,7 +1333,7 @@ function renderItem(todo, group, index = 0) {
     : '';
   // 置顶只对待办 Tab 有意义：已完成组按完成时间排，没有「头部」可插；
   // 已经是第一条时按钮无处可去，干脆不渲染
-  const pinAction = group === 'active' && index > 0
+  const pinAction = pinVisible
     ? `<button class="todo-act" data-action="pin-item" data-id="${escapeAttr(todo.id)}" title="${escapeAttr(t('todo.pinTop'))}" aria-label="${escapeAttr(t('todo.pinTop'))}">${ICONS.pin}</button>`
     : '';
   const actions = `
@@ -903,7 +1346,7 @@ function renderItem(todo, group, index = 0) {
       <button class="todo-act" data-action="row-more" data-id="${escapeAttr(todo.id)}" title="${escapeAttr(t('todo.more'))}" aria-label="${escapeAttr(t('todo.more'))}">${ICONS.more}</button>
     </div>`;
 
-  return `<div class="${classes.join(' ')}" data-id="${escapeAttr(todo.id)}" data-group="${group}"${draggable} tabindex="0" data-priority="${escapeAttr(todo.priority || '')}">
+  return `<div class="${classes.join(' ')}" data-id="${escapeAttr(todo.id)}" data-group="${group}"${draggableAttr} tabindex="0" data-priority="${escapeAttr(todo.priority || '')}">
       ${renderStatusButton(todo)}
       <div class="todo-main">
         ${titleHtml}
@@ -969,6 +1412,15 @@ function openTodoLink(todo) {
 }
 
 function handleClick(e) {
+  // Ctrl/⌘ 切换选中，Shift 选一段：批量操作前不用先进入某个模式
+  const row = e.target.closest?.('.todo-item');
+  if (row && (e.ctrlKey || e.metaKey || e.shiftKey)
+    && !e.target.closest?.('button, input, textarea, a, [data-action]')) {
+    e.preventDefault();
+    selectRow(row.dataset.id, { toggle: e.ctrlKey || e.metaKey, range: e.shiftKey });
+    return;
+  }
+
   const actionEl = e.target.closest('[data-action]');
   if (!actionEl) return;
   const action = actionEl.dataset.action;
@@ -1013,6 +1465,40 @@ function handleClick(e) {
     case 'undo-complete':
       e.stopPropagation();
       undoComplete(id);
+      return;
+    case 'undo-clear':
+      e.stopPropagation();
+      undoClearCompleted();
+      return;
+    case 'toggle-view-tools':
+      e.stopPropagation();
+      toggleViewTools();
+      return;
+    case 'toggle-filter':
+      e.stopPropagation();
+      toggleFilter(actionEl.dataset.filter);
+      return;
+    case 'batch-done':
+      e.stopPropagation();
+      batchMarkDone();
+      return;
+    case 'batch-pin':
+      e.stopPropagation();
+      batchPin();
+      return;
+    case 'batch-delete':
+      e.stopPropagation();
+      batchDelete();
+      return;
+    case 'batch-clear':
+      e.stopPropagation();
+      selectedIds.clear();
+      lastSelectedId = null;
+      render();
+      return;
+    case 'ai-split':
+      e.stopPropagation();
+      aiSplitTodos();
       return;
     case 'restore':
       e.stopPropagation();
@@ -1079,6 +1565,8 @@ function switchTab(tab) {
   if (next === activeTab) return;
   activeTab = next;
   cancelInlineEdit();
+  selectedIds.clear();
+  lastSelectedId = null;
   render();
 }
 
@@ -1109,10 +1597,24 @@ async function clearCompleted() {
     t('todo.clearCompletedConfirmMsg', { n: done.length }),
     t('todo.clearCompletedConfirmTitle'),
   );
-  if (ok) persist(clearCompletedTodos(), t('todo.clearedToast'));
+  if (!ok) return;
+  const items = done.map(todo => ({ ...todo }));
+  markClearUndoable(items);
+  persist(clearCompletedTodos(), t('todo.clearedToast'));
 }
 
 function handleKeydown(e) {
+  // 搜索框：Esc 清空关键词；其余按键交给输入框自己
+  if (e.target === searchInputEl) {
+    if (e.key === 'Escape') {
+      e.stopPropagation();
+      searchQuery = '';
+      e.target.value = '';
+      render();
+    }
+    return;
+  }
+
   // 行导航：焦点在条目上时 ↑/↓ 换行；焦点在输入框/编辑器里则让给光标移动
   if ((e.key === 'ArrowUp' || e.key === 'ArrowDown')
     && !e.target.closest?.('input, textarea, [contenteditable="true"]')) {
@@ -1320,6 +1822,16 @@ function cyclePriority(id) {
 }
 
 function handleChange(e) {
+  // 排序下拉：直接选中目标模式，不再循环切换
+  if (e.target === sortSelectEl) {
+    const value = e.target.value;
+    sortMode = Object.values(TODO_SORT).includes(value) ? value : TODO_SORT.MANUAL;
+    selectedIds.clear();
+    lastSelectedId = null;
+    render();
+    return;
+  }
+
   if (e.target.classList?.contains('todo-link-input')) {
     const id = e.target.dataset.id;
     // 回车保存完 linkEditId 已置空，而重渲染把还带着脏值的输入框从 DOM 拆下来时，
@@ -1464,6 +1976,14 @@ function ensureMenu() {
   menuEl.className = 'todo-menu';
   document.body.appendChild(menuEl);
   menuEl.addEventListener('click', (e) => {
+    const presetEl = e.target.closest('[data-due-preset]');
+    if (presetEl) {
+      const sid = presetEl.dataset.menuId;
+      const preset = presetEl.dataset.duePreset;
+      closeMenu();
+      applyDuePreset(sid, preset);
+      return;
+    }
     const swatch = e.target.closest('[data-priority-value]');
     if (swatch) {
       const sid = swatch.dataset.menuId;
@@ -1493,6 +2013,20 @@ function kbdHtml(shortcut) {
 }
 
 function menuRowHtml(item, id) {
+  if (item.dueQuick) {
+    const presets = [
+      ['today', t('todo.dueToday')],
+      ['tomorrow', t('todo.dueTomorrow')],
+      ['next-week', t('todo.dueNextWeek')],
+      ['clear', t('todo.dueClear')],
+    ];
+    return `<div class="todo-menu-row todo-due-quick">
+      <span class="todo-menu-row-label">${escapeHtml(item.label)}</span>
+      ${presets.map(([preset, label]) => `
+        <button type="button" class="todo-due-preset" data-due-preset="${preset}"
+          data-menu-id="${escapeAttr(id)}">${escapeHtml(label)}</button>`).join('')}
+    </div>`;
+  }
   if (item.swatches) {
     const levels = [
       ['', t('todo.priorityNone')],
@@ -1570,7 +2104,8 @@ function openRowMenu(anchorEl, id) {
     { swatches: true, label: t('todo.priority'), current: todo.priority || '', shortcut: 'Alt+P', divider: true },
     { action: 'edit-title', label: t('todo.editTitleAction'), icon: ICONS.edit, divider: true },
     { action: 'edit-note', label: todo.note ? t('todo.editNote') : t('todo.addNote'), icon: ICONS.note, shortcut: 'Alt+B' },
-    { action: 'set-due', label: t('todo.setDue'), icon: ICONS.calendar },
+    { dueQuick: true, label: t('todo.dueQuickLabel') },
+    { action: 'set-due', label: t('todo.dueCustom'), icon: ICONS.calendar },
     { action: 'edit-link', label: todo.link ? t('todo.editLink') : t('todo.addLink'), icon: ICONS.link, shortcut: 'Alt+L' },
     { action: 'delete', label: t('todo.delete'), icon: ICONS.trash, danger: true, divider: true },
   ], id);
@@ -1586,6 +2121,12 @@ function openHeaderMenu(anchorEl) {
 /** 头部「更多」菜单：统计 / 导出… / 导入…。导出与导入的选项都在各自弹窗里一次选完 */
 function headerMenuItems() {
   return [
+    {
+      action: 'toggle-add-top',
+      label: t('todo.addToTop'),
+      icon: addToTop ? ICONS.check : ICONS.circle,
+      divider: true,
+    },
     { action: 'stats', label: t('todo.statsEntry'), icon: ICONS.chart, divider: true },
     { action: 'export-options', label: t('todo.exportEntry'), icon: ICONS.download, divider: true },
     { action: 'import-options', label: t('todo.importEntry'), icon: ICONS.upload },
@@ -1687,6 +2228,9 @@ async function handleMenuAction(action, id) {
       return;
     case 'stats':
       openTodoStats();
+      return;
+    case 'toggle-add-top':
+      toggleAddPosition();
       return;
     case 'export-options':
       openExportDialog();

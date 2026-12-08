@@ -60,6 +60,7 @@ import { STATS_LOG_KEY, dayKey } from '../../src/side_panel/todo-stats.js';
 import {
   loadTodos,
   addTodo,
+  addTodos,
   updateTodo,
   setTodoStatus,
   cycleTodoStatus,
@@ -67,11 +68,15 @@ import {
   setTodoPriority,
   setTodoLink,
   removeTodo,
+  removeTodos,
+  restoreTodos,
   reorderActiveTodos,
+  moveTodosToTop,
   clearCompletedTodos,
   importTodos,
   subscribeTodos,
   getTodoGroups,
+  setNewTodoAtTop,
 } from '../../src/side_panel/todo-manager.js';
 
 /** 取内存里的那一条（乐观值/回滚都体现在这里） */
@@ -97,6 +102,7 @@ beforeEach(() => {
   ctl.holdBulk = false;
   ctl.holdBulkGate = Promise.resolve();
   state.todos = [];
+  setNewTodoAtTop(false);
   statsCtl.log = {};
   // 流水落盘用 chrome.storage.local：用内存版本接管，既能断言也能隔离用例
   chrome.storage.local.get = async () => ({ [STATS_LOG_KEY]: statsCtl.log });
@@ -131,6 +137,53 @@ describe('成功路径', () => {
     await loadTodos();
     expect(state.todos.map(t => t.id)).toEqual(['a', 'b']);
     expect(state.todos[1].status).toBe(TODO_STATUS.PENDING);
+  });
+});
+
+describe('新增落点：顶部 / 末尾', () => {
+  it('默认追加到末尾', async () => {
+    await addTodo('A');
+    await addTodo('B');
+    expect(getTodoGroups().active.map(t => t.title)).toEqual(['A', 'B']);
+  });
+
+  it('开启顶部后新条目排在最前，连续新增保持先后顺序', async () => {
+    await addTodo('旧任务');
+    setNewTodoAtTop(true);
+    await addTodo('新任务一');
+    await addTodo('新任务二');
+
+    const { active } = getTodoGroups();
+    expect(active.map(t => t.title)).toEqual(['新任务二', '新任务一', '旧任务']);
+    // order 必须重排成连续的 0..n-1，后续拖拽/置顶才不会被历史空洞影响
+    expect(active.map(t => t.order)).toEqual([0, 1, 2]);
+  });
+
+  it('顶部写入失败时不改变现有列表', async () => {
+    await addTodo('旧任务');
+    setNewTodoAtTop(true);
+    ctl.failBulk = true;
+
+    expect(await addTodo('会失败')).toBeNull();
+    expect(state.todos.map(t => t.title)).toEqual(['旧任务']);
+  });
+
+  it('批量新增开启顶部时保持传入顺序，不会整体倒序', async () => {
+    await addTodo('旧任务');
+    setNewTodoAtTop(true);
+
+    const added = await addTodos(['第一步', '第二步', '第三步']);
+    expect(added).toHaveLength(3);
+
+    const { active } = getTodoGroups();
+    expect(active.map(t => t.title)).toEqual(['第一步', '第二步', '第三步', '旧任务']);
+    expect(active.map(t => t.order)).toEqual([0, 1, 2, 3]);
+  });
+
+  it('批量新增默认追加到末尾并保持传入顺序', async () => {
+    await addTodo('旧任务');
+    await addTodos(['A', 'B']);
+    expect(getTodoGroups().active.map(t => t.title)).toEqual(['旧任务', 'A', 'B']);
   });
 });
 
@@ -597,5 +650,60 @@ describe('完成流水：新增计 added，完成 / 撤销计 done', () => {
     ctl.failTitles.add('写不进去');
     expect(await addTodo('写不进去')).toBeNull();
     expect(statsCtl.log[dayKey(Date.now())]).toBeUndefined();
+  });
+});
+
+describe('批量操作与撤销', () => {
+  it('批量删除一次落库并广播一次', async () => {
+    const a = await addTodo('甲');
+    const b = await addTodo('乙');
+    const c = await addTodo('丙');
+    const w = watch();
+
+    expect(await removeTodos([a.id, c.id])).toBe(true);
+
+    expect(state.todos.map(t => t.id)).toEqual([b.id]);
+    expect(ctl.store.has(a.id)).toBe(false);
+    expect(ctl.store.has(c.id)).toBe(false);
+    expect(ctl.order.filter(op => op.startsWith('bulkdel:'))).toHaveLength(1);
+    expect(w.count()).toBe(1);
+    w.off();
+  });
+
+  it('批量删除失败 → 全部复原并广播', async () => {
+    const a = await addTodo('甲');
+    const b = await addTodo('乙');
+    const w = watch();
+    ctl.failBulk = true;
+
+    expect(await removeTodos([a.id, b.id])).toBe(false);
+
+    expect(state.todos.map(t => t.id).sort()).toEqual([a.id, b.id].sort());
+    expect(w.count()).toBe(1);
+    w.off();
+  });
+
+  it('恢复被清除的条目：已存在的 id 跳过，不重复写', async () => {
+    const a = await addTodo('甲');
+    const snapshot = { ...a };
+    await removeTodos([a.id]);
+
+    expect(await restoreTodos([snapshot])).toBe(true);
+    expect(state.todos).toHaveLength(1);
+    expect(await restoreTodos([snapshot])).toBe(true);
+    expect(state.todos).toHaveLength(1);
+    expect(ctl.order.filter(op => op === `puts:${a.id}`)).toHaveLength(1);
+  });
+
+  it('批量置顶：选中项按原顺序挪到最前，其余保持相对顺序', async () => {
+    const a = await addTodo('甲');
+    const b = await addTodo('乙');
+    const c = await addTodo('丙');
+
+    expect(await moveTodosToTop([a.id, c.id])).toBe(true);
+
+    const { active } = getTodoGroups();
+    expect(active.map(t => t.id)).toEqual([a.id, c.id, b.id]);
+    expect(active.map(t => t.order)).toEqual([0, 1, 2]);
   });
 });

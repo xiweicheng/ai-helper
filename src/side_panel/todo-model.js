@@ -66,6 +66,9 @@ export const TODO_STATUS = { PENDING: 'pending', DOING: 'doing', DONE: 'done' };
 /** 优先级：只三档 + 未设置，不做自定义权重（用户要的是「哪条先做」，不是甘特图） */
 export const TODO_PRIORITY = { HIGH: 'high', MEDIUM: 'medium', LOW: 'low' };
 
+/** 视图排序：手动 order / 优先级 / 截止时间（只影响渲染，不改库里的 order） */
+export const TODO_SORT = { MANUAL: 'manual', PRIORITY: 'priority', DUE: 'due' };
+
 const STATUS_CYCLE = [TODO_STATUS.PENDING, TODO_STATUS.DOING, TODO_STATUS.DONE];
 
 const PRIORITY_LEVELS = [TODO_PRIORITY.HIGH, TODO_PRIORITY.MEDIUM, TODO_PRIORITY.LOW];
@@ -304,6 +307,94 @@ export function nextOrder(todos) {
       : acc
   ), -1);
   return max + 1;
+}
+
+const PRIORITY_RANK = {
+  [TODO_PRIORITY.HIGH]: 0,
+  [TODO_PRIORITY.MEDIUM]: 1,
+  [TODO_PRIORITY.LOW]: 2,
+};
+
+function priorityRank(priority) {
+  return Object.prototype.hasOwnProperty.call(PRIORITY_RANK, priority)
+    ? PRIORITY_RANK[priority]
+    : 3;
+}
+
+function dueRank(todo) {
+  return Number.isFinite(todo.dueAt) ? todo.dueAt : Number.MAX_SAFE_INTEGER;
+}
+
+/**
+ * 视图过滤 + 排序：搜索标题/备注、按逾期/高优先级/处理中筛选。
+ * 只在渲染层执行，不写回 order；manual 模式保持调用方传入的顺序。
+ * @param {Array<Object>} list
+ * @param {{ query?: string, filters?: string[]|Set<string>, sort?: string }} [options]
+ * @param {number} [now]
+ * @returns {Array<Object>}
+ */
+export function applyTodoView(list, options = {}, now = Date.now()) {
+  const { query = '', filters = [], sort = TODO_SORT.MANUAL } = options;
+  const keyword = String(query || '').trim().toLowerCase();
+  const filterSet = filters instanceof Set ? filters : new Set(Array.isArray(filters) ? filters : []);
+
+  const visible = (Array.isArray(list) ? list : []).filter((todo) => {
+    if (keyword) {
+      const haystack = `${todo.title || ''}\n${todo.note || ''}`.toLowerCase();
+      if (!haystack.includes(keyword)) return false;
+    }
+    if (filterSet.has('overdue') && !isOverdue(todo, now)) return false;
+    if (filterSet.has('high') && todo.priority !== TODO_PRIORITY.HIGH) return false;
+    if (filterSet.has('doing') && todo.status !== TODO_STATUS.DOING) return false;
+    return true;
+  });
+
+  if (sort === TODO_SORT.PRIORITY) {
+    return visible.slice().sort((a, b) => priorityRank(a.priority) - priorityRank(b.priority) || compareActive(a, b));
+  }
+  if (sort === TODO_SORT.DUE) {
+    return visible.slice().sort((a, b) => dueRank(a) - dueRank(b) || compareActive(a, b));
+  }
+  return visible;
+}
+
+/**
+ * 解析模型输出的一行一条待办：去掉编号/项目符号与代码围栏，去重并限制条数。
+ * @param {string} raw
+ * @param {number} [limit]
+ * @returns {string[]}
+ */
+export function parseTodoSplitResult(raw, limit = 8) {
+  if (!raw) return [];
+  const lines = String(raw)
+    .replace(/```[a-zA-Z]*\n?/g, '')
+    .split('\n')
+    .map(line => line.replace(/^\s*(?:[-*•]|\d+[.)、])\s*/, '').trim())
+    .filter(Boolean);
+  const out = [];
+  for (const line of lines) {
+    const title = line.slice(0, 120);
+    if (!out.includes(title)) out.push(title);
+    if (out.length >= limit) break;
+  }
+  return out;
+}
+
+/**
+ * 挑选需要提醒的到期条目：未完成、已到截止日、且这个 dueAt 还没提醒过。
+ * @param {Array<Object>} todos
+ * @param {Object} log - { [id]: 已提醒的 dueAt }
+ * @param {number} [now]
+ * @returns {Array<Object>}
+ */
+export function selectDueReminders(todos, log, now = Date.now()) {
+  const sent = log && typeof log === 'object' ? log : {};
+  return (Array.isArray(todos) ? todos : [])
+    .map(normalizeTodo)
+    .filter(todo => todo.status !== TODO_STATUS.DONE
+      && Number.isFinite(todo.dueAt)
+      && todo.dueAt <= now
+      && sent[todo.id] !== todo.dueAt);
 }
 
 // ==================== 时间文案 ====================

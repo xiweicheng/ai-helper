@@ -20468,6 +20468,12 @@ body.voice-recording-active .input-container {
   height: 13px;
 }
 
+/* 头部按钮的激活态：漏斗按钮展开时给出持续可见的反馈 */
+.todo-icon-btn.active {
+  background: var(--bg-hover);
+  color: var(--brand-violet-500);
+}
+
 .todo-progress-row {
   display: flex;
   align-items: center;
@@ -20548,6 +20554,179 @@ body.voice-recording-active .input-container {
 
 .todo-add-btn:hover {
   background: rgba(var(--brand-violet-rgb), 0.24);
+}
+
+/* 检索/过滤区域默认收起，由头部漏斗按钮切换 */
+.todo-view-tools {
+  display: none;
+}
+
+.todo-view-tools.open {
+  display: block;
+}
+
+/* 搜索 / 排序 / 过滤：只影响渲染，不改库里的 order */
+.todo-filter-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0 12px 6px;
+  flex: 0 0 auto;
+}
+
+.todo-search-input {
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 26px;
+  padding: 0 8px;
+  border: 1px solid var(--border-default);
+  border-radius: 7px;
+  background: var(--bg-elevated);
+  font-size: 12px;
+  color: var(--text-primary);
+  outline: none;
+}
+
+.todo-search-input:focus {
+  border-color: rgba(var(--brand-violet-rgb), 0.6);
+}
+
+.todo-search-input::placeholder {
+  color: var(--text-disabled);
+}
+
+.todo-sort-select {
+  flex: 0 0 auto;
+  height: 26px;
+  max-width: 104px;
+  padding: 0 6px;
+  border: 1px solid var(--border-default);
+  border-radius: 7px;
+  background: var(--bg-elevated);
+  font-size: 11.5px;
+  color: var(--text-secondary);
+  cursor: pointer;
+  outline: none;
+}
+
+.todo-sort-select:hover,
+.todo-sort-select:focus {
+  border-color: rgba(var(--brand-violet-rgb), 0.6);
+}
+
+.todo-sort-select.active {
+  border-color: rgba(var(--brand-violet-rgb), 0.5);
+  background: rgba(var(--brand-violet-rgb), 0.1);
+  color: var(--brand-violet-500);
+}
+
+.todo-filter-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin: 0 12px 8px;
+  flex: 0 0 auto;
+}
+
+.todo-filter-chip {
+  padding: 2px 8px;
+  border: 1px solid var(--border-subtle);
+  border-radius: 999px;
+  background: transparent;
+  font-size: 11px;
+  color: var(--text-tertiary);
+  cursor: pointer;
+}
+
+.todo-filter-chip:hover {
+  background: var(--bg-hover);
+  color: var(--text-secondary);
+}
+
+.todo-filter-chip.active {
+  border-color: rgba(var(--brand-violet-rgb), 0.5);
+  background: rgba(var(--brand-violet-rgb), 0.12);
+  color: var(--brand-violet-500);
+}
+
+.todo-ai-btn {
+  width: 22px;
+  height: 22px;
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: none;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--text-tertiary);
+  cursor: pointer;
+}
+
+.todo-ai-btn:hover:not(:disabled),
+.todo-ai-btn:focus-visible {
+  background: var(--bg-hover);
+  color: var(--brand-violet-500);
+  outline: none;
+}
+
+.todo-ai-btn:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.todo-ai-btn svg {
+  width: 13px;
+  height: 13px;
+}
+
+/* 多选：Ctrl/⌘ 点选，Shift 连选 */
+.todo-item.selected {
+  background: rgba(var(--brand-violet-rgb), 0.14);
+  box-shadow: inset 0 0 0 1px rgba(var(--brand-violet-rgb), 0.35);
+}
+
+.todo-batch-bar {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 6px;
+  padding: 6px 8px;
+  border: 1px solid rgba(var(--brand-violet-rgb), 0.3);
+  border-radius: 8px;
+  background: var(--bg-elevated);
+}
+
+.todo-batch-count {
+  flex: 0 0 auto;
+  font-size: 11px;
+  color: var(--text-secondary);
+}
+
+.todo-batch-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-left: auto;
+}
+
+.todo-menu-row .todo-due-preset {
+  padding: 2px 6px;
+  border: 1px solid var(--border-subtle);
+  border-radius: 5px;
+  background: transparent;
+  font-size: 11px;
+  color: var(--text-secondary);
+  cursor: pointer;
+}
+
+.todo-menu-row .todo-due-preset:hover {
+  background: var(--bg-hover);
+  color: var(--brand-violet-500);
 }
 
 /* 列表区：唯一滚动容器，头部与添加行固定 */
@@ -22378,6 +22557,122 @@ body.has-session-dock .chat-container {
 
 .todo-io-btn.primary:hover {
   background: rgba(var(--brand-violet-rgb), 0.24);
+}
+
+/* AI 拆分确认：可编辑列表，比导出弹窗宽一些 */
+.todo-split-card {
+  width: min(400px, 100%);
+}
+
+.todo-split-hint {
+  margin: 0 0 8px;
+  font-size: 11.5px;
+  line-height: 1.5;
+  color: var(--text-tertiary);
+}
+
+.todo-split-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-height: 300px;
+  overflow-y: auto;
+}
+
+.todo-split-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+/* 拖拽手柄：只有从这里按下才能拖动整行，避免影响输入框选词 */
+.todo-split-drag {
+  width: 14px;
+  height: 24px;
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--text-tertiary);
+  cursor: grab;
+}
+
+.todo-split-drag:hover {
+  color: var(--text-secondary);
+}
+
+.todo-split-drag:active {
+  cursor: grabbing;
+}
+
+.todo-split-drag svg {
+  width: 13px;
+  height: 13px;
+}
+
+.todo-split-row.dragging {
+  opacity: 0.45;
+}
+
+.todo-split-input {
+  flex: 1;
+  min-width: 0;
+  height: 30px;
+  padding: 0 8px;
+  border: 1px solid var(--border-default);
+  border-radius: 7px;
+  background: var(--bg-base);
+  color: var(--text-primary);
+  font-size: 12px;
+  outline: none;
+}
+
+.todo-split-input:focus {
+  border-color: rgba(var(--brand-violet-rgb), 0.6);
+}
+
+.todo-split-remove {
+  width: 24px;
+  height: 24px;
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-tertiary);
+  cursor: pointer;
+}
+
+.todo-split-remove:hover {
+  background: var(--bg-hover);
+  color: var(--text-secondary);
+}
+
+.todo-split-remove svg {
+  width: 12px;
+  height: 12px;
+}
+
+.todo-split-add {
+  margin-top: 8px;
+  padding: 4px 8px;
+  border: none;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--brand-violet-500);
+  font-size: 11.5px;
+  cursor: pointer;
+}
+
+.todo-split-add:hover {
+  background: var(--bg-hover);
+}
+
+.todo-split-card .todo-io-btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
 }
 
 .todo-io-btn:disabled {

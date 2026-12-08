@@ -3,6 +3,7 @@ import { describe, test, expect } from 'vitest';
 import {
   TODO_STATUS,
   TODO_PRIORITY,
+  TODO_SORT,
   nextStatus,
   createTodo,
   normalizeTodo,
@@ -15,6 +16,9 @@ import {
   reorderList,
   withOrder,
   nextOrder,
+  applyTodoView,
+  parseTodoSplitResult,
+  selectDueReminders,
   formatTodoDate,
   formatRelativeTime,
   formatDueAt,
@@ -510,5 +514,88 @@ describe('单条组合文本（填入输入框 / 拖拽 / 复制共用）', () =
       .toBe(buildTodoDigest([pending], { now: NOW }).split('\n')[1]);
     expect(buildItemDigest(done, { now: NOW }).split('\n')[0])
       .toBe(buildTodoDigest([done], { now: NOW }).split('\n')[1]);
+  });
+});
+
+describe('视图过滤与排序', () => {
+  const yesterday = new Date(2026, 9, 28).getTime();
+  const today = new Date(2026, 9, 29).getTime();
+  const tomorrow = new Date(2026, 9, 30).getTime();
+
+  function makeList() {
+    return [
+      todo({ id: 'a', title: '写周报', order: 0, priority: TODO_PRIORITY.HIGH, dueAt: tomorrow }),
+      todo({ id: 'b', title: '修 Bug', note: '登录页闪退', order: 1, priority: TODO_PRIORITY.LOW, dueAt: yesterday }),
+      todo({ id: 'c', title: '读文档', order: 2, status: TODO_STATUS.DOING }),
+    ];
+  }
+
+  test('搜索命中标题与备注，忽略大小写', () => {
+    const list = makeList();
+    expect(applyTodoView(list, { query: '周报' }).map(t => t.id)).toEqual(['a']);
+    expect(applyTodoView(list, { query: '闪退' }).map(t => t.id)).toEqual(['b']);
+    expect(applyTodoView(list, { query: 'BUG' }).map(t => t.id)).toEqual(['b']);
+    expect(applyTodoView(list, { query: '不存在' })).toEqual([]);
+  });
+
+  test('逾期 / 高优先级 / 处理中筛选可叠加', () => {
+    const list = makeList();
+    expect(applyTodoView(list, { filters: ['overdue'] }, NOW).map(t => t.id)).toEqual(['b']);
+    expect(applyTodoView(list, { filters: ['high'] }, NOW).map(t => t.id)).toEqual(['a']);
+    expect(applyTodoView(list, { filters: ['doing'] }, NOW).map(t => t.id)).toEqual(['c']);
+    expect(applyTodoView(list, { filters: ['overdue', 'high'] }, NOW)).toEqual([]);
+  });
+
+  test('按优先级排序：高→中→低→未设置，同档保持原顺序', () => {
+    const list = makeList();
+    expect(applyTodoView(list, { sort: TODO_SORT.PRIORITY }).map(t => t.id)).toEqual(['a', 'b', 'c']);
+  });
+
+  test('按截止时间排序：有日期的在前，升序，无日期垫底', () => {
+    const list = makeList();
+    expect(applyTodoView(list, { sort: TODO_SORT.DUE }).map(t => t.id)).toEqual(['b', 'a', 'c']);
+  });
+
+  test('manual 模式不改变传入顺序（不动库里的 order）', () => {
+    const list = makeList();
+    expect(applyTodoView(list, { sort: TODO_SORT.MANUAL }).map(t => t.id)).toEqual(['a', 'b', 'c']);
+    expect(applyTodoView(list, { sort: TODO_SORT.PRIORITY }).map(t => t.order)).toEqual([0, 1, 2]);
+  });
+});
+
+describe('截止提醒候选', () => {
+  const due = new Date(2026, 9, 28).getTime();
+
+  test('只挑未完成、已到期、且这个 dueAt 未提醒过的条目', () => {
+    const list = [
+      todo({ id: 'due', dueAt: due }),
+      todo({ id: 'done', dueAt: due, status: TODO_STATUS.DONE, completedAt: NOW }),
+      todo({ id: 'future', dueAt: new Date(2026, 9, 30).getTime() }),
+      todo({ id: 'notified', dueAt: due }),
+    ];
+    const picked = selectDueReminders(list, { notified: due }, NOW);
+    expect(picked.map(t => t.id)).toEqual(['due']);
+  });
+
+  test('截止日改动后同一个 id 会再次提醒', () => {
+    const list = [todo({ id: 'x', dueAt: new Date(2026, 9, 27).getTime() })];
+    expect(selectDueReminders(list, { x: due }, NOW).map(t => t.id)).toEqual(['x']);
+  });
+});
+
+describe('AI 拆分结果解析', () => {
+  test('去掉编号、项目符号与代码围栏，并去重', () => {
+    const raw = '```\n1. 写周报\n- 修 Bug\n• 写周报\n2) 读文档\n```';
+    expect(parseTodoSplitResult(raw)).toEqual(['写周报', '修 Bug', '读文档']);
+  });
+
+  test('限制条数并忽略空行', () => {
+    const raw = '\n\n条目一\n\n条目二\n条目三\n条目四\n条目五\n条目六\n条目七\n条目八\n条目九';
+    expect(parseTodoSplitResult(raw, 3)).toEqual(['条目一', '条目二', '条目三']);
+  });
+
+  test('空输出返回空数组', () => {
+    expect(parseTodoSplitResult('')).toEqual([]);
+    expect(parseTodoSplitResult(null)).toEqual([]);
   });
 });
