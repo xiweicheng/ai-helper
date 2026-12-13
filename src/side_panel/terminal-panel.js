@@ -56,8 +56,12 @@ registerTranslations('zh', {
     menuPaste: '粘贴',
     menuSelectAll: '全选',
     menuClear: '清屏',
+    menuRename: '重命名此终端',
     menuNewTab: '新建终端',
     menuCloseTab: '关闭此终端',
+    tooManySessions: '代理端终端数量已达上限，请关闭不用的终端后重试',
+    reconnecting: '连接已断开，正在重连…',
+    reconnectFailed: '自动重连失败，请关闭后重新打开该终端',
     notSupported: '当前代理版本不支持交互式终端，请更新代理',
     createFailed: '终端创建失败',
     connectTimeout: '终端连接超时',
@@ -99,8 +103,12 @@ registerTranslations('en', {
     menuPaste: 'Paste',
     menuSelectAll: 'Select All',
     menuClear: 'Clear',
+    menuRename: 'Rename This Terminal',
     menuNewTab: 'New Terminal',
     menuCloseTab: 'Close This Terminal',
+    tooManySessions: 'The agent reached its terminal limit. Close an unused terminal and try again.',
+    reconnecting: 'Connection lost, reconnecting…',
+    reconnectFailed: 'Reconnect failed. Close and reopen this terminal.',
     notSupported: 'The current agent version does not support interactive terminals. Please update the agent.',
     createFailed: 'Failed to create terminal',
     connectTimeout: 'Terminal connection timed out',
@@ -162,6 +170,11 @@ let stageObserver = null;
 let tabs = [];
 let activeTabId = null;
 let tabSeq = 0;
+
+// 断线自动重连：只在「当前激活标签」上做，指数退避，超过次数就停（交回用户手动重开）
+const RECONNECT_BASE_MS = 1000;
+const RECONNECT_MAX_MS = 15000;
+const RECONNECT_MAX_ATTEMPTS = 5;
 
 /**
  * 初始化终端面板：创建侧栏入口与浮层 DOM（xterm 延迟到首次打开再创建）
@@ -239,8 +252,14 @@ export function initTerminalPanel() {
   }
 
   bindEvents();
+  // 主题订阅只注册一次：subscribeTheme 不支持取消订阅，按标签订阅会在开关标签时持续累积
+  subscribeTheme(() => {
+    for (const tab of tabs) {
+      if (tab.term) tab.term.options.theme = buildTheme();
+    }
+  });
   updateTerminalPanelVisibility(state.agentPlatform?.connected === true);
-  logger.debug('[TerminalPanel] xterm panelinitialized');
+  logger.debug('[TerminalPanel] xterm panel initialized');
 }
 
 /**
@@ -256,10 +275,14 @@ export function updateTerminalPanelVisibility(connected) {
   dom.container.style.display = 'none';
   closePanel();
   // 断线：断开所有标签的连接（终端内容保留，重连后按需恢复）
+  contextToken++;
   ctx = null;
   for (const tab of tabs) {
     tab.connToken++;
     tab.installWatchId++;
+    tab.connecting = false;
+    tab.reconnectAttempt = 0;
+    clearReconnectTimer(tab);
     const current = tab.socket;
     tab.socket = null;
     tab.lastSize = null;
@@ -279,6 +302,9 @@ export function resetTerminalContext(reason = '') {
   for (const tab of tabs) {
     tab.connToken++;
     tab.installWatchId++;
+    tab.connecting = false;
+    tab.reconnectAttempt = 0;
+    clearReconnectTimer(tab);
     const current = tab.socket;
     tab.socket = null;
     tab.lastSize = null;
@@ -287,18 +313,20 @@ export function resetTerminalContext(reason = '') {
     // 旧会话由代理端空闲回收兜底
     if (tab.termId) closeTerminalSession(tab.termId).catch(() => {});
     tab.termId = null;
+    // 旧目录只对旧代理有效：清空后按新代理的默认工作目录重建，避免 403
+    tab.cwd = '';
+    tab.tabEl.title = tab.title;
     tab.term?.reset();
     if (reason) tab.term?.writeln(`\x1b[2m${reason}\x1b[0m`);
-    setTabStatus(tab, 'connecting');
+    setTabStatus(tab, 'disconnected');
   }
   if (!initialized) return;
 
   updateHeader();
   updateSessionHint();
   if (!isOpen()) return;
-  for (const tab of tabs) {
-    connectTab(tab).catch(err => logger.warn('[TerminalPanel] rebuild session failed:', err?.message || err));
-  }
+  // 只重建当前可见的标签，其余标签等切到时再懒连接（避免一次拉起 N 个 shell）
+  connectTab(activeTab()).catch(err => logger.warn('[TerminalPanel] rebuild session failed:', err?.message || err));
 }
 
 function isOpen() {
@@ -323,6 +351,18 @@ function bindEvents() {
     event.preventDefault();
     event.stopPropagation();
     openTerminalContextMenu(event, tab);
+  });
+
+  // 标签栏右键：按习惯给出「这个标签」的操作（重命名/新建/关闭），不切换当前标签
+  dom.tabs.addEventListener('contextmenu', (event) => {
+    const tabEl = event.target.closest('.terminal-tab');
+    if (!tabEl) return;
+    const tab = tabs.find(item => item.tabEl === tabEl);
+    // 正在重命名的输入框保留原生菜单（复制/粘贴文本）
+    if (!tab || tab.renaming) return;
+    event.preventDefault();
+    event.stopPropagation();
+    openTerminalContextMenu(event, tab, tabMenuActions());
   });
 
   const fsBtn = createFullscreenButton('terminal-panel-close-btn');
@@ -354,11 +394,8 @@ function bindEvents() {
   document.addEventListener('agent-connection-changed', (e) => {
     const connected = e?.detail?.connected === true;
     updateTerminalPanelVisibility(connected);
-    if (connected && isOpen()) {
-      for (const tab of tabs) {
-        if (!tab.socket) connectTab(tab).catch(() => {});
-      }
-    }
+    // 只恢复当前可见标签；其余标签在切到时懒连接，避免一次拉起多个 shell
+    if (connected && isOpen()) connectTab(activeTab()).catch(() => {});
   });
 
   // 切换聊天会话：终端不跟随、不重建、不新建，只刷新提示与后续新终端的工作目录
@@ -395,10 +432,7 @@ async function openPanel() {
     activeTab()?.term?.focus();
   }, 260);
 
-  // 面板关闭期间断开过的其它标签，打开时一并恢复
-  for (const tab of tabs) {
-    if (!tab.socket) connectTab(tab).catch(() => {});
-  }
+  // 其它标签不在这里恢复：切到该标签时由 activateTab 懒连接
   updateSessionHint();
 }
 
@@ -407,8 +441,11 @@ function closePanel() {
   clearTimeout(openFocusTimer);
   openFocusTimer = null;
   closeTerminalContextMenu();
-  // 停止在途的依赖安装轮询（标签与连接保留，重开面板继续用）
-  for (const tab of tabs) tab.installWatchId++;
+  // 停止在途的依赖安装轮询与断线重连（标签与连接保留，重开面板继续用）
+  for (const tab of tabs) {
+    tab.installWatchId++;
+    clearReconnectTimer(tab);
+  }
   dom.panel.classList.remove('expanded');
   exitPanelFullscreen(dom.panel);
   releasePanelClamp(dom.panel);
@@ -450,9 +487,6 @@ function createTerminalForTab(tab) {
     if (tab.socket) tab.socket.sendInput(data);
   });
   tab.term.attachCustomKeyEventHandler(event => handleTerminalKey(tab, event));
-  subscribeTheme(() => {
-    if (tab.term) tab.term.options.theme = buildTheme();
-  });
 }
 
 /**
@@ -503,7 +537,7 @@ function closeTerminalContextMenu() {
 }
 
 /**
- * 右键菜单项：有选区才可以复制；其余动作对终端本身都可用
+ * 终端内容区右键菜单项：有选区才可以复制；其余动作对终端本身都可用
  * @param {Object} tab
  * @returns {Array<Object>}
  */
@@ -515,6 +549,20 @@ function terminalMenuActions(tab) {
     { action: 'selectAll', label: t('terminal.menuSelectAll') },
     { action: 'clear', label: t('terminal.menuClear') },
     { separator: true },
+    { action: 'renameTab', label: t('terminal.menuRename') },
+    { action: 'newTab', label: t('terminal.menuNewTab') },
+    { action: 'closeTab', label: t('terminal.menuCloseTab') },
+  ];
+}
+
+/**
+ * 标签栏右键菜单项：只保留针对「这个标签」的操作
+ * @returns {Array<Object>}
+ */
+function tabMenuActions() {
+  return [
+    { action: 'renameTab', label: t('terminal.menuRename') },
+    { separator: true },
     { action: 'newTab', label: t('terminal.menuNewTab') },
     { action: 'closeTab', label: t('terminal.menuCloseTab') },
   ];
@@ -524,14 +572,15 @@ function terminalMenuActions(tab) {
  * 在鼠标位置弹出终端右键菜单（贴边夹取，避免超出侧栏视口）
  * @param {MouseEvent} event
  * @param {Object} tab
+ * @param {Array<Object>} [actions] 菜单项，缺省为终端内容区菜单
  */
-function openTerminalContextMenu(event, tab) {
+function openTerminalContextMenu(event, tab, actions) {
   closeTerminalContextMenu();
   if (!tab?.term) return;
 
   const menu = document.createElement('div');
   menu.className = 'git-context-menu terminal-context-menu';
-  menu.innerHTML = terminalMenuActions(tab)
+  menu.innerHTML = (actions || terminalMenuActions(tab))
     .map(item => (item.separator
       ? '<div class="git-context-sep"></div>'
       : `<button class="git-context-item" type="button" data-terminal-action="${item.action}"${item.disabled ? ' disabled' : ''}>${item.label}</button>`))
@@ -607,6 +656,10 @@ function runTerminalMenuAction(action, tab) {
     tab.term?.clear();
     tab.socket?.sendInput('\f');
     refocus();
+    return;
+  }
+  if (action === 'renameTab') {
+    startTabRename(tab);
     return;
   }
   if (action === 'newTab') {
@@ -779,11 +832,20 @@ function createTab({ cwd = '', sessionId = null, termId = null } = {}) {
     status: 'connecting',
     connToken: 0,
     installWatchId: 0,
+    connecting: false,
+    reconnectTimer: null,
+    reconnectAttempt: 0,
   };
   tabEl.querySelector('.terminal-tab-title').textContent = tab.title;
   tabEl.title = [tab.title, tab.cwd].filter(Boolean).join('\n');
 
   tabEl.addEventListener('click', () => activateTab(tab));
+  // 双击标题重命名（关闭按钮上的双击不算）
+  tabEl.addEventListener('dblclick', (event) => {
+    if (event.target.closest('.terminal-tab-close')) return;
+    event.preventDefault();
+    startTabRename(tab);
+  });
   tabEl.querySelector('.terminal-tab-close').addEventListener('click', (e) => {
     e.stopPropagation();
     closeTab(tab);
@@ -792,15 +854,17 @@ function createTab({ cwd = '', sessionId = null, termId = null } = {}) {
   createTerminalForTab(tab);
   tabs.push(tab);
   setTabStatus(tab, 'connecting');
-  activateTab(tab);
+  // 连接交给调用方：避免「建标签」与「建连接」两处同时发起
+  activateTab(tab, false);
   return tab;
 }
 
 /**
- * 激活标签：只切换可见性，不触碰连接
+ * 激活标签：只切换可见性与懒连接，不重建已有连接
  * @param {Object} tab
+ * @param {boolean} [allowConnect] 无连接时是否顺带建立（建标签后的首次连接由调用方负责）
  */
-function activateTab(tab) {
+function activateTab(tab, allowConnect = true) {
   if (!tab) return;
   activeTabId = tab.id;
   for (const item of tabs) {
@@ -810,10 +874,66 @@ function activateTab(tab) {
   }
   updateStatusFromActive();
   updateSessionHint();
+  if (allowConnect && !tab.socket && !tab.connecting) connectTab(tab).catch(() => {});
   requestAnimationFrame(() => {
     fitTab(tab, true);
     tab.term?.focus();
   });
+}
+
+/**
+ * 标签重命名：双击标题或右键菜单进入内联编辑
+ * Enter/失焦提交，Esc 取消；空标题视为取消（保留原名）
+ * @param {Object} tab
+ */
+function startTabRename(tab) {
+  if (!tab || tab.renaming) return;
+  const titleEl = tab.tabEl?.querySelector('.terminal-tab-title');
+  if (!titleEl) return;
+
+  tab.renaming = true;
+  const input = document.createElement('input');
+  input.className = 'terminal-tab-rename-input';
+  input.type = 'text';
+  input.value = tab.title;
+  input.maxLength = 32;
+  input.spellcheck = false;
+  titleEl.replaceWith(input);
+
+  let finished = false;
+  const finish = (commit) => {
+    if (finished) return;
+    finished = true;
+    tab.renaming = false;
+    const value = commit ? input.value.trim() : '';
+    if (value) {
+      tab.title = value;
+      titleEl.textContent = value;
+      tab.tabEl.title = [value, tab.cwd].filter(Boolean).join('\n');
+    }
+    // 编辑期间标签可能已被关闭，此时 input 已脱离文档，replaceWith 无副作用
+    input.replaceWith(titleEl);
+    if (tabs.includes(tab) && tab === activeTab()) tab.term?.focus();
+  };
+
+  input.addEventListener('keydown', (event) => {
+    // 输入法组词中的 Enter 是确认候选词，不能当成提交
+    if (event.isComposing) return;
+    event.stopPropagation();
+    if (event.key === 'Enter') {
+      event.preventDefault();
+      finish(true);
+    } else if (event.key === 'Escape') {
+      event.preventDefault();
+      finish(false);
+    }
+  });
+  input.addEventListener('click', event => event.stopPropagation());
+  input.addEventListener('dblclick', event => event.stopPropagation());
+  input.addEventListener('blur', () => finish(true));
+
+  input.focus();
+  input.select();
 }
 
 /**
@@ -824,6 +944,9 @@ function closeTab(tab) {
   if (!tab) return;
   tab.connToken++;
   tab.installWatchId++;
+  tab.connecting = false;
+  tab.reconnectAttempt = 0;
+  clearReconnectTimer(tab);
   const current = tab.socket;
   tab.socket = null;
   try { current?.close(); } catch { /* 已关闭 */ }
@@ -852,8 +975,9 @@ async function ensureTabForCurrentSession() {
   const sessionId = currentSessionId();
   const existing = tabs.find(item => item.sessionId === sessionId) || null;
   if (existing) {
-    activateTab(existing);
-    if (!existing.socket) await connectTab(existing);
+    // 连接由这里统一负责（activateTab 的懒连接会让下面的 await 立刻返回）
+    activateTab(existing, false);
+    if (!existing.socket && !existing.connecting) await connectTab(existing);
     return existing;
   }
 
@@ -930,11 +1054,15 @@ function updateSessionHint() {
 
 /**
  * 建立/复用某个标签的终端会话与 WebSocket 通道
+ * connecting 标记防止同一标签被并发建连：并发时后一次会让前一次拿到的 socket 失效，
+ * 而代理端那个 PTY 已经建出来了，只能等空闲回收
  * @param {Object} tab
  * @param {boolean} [allowRetry] 复用旧会话失败时是否新建会话重试
  */
 async function connectTab(tab, allowRetry = true) {
-  if (!tab || tab.socket || !isOpen()) return;
+  if (!tab || tab.socket || tab.connecting || !isOpen()) return;
+  tab.connecting = true;
+  clearReconnectTimer(tab);
   const token = ++tab.connToken;
 
   setTabStatus(tab, 'connecting');
@@ -946,6 +1074,7 @@ async function connectTab(tab, allowRetry = true) {
   }
   if (token !== tab.connToken) return;
   if (!info) {
+    tab.connecting = false;
     setTabStatus(tab, 'disconnected');
     tab.term?.writeln(`\x1b[31m${t('terminal.agentNotPaired')}\x1b[0m`);
     return;
@@ -957,7 +1086,13 @@ async function connectTab(tab, allowRetry = true) {
     let wsUrl = null;
     if (tab.termId) wsUrl = await buildTerminalWsUrl(tab.termId);
     if (!wsUrl) {
-      const created = await createTerminalSession({ cwd: tab.cwd || info.workdir || undefined, cols: size.cols, rows: size.rows });
+      const created = await createTerminalSession({
+        cwd: tab.cwd || info.workdir || undefined,
+        cols: size.cols,
+        rows: size.rows,
+        // 归属按标签自己的会话上报，而不是「当前活跃会话」
+        sessionId: tab.sessionId || undefined,
+      });
       if (token !== tab.connToken) return;
       tab.termId = created.termId;
       wsUrl = created.wsUrl;
@@ -977,12 +1112,13 @@ async function connectTab(tab, allowRetry = true) {
         tab.term?.writeln(`\r\n\x1b[31m${err.message}\x1b[0m`);
       },
     });
-    tab.socket = instance;
     if (token !== tab.connToken) {
-      tab.socket?.close();
-      tab.socket = null;
+      // 期间被关闭/重置：丢弃这条迟到的连接，不能覆盖或清掉新一代连接
+      try { instance.close(); } catch { /* 已关闭 */ }
       return;
     }
+    tab.socket = instance;
+    tab.reconnectAttempt = 0;
     setTabStatus(tab, 'connected');
     if (tab === activeTab()) tab.term?.focus();
     fitTab(tab, true);
@@ -994,14 +1130,51 @@ async function connectTab(tab, allowRetry = true) {
       watchDependencyInstall(tab, token);
       return;
     }
+    if (err?.code === 'too_many_sessions') {
+      setTabStatus(tab, 'disconnected');
+      tab.term?.writeln(`\r\n\x1b[31m${t('terminal.tooManySessions')}\x1b[0m`);
+      return;
+    }
     if (tab.termId && allowRetry) {
       tab.termId = null;
       tab.lastSize = null;
+      // 重试是另一次建连，先释放标记，否则递归入口会直接返回
+      tab.connecting = false;
       return connectTab(tab, false);
     }
     setTabStatus(tab, 'disconnected');
     tab.term?.writeln(`\r\n\x1b[31m${err?.message || t('terminal.createFailed')}\x1b[0m`);
+  } finally {
+    // 只由「当前这次」建连收尾，避免把新一代连接的标记清掉
+    if (token === tab.connToken) tab.connecting = false;
   }
+}
+
+function clearReconnectTimer(tab) {
+  if (tab?.reconnectTimer) {
+    clearTimeout(tab.reconnectTimer);
+    tab.reconnectTimer = null;
+  }
+}
+
+/**
+ * 意外断线后的自动重连（仅当前激活标签，指数退避，超次数后交回用户手动重开）
+ * @param {Object} tab
+ */
+function scheduleReconnect(tab) {
+  if (!tab || tab.reconnectTimer) return;
+  if (!isOpen() || tab !== activeTab() || !tabs.includes(tab)) return;
+  if (tab.reconnectAttempt >= RECONNECT_MAX_ATTEMPTS) {
+    tab.term?.writeln(`\r\n\x1b[31m${t('terminal.reconnectFailed')}\x1b[0m`);
+    return;
+  }
+  const delay = Math.min(RECONNECT_BASE_MS * 2 ** tab.reconnectAttempt, RECONNECT_MAX_MS);
+  tab.reconnectAttempt += 1;
+  tab.reconnectTimer = setTimeout(() => {
+    tab.reconnectTimer = null;
+    if (!isOpen() || tab !== activeTab() || tab.socket || tab.connecting) return;
+    connectTab(tab).catch(() => {});
+  }, delay);
 }
 
 // 依赖安装进度轮询间隔与总等待上限
@@ -1085,4 +1258,10 @@ function handleTabSocketClose(tab, token, instance) {
   tab.lastSize = null;
   setTabStatus(tab, 'disconnected');
   tab.term?.writeln(`\r\n\x1b[2m[${t('terminal.disconnected')}]\x1b[0m`);
+  // 主动关闭（关标签/切代理/断线隐藏）都会先改 connToken，走不到这里；
+  // 因此这里只会是网络抖动、代理重启一类的意外断开
+  if (isOpen() && tab === activeTab()) {
+    tab.term?.writeln(`\x1b[2m${t('terminal.reconnecting')}\x1b[0m`);
+    scheduleReconnect(tab);
+  }
 }

@@ -79,10 +79,12 @@ function sessionError(message, code) {
 
 /**
  * 在代理端创建交互式终端会话（常驻 PTY shell）
- * @param {{ cwd?: string, cols?: number, rows?: number }} [options]
+ * @param {{ cwd?: string, cols?: number, rows?: number, sessionId?: string|null }} [options]
+ *   sessionId：该终端所属聊天会话。代理端按它记录归属，供重开面板时按会话找回；
+ *   不传则回落到「当前活跃会话」（切代理重建时可能串到别的会话，所以调用方应显式传）
  * @returns {Promise<{ success: true, termId: string, cwd: string, cols: number, rows: number, wsUrl: string }>}
  */
-export async function createTerminalSession({ cwd, cols, rows } = {}) {
+export async function createTerminalSession({ cwd, cols, rows, sessionId } = {}) {
   const config = await getAgentConfig();
   if (!config) throw new Error(t('terminal.agentNotPaired'));
 
@@ -94,7 +96,7 @@ export async function createTerminalSession({ cwd, cols, rows } = {}) {
       headers: {
         'Content-Type': 'application/json',
         'Accept-Language': getLanguage(),
-        ...buildAgentHeaders(config),
+        ...buildAgentHeaders(config, sessionId || undefined),
       },
       body: JSON.stringify({ cwd: cwd || undefined, cols, rows }),
     });
@@ -111,6 +113,7 @@ export async function createTerminalSession({ cwd, cols, rows } = {}) {
 
   if (data?.code === 'pty_installing') throw sessionError(t('terminal.ptyInstalling'), 'pty_installing');
   if (data?.code === 'pty_unavailable') throw sessionError(t('terminal.ptyUnavailable'), 'pty_unavailable');
+  if (data?.code === 'too_many_sessions') throw sessionError(t('terminal.tooManySessions'), 'too_many_sessions');
   if (resp.status === 404) throw new Error(t('terminal.notSupported'));
   if (!data?.success) throw new Error(data?.error || t('terminal.createFailed'));
   return data;

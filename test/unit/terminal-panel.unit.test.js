@@ -7,19 +7,24 @@ import { resetWorkspaceRoot } from '../../src/side_panel/workspace-manager.js';
 import state from '../../src/side_panel/state.js';
 
 // xterm 依赖 canvas/尺寸测量，jsdom 下用桩替代，只验证接线
-const termState = vi.hoisted(() => ({ instance: null, writes: [] }));
+const termState = vi.hoisted(() => ({ instance: null, instances: [], writes: [] }));
 vi.mock('@xterm/xterm', () => {
   class Terminal {
     constructor(options = {}) {
       this.cols = 80;
       this.rows = 24;
       this.options = { ...options };
+      this.host = null;
       termState.instance = this;
+      termState.instances.push(this);
     }
 
     loadAddon() {}
 
-    open() {}
+    // 记录挂载点，便于测试定位「当前激活标签」对应的实例
+    open(host) {
+      this.host = host;
+    }
 
     onData(cb) {
       this._onData = cb;
@@ -138,6 +143,12 @@ const flush = async (ms = 30) => {
   await new Promise(resolve => setTimeout(resolve, ms));
 };
 
+/** 当前激活标签对应的 xterm 桩（多标签下 termState.instance 只是最后创建的那个） */
+const activeTerm = () => {
+  const activeEl = document.querySelector('.terminal-xterm.active');
+  return termState.instances.find(item => item.host && activeEl?.contains(item.host)) || null;
+};
+
 describe('terminal-panel 挂载与可见性', () => {
   it('挂入侧栏 terminal 槽位；未连接隐藏，连接后显示并可展开', async () => {
     initSideRail();
@@ -189,7 +200,7 @@ describe('terminal-panel 挂载与可见性', () => {
     expect(termState.writes.join('')).toContain('hello from pty');
 
     // 键盘输入经 xterm.onData 透传给远端 PTY
-    termState.instance._onData('ls -la\r');
+    activeTerm()._onData('ls -la\r');
     expect(socket.sent).toContainEqual({ type: 'input', data: 'ls -la\r' });
   });
 
@@ -202,7 +213,7 @@ describe('terminal-panel 挂载与可见性', () => {
       await flush(60);
     }
 
-    const focusSpy = vi.spyOn(termState.instance, 'focus');
+    const focusSpy = vi.spyOn(activeTerm(), 'focus');
     const fsBtn = panel.querySelector('.panel-fullscreen-btn');
     expect(fsBtn).toBeTruthy();
 
@@ -229,7 +240,7 @@ describe('terminal-panel 挂载与可见性', () => {
       await flush(20);
     }
 
-    const focusSpy = vi.spyOn(termState.instance, 'focus');
+    const focusSpy = vi.spyOn(activeTerm(), 'focus');
     document.getElementById('terminalPanelToggle').click();
     await flush(60);
     // rAF 内的即时聚焦
@@ -347,8 +358,70 @@ describe('terminal-panel 挂载与可见性', () => {
     expect(document.getElementById('terminalStatus').classList.contains('connected')).toBe(true);
 
     // 输入仍然发到新连接上
-    termState.instance._onData('pwd\r');
+    activeTerm()._onData('pwd\r');
     expect(second.sent).toContainEqual({ type: 'input', data: 'pwd\r' });
+
+    document.getElementById('terminalPanelClose').click();
+    await flush(20);
+  });
+
+  it('意外断开后自动重连，无需用户重开面板', async () => {
+    installMocks();
+    resetTerminalContext('');
+    updateTerminalPanelVisibility(true);
+    const panel = document.getElementById('terminalPanel');
+    if (!panel.classList.contains('expanded')) {
+      document.getElementById('terminalPanelToggle').click();
+      await flush(60);
+    }
+
+    const first = MockWebSocket.instances[MockWebSocket.instances.length - 1];
+    first.emit({ type: 'ready', termId: 't_1', cols: 80, rows: 24 });
+    await flush(20);
+    expect(document.getElementById('terminalStatus').classList.contains('connected')).toBe(true);
+
+    // 服务端断开（非主动关闭）：标记断开并按 1s 退避重连
+    const before = MockWebSocket.instances.length;
+    first.readyState = 3;
+    first.onclose?.();
+    await flush(20);
+    expect(document.getElementById('terminalStatus').classList.contains('disconnected')).toBe(true);
+
+    await flush(1200);
+    expect(MockWebSocket.instances.length).toBe(before + 1);
+    const second = MockWebSocket.instances[MockWebSocket.instances.length - 1];
+    second.emit({ type: 'ready', termId: 't_1', cols: 80, rows: 24 });
+    await flush(20);
+    expect(document.getElementById('terminalStatus').classList.contains('connected')).toBe(true);
+
+    document.getElementById('terminalPanelClose').click();
+    await flush(20);
+  });
+
+  it('重开面板只恢复当前标签，其它标签切到时才连接', async () => {
+    installMocks();
+    if (document.querySelectorAll('.terminal-tab').length < 2) {
+      document.getElementById('terminalPanelToggle').click();
+      await flush(60);
+      document.getElementById('terminalNewTabBtn').click();
+      await flush(80);
+    }
+
+    // 模拟代理短暂不可达后恢复：所有连接被断开，重开面板时只应恢复当前标签
+    updateTerminalPanelVisibility(false);
+    updateTerminalPanelVisibility(true);
+    await flush(20);
+    const before = MockWebSocket.instances.length;
+
+    document.getElementById('terminalPanelToggle').click();
+    await flush(150);
+    expect(MockWebSocket.instances.length).toBe(before + 1);
+
+    const other = Array.from(document.querySelectorAll('.terminal-tab')).find(el => !el.classList.contains('active'));
+    expect(other).toBeTruthy();
+    other.click();
+    await flush(150);
+    expect(MockWebSocket.instances.length).toBe(before + 2);
 
     document.getElementById('terminalPanelClose').click();
     await flush(20);
@@ -374,15 +447,15 @@ describe('terminal-panel 挂载与可见性', () => {
       configurable: true,
     });
 
-    termState.instance._pasted = null;
+    activeTerm()._pasted = null;
     socket.sent.length = 0;
     const event = { type: 'keydown', key: 'v', metaKey: true, ctrlKey: false, preventDefault: vi.fn() };
-    expect(termState.instance._keyHandler(event)).toBe(false);
+    expect(activeTerm()._keyHandler(event)).toBe(false);
     // 阻止原生 paste 事件，避免与 term.paste 重复粘贴
     expect(event.preventDefault).toHaveBeenCalled();
 
     await flush(10);
-    expect(termState.instance._pasted).toBe('echo 1\necho 2');
+    expect(activeTerm()._pasted).toBe('echo 1\necho 2');
     // 只经 xterm 的 onData 发一次，不再由快捷键处理器直接发送
     expect(socket.sent.filter(m => m.type === 'input')).toEqual([
       { type: 'input', data: 'echo 1\necho 2' },
@@ -459,7 +532,8 @@ describe('terminal-panel 挂载与可见性', () => {
       await flush(60);
     }
 
-    const term = termState.instance;
+    const term = activeTerm();
+    expect(term).toBeTruthy();
     // macOS 下 xterm 默认右键选词会覆盖用户选区，接管菜单后必须关掉
     expect(term.options.rightClickSelectsWord).toBe(false);
 
@@ -530,6 +604,110 @@ describe('terminal-panel 挂载与可见性', () => {
     focusSpy.mockRestore();
   });
 
+  it('双击标签可重命名，Esc 取消、空标题保留原名', async () => {
+    installMocks();
+    updateTerminalPanelVisibility(true);
+    const panel = document.getElementById('terminalPanel');
+    if (!panel.classList.contains('expanded')) {
+      document.getElementById('terminalPanelToggle').click();
+      await flush(60);
+    }
+
+    const tabEl = document.querySelector('.terminal-tab');
+    const original = tabEl.querySelector('.terminal-tab-title').textContent;
+    const socketsBefore = MockWebSocket.instances.length;
+
+    // 双击进入内联编辑
+    tabEl.dispatchEvent(new MouseEvent('dblclick', { bubbles: true, cancelable: true }));
+    await flush(10);
+    let input = tabEl.querySelector('.terminal-tab-rename-input');
+    expect(input).toBeTruthy();
+    expect(input.value).toBe(original);
+
+    // Enter 提交：标题与 tooltip 更新，且不影响连接
+    input.value = 'server';
+    input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+    await flush(10);
+    expect(tabEl.querySelector('.terminal-tab-title').textContent).toBe('server');
+    expect(tabEl.title).toContain('server');
+    expect(MockWebSocket.instances.length).toBe(socketsBefore);
+
+    // Esc 取消：标题不变
+    tabEl.dispatchEvent(new MouseEvent('dblclick', { bubbles: true, cancelable: true }));
+    await flush(10);
+    input = tabEl.querySelector('.terminal-tab-rename-input');
+    input.value = 'discarded';
+    input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+    await flush(10);
+    expect(tabEl.querySelector('.terminal-tab-title').textContent).toBe('server');
+
+    // 空白标题提交视为取消
+    tabEl.dispatchEvent(new MouseEvent('dblclick', { bubbles: true, cancelable: true }));
+    await flush(10);
+    input = tabEl.querySelector('.terminal-tab-rename-input');
+    input.value = '   ';
+    input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+    await flush(10);
+    expect(tabEl.querySelector('.terminal-tab-title').textContent).toBe('server');
+
+    // 右键菜单同样提供重命名入口
+    document.querySelector('.terminal-xterm.active').dispatchEvent(
+      new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 100, clientY: 80 })
+    );
+    await flush(10);
+    const menu = document.querySelector('.terminal-context-menu');
+    const renameItem = menu.querySelector('[data-terminal-action="renameTab"]');
+    expect(renameItem).toBeTruthy();
+    renameItem.click();
+    await flush(10);
+    const renaming = document.querySelector('.terminal-tab-rename-input');
+    expect(renaming).toBeTruthy();
+    renaming.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+    await flush(10);
+    expect(document.querySelector('.terminal-tab-rename-input')).toBeNull();
+  });
+
+  it('在标签栏右键可重命名该标签，且不切换当前标签', async () => {
+    installMocks();
+    updateTerminalPanelVisibility(true);
+    const panel = document.getElementById('terminalPanel');
+    if (!panel.classList.contains('expanded')) {
+      document.getElementById('terminalPanelToggle').click();
+      await flush(60);
+    }
+    if (document.querySelectorAll('.terminal-tab').length < 2) {
+      document.getElementById('terminalNewTabBtn').click();
+      await flush(80);
+    }
+
+    const tabEls = document.querySelectorAll('.terminal-tab');
+    const target = tabEls[tabEls.length - 1];
+    // 先让第一个标签成为激活标签，确保右键的是「非激活标签」
+    tabEls[0].click();
+    await flush(40);
+    expect(document.querySelector('.terminal-tab.active')).toBe(tabEls[0]);
+
+    target.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 90, clientY: 60 }));
+    await flush(10);
+    const menu = document.querySelector('.terminal-context-menu');
+    expect(menu).toBeTruthy();
+    const renameItem = menu.querySelector('[data-terminal-action="renameTab"]');
+    expect(renameItem).toBeTruthy();
+
+    renameItem.click();
+    await flush(10);
+    // 输入框出现在被右键的标签上，且激活标签没有被切走
+    expect(target.querySelector('.terminal-tab-rename-input')).toBeTruthy();
+    expect(document.querySelector('.terminal-tab.active')).toBe(tabEls[0]);
+
+    // 取消编辑
+    target.querySelector('.terminal-tab-rename-input').dispatchEvent(
+      new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })
+    );
+    await flush(10);
+    expect(target.querySelector('.terminal-tab-rename-input')).toBeNull();
+  });
+
   it('切换聊天会话不重建/不新建终端，提示条可一键为本会话建终端', async () => {
     installMocks();
     resetTerminalContext('');
@@ -594,19 +772,29 @@ describe('terminal-panel 挂载与可见性', () => {
     ).pop();
     expect(JSON.parse(lastPost[1].body)).toMatchObject({ cwd: '/work/proj' });
 
-    // 新标签自动激活，且每个标签各有一条自己的连接
+    // 新标签自动激活
     expect(document.querySelectorAll('.terminal-xterm.active').length).toBe(1);
+
+    // 先把两个标签各激活一次（未连过的标签在这一步懒连接）
+    const tabEls = document.querySelectorAll('.terminal-tab');
+    const first = tabEls[0];
+    const last = tabEls[tabEls.length - 1];
+    first.click();
+    await flush(120);
+    last.click();
+    await flush(120);
     expect(MockWebSocket.instances.filter(item => item.readyState === 1).length).toBeGreaterThanOrEqual(2);
 
-    // 切回旧标签只是切换可见性，不重建连接
-    const socketsBefore = MockWebSocket.instances.length;
-    document.querySelectorAll('.terminal-tab')[0].click();
-    await flush(40);
-    expect(MockWebSocket.instances.length).toBe(socketsBefore);
+    // 之后在「都已连接」的标签间来回切换，不应重建任何连接
+    const socketsStable = MockWebSocket.instances.length;
+    first.click();
+    await flush(60);
+    last.click();
+    await flush(60);
+    expect(MockWebSocket.instances.length).toBe(socketsStable);
 
     // 关闭新标签：移除标签并断开它自己的连接
-    const allTabs = document.querySelectorAll('.terminal-tab');
-    allTabs[allTabs.length - 1].querySelector('.terminal-tab-close').click();
+    last.querySelector('.terminal-tab-close').click();
     await flush(40);
     expect(tabCount()).toBe(before);
 

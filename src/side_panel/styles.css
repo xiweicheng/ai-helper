@@ -24361,6 +24361,19 @@ body.has-session-dock .chat-container {
   text-overflow: ellipsis;
 }
 
+/* 标签重命名的内联输入框：尺寸与标题一致，避免编辑时标签跳动 */
+.terminal-tab-rename-input {
+  width: 96px;
+  padding: 0 2px;
+  border: 1px solid var(--brand-500);
+  border-radius: 3px;
+  background: var(--bg-surface);
+  color: var(--text-primary);
+  font-family: inherit;
+  font-size: 11px;
+  outline: none;
+}
+
 .terminal-tab-dot {
   width: 5px;
   height: 5px;
