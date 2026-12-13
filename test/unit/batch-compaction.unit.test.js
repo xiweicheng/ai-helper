@@ -58,6 +58,10 @@ describe('summarizeRoundsBatch 批量压缩', () => {
     for (const section of ['## Task goal', '## Completed', '## Key facts', '## Open issues']) {
       expect(prompt).toContain(section);
     }
+    // 回归守卫：讨论/计划不得在压缩后被写成已完成动作
+    expect(prompt).toContain('## Agreed plan (not yet executed)');
+    expect(prompt).toContain('A plan, agreement, proposal, or discussion is NOT an executed action');
+    expect(prompt).toContain('Never turn an unverified claim, a plan, or an intention into a completed action');
     // transcript 覆盖两轮工具调用与 prior 摘要
     expect(prompt).toContain('[Earlier summary]');
     expect(prompt).toContain('Round 1: earlier work');

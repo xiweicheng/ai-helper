@@ -1059,7 +1059,9 @@ export function composeSubtaskInheritedContext({
 } = {}) {
   const parts = [];
   if (parentBudget?.historySummary) {
-    parts.push(`### Parent conversation history summary\n${truncateByTokens(parentBudget.historySummary, 1000)}`);
+    // 父摘要可能把“计划/声称”写成已完成：明确标注证据等级，
+    // 避免子任务把父对话里的方案当成已执行结果而跳过实际工作。
+    parts.push(`### Parent conversation history summary\n${truncateByTokens(parentBudget.historySummary, 1000)}\n(May contain plans and unverified claims from earlier turns — not proof of execution; verify against tool results before treating anything as done.)`);
   }
   // 只读继承父 scratchpad 笔记：让子任务站在父已记录的发现/决策上工作；
   // 子任务自己的新笔记不回并父（notes=作用域内草稿，result=跨作用域契约）
@@ -1671,7 +1673,7 @@ async function reactLoopImpl(messages, model, tools, tabId, apiParams = {}, sess
           const insertIdx = rest.findIndex(m => m.role === 'user');
           rest.splice(insertIdx + 1, 0, {
             role: 'user',
-            content: `[History Summary] The following is a structured summary of the compacted earlier conversation:\n${batchSummary}`,
+            content: `[History Summary] The following is a structured summary of the compacted earlier conversation:\n${batchSummary}\n\n(Note: this summary records earlier discussion, plans, and claims — it is NOT proof that any action was executed. Tool results and the current file state are authoritative; verify before reporting completion.)`,
             _isSummary: true
           });
           logger.debug(`[Background] batch compaction complete: ${toCompress.length} messages → 1 structured summary, ${est([...systemMsg, ...rest])} tokens`);
@@ -1746,7 +1748,7 @@ async function reactLoopImpl(messages, model, tools, tabId, apiParams = {}, sess
    */
   const buildNotesAnchorMessage = () => {
     if (!Array.isArray(notesState) || notesState.length === 0) return null;
-    const header = '[System Notice] Your working notes (scratchpad, system-maintained; if earlier context was compacted, trust these as recorded findings — do NOT re-derive or re-note what is already here, and do not repeat steps they cover):';
+    const header = '[System Notice] Your working notes (scratchpad, system-maintained). Recorded findings are known — do NOT re-derive or re-note them. Some notes may be plans or TODOs rather than completed work: a planned step is NOT a completed step, so do not report it as done.';
     // 从最新往旧逐条累加，直到超出 token 预算为止（保尾弃头，贴合 scratchpad“最新洞见必可见”语义，
     // 避免整体截断把刚记的新便签腰斩）；条数上限 NOTES_MAX_ANCHOR 兜底，且恒至少保留最新 1 条
     const picked = [];

@@ -141,23 +141,25 @@ export function extractAllRounds(messages) {
 function buildBatchTranscript(messages, priorSummary) {
   const parts = [];
   if (priorSummary) {
-    parts.push(`[Earlier summary]\n${priorSummary}`);
+    // 旧摘要可能是真实完成，也可能是“计划/声称”被上一版模板写成已完成；
+    // 明确标注证据等级，避免新一轮压缩把它直接继承进 Completed。
+    parts.push(`[Earlier summary] (may contain unverified claims; verify against tool results)\n${priorSummary}`);
   }
   let roundNum = 0;
   for (const msg of messages) {
     if (msg._isSummary) continue; // 旧摘要消息已由 priorSummary 承载
     if (msg.role === 'assistant' && Array.isArray(msg.tool_calls) && msg.tool_calls.length > 0) {
       roundNum++;
-      const lines = [`[Round ${roundNum}]`];
+      const lines = [`[Round ${roundNum}] (tool execution)`];
       if (typeof msg.content === 'string' && msg.content.trim()) {
-        lines.push(`Assistant thought: ${msg.content.trim().substring(0, TOOL_RESULT_MAX_CHARS)}`);
+        lines.push(`Assistant message (may contain plans, not proof of execution): ${msg.content.trim().substring(0, TOOL_RESULT_MAX_CHARS)}`);
       }
       for (const tc of msg.tool_calls) {
         lines.push(buildToolCallInfo(tc, messages));
       }
       parts.push(lines.join('\n'));
     } else if (msg.role === 'assistant' && typeof msg.content === 'string' && msg.content.trim()) {
-      parts.push(`[Assistant reply] ${msg.content.trim().substring(0, TOOL_RESULT_MAX_CHARS)}`);
+      parts.push(`[Assistant reply — plan/explanation, NOT an executed action] ${msg.content.trim().substring(0, TOOL_RESULT_MAX_CHARS)}`);
     } else if (msg.role === 'user' && typeof msg.content === 'string' && msg.content.trim()) {
       parts.push(`[User] ${msg.content.trim().substring(0, TOOL_RESULT_MAX_CHARS)}`);
     }
@@ -197,13 +199,17 @@ ${transcript}
 Output requirements: Reply with EXACTLY these sections (omit a section only if truly empty):
 ## Task goal
 (the user's original request and what the agent is working toward)
-## Completed
-(concise bullet list of actions already done and their outcomes)
+## Completed (tool-confirmed)
+(only actions whose tool results confirm success; include the concrete result, e.g. file path + size. A plan, agreement, proposal, or discussion is NOT an executed action.)
+## Agreed plan (not yet executed)
+(steps the user and assistant agreed on but which have no tool evidence of execution)
+## Claimed but unverified
+(completion statements the assistant made without tool evidence; record them as unverified claims, never as facts)
 ## Key facts
 (important data, findings, IDs, URLs, decisions that later steps must rely on)
 ## Open issues
 (things that failed, are unresolved, or still pending)
-Total length under 500 words. Do not invent information not present above.`;
+Total length under 500 words. Do not invent information not present above. Never turn an unverified claim, a plan, or an intention into a completed action. If you cannot tell whether an action was executed, put it under "Agreed plan (not yet executed)" or "Claimed but unverified". If a step was agreed and the assistant also claimed it was done, put it under "Claimed but unverified".`;
 
   try {
     const apiUrl = `${config.apiBase}/chat/completions`;

@@ -54,7 +54,7 @@ export const AGENT_TOOLS = [
     type: 'function',
     function: {
       name: 'agent_exec',
-      description: 'Execute a shell command on the agent machine. Returns stdout/stderr and exit code',
+      description: 'Execute a shell command on the agent machine. Returns stdout/stderr and exit code. A zero exit code means the command ran, not that files changed; confirm file changes (e.g. git diff, git status, or agent_file read) before reporting them.',
       parameters: {
         type: 'object',
         properties: {
