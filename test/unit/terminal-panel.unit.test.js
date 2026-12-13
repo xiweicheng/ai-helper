@@ -801,4 +801,145 @@ describe('terminal-panel 挂载与可见性', () => {
     // 收尾：恢复会话状态，避免影响其它用例
     state.activeSessionId = null;
   });
+
+  it('建会话请求在途时关闭标签，会回收刚创建的会话', async () => {
+    installMocks();
+    const ok = (body, status = 200) => ({ ok: status < 400, status, json: async () => body });
+    let termSeq = 0;
+    globalThis.fetch = vi.fn(async (url, options = {}) => {
+      const path = String(url).replace('http://127.0.0.1:1234', '');
+      const method = options.method || 'GET';
+      if (path === '/api/status/detail') return ok(STATUS_DETAIL);
+      if (path === '/api/terminal/sessions' && method === 'GET') return ok({ success: true, sessions: [] });
+      if (path === '/api/terminal/sessions' && method === 'POST') {
+        // 延迟返回，制造「请求在途时用户关闭标签」的窗口
+        await new Promise(resolve => setTimeout(resolve, 80));
+        termSeq += 1;
+        return ok({
+          success: true,
+          termId: `t_${termSeq}`,
+          cwd: '/work/proj',
+          cols: 80,
+          rows: 24,
+          wsUrl: `ws://127.0.0.1:1234/ws/terminal/t_${termSeq}`,
+        });
+      }
+      if (path === '/api/terminal/sessions' && method === 'DELETE') return ok({ success: true });
+      return ok({ success: true });
+    });
+
+    updateTerminalPanelVisibility(true);
+    const panel = document.getElementById('terminalPanel');
+    if (panel.classList.contains('expanded')) {
+      document.getElementById('terminalPanelClose').click();
+      await flush(20);
+    }
+    document.getElementById('terminalPanelToggle').click();
+    await flush(150);
+
+    document.getElementById('terminalNewTabBtn').click();
+    // 标签已创建但建会话请求还没返回，立刻关掉它
+    await flush(20);
+    const tabEls = document.querySelectorAll('.terminal-tab');
+    tabEls[tabEls.length - 1].querySelector('.terminal-tab-close').click();
+    await flush(200);
+
+    const deleteCall = globalThis.fetch.mock.calls.find(
+      ([url, options]) => String(url).endsWith('/api/terminal/sessions') && options?.method === 'DELETE'
+    );
+    expect(deleteCall).toBeTruthy();
+    expect(JSON.parse(deleteCall[1].body).termId).toMatch(/^t_\d+$/);
+  });
+
+  it('连接失败后按退避继续重试，而不是只尝试一次', async () => {
+    installMocks();
+    const panel = document.getElementById('terminalPanel');
+    if (panel.classList.contains('expanded')) {
+      document.getElementById('terminalPanelClose').click();
+      await flush(20);
+    }
+    resetTerminalContext('');
+    const ok = (body, status = 200) => ({ ok: status < 400, status, json: async () => body });
+    let posts = 0;
+    globalThis.fetch = vi.fn(async (url, options = {}) => {
+      const path = String(url).replace('http://127.0.0.1:1234', '');
+      const method = options.method || 'GET';
+      if (path === '/api/status/detail') return ok(STATUS_DETAIL);
+      if (path === '/api/terminal/sessions' && method === 'GET') return ok({ success: true, sessions: [] });
+      if (path === '/api/terminal/sessions' && method === 'POST') {
+        posts += 1;
+        return ok({ success: false, error: 'boom' }, 500);
+      }
+      return ok({ success: true });
+    });
+
+    updateTerminalPanelVisibility(true);
+    document.getElementById('terminalPanelToggle').click();
+    await flush(120);
+    expect(posts).toBe(1);
+
+    // 第 1 次退避（1s）后应再次尝试
+    await flush(1200);
+    expect(posts).toBe(2);
+
+    // 第 2 次退避（2s）后仍继续，而不是停在一次
+    await flush(2200);
+    expect(posts).toBe(3);
+
+    document.getElementById('terminalPanelClose').click();
+    await flush(20);
+  });
+
+  it('切换会话后缓存立即失效，新建终端使用新会话的工作目录', async () => {
+    installMocks();
+    const ok = (body, status = 200) => ({ ok: status < 400, status, json: async () => body });
+    globalThis.fetch = vi.fn(async (url, options = {}) => {
+      const path = String(url).replace('http://127.0.0.1:1234', '');
+      const method = options.method || 'GET';
+      if (path === '/api/status/detail') {
+        // 工作目录按会话头返回，模拟会话级目录
+        const sid = options.headers?.['X-AIH-Session-Id'];
+        return ok({ ...STATUS_DETAIL, workdir: sid === 's_b' ? '/work/session-b' : '/work/proj' });
+      }
+      if (path === '/api/terminal/sessions' && method === 'GET') return ok({ success: true, sessions: [] });
+      if (path === '/api/terminal/sessions' && method === 'POST') {
+        return ok({
+          success: true,
+          termId: 't_new',
+          cwd: '/work/session-b',
+          cols: 80,
+          rows: 24,
+          wsUrl: 'ws://127.0.0.1:1234/ws/terminal/t_new',
+        });
+      }
+      return ok({ success: true });
+    });
+
+    const panel = document.getElementById('terminalPanel');
+    if (panel.classList.contains('expanded')) {
+      document.getElementById('terminalPanelClose').click();
+      await flush(20);
+    }
+    updateTerminalPanelVisibility(true);
+    document.getElementById('terminalPanelToggle').click();
+    await flush(120);
+
+    // 先切到 s_a 并等上下文刷新完成
+    state.activeSessionId = 's_a';
+    document.dispatchEvent(new CustomEvent('session-switched', { detail: { sessionId: 's_a' } }));
+    await flush(80);
+
+    // 再切到 s_b 后立刻新建（不给刷新留时间），目录必须使用新会话的
+    state.activeSessionId = 's_b';
+    document.dispatchEvent(new CustomEvent('session-switched', { detail: { sessionId: 's_b' } }));
+    document.getElementById('terminalNewTabBtn').click();
+    await flush(150);
+
+    const lastPost = globalThis.fetch.mock.calls.filter(
+      ([url, options]) => String(url).endsWith('/api/terminal/sessions') && options?.method === 'POST'
+    ).pop();
+    expect(JSON.parse(lastPost[1].body)).toMatchObject({ cwd: '/work/session-b' });
+
+    state.activeSessionId = null;
+  });
 });

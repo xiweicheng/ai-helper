@@ -400,12 +400,14 @@ function bindEvents() {
 
   // 切换聊天会话：终端不跟随、不重建、不新建，只刷新提示与后续新终端的工作目录
   document.addEventListener('session-switched', () => {
+    invalidateContext();
     refreshContext().catch(() => {});
     updateSessionHint();
   });
   document.addEventListener('session-workdir-changed', (e) => {
     const sid = e?.detail?.sessionId;
     if (sid && sid !== state.activeSessionId) return;
+    invalidateContext();
     refreshContext().catch(() => {});
     updateSessionHint();
   });
@@ -734,6 +736,15 @@ function scheduleFit() {
 async function ensureContext() {
   if (ctx) return ctx;
   return refreshContext();
+}
+
+/**
+ * 让上下文缓存失效：工作目录随会话、代理变化，续用旧值会把终端建到错误目录
+ * （同时作废在途的刷新，避免旧请求把缓存写回来）
+ */
+function invalidateContext() {
+  ctx = null;
+  contextToken++;
 }
 
 async function refreshContext() {
@@ -1093,7 +1104,11 @@ async function connectTab(tab, allowRetry = true) {
         // 归属按标签自己的会话上报，而不是「当前活跃会话」
         sessionId: tab.sessionId || undefined,
       });
-      if (token !== tab.connToken) return;
+      if (token !== tab.connToken) {
+        // 期间被关闭/重置：回收刚创建的会话，否则它没有客户端，只能等 30 分钟空闲回收
+        closeTerminalSession(created.termId).catch(() => {});
+        return;
+      }
       tab.termId = created.termId;
       wsUrl = created.wsUrl;
     }
@@ -1144,6 +1159,8 @@ async function connectTab(tab, allowRetry = true) {
     }
     setTabStatus(tab, 'disconnected');
     tab.term?.writeln(`\r\n\x1b[31m${err?.message || t('terminal.createFailed')}\x1b[0m`);
+    // 连接失败也继续退避重试：否则代理恢复后终端仍停在错误态，只能手动重开
+    if (err?.code !== 'too_many_sessions' && err?.code !== 'pty_unavailable') scheduleReconnect(tab);
   } finally {
     // 只由「当前这次」建连收尾，避免把新一代连接的标记清掉
     if (token === tab.connToken) tab.connecting = false;
