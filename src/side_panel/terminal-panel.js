@@ -52,6 +52,12 @@ registerTranslations('zh', {
     hintOtherSessionHasTab: '当前终端属于其他会话',
     hintNew: '新建本会话终端',
     hintSwitch: '切换到本会话终端',
+    menuCopy: '复制',
+    menuPaste: '粘贴',
+    menuSelectAll: '全选',
+    menuClear: '清屏',
+    menuNewTab: '新建终端',
+    menuCloseTab: '关闭此终端',
     notSupported: '当前代理版本不支持交互式终端，请更新代理',
     createFailed: '终端创建失败',
     connectTimeout: '终端连接超时',
@@ -89,6 +95,12 @@ registerTranslations('en', {
     hintOtherSessionHasTab: 'This terminal belongs to another session',
     hintNew: 'New terminal for this session',
     hintSwitch: 'Switch to this session\'s terminal',
+    menuCopy: 'Copy',
+    menuPaste: 'Paste',
+    menuSelectAll: 'Select All',
+    menuClear: 'Clear',
+    menuNewTab: 'New Terminal',
+    menuCloseTab: 'Close This Terminal',
     notSupported: 'The current agent version does not support interactive terminals. Please update the agent.',
     createFailed: 'Failed to create terminal',
     connectTimeout: 'Terminal connection timed out',
@@ -304,6 +316,15 @@ function bindEvents() {
     newTabForCurrentSession().catch(() => {});
   });
 
+  // 右键：接管浏览器默认菜单（也接管 xterm 的右键选词），弹终端操作菜单
+  dom.stage.addEventListener('contextmenu', (event) => {
+    const tab = activeTab();
+    if (!tab) return;
+    event.preventDefault();
+    event.stopPropagation();
+    openTerminalContextMenu(event, tab);
+  });
+
   const fsBtn = createFullscreenButton('terminal-panel-close-btn');
   dom.closeBtn.before(fsBtn);
   bindFullscreenButton(fsBtn, dom.panel, {
@@ -385,6 +406,7 @@ function closePanel() {
   if (!initialized || !dom.panel) return;
   clearTimeout(openFocusTimer);
   openFocusTimer = null;
+  closeTerminalContextMenu();
   // 停止在途的依赖安装轮询（标签与连接保留，重开面板继续用）
   for (const tab of tabs) tab.installWatchId++;
   dom.panel.classList.remove('expanded');
@@ -416,6 +438,8 @@ function createTerminalForTab(tab) {
     // overviewRuler.width 上（默认 14px，很粗）。设为 6 与侧栏助手列表 .agent-list-scroll 一致；
     // 同时 theme.overviewRulerBorder 设为透明，避免启用 ruler 后画出一条 1px 竖线。
     overviewRuler: { width: 6 },
+    // macOS 上 xterm 默认右键选中光标下单词，会覆盖用户已有选区；这里自己接管右键菜单
+    rightClickSelectsWord: false,
     theme: buildTheme(),
   });
   tab.fitAddon = new FitAddon();
@@ -459,6 +483,137 @@ function handleTerminalKey(tab, event) {
     return false;
   }
   return true;
+}
+
+/* ==================== 右键菜单 ==================== */
+
+// 与 Git / 工作目录面板共用 .git-context-menu 样式，避免再造一套视觉
+let contextMenu = null;
+let contextMenuCleanup = null;
+
+function closeTerminalContextMenu() {
+  if (contextMenu) {
+    contextMenu.remove();
+    contextMenu = null;
+  }
+  if (contextMenuCleanup) {
+    contextMenuCleanup();
+    contextMenuCleanup = null;
+  }
+}
+
+/**
+ * 右键菜单项：有选区才可以复制；其余动作对终端本身都可用
+ * @param {Object} tab
+ * @returns {Array<Object>}
+ */
+function terminalMenuActions(tab) {
+  return [
+    { action: 'copy', label: t('terminal.menuCopy'), disabled: !tab.term?.hasSelection() },
+    { action: 'paste', label: t('terminal.menuPaste') },
+    { separator: true },
+    { action: 'selectAll', label: t('terminal.menuSelectAll') },
+    { action: 'clear', label: t('terminal.menuClear') },
+    { separator: true },
+    { action: 'newTab', label: t('terminal.menuNewTab') },
+    { action: 'closeTab', label: t('terminal.menuCloseTab') },
+  ];
+}
+
+/**
+ * 在鼠标位置弹出终端右键菜单（贴边夹取，避免超出侧栏视口）
+ * @param {MouseEvent} event
+ * @param {Object} tab
+ */
+function openTerminalContextMenu(event, tab) {
+  closeTerminalContextMenu();
+  if (!tab?.term) return;
+
+  const menu = document.createElement('div');
+  menu.className = 'git-context-menu terminal-context-menu';
+  menu.innerHTML = terminalMenuActions(tab)
+    .map(item => (item.separator
+      ? '<div class="git-context-sep"></div>'
+      : `<button class="git-context-item" type="button" data-terminal-action="${item.action}"${item.disabled ? ' disabled' : ''}>${item.label}</button>`))
+    .join('');
+  document.body.appendChild(menu);
+
+  const margin = 8;
+  menu.style.left = `${Math.max(margin, Math.min(event.clientX, window.innerWidth - menu.offsetWidth - margin))}px`;
+  menu.style.top = `${Math.max(margin, Math.min(event.clientY, window.innerHeight - menu.offsetHeight - margin))}px`;
+  contextMenu = menu;
+
+  menu.addEventListener('click', (clickEvent) => {
+    const btn = clickEvent.target.closest('[data-terminal-action]');
+    if (!btn || btn.disabled) return;
+    clickEvent.stopPropagation();
+    const action = btn.dataset.terminalAction;
+    closeTerminalContextMenu();
+    runTerminalMenuAction(action, tab);
+  });
+
+  const onPointerDown = (downEvent) => {
+    if (contextMenu?.contains(downEvent.target)) return;
+    closeTerminalContextMenu();
+  };
+  const onKeydown = (keyEvent) => {
+    if (keyEvent.key !== 'Escape') return;
+    keyEvent.preventDefault();
+    keyEvent.stopPropagation();
+    closeTerminalContextMenu();
+  };
+  const closeOnScroll = () => closeTerminalContextMenu();
+
+  document.addEventListener('pointerdown', onPointerDown, true);
+  document.addEventListener('keydown', onKeydown, true);
+  window.addEventListener('resize', closeOnScroll);
+  dom.stage.addEventListener('scroll', closeOnScroll, true);
+  contextMenuCleanup = () => {
+    document.removeEventListener('pointerdown', onPointerDown, true);
+    document.removeEventListener('keydown', onKeydown, true);
+    window.removeEventListener('resize', closeOnScroll);
+    dom.stage.removeEventListener('scroll', closeOnScroll, true);
+  };
+}
+
+/**
+ * 执行右键菜单动作；菜单按钮会抢走焦点，操作完把焦点还给终端
+ * @param {string} action
+ * @param {Object} tab
+ */
+function runTerminalMenuAction(action, tab) {
+  const refocus = () => tab.term?.focus();
+  if (action === 'copy') {
+    const text = tab.term?.getSelection() || '';
+    if (text) navigator.clipboard?.writeText(text).catch(() => {});
+    refocus();
+    return;
+  }
+  if (action === 'paste') {
+    navigator.clipboard?.readText()
+      .then((text) => {
+        if (text) tab.term?.paste(text);
+      })
+      .catch(() => {})
+      .finally(refocus);
+    return;
+  }
+  if (action === 'selectAll') {
+    tab.term?.selectAll();
+    refocus();
+    return;
+  }
+  if (action === 'clear') {
+    tab.term?.clear();
+    tab.socket?.sendInput('\f');
+    refocus();
+    return;
+  }
+  if (action === 'newTab') {
+    newTabForCurrentSession().catch(() => {});
+    return;
+  }
+  if (action === 'closeTab') closeTab(tab);
 }
 
 function readCssVar(name) {

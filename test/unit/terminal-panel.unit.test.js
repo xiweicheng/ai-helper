@@ -10,10 +10,10 @@ import state from '../../src/side_panel/state.js';
 const termState = vi.hoisted(() => ({ instance: null, writes: [] }));
 vi.mock('@xterm/xterm', () => {
   class Terminal {
-    constructor() {
+    constructor(options = {}) {
       this.cols = 80;
       this.rows = 24;
-      this.options = {};
+      this.options = { ...options };
       termState.instance = this;
     }
 
@@ -447,6 +447,87 @@ describe('terminal-panel 挂载与可见性', () => {
 
     document.getElementById('terminalPanelClose').click();
     await flush(20);
+  });
+
+  it('右键弹出终端操作菜单：复制/粘贴/全选/清屏，无选区时复制禁用', async () => {
+    installMocks();
+    resetTerminalContext('');
+    updateTerminalPanelVisibility(true);
+    const panel = document.getElementById('terminalPanel');
+    if (!panel.classList.contains('expanded')) {
+      document.getElementById('terminalPanelToggle').click();
+      await flush(60);
+    }
+
+    const term = termState.instance;
+    // macOS 下 xterm 默认右键选词会覆盖用户选区，接管菜单后必须关掉
+    expect(term.options.rightClickSelectsWord).toBe(false);
+
+    const openMenu = async () => {
+      document.querySelector('.terminal-xterm.active').dispatchEvent(
+        new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 120, clientY: 90 })
+      );
+      await flush(10);
+      return document.querySelector('.terminal-context-menu');
+    };
+
+    // 无选区：复制项禁用，其余可用
+    let menu = await openMenu();
+    expect(menu).toBeTruthy();
+    const item = action => menu.querySelector(`[data-terminal-action="${action}"]`);
+    expect(item('copy').disabled).toBe(true);
+    expect(item('paste').disabled).toBe(false);
+
+    // 点击菜单项后菜单关闭，动作生效并回到终端
+    const selectAllSpy = vi.fn();
+    const clearSpy = vi.fn();
+    const focusSpy = vi.spyOn(term, 'focus');
+    term.selectAll = selectAllSpy;
+    term.clear = clearSpy;
+    item('selectAll').click();
+    await flush(10);
+    expect(selectAllSpy).toHaveBeenCalledTimes(1);
+    expect(focusSpy).toHaveBeenCalled();
+    expect(document.querySelector('.terminal-context-menu')).toBeNull();
+
+    // 有选区时复制走剪贴板
+    const writeText = vi.fn(() => Promise.resolve());
+    const readText = vi.fn(() => Promise.resolve('pwd\r'));
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText, readText }, configurable: true });
+    term.hasSelection = () => true;
+    term.getSelection = () => 'echo 1';
+
+    menu = await openMenu();
+    expect(item('copy').disabled).toBe(false);
+    item('copy').click();
+    await flush(10);
+    expect(writeText).toHaveBeenCalledWith('echo 1');
+
+    // 粘贴交给 xterm 的 paste（换行归一/bracketed paste），不直接发送
+    menu = await openMenu();
+    const pasteSpy = vi.spyOn(term, 'paste');
+    item('paste').click();
+    await flush(10);
+    expect(pasteSpy).toHaveBeenCalledWith('pwd\r');
+
+    // 清屏：清空视口并给 shell 发 Ctrl+L
+    menu = await openMenu();
+    item('clear').click();
+    await flush(10);
+    expect(clearSpy).toHaveBeenCalledTimes(1);
+
+    // Esc 关闭菜单
+    menu = await openMenu();
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+    await flush(10);
+    expect(document.querySelector('.terminal-context-menu')).toBeNull();
+
+    // 收尾：删除实例上的覆写，恢复原型默认行为
+    delete term.hasSelection;
+    delete term.getSelection;
+    delete term.selectAll;
+    delete term.clear;
+    focusSpy.mockRestore();
   });
 
   it('切换聊天会话不重建/不新建终端，提示条可一键为本会话建终端', async () => {

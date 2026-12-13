@@ -17239,6 +17239,21 @@ body {
   color: var(--danger-500);
 }
 
+/* 菜单分组分隔线（终端右键菜单使用） */
+.git-context-sep {
+  height: 1px;
+  margin: 4px 2px;
+  background: var(--border-subtle);
+}
+
+/* 不可用项（如终端无选区时的「复制」）保持灰、不响应 hover */
+.git-context-item:disabled,
+.git-context-item:disabled:hover {
+  color: var(--text-disabled);
+  background: transparent;
+  cursor: default;
+}
+
 /* 文件项右键菜单：图标 + 文案，与行内操作按钮同一套图形 */
 .workspace-file-menu-item {
   display: flex;
