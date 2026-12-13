@@ -54,6 +54,13 @@
     "targetNameExists": "目标位置已存在同名文件/目录",
     "missingCommand": "缺少 command 参数（必须是字符串）",
     "execDirCheckFailed": "执行目录校验失败: {reason}",
+    "terminalUnavailable": "终端组件未安装或加载失败，请稍后重试或重新安装终端组件",
+    "terminalInstalling": "终端组件正在后台安装，请稍后重试",
+    "terminalSessionNotFound": "终端会话不存在或已结束",
+    "terminalCreateFailed": "终端创建失败: {message}",
+    "terminalCwdBlocked": "终端工作目录不可用: {reason}",
+    "tooManyTerminalSessions": "终端会话数已达上限，请关闭空闲终端后重试",
+    "methodNotAllowed": "请求方法不支持",
     "missingTrashId": "缺少 trashId 参数",
     "missingName": "缺少 name 参数",
     "missingNameAndSteps": "缺少必要参数: name, steps",
@@ -345,6 +352,14 @@
     "transcribeFailed": "语音识别失败，请重试",
     "downloadFailed": "模型下载失败: {message}",
     "downloadAborted": "模型下载已中止（Agent 关闭或进程退出）"
+  },
+  "terminal": {
+    "installRunning": "终端组件安装已在进行中，请稍后重试",
+    "installTimeout": "终端组件安装超时（3 分钟），请检查网络后重试",
+    "installAborted": "终端组件安装已中止（Agent 关闭或进程退出）",
+    "installFailed": "终端组件安装失败: {message}",
+    "installVerifyFailed": "npm 安装完成，但终端依赖加载失败",
+    "autoInstallStarted": "终端组件缺失，已在后台开始自动安装"
   },
   "memory": {
     "missingAction": "缺少 action 参数",

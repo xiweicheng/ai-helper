@@ -54,6 +54,13 @@
     "targetNameExists": "A file/directory with the same name already exists at the target",
     "missingCommand": "Missing command parameter (must be a string)",
     "execDirCheckFailed": "Execution directory validation failed: {reason}",
+    "terminalUnavailable": "Terminal component is not installed or failed to load. Retry later or reinstall the terminal component",
+    "terminalInstalling": "The terminal component is being installed in the background, please retry shortly",
+    "terminalSessionNotFound": "Terminal session does not exist or has ended",
+    "terminalCreateFailed": "Failed to create terminal: {message}",
+    "terminalCwdBlocked": "Terminal workdir is not available: {reason}",
+    "tooManyTerminalSessions": "Too many terminal sessions. Close an idle terminal and retry",
+    "methodNotAllowed": "Request method not allowed",
     "missingTrashId": "Missing trashId parameter",
     "missingName": "Missing name parameter",
     "missingNameAndSteps": "Missing required parameters: name, steps",
@@ -345,6 +352,14 @@
     "transcribeFailed": "Speech recognition failed, please retry",
     "downloadFailed": "Model download failed: {message}",
     "downloadAborted": "Model download aborted (agent stopped or process exited)"
+  },
+  "terminal": {
+    "installRunning": "Terminal component installation is already running, please retry later",
+    "installTimeout": "Terminal component installation timed out (3 minutes). Check your network and retry",
+    "installAborted": "Terminal component installation was aborted (agent stopped or process exited)",
+    "installFailed": "Terminal component installation failed: {message}",
+    "installVerifyFailed": "npm install finished but the terminal dependency failed to load",
+    "autoInstallStarted": "Terminal component missing, automatic installation started in background"
   },
   "memory": {
     "missingAction": "Missing action parameter",

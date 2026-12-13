@@ -208,6 +208,16 @@ export default {
     // Auto tab grouping (sub-option of Tab-bound mode, only shown when Tab-bound mode is selected)
     autoGroupTabs: 'Group tabs where the side panel is opened',
     autoGroupTabsHint: 'Puts those tabs into a colored tab group for easy identification (tabs move to the group position), and removes a tab when its side panel is closed or you switch back to Global mode',
+    // Side rail entry visibility
+    sideRailEntriesTitle: 'Side rail entries',
+    sideRailEntriesHint: '(Checked entries appear on the right edge of the side panel; uncheck to hide)',
+    sideRailEntryWorkspace: 'Workspace',
+    sideRailEntryBookmark: 'Bookmarks',
+    sideRailEntryToc: 'Message outline',
+    sideRailEntrySearch: 'Search',
+    sideRailEntryTodo: 'To-dos',
+    sideRailEntrySchedule: 'Schedules',
+    sideRailEntryTerminal: 'Terminal',
   },
 
   // Header bar

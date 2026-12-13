@@ -64,6 +64,12 @@ registerTranslations('en', {
 //     POST   /api/exec                  - 执行命令（支持 wait/stop）
 //     POST   /api/exec/stop             - 停止运行中的命令
 //
+//   交互式终端（PTY，侧边栏面板直连，不经本模块）:
+//     POST   /api/terminal/sessions     - 创建终端会话
+//     GET    /api/terminal/sessions     - 列出存活会话
+//     DELETE /api/terminal/sessions     - 关闭会话
+//     WS     /ws/terminal/{termId}      - 双向 input/resize/output/exit
+//
 //   MCP:
 //     GET    /api/mcp/tools             - 工具列表 [?serverId=]
 //     POST   /api/mcp/call              - 调用工具

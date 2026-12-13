@@ -55,6 +55,7 @@ describe('隔离目录推导', () => {
     assert.equal(getOptionalDepsRoot(), root);
     assert.equal(getComponentDepsDir('rag'), join(root, 'rag'));
     assert.equal(getComponentDepsDir('asr'), join(root, 'asr'));
+    assert.equal(getComponentDepsDir('terminal'), join(root, 'terminal'));
   });
 });
 
@@ -71,6 +72,13 @@ describe('安装清单生成（安装根项目 package.json）', () => {
     writeComponentManifest('asr');
     const manifest = JSON.parse(readFileSync(join(getComponentDepsDir('asr'), 'package.json'), 'utf-8'));
     assert.deepEqual(manifest.dependencies, pkg.asrDependencies);
+    assert.equal(manifest.overrides, undefined);
+  });
+
+  test('终端：dependencies 来自 terminalDependencies，不带 RAG 的 overrides', () => {
+    writeComponentManifest('terminal');
+    const manifest = JSON.parse(readFileSync(join(getComponentDepsDir('terminal'), 'package.json'), 'utf-8'));
+    assert.deepEqual(manifest.dependencies, pkg.terminalDependencies);
     assert.equal(manifest.overrides, undefined);
   });
 

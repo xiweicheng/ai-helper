@@ -16,13 +16,14 @@
  */
 
 import { clampPanelToViewport } from './utils.js';
+import { SIDE_RAIL_STORAGE_KEY, normalizeSideRailEntries } from '../shared/side-rail-entries.js';
 
-const SLOT_ORDER = ['workspace', 'bookmark', 'toc', 'search', 'todo', 'schedule'];
+const SLOT_ORDER = ['workspace', 'bookmark', 'toc', 'search', 'todo', 'schedule', 'terminal'];
 
 // 处于打开态的浮层面板：尺寸变化后需重新夹取入视口
 // 待办不在名单里：共享夹取只按视口底，会把面板正好放到输入框上；
 // 待办自己按「输入区顶边」限高与位移（见 todo-panel.js 的 fitPanelToInputArea）
-const OPEN_PANEL_SELECTOR = '.workspace-panel.expanded, .bookmark-panel.expanded, .message-toc-panel.expanded, .search-panel.expanded, .schedule-panel.open';
+const OPEN_PANEL_SELECTOR = '.workspace-panel.expanded, .bookmark-panel.expanded, .message-toc-panel.expanded, .search-panel.expanded, .schedule-panel.open, .terminal-panel.expanded';
 
 let railEl = null;
 let reclampTimer = null;
@@ -40,6 +41,15 @@ export function initSideRail() {
     .map(name => `<div class="side-rail-slot" data-slot="${name}"></div>`)
     .join('');
   document.body.appendChild(railEl);
+  applyEntryVisibility();
+  // 设置页切换入口后在侧边栏实时生效
+  if (typeof chrome !== 'undefined' && chrome.storage?.onChanged) {
+    chrome.storage.onChanged.addListener((changes, areaName) => {
+      if (areaName === 'local' && SIDE_RAIL_STORAGE_KEY in changes) {
+        applyEntryVisibility(changes[SIDE_RAIL_STORAGE_KEY].newValue);
+      }
+    });
+  }
   syncRailBounds();
   // 聊天区尺寸变化（窗口拉伸、输入区高度变化、标签栏显隐）→ 重新对齐边界
   const chatContainer = document.getElementById('chatContainer');
@@ -58,6 +68,28 @@ export function initSideRail() {
 export function getSideRailSlot(name) {
   const rail = railEl || initSideRail();
   return rail.querySelector(`.side-rail-slot[data-slot="${name}"]`);
+}
+
+/**
+ * 按用户配置显隐各入口槽位
+ * @param {object} [entries] - 已读到的配置；缺省时从 storage 读取
+ */
+function applyEntryVisibility(entries) {
+  if (!railEl) return;
+  const apply = (raw) => {
+    const config = normalizeSideRailEntries(raw);
+    railEl.querySelectorAll('.side-rail-slot').forEach((slot) => {
+      slot.style.display = config[slot.dataset.slot] === false ? 'none' : '';
+    });
+  };
+  if (entries !== undefined) {
+    apply(entries);
+    return;
+  }
+  if (typeof chrome === 'undefined' || !chrome.storage?.local) return;
+  chrome.storage.local.get([SIDE_RAIL_STORAGE_KEY], (result) => {
+    apply(result?.[SIDE_RAIL_STORAGE_KEY]);
+  });
 }
 
 /** 轨道上下边界与聊天区可视区对齐 */

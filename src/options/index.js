@@ -31,6 +31,7 @@ import {
 } from './network-access-config.js';
 import { initProfileManager } from './profile-manager.js';
 import { ensureProfilesMigrated } from '../shared/model-profiles.js';
+import { SIDE_RAIL_STORAGE_KEY, normalizeSideRailEntries } from '../shared/side-rail-entries.js';
 import { initToolbox, refreshToolbox, refreshVoicePanel } from './toolbox-config.js';
 import { initKnowledgePanel, refreshKnowledgePanel } from './knowledge-panel.js';
 import { initMemoryPanel, refreshMemoryPanel, saveMemoryFromGlobalSave } from './memory-panel.js';
@@ -1458,6 +1459,27 @@ document.addEventListener('DOMContentLoaded', async function() {
   if (showMessageTimestampEl) {
     showMessageTimestampEl.addEventListener('change', function() {
       chrome.storage.local.set({ showMessageTimestamp: this.checked });
+    });
+  }
+
+  // 侧栏入口显隐：切换即写入 storage，侧边栏通过 storage.onChanged 实时生效
+  const sideRailEntryToggles = Array.from(document.querySelectorAll('.side-rail-entry-toggle'));
+  if (sideRailEntryToggles.length) {
+    chrome.storage.local.get([SIDE_RAIL_STORAGE_KEY], (result) => {
+      const entries = normalizeSideRailEntries(result?.[SIDE_RAIL_STORAGE_KEY]);
+      sideRailEntryToggles.forEach((el) => {
+        el.checked = entries[el.dataset.entry] !== false;
+      });
+    });
+    const persistSideRailEntries = () => {
+      const next = {};
+      sideRailEntryToggles.forEach((el) => {
+        next[el.dataset.entry] = el.checked;
+      });
+      chrome.storage.local.set({ [SIDE_RAIL_STORAGE_KEY]: next });
+    };
+    sideRailEntryToggles.forEach((el) => {
+      el.addEventListener('change', persistSideRailEntries);
     });
   }
 

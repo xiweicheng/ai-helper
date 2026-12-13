@@ -32,11 +32,11 @@ function rule(src, selector) {
 }
 
 describe('入口轨道', () => {
-  test('槽位为 6 个，待办排在搜索之后、定时任务之前', () => {
+  test('槽位为 7 个，待办排在搜索之后、定时任务之前，终端在末尾', () => {
     const slots = RAIL.match(/const SLOT_ORDER = \[(.*?)\]/s);
     expect(slots).toBeTruthy();
     const names = slots[1].split(',').map(s => s.trim().replace(/['"]/g, '')).filter(Boolean);
-    expect(names).toEqual(['workspace', 'bookmark', 'toc', 'search', 'todo', 'schedule']);
+    expect(names).toEqual(['workspace', 'bookmark', 'toc', 'search', 'todo', 'schedule', 'terminal']);
   });
 
   test('入口容器真的挂进 todo 槽位（只建不挂，入口永远不出现）', () => {

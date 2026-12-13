@@ -30,6 +30,22 @@ import { warmupAsrEngines, closeOfflinePool } from './asr/offline-pool.js';
 import { memoryRouter } from './memory/routes.js';
 import { stopProcessTree } from './process-tree.js';
 import {
+  isTerminalAvailable,
+  createTerminalSession,
+  listTerminalSessions,
+  closeTerminalSession,
+  closeAllTerminalSessions,
+  attachTerminalClient,
+  detachTerminalClient,
+  handleTerminalClientMessage,
+} from './terminal.js';
+import {
+  startTerminalInstall,
+  getTerminalInstallStatus,
+  stopTerminalInstall,
+  maybeAutoInstallTerminalDeps,
+} from './terminal/install.js';
+import {
   parseTargetRange,
   buildFallbackTarget,
   compareVersions,
@@ -380,6 +396,28 @@ function jsonResponse(res, status, data) {
   }
   res.writeHead(status, headers);
   res.end(JSON.stringify(data));
+}
+
+/**
+ * 终端依赖不可用时的降级响应：顺带触发一次后台自动安装（带冷却，不阻塞本次请求）
+ * @param {import('http').ServerResponse} res
+ * @param {Function} t 请求级翻译函数
+ * @returns {void}
+ */
+function terminalUnavailableResponse(res, t) {
+  let started = false;
+  try {
+    started = maybeAutoInstallTerminalDeps(t).started === true;
+  } catch (err) {
+    console.warn('[Terminal] auto install failed to start:', err?.message || err);
+  }
+  // 已在安装中同样回 pty_installing：插件端据此轮询进度并自动重连
+  const installing = started || getTerminalInstallStatus().running === true;
+  return jsonResponse(res, 503, {
+    success: false,
+    code: installing ? 'pty_installing' : 'pty_unavailable',
+    error: installing ? t('error.terminalInstalling') : t('error.terminalUnavailable'),
+  });
 }
 
 /**
@@ -1207,6 +1245,19 @@ export function startServer() {
         try { await unlink(check.resolved); } catch {}  // 清理半成品文件
         return jsonResponse(res, 400, { success: false, error: t('exec.uploadFailed', { message: err.message }) });
       }
+    }
+
+    // 交互式终端会话列表（GET 不带 body，必须放在 body 解析分支之外）
+    if (req.method === 'GET' && pathname === '/api/terminal/sessions') {
+      if (!isTerminalAvailable()) {
+        return terminalUnavailableResponse(res, t);
+      }
+      return jsonResponse(res, 200, { success: true, sessions: listTerminalSessions() });
+    }
+
+    // 终端依赖安装状态（GET，供插件端轮询）
+    if (req.method === 'GET' && pathname === '/api/terminal/deps/install/status') {
+      return jsonResponse(res, 200, getTerminalInstallStatus());
     }
 
     // RAG 业务接口的 body 透传（RAG 路由分发位于本块作用域之外，见文件末尾）
@@ -3204,6 +3255,68 @@ export function startServer() {
         return jsonResponse(res, 200, { success: detached, execId: body.execId });
       }
 
+      // === 交互式终端（PTY） ===
+      // 与 /api/exec 的一次性命令不同，终端会话常驻 shell，支持 stdin / TUI / 尺寸变化。
+      // PTY 依赖（隔离目录 deps/terminal）缺失时回 503 并在后台自动安装，不影响其他功能。
+      if (pathname === '/api/terminal/deps/install' && req.method === 'POST') {
+        if (agentOperationInProgress) {
+          return jsonResponse(res, 409, { success: false, error: t('error.operationInProgress') });
+        }
+        const result = startTerminalInstall(t);
+        if (result.started) logSystem('terminal_install', { reason: 'api_request' });
+        // 已在安装中回 200 + alreadyRunning：幂等重入，前端继续轮询而不是报错
+        return jsonResponse(res, 200, result);
+      }
+
+      if (pathname === '/api/terminal/sessions') {
+        if (!isTerminalAvailable()) {
+          return terminalUnavailableResponse(res, t);
+        }
+
+        if (req.method === 'POST') {
+          const cwdCheck = await resolveExecCwd(body.cwd, scope, t);
+          if (!cwdCheck.allowed) {
+            logSecurity('terminal_cwd_blocked', { cwd: cwdCheck.cwd, reason: cwdCheck.reason, sessionId: scope.sessionId });
+            return jsonResponse(res, 403, {
+              success: false,
+              error: t('error.terminalCwdBlocked', { reason: cwdCheck.reason }),
+              hint: cwdCheck.hint,
+            });
+          }
+          try {
+            const session = createTerminalSession({
+              cwd: cwdCheck.cwd,
+              cols: body.cols,
+              rows: body.rows,
+              sessionId: scope.sessionId,
+            });
+            logExec('terminal_open', { termId: session.termId, cwd: session.cwd, sessionId: scope.sessionId });
+            return jsonResponse(res, 200, {
+              success: true,
+              termId: session.termId,
+              cwd: session.cwd,
+              cols: session.cols,
+              rows: session.rows,
+              wsUrl: `ws://${host}:${port}/ws/terminal/${session.termId}`,
+            });
+          } catch (err) {
+            if (err?.code === 'too_many_sessions') {
+              return jsonResponse(res, 429, { success: false, code: 'too_many_sessions', error: t('error.tooManyTerminalSessions') });
+            }
+            logError('terminal', 'create_failed', { error: err?.message || String(err) });
+            return jsonResponse(res, 500, { success: false, error: t('error.terminalCreateFailed', { message: err?.message || '' }) });
+          }
+        }
+
+        if (req.method === 'DELETE') {
+          const closed = closeTerminalSession(body.termId);
+          if (closed) logExec('terminal_close', { termId: body.termId });
+          return jsonResponse(res, 200, { success: closed, termId: body.termId });
+        }
+
+        return jsonResponse(res, 405, { success: false, error: t('error.methodNotAllowed') });
+      }
+
       // === Skill 操作（需要 body） ===
 
       // 回收站恢复
@@ -3738,6 +3851,45 @@ export function startServer() {
           disconnectWsClient(execId, ws);
         });
       });
+    } else if (pathParts[1] === 'ws' && pathParts[2] === 'terminal') {
+      // 交互式终端通道：双向 input/output + resize；鉴权规则与 /ws/exec 一致
+      const termId = pathParts[3];
+      const authHeader = request.headers.authorization;
+      let token = null;
+      if (authHeader && authHeader.startsWith('Bearer ')) token = authHeader.slice(7);
+      else token = url.searchParams.get('token');
+      if (!verifyToken(token)) {
+        logSecurity('ws_terminal_auth_invalid', { termId });
+        socket.write('HTTP/1.1 403 Forbidden\r\n\r\n');
+        socket.destroy();
+        return;
+      }
+
+      wss.handleUpgrade(request, socket, head, (ws) => {
+        const attached = attachTerminalClient(termId, ws, {
+          cols: Number(url.searchParams.get('cols')) || undefined,
+          rows: Number(url.searchParams.get('rows')) || undefined,
+        });
+        if (!attached) {
+          ws.send(JSON.stringify({ type: 'error', error: getRequestI18n(request).t('error.terminalSessionNotFound'), termId }));
+          ws.close();
+          return;
+        }
+        ws.isAlive = true;
+        ws.on('pong', () => { ws.isAlive = true; });
+        const heartbeat = setInterval(() => {
+          if (ws.readyState !== 1) { clearInterval(heartbeat); return; }
+          if (!ws.isAlive) { try { ws.terminate(); } catch {} clearInterval(heartbeat); return; }
+          ws.isAlive = false;
+          ws.ping();
+        }, 30000);
+        heartbeat.unref();
+        ws.on('message', (data) => handleTerminalClientMessage(termId, ws, data));
+        ws.on('close', () => {
+          clearInterval(heartbeat);
+          detachTerminalClient(termId, ws);
+        });
+      });
     } else if (pathParts[1] === 'ws' && pathParts[2] === 'asr') {
       // 语音输入流式通道：鉴权规则与 /ws/exec 完全一致（Header 优先，回退 ?token=）
       const asrSessionId = pathParts[3] || randomBytes(8).toString('hex');
@@ -3914,6 +4066,10 @@ export function startServer() {
     // 中止 ASR 依赖安装 + 释放全部流式会话（不留孤儿 npm / 原生引擎句柄）
     try { await stopAsrInstall(); } catch {}
     try { asrSessions.closeAll(); } catch {}
+    // 中止终端依赖安装（不留孤儿 npm 继续写 deps/terminal）
+    try { await stopTerminalInstall(); } catch {}
+    // 交互式终端：关闭所有 PTY，避免代理退出后留下孤儿 shell
+    try { closeAllTerminalSessions(); } catch {}
     // offline 定稿线程也要收掉：native 会话持有几百 MB，进程退出前让它先 free
     try { await closeOfflinePool(); } catch {}
     // 本地 embedding 子进程（onnxruntime）同样要收：它跑在独立进程里，父进程退出不会自动回收

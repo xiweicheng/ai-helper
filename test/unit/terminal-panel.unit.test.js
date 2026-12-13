@@ -1,0 +1,535 @@
+// @vitest-environment jsdom
+// terminal-panel.unit.test.js - 终端入口挂载、代理未连接屏蔽与 xterm 连接链路回归测试
+import { describe, it, expect, vi } from 'vitest';
+import { initSideRail } from '../../src/side_panel/side-rail.js';
+import { initTerminalPanel, updateTerminalPanelVisibility, resetTerminalContext } from '../../src/side_panel/terminal-panel.js';
+import { resetWorkspaceRoot } from '../../src/side_panel/workspace-manager.js';
+import state from '../../src/side_panel/state.js';
+
+// xterm 依赖 canvas/尺寸测量，jsdom 下用桩替代，只验证接线
+const termState = vi.hoisted(() => ({ instance: null, writes: [] }));
+vi.mock('@xterm/xterm', () => {
+  class Terminal {
+    constructor() {
+      this.cols = 80;
+      this.rows = 24;
+      this.options = {};
+      termState.instance = this;
+    }
+
+    loadAddon() {}
+
+    open() {}
+
+    onData(cb) {
+      this._onData = cb;
+    }
+
+    attachCustomKeyEventHandler(cb) {
+      this._keyHandler = cb;
+    }
+
+    // 真实 xterm 的 paste 会做换行归一/bracketed paste 包裹后经 onData 发出
+    paste(data) {
+      this._pasted = data;
+      this._onData?.(data);
+    }
+
+    focus() {}
+
+    write(data) {
+      termState.writes.push(data);
+    }
+
+    writeln(data) {
+      termState.writes.push(`${data}\r\n`);
+    }
+
+    reset() {
+      termState.writes = [];
+    }
+
+    clear() {}
+
+    hasSelection() {
+      return false;
+    }
+
+    getSelection() {
+      return '';
+    }
+
+    dispose() {}
+  }
+  return { Terminal };
+});
+
+vi.mock('@xterm/addon-fit', () => ({
+  FitAddon: class {
+    fit() {}
+  },
+}));
+
+const STATUS_DETAIL = {
+  success: true,
+  workdir: '/work/proj',
+  homeDir: '/home/me',
+  platform: 'darwin',
+  shell: '/bin/zsh',
+};
+
+/** 可手动触发服务端消息的 WebSocket 桩 */
+class MockWebSocket {
+  static instances = [];
+  constructor(url) {
+    this.url = url;
+    this.readyState = 1;
+    this.sent = [];
+    MockWebSocket.instances.push(this);
+  }
+
+  send(data) {
+    this.sent.push(JSON.parse(data));
+  }
+
+  close() {
+    if (this.readyState === 3) return;
+    this.readyState = 3;
+    this.onclose?.();
+  }
+
+  emit(msg) {
+    this.onmessage?.({ data: JSON.stringify(msg) });
+  }
+}
+
+function installMocks() {
+  globalThis.chrome.storage.local.get = (keys, cb) => {
+    const result = {
+      pairedAgents: [{ id: 'a1', name: 'Mock Mac', url: 'http://127.0.0.1:1234', token: 'token-1' }],
+      activeAgentId: 'a1',
+    };
+    if (typeof cb === 'function') {
+      cb(result);
+      return undefined;
+    }
+    return Promise.resolve(result);
+  };
+
+  vi.stubGlobal('WebSocket', MockWebSocket);
+  vi.stubGlobal('fetch', vi.fn(async (url, options = {}) => {
+    const path = String(url).replace('http://127.0.0.1:1234', '');
+    const method = options.method || 'GET';
+    let body = {};
+    if (path === '/api/status/detail') {
+      body = STATUS_DETAIL;
+    } else if (path === '/api/terminal/sessions' && method === 'GET') {
+      body = { success: true, sessions: [] };
+    } else if (path === '/api/terminal/sessions' && method === 'POST') {
+      body = { success: true, termId: 't_1', cwd: '/work/proj', cols: 80, rows: 24, wsUrl: 'ws://127.0.0.1:1234/ws/terminal/t_1' };
+    } else if (path === '/api/terminal/sessions' && method === 'DELETE') {
+      body = { success: true };
+    }
+    return { ok: true, status: 200, json: async () => body };
+  }));
+}
+
+const flush = async (ms = 30) => {
+  await new Promise(resolve => setTimeout(resolve, ms));
+};
+
+describe('terminal-panel 挂载与可见性', () => {
+  it('挂入侧栏 terminal 槽位；未连接隐藏，连接后显示并可展开', async () => {
+    initSideRail();
+    initTerminalPanel();
+
+    const container = document.getElementById('terminalPanelContainer');
+    expect(container).toBeTruthy();
+    expect(container.closest('.side-rail-slot[data-slot="terminal"]')).toBeTruthy();
+
+    // 默认 state.agentPlatform.connected = false：入口与面板都不可见
+    expect(container.style.display).toBe('none');
+
+    updateTerminalPanelVisibility(true);
+    expect(container.style.display).toBe('');
+
+    document.getElementById('terminalPanelToggle').click();
+    expect(document.getElementById('terminalPanel').classList.contains('expanded')).toBe(true);
+    expect(document.getElementById('terminalXterm')).toBeTruthy();
+
+    // 代理断开：整个入口隐藏，已展开的面板同时收起
+    updateTerminalPanelVisibility(false);
+    expect(container.style.display).toBe('none');
+    expect(document.getElementById('terminalPanel').classList.contains('expanded')).toBe(false);
+
+    // 等入口轨道的重新夹取定时器在 jsdom 环境内跑完，避免环境销毁后回调访问 document
+    await new Promise(resolve => setTimeout(resolve, 180));
+  });
+
+  it('打开面板后创建 PTY 会话并建立双向通道：输出写入终端、按键透传', async () => {
+    installMocks();
+    termState.writes = [];
+
+    updateTerminalPanelVisibility(true);
+    document.getElementById('terminalPanelToggle').click();
+    await flush(60);
+
+    const createCall = globalThis.fetch.mock.calls.find(([url, options]) => String(url).endsWith('/api/terminal/sessions') && options?.method === 'POST');
+    expect(createCall).toBeTruthy();
+    expect(JSON.parse(createCall[1].body)).toMatchObject({ cwd: '/work/proj' });
+
+    const socket = MockWebSocket.instances[MockWebSocket.instances.length - 1];
+    expect(socket.url).toContain('/ws/terminal/t_1');
+
+    socket.emit({ type: 'ready', termId: 't_1', cols: 80, rows: 24 });
+    await flush(20);
+    expect(document.getElementById('terminalStatus').classList.contains('connected')).toBe(true);
+
+    socket.emit({ type: 'output', data: 'hello from pty\r\n' });
+    expect(termState.writes.join('')).toContain('hello from pty');
+
+    // 键盘输入经 xterm.onData 透传给远端 PTY
+    termState.instance._onData('ls -la\r');
+    expect(socket.sent).toContainEqual({ type: 'input', data: 'ls -la\r' });
+  });
+
+  it('切换全屏后把输入焦点还给终端，无需再点一次终端区域', async () => {
+    installMocks();
+    updateTerminalPanelVisibility(true);
+    const panel = document.getElementById('terminalPanel');
+    if (!panel.classList.contains('expanded')) {
+      document.getElementById('terminalPanelToggle').click();
+      await flush(60);
+    }
+
+    const focusSpy = vi.spyOn(termState.instance, 'focus');
+    const fsBtn = panel.querySelector('.panel-fullscreen-btn');
+    expect(fsBtn).toBeTruthy();
+
+    fsBtn.click();
+    // 点击按钮后立刻把焦点还给 xterm（否则焦点停在按钮上）
+    expect(focusSpy).toHaveBeenCalledTimes(1);
+
+    // 300ms 后重新 fit，并再补一次聚焦
+    await flush(330);
+    expect(focusSpy.mock.calls.length).toBeGreaterThanOrEqual(2);
+
+    focusSpy.mockRestore();
+    // 退出全屏，避免影响其它用例
+    fsBtn.click();
+    await flush(330);
+  });
+
+  it('从入口打开面板后自动聚焦终端（展开过渡结束后再兜一次）', async () => {
+    installMocks();
+    updateTerminalPanelVisibility(true);
+    const panel = document.getElementById('terminalPanel');
+    if (panel.classList.contains('expanded')) {
+      document.getElementById('terminalPanelClose').click();
+      await flush(20);
+    }
+
+    const focusSpy = vi.spyOn(termState.instance, 'focus');
+    document.getElementById('terminalPanelToggle').click();
+    await flush(60);
+    // rAF 内的即时聚焦
+    expect(focusSpy).toHaveBeenCalled();
+
+    // 0.25s 展开过渡结束后再兜一次（过渡中面板仍是 visibility:hidden，focus 会被忽略）
+    await flush(280);
+    expect(focusSpy.mock.calls.length).toBeGreaterThanOrEqual(2);
+
+    focusSpy.mockRestore();
+    document.getElementById('terminalPanelClose').click();
+    await flush(20);
+  });
+
+  it('远程/反代配置下新建终端的 ws 地址使用配置端口，而非代理本地监听端口', async () => {
+    installMocks();
+    // 代理返回自身的监听地址 0.0.0.0:18910，配置的对外地址是 10.0.0.5:8443
+    globalThis.chrome.storage.local.get = (keys, cb) => {
+      const result = {
+        pairedAgents: [{ id: 'a1', name: 'Remote', url: 'http://10.0.0.5:8443', token: 'tok-remote' }],
+        activeAgentId: 'a1',
+      };
+      if (typeof cb === 'function') {
+        cb(result);
+        return undefined;
+      }
+      return Promise.resolve(result);
+    };
+    globalThis.fetch = vi.fn(async (url, options = {}) => {
+      const path = String(url).replace('http://10.0.0.5:8443', '');
+      const method = options.method || 'GET';
+      let body = {};
+      if (path === '/api/status/detail') {
+        body = STATUS_DETAIL;
+      } else if (path === '/api/terminal/sessions' && method === 'GET') {
+        body = { success: true, sessions: [] };
+      } else if (path === '/api/terminal/sessions' && method === 'POST') {
+        body = {
+          success: true,
+          termId: 't_remote',
+          cwd: '/work/proj',
+          cols: 80,
+          rows: 24,
+          wsUrl: 'ws://0.0.0.0:18910/ws/terminal/t_remote',
+        };
+      } else if (path === '/api/terminal/sessions' && method === 'DELETE') {
+        body = { success: true };
+      }
+      return { ok: true, status: 200, json: async () => body };
+    });
+
+    // 代理配置在模块内有缓存，改完 storage 桩后要清一次；同时丢弃上个用例残留的会话
+    resetWorkspaceRoot();
+    resetTerminalContext('');
+
+    updateTerminalPanelVisibility(true);
+    const panel = document.getElementById('terminalPanel');
+    if (panel.classList.contains('expanded')) {
+      document.getElementById('terminalPanelClose').click();
+      await flush(20);
+    }
+    document.getElementById('terminalPanelToggle').click();
+    await flush(60);
+
+    const socket = MockWebSocket.instances[MockWebSocket.instances.length - 1];
+    expect(socket.url).toContain('ws://10.0.0.5:8443/ws/terminal/t_remote');
+    expect(socket.url).not.toContain('18910');
+
+    document.getElementById('terminalPanelClose').click();
+    await flush(20);
+
+    // 还原默认配置，避免影响后续用例
+    installMocks();
+    resetWorkspaceRoot();
+  });
+
+  it('PTY 退出后关闭旧连接，旧连接迟到的关闭事件不影响新连接', async () => {
+    installMocks();
+    resetTerminalContext('');
+    updateTerminalPanelVisibility(true);
+    const panel = document.getElementById('terminalPanel');
+    if (panel.classList.contains('expanded')) {
+      document.getElementById('terminalPanelClose').click();
+      await flush(20);
+    }
+
+    document.getElementById('terminalPanelToggle').click();
+    await flush(60);
+    const first = MockWebSocket.instances[MockWebSocket.instances.length - 1];
+    first.emit({ type: 'ready', termId: 't_1', cols: 80, rows: 24 });
+    await flush(20);
+    expect(document.getElementById('terminalStatus').classList.contains('connected')).toBe(true);
+
+    // PTY 退出：旧连接应被主动关闭，不能悬挂
+    first.emit({ type: 'exit', exitCode: 0 });
+    await flush(20);
+    expect(first.readyState).toBe(3);
+    expect(document.getElementById('terminalStatus').classList.contains('disconnected')).toBe(true);
+
+    // 重开面板 → 新建连接
+    document.getElementById('terminalPanelClose').click();
+    await flush(20);
+    document.getElementById('terminalPanelToggle').click();
+    await flush(60);
+    const second = MockWebSocket.instances[MockWebSocket.instances.length - 1];
+    expect(second).not.toBe(first);
+    second.emit({ type: 'ready', termId: 't_2', cols: 80, rows: 24 });
+    await flush(20);
+    expect(document.getElementById('terminalStatus').classList.contains('connected')).toBe(true);
+
+    // 旧连接迟到的关闭事件不能把新连接置空/改成断开
+    first.readyState = 3;
+    first.onclose?.();
+    await flush(10);
+    expect(document.getElementById('terminalStatus').classList.contains('connected')).toBe(true);
+
+    // 输入仍然发到新连接上
+    termState.instance._onData('pwd\r');
+    expect(second.sent).toContainEqual({ type: 'input', data: 'pwd\r' });
+
+    document.getElementById('terminalPanelClose').click();
+    await flush(20);
+  });
+
+  it('Cmd/Ctrl+V 交给 xterm 的 paste 处理，并阻止浏览器原生粘贴重复发送', async () => {
+    installMocks();
+    resetTerminalContext('');
+    updateTerminalPanelVisibility(true);
+    const panel = document.getElementById('terminalPanel');
+    if (panel.classList.contains('expanded')) {
+      document.getElementById('terminalPanelClose').click();
+      await flush(20);
+    }
+    document.getElementById('terminalPanelToggle').click();
+    await flush(60);
+    const socket = MockWebSocket.instances[MockWebSocket.instances.length - 1];
+    socket.emit({ type: 'ready', termId: 't_1', cols: 80, rows: 24 });
+    await flush(20);
+
+    Object.defineProperty(navigator, 'clipboard', {
+      value: { readText: () => Promise.resolve('echo 1\necho 2') },
+      configurable: true,
+    });
+
+    termState.instance._pasted = null;
+    socket.sent.length = 0;
+    const event = { type: 'keydown', key: 'v', metaKey: true, ctrlKey: false, preventDefault: vi.fn() };
+    expect(termState.instance._keyHandler(event)).toBe(false);
+    // 阻止原生 paste 事件，避免与 term.paste 重复粘贴
+    expect(event.preventDefault).toHaveBeenCalled();
+
+    await flush(10);
+    expect(termState.instance._pasted).toBe('echo 1\necho 2');
+    // 只经 xterm 的 onData 发一次，不再由快捷键处理器直接发送
+    expect(socket.sent.filter(m => m.type === 'input')).toEqual([
+      { type: 'input', data: 'echo 1\necho 2' },
+    ]);
+
+    document.getElementById('terminalPanelClose').click();
+    await flush(20);
+  });
+
+  it('代理端终端依赖缺失时轮询安装进度，装好后自动连接', async () => {
+    installMocks();
+    resetTerminalContext('');
+    let statusCalls = 0;
+    const ok = (body, status = 200) => ({ ok: status < 400, status, json: async () => body });
+    // 代理端 PTY 依赖未装：会话接口回 503 pty_installing，状态接口先 running 后 success
+    globalThis.fetch = vi.fn(async (url, options = {}) => {
+      const path = String(url).replace('http://127.0.0.1:1234', '');
+      const method = options.method || 'GET';
+      if (path === '/api/status/detail') return ok(STATUS_DETAIL);
+      if (path === '/api/terminal/deps/install/status') {
+        statusCalls += 1;
+        return ok(statusCalls === 1
+          ? { running: true, done: false, success: false, phase: 'installing', error: null }
+          : { running: false, done: true, success: true, phase: 'done', error: null });
+      }
+      if (path === '/api/terminal/sessions') {
+        if (statusCalls < 2) return ok({ success: false, code: 'pty_installing' }, 503);
+        if (method === 'GET') return ok({ success: true, sessions: [] });
+        return ok({
+          success: true,
+          termId: 't_1',
+          cwd: '/work/proj',
+          cols: 80,
+          rows: 24,
+          wsUrl: 'ws://127.0.0.1:1234/ws/terminal/t_1',
+        });
+      }
+      return ok({ success: true });
+    });
+
+    termState.writes = [];
+    updateTerminalPanelVisibility(true);
+    const panel = document.getElementById('terminalPanel');
+    if (panel.classList.contains('expanded')) {
+      document.getElementById('terminalPanelClose').click();
+      await flush(20);
+    }
+    document.getElementById('terminalPanelToggle').click();
+    await flush(80);
+
+    // 进入安装等待态：状态是「安装组件中」，终端里给出等待说明
+    expect(document.getElementById('terminalStatus').classList.contains('connecting')).toBe(true);
+    expect(termState.writes.join('')).toMatch(/安装/);
+
+    // 轮询到安装成功后自动建连，无需用户重新打开面板
+    await flush(1700);
+    const socket = MockWebSocket.instances[MockWebSocket.instances.length - 1];
+    expect(socket).toBeTruthy();
+    socket.emit({ type: 'ready', termId: 't_1', cols: 80, rows: 24 });
+    await flush(20);
+    expect(document.getElementById('terminalStatus').classList.contains('connected')).toBe(true);
+
+    document.getElementById('terminalPanelClose').click();
+    await flush(20);
+  });
+
+  it('切换聊天会话不重建/不新建终端，提示条可一键为本会话建终端', async () => {
+    installMocks();
+    resetTerminalContext('');
+    updateTerminalPanelVisibility(true);
+    const panel = document.getElementById('terminalPanel');
+    if (!panel.classList.contains('expanded')) {
+      document.getElementById('terminalPanelToggle').click();
+      await flush(60);
+    }
+
+    const tabCount = () => document.querySelectorAll('.terminal-tab').length;
+    const postCount = () => globalThis.fetch.mock.calls.filter(
+      ([url, options]) => String(url).endsWith('/api/terminal/sessions') && options?.method === 'POST'
+    ).length;
+
+    // 现有终端属于会话 A 之前的状态；切到 A、再切到 B，都不应触碰终端
+    state.activeSessionId = 's_a';
+    document.dispatchEvent(new CustomEvent('session-switched', { detail: { sessionId: 's_a' } }));
+    await flush(20);
+
+    const tabsBefore = tabCount();
+    const postsBefore = postCount();
+    const socketsBefore = MockWebSocket.instances.length;
+    const live = MockWebSocket.instances.filter(item => item.readyState === 1).pop();
+    expect(live).toBeTruthy();
+
+    state.activeSessionId = 's_b';
+    document.dispatchEvent(new CustomEvent('session-switched', { detail: { sessionId: 's_b' } }));
+    await flush(60);
+
+    // 没有自动新建、没有发新建请求、没有断开当前连接
+    expect(tabCount()).toBe(tabsBefore);
+    expect(postCount()).toBe(postsBefore);
+    expect(MockWebSocket.instances.length).toBe(socketsBefore);
+    expect(live.readyState).toBe(1);
+
+    // 提示条：当前终端属于其他会话，并给出「新建本会话终端」操作
+    const hint = document.getElementById('terminalSessionHint');
+    expect(hint.classList.contains('visible')).toBe(true);
+    const action = hint.querySelector('.terminal-hint-action');
+    expect(action).toBeTruthy();
+
+    // 用户主动点提示条按钮后，才以当前会话工作目录新建终端
+    action.click();
+    await flush(80);
+    expect(tabCount()).toBe(tabsBefore + 1);
+    expect(postCount()).toBe(postsBefore + 1);
+    expect(live.readyState).toBe(1);
+  });
+
+  it('点「+」以当前会话工作目录多开终端，标签可切换且互不重建', async () => {
+    installMocks();
+    const tabCount = () => document.querySelectorAll('.terminal-tab').length;
+    const before = tabCount();
+
+    document.getElementById('terminalNewTabBtn').click();
+    await flush(80);
+
+    expect(tabCount()).toBe(before + 1);
+    const lastPost = globalThis.fetch.mock.calls.filter(
+      ([url, options]) => String(url).endsWith('/api/terminal/sessions') && options?.method === 'POST'
+    ).pop();
+    expect(JSON.parse(lastPost[1].body)).toMatchObject({ cwd: '/work/proj' });
+
+    // 新标签自动激活，且每个标签各有一条自己的连接
+    expect(document.querySelectorAll('.terminal-xterm.active').length).toBe(1);
+    expect(MockWebSocket.instances.filter(item => item.readyState === 1).length).toBeGreaterThanOrEqual(2);
+
+    // 切回旧标签只是切换可见性，不重建连接
+    const socketsBefore = MockWebSocket.instances.length;
+    document.querySelectorAll('.terminal-tab')[0].click();
+    await flush(40);
+    expect(MockWebSocket.instances.length).toBe(socketsBefore);
+
+    // 关闭新标签：移除标签并断开它自己的连接
+    const allTabs = document.querySelectorAll('.terminal-tab');
+    allTabs[allTabs.length - 1].querySelector('.terminal-tab-close').click();
+    await flush(40);
+    expect(tabCount()).toBe(before);
+
+    // 收尾：恢复会话状态，避免影响其它用例
+    state.activeSessionId = null;
+  });
+});

@@ -208,6 +208,16 @@ export default {
     // 自动分组（标签页绑定模式的二级选项，仅在选中绑定模式时显示）
     autoGroupTabs: '把打开侧边栏的标签页归入分组',
     autoGroupTabsHint: '把这些标签页归入一个彩色标签组便于识别（标签页会被移动到分组所在位置），关闭某个标签页的侧边栏或切回全局模式时会移出分组',
+    // 侧栏入口显隐
+    sideRailEntriesTitle: '侧栏入口',
+    sideRailEntriesHint: '（勾选的入口显示在侧边栏右侧，取消勾选即隐藏）',
+    sideRailEntryWorkspace: '工作目录',
+    sideRailEntryBookmark: '收藏',
+    sideRailEntryToc: '消息目录',
+    sideRailEntrySearch: '检索',
+    sideRailEntryTodo: '待办',
+    sideRailEntrySchedule: '定时任务',
+    sideRailEntryTerminal: '终端',
   },
 
   // 顶部栏

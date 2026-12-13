@@ -1,0 +1,933 @@
+// side_panel/terminal-panel.js - 交互式终端面板（xterm.js + PTY）
+//
+// 与阶段 1 的「命令控制台」不同：这里每个面板持有一个代理端常驻 PTY shell，
+// 键盘输入直接透传给远端进程，支持 vim/top/ssh/sudo 等交互式程序、ANSI 颜色与窗口尺寸变化。
+//
+// 形态与搜索/收藏一致：侧栏图标 + 浮层面板 + 全屏；代理未连接时整个入口隐藏。
+// 面板关闭不杀终端会话，重开时按 termId 重连并回放输出；刷新页面后按 sessionId + workdir 找回。
+
+import state from './state.js';
+import { t, registerTranslations } from '../shared/i18n.js';
+import { getSideRailSlot } from './side-rail.js';
+import { clampPanelToViewport, releasePanelClamp } from './utils.js';
+import { createFullscreenButton, bindFullscreenButton, exitPanelFullscreen } from './panel-fullscreen.js';
+import { getResolvedTheme, subscribeTheme } from '../shared/theme.js';
+import logger from '../shared/logger.js';
+import { Terminal } from '@xterm/xterm';
+import { FitAddon } from '@xterm/addon-fit';
+import '@xterm/xterm/css/xterm.css';
+import {
+  getTerminalContext,
+  createTerminalSession,
+  listTerminalSessions,
+  closeTerminalSession,
+  buildTerminalWsUrl,
+  openTerminalSocket,
+  getTerminalInstallStatus,
+} from './terminal-client.js';
+
+registerTranslations('zh', {
+  terminal: {
+    title: '终端',
+    toggleTitle: '终端（在代理机器上打开交互式 shell）',
+    closeTitle: '关闭',
+    clearTitle: '清屏',
+    statusConnecting: '连接中',
+    statusConnected: '已连接',
+    statusDisconnected: '已断开',
+    statusInstalling: '安装组件中',
+    agentNotPaired: '代理未配对，请先在设置中完成配对',
+    agentUnavailable: '代理连接不可用',
+    noAgent: '未连接代理',
+    ptyUnavailable: '终端组件未安装或安装失败，请稍后重新打开终端重试',
+    ptyInstalling: '终端组件正在后台自动安装，稍等几秒后重新打开终端即可',
+    installWaiting: '首次使用终端需要安装组件，正在后台安装，完成后会自动连接…',
+    installElapsed: '已等待 {seconds}s，安装完成后会自动连接…',
+    installDone: '终端组件安装完成，正在连接…',
+    installFailed: '终端组件安装失败',
+    installTimeout: '等待终端组件安装超时，请稍后重新打开终端重试',
+    newTabTitle: '新建终端（当前会话工作目录）',
+    tabCloseTitle: '关闭此终端',
+    hintOtherSession: '当前终端属于其他会话，本会话还没有终端',
+    hintOtherSessionHasTab: '当前终端属于其他会话',
+    hintNew: '新建本会话终端',
+    hintSwitch: '切换到本会话终端',
+    notSupported: '当前代理版本不支持交互式终端，请更新代理',
+    createFailed: '终端创建失败',
+    connectTimeout: '终端连接超时',
+    sessionEnded: '会话已结束',
+    disconnected: '终端连接已断开',
+    sessionSwitched: '会话已切换，已重建终端',
+    workdirChanged: '工作目录已变更，已重建终端',
+    agentSwitched: '代理已切换，已重建终端',
+  },
+});
+
+registerTranslations('en', {
+  terminal: {
+    title: 'Terminal',
+    toggleTitle: 'Terminal (open an interactive shell on the agent machine)',
+    closeTitle: 'Close',
+    clearTitle: 'Clear',
+    statusConnecting: 'Connecting',
+    statusConnected: 'Connected',
+    statusDisconnected: 'Disconnected',
+    statusInstalling: 'Installing',
+    agentNotPaired: 'Agent not paired. Please complete pairing in Settings first.',
+    agentUnavailable: 'Agent unreachable',
+    noAgent: 'No agent',
+    ptyUnavailable: 'Terminal component is not installed or failed to install. Reopen the terminal later to retry.',
+    ptyInstalling: 'The terminal component is being installed in the background. Reopen the terminal in a few seconds.',
+    installWaiting: 'Installing the terminal component on first use. It will connect automatically when done…',
+    installElapsed: 'Waited {seconds}s — connecting automatically once installation finishes…',
+    installDone: 'Terminal component installed, connecting…',
+    installFailed: 'Terminal component installation failed',
+    installTimeout: 'Timed out waiting for the terminal component. Reopen the terminal later to retry.',
+    newTabTitle: 'New terminal (current session workdir)',
+    tabCloseTitle: 'Close this terminal',
+    hintOtherSession: 'This terminal belongs to another session; this session has none yet',
+    hintOtherSessionHasTab: 'This terminal belongs to another session',
+    hintNew: 'New terminal for this session',
+    hintSwitch: 'Switch to this session\'s terminal',
+    notSupported: 'The current agent version does not support interactive terminals. Please update the agent.',
+    createFailed: 'Failed to create terminal',
+    connectTimeout: 'Terminal connection timed out',
+    sessionEnded: 'Session ended',
+    disconnected: 'Terminal connection closed',
+    sessionSwitched: 'Session switched, terminal recreated',
+    workdirChanged: 'Workdir changed, terminal recreated',
+    agentSwitched: 'Agent switched, terminal recreated',
+  },
+});
+
+// xterm 的 ANSI 调色板（亮/暗主题各一套，背景/前景/光标取当前主题 CSS 变量）
+const ANSI_LIGHT = {
+  black: '#24292f',
+  red: '#cf222e',
+  green: '#116329',
+  yellow: '#4d2d00',
+  blue: '#0969da',
+  magenta: '#8250df',
+  cyan: '#1b7c83',
+  white: '#6e7781',
+  brightBlack: '#57606a',
+  brightRed: '#a40e26',
+  brightGreen: '#1a7f37',
+  brightYellow: '#633c01',
+  brightBlue: '#218bff',
+  brightMagenta: '#a475f9',
+  brightCyan: '#3192aa',
+  brightWhite: '#8c959f',
+};
+
+const ANSI_DARK = {
+  black: '#484f58',
+  red: '#ff7b72',
+  green: '#3fb950',
+  yellow: '#d29922',
+  blue: '#58a6ff',
+  magenta: '#bc8cff',
+  cyan: '#39c5cf',
+  white: '#b1bac4',
+  brightBlack: '#6e7681',
+  brightRed: '#ffa198',
+  brightGreen: '#56d364',
+  brightYellow: '#e3b341',
+  brightBlue: '#79c0ff',
+  brightMagenta: '#d2a8ff',
+  brightCyan: '#56d4dd',
+  brightWhite: '#f0f6fc',
+};
+
+let initialized = false;
+let dom = {};
+let ctx = null;
+let contextToken = 0;
+let fitTimer = null;
+let openFocusTimer = null;
+let stageObserver = null;
+// 多终端标签：每个标签一个独立 PTY + xterm 实例
+let tabs = [];
+let activeTabId = null;
+let tabSeq = 0;
+
+/**
+ * 初始化终端面板：创建侧栏入口与浮层 DOM（xterm 延迟到首次打开再创建）
+ */
+export function initTerminalPanel() {
+  if (initialized) return;
+  initialized = true;
+
+  const container = document.createElement('div');
+  container.className = 'terminal-panel-container';
+  container.id = 'terminalPanelContainer';
+  container.style.display = 'none';
+  container.innerHTML = `
+    <button class="terminal-panel-toggle" id="terminalPanelToggle" title="${t('terminal.toggleTitle')}">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="3" y="4" width="18" height="16" rx="2"/>
+        <path d="M7 9l3 3-3 3"/>
+        <path d="M13 15h4"/>
+      </svg>
+    </button>
+    <div class="terminal-panel" id="terminalPanel">
+      <div class="terminal-panel-header">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="width:16px;height:16px;color:var(--info-500);">
+          <rect x="3" y="4" width="18" height="16" rx="2"/>
+          <path d="M7 9l3 3-3 3"/>
+          <path d="M13 15h4"/>
+        </svg>
+        <span class="terminal-panel-title">${t('terminal.title')}</span>
+        <span class="terminal-agent-name" id="terminalAgentName"></span>
+        <span class="terminal-status disconnected" id="terminalStatus">
+          <i class="terminal-status-dot"></i>
+          <span id="terminalStatusText">${t('terminal.statusDisconnected')}</span>
+        </span>
+        <button class="terminal-icon-btn" id="terminalNewTabBtn" title="${t('terminal.newTabTitle')}">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M12 5v14"/>
+            <path d="M5 12h14"/>
+          </svg>
+        </button>
+        <button class="terminal-icon-btn" id="terminalClearBtn" title="${t('terminal.clearTitle')}">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M3 6h18"/>
+            <path d="M8 6V4h8v2"/>
+            <path d="M19 6l-1 14H6L5 6"/>
+          </svg>
+        </button>
+        <button class="terminal-panel-close-btn" id="terminalPanelClose" title="${t('terminal.closeTitle')}">
+          <svg viewBox="0 0 16 16" fill="currentColor"><path d="M4.646 4.646a.5.5 0 0 1 .708 0L8 7.293l2.646-2.647a.5.5 0 0 1 .708.708L8.707 8l2.647 2.646a.5.5 0 0 1-.708.708L8 8.707l-2.646 2.647a.5.5 0 0 1-.708-.708L7.293 8 4.646 5.354a.5.5 0 0 1 0-.708z"/></svg>
+        </button>
+      </div>
+      <div class="terminal-tabs" id="terminalTabs"></div>
+      <div class="terminal-session-hint" id="terminalSessionHint"></div>
+      <div class="terminal-stage" id="terminalXterm"></div>
+    </div>
+  `;
+  getSideRailSlot('terminal').appendChild(container);
+
+  dom.container = container;
+  dom.panel = container.querySelector('#terminalPanel');
+  dom.toggle = container.querySelector('#terminalPanelToggle');
+  dom.agentName = container.querySelector('#terminalAgentName');
+  dom.status = container.querySelector('#terminalStatus');
+  dom.statusText = container.querySelector('#terminalStatusText');
+  dom.stage = container.querySelector('#terminalXterm');
+  dom.tabs = container.querySelector('#terminalTabs');
+  dom.hint = container.querySelector('#terminalSessionHint');
+  dom.newTabBtn = container.querySelector('#terminalNewTabBtn');
+  dom.clearBtn = container.querySelector('#terminalClearBtn');
+  dom.closeBtn = container.querySelector('#terminalPanelClose');
+
+  // 所有标签共用一块 stage：尺寸变化时只需重排当前激活标签
+  if (typeof ResizeObserver !== 'undefined') {
+    stageObserver = new ResizeObserver(() => scheduleFit());
+    stageObserver.observe(dom.stage);
+  }
+
+  bindEvents();
+  updateTerminalPanelVisibility(state.agentPlatform?.connected === true);
+  logger.debug('[TerminalPanel] xterm panelinitialized');
+}
+
+/**
+ * 入口可见性：与工作目录一致，代理未连接时隐藏整个入口
+ * @param {boolean} connected
+ */
+export function updateTerminalPanelVisibility(connected) {
+  if (!initialized || !dom.container) return;
+  if (connected) {
+    dom.container.style.display = '';
+    return;
+  }
+  dom.container.style.display = 'none';
+  closePanel();
+  // 断线：断开所有标签的连接（终端内容保留，重连后按需恢复）
+  ctx = null;
+  for (const tab of tabs) {
+    tab.connToken++;
+    tab.installWatchId++;
+    const current = tab.socket;
+    tab.socket = null;
+    tab.lastSize = null;
+    try { current?.close(); } catch { /* 已关闭 */ }
+    setTabStatus(tab, 'disconnected');
+  }
+}
+
+/**
+ * 代理/工作目录变化：丢弃各标签的旧会话并按原目录重建
+ * （切换聊天会话不再走这里——终端不随会话切换，见 session-switched 处理）
+ * @param {string} [reason] 写入终端的提示文案
+ */
+export function resetTerminalContext(reason = '') {
+  contextToken++;
+  ctx = null;
+  for (const tab of tabs) {
+    tab.connToken++;
+    tab.installWatchId++;
+    const current = tab.socket;
+    tab.socket = null;
+    tab.lastSize = null;
+    try { current?.close(); } catch { /* 已关闭 */ }
+    // 同代理内切目录时顺手回收旧 PTY；切代理时请求会落到新代理上而失败，
+    // 旧会话由代理端空闲回收兜底
+    if (tab.termId) closeTerminalSession(tab.termId).catch(() => {});
+    tab.termId = null;
+    tab.term?.reset();
+    if (reason) tab.term?.writeln(`\x1b[2m${reason}\x1b[0m`);
+    setTabStatus(tab, 'connecting');
+  }
+  if (!initialized) return;
+
+  updateHeader();
+  updateSessionHint();
+  if (!isOpen()) return;
+  for (const tab of tabs) {
+    connectTab(tab).catch(err => logger.warn('[TerminalPanel] rebuild session failed:', err?.message || err));
+  }
+}
+
+function isOpen() {
+  return !!dom.panel?.classList.contains('expanded');
+}
+
+function bindEvents() {
+  dom.toggle.addEventListener('click', () => {
+    if (isOpen()) closePanel();
+    else openPanel();
+  });
+
+  dom.closeBtn.addEventListener('click', () => closePanel());
+  dom.newTabBtn.addEventListener('click', () => {
+    newTabForCurrentSession().catch(() => {});
+  });
+
+  const fsBtn = createFullscreenButton('terminal-panel-close-btn');
+  dom.closeBtn.before(fsBtn);
+  bindFullscreenButton(fsBtn, dom.panel, {
+    onToggle: (on) => {
+      if (!on) {
+        clampPanelToViewport(dom.panel);
+        setTimeout(() => clampPanelToViewport(dom.panel), 280);
+      }
+      // 点击按钮会把焦点从 xterm 的隐藏输入框抢到按钮上，切换后要还回去，
+      // 否则用户还得再点一次终端区域才能输入。
+      activeTab()?.term?.focus();
+      // 全屏切换会改变终端可视尺寸，等布局稳住后重新 fit，fit 完再补一次聚焦
+      setTimeout(() => {
+        fitTab(activeTab(), true);
+        activeTab()?.term?.focus();
+      }, 300);
+    },
+  });
+
+  dom.clearBtn.addEventListener('click', () => {
+    const tab = activeTab();
+    tab?.term?.clear();
+    tab?.term?.focus();
+    if (tab?.socket) tab.socket.sendInput('\f');
+  });
+
+  document.addEventListener('agent-connection-changed', (e) => {
+    const connected = e?.detail?.connected === true;
+    updateTerminalPanelVisibility(connected);
+    if (connected && isOpen()) {
+      for (const tab of tabs) {
+        if (!tab.socket) connectTab(tab).catch(() => {});
+      }
+    }
+  });
+
+  // 切换聊天会话：终端不跟随、不重建、不新建，只刷新提示与后续新终端的工作目录
+  document.addEventListener('session-switched', () => {
+    refreshContext().catch(() => {});
+    updateSessionHint();
+  });
+  document.addEventListener('session-workdir-changed', (e) => {
+    const sid = e?.detail?.sessionId;
+    if (sid && sid !== state.activeSessionId) return;
+    refreshContext().catch(() => {});
+    updateSessionHint();
+  });
+}
+
+async function openPanel() {
+  dom.panel.classList.add('expanded');
+  clampPanelToViewport(dom.panel);
+
+  // 先保证当前会话有终端（已有则激活、没有则按其工作目录新建）
+  await ensureTabForCurrentSession();
+  fitTab(activeTab(), true);
+  // 展开有 0.25s 的 visibility/opacity 过渡：过渡结束前面板仍是 visibility:hidden，
+  // 此时对 xterm 的隐藏 textarea 调 focus() 会被浏览器忽略，用户还得再点一次终端才能输入。
+  requestAnimationFrame(() => {
+    fitTab(activeTab(), true);
+    activeTab()?.term?.focus();
+  });
+  clearTimeout(openFocusTimer);
+  openFocusTimer = setTimeout(() => {
+    openFocusTimer = null;
+    if (!isOpen()) return;
+    fitTab(activeTab());
+    activeTab()?.term?.focus();
+  }, 260);
+
+  // 面板关闭期间断开过的其它标签，打开时一并恢复
+  for (const tab of tabs) {
+    if (!tab.socket) connectTab(tab).catch(() => {});
+  }
+  updateSessionHint();
+}
+
+function closePanel() {
+  if (!initialized || !dom.panel) return;
+  clearTimeout(openFocusTimer);
+  openFocusTimer = null;
+  // 停止在途的依赖安装轮询（标签与连接保留，重开面板继续用）
+  for (const tab of tabs) tab.installWatchId++;
+  dom.panel.classList.remove('expanded');
+  exitPanelFullscreen(dom.panel);
+  releasePanelClamp(dom.panel);
+}
+
+/* ==================== xterm ==================== */
+
+/**
+ * 为一个标签创建 xterm 实例并挂到它自己的容器上
+ * @param {Object} tab
+ */
+function createTerminalForTab(tab) {
+  if (tab.term) return;
+  const host = tab.el.querySelector('.xterm-host');
+  if (!host) return;
+
+  tab.term = new Terminal({
+    cursorBlink: true,
+    cursorStyle: 'block',
+    fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace',
+    fontSize: 12,
+    lineHeight: 1.25,
+    letterSpacing: 0,
+    scrollback: 5000,
+    allowProposedApi: true,
+    // xterm 6.x 用 VS Code 自定义滚动条组件，其宽度 verticalScrollbarSize 绑定在
+    // overviewRuler.width 上（默认 14px，很粗）。设为 6 与侧栏助手列表 .agent-list-scroll 一致；
+    // 同时 theme.overviewRulerBorder 设为透明，避免启用 ruler 后画出一条 1px 竖线。
+    overviewRuler: { width: 6 },
+    theme: buildTheme(),
+  });
+  tab.fitAddon = new FitAddon();
+  tab.term.loadAddon(tab.fitAddon);
+  tab.term.open(host);
+
+  tab.term.onData((data) => {
+    if (tab.socket) tab.socket.sendInput(data);
+  });
+  tab.term.attachCustomKeyEventHandler(event => handleTerminalKey(tab, event));
+  subscribeTheme(() => {
+    if (tab.term) tab.term.options.theme = buildTheme();
+  });
+}
+
+/**
+ * 终端快捷键：有选区时 Cmd/Ctrl+C 复制，Cmd/Ctrl+V 粘贴；
+ * 其余按键原样交给 PTY（无选区时 Ctrl+C 就是 SIGINT）
+ * @param {Object} tab
+ * @param {KeyboardEvent} event
+ * @returns {boolean}
+ */
+function handleTerminalKey(tab, event) {
+  if (event.type !== 'keydown') return true;
+  if (!(event.metaKey || event.ctrlKey)) return true;
+
+  const key = event.key.toLowerCase();
+  if (key === 'c' && tab.term?.hasSelection()) {
+    navigator.clipboard?.writeText(tab.term.getSelection()).catch(() => {});
+    return false;
+  }
+  if (key === 'v') {
+    // 交给 xterm 的 paste 处理：换行归一 + bracketed paste 包裹（多行粘贴不会被逐行执行）
+    // preventDefault 掉浏览器原生 paste 事件，否则会和这里重复粘贴
+    event.preventDefault?.();
+    navigator.clipboard?.readText()
+      .then((text) => {
+        if (text) tab.term?.paste(text);
+      })
+      .catch(() => {});
+    return false;
+  }
+  return true;
+}
+
+function readCssVar(name) {
+  try {
+    return getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+  } catch {
+    return '';
+  }
+}
+
+/**
+ * 终端主题：背景/前景跟随当前亮暗主题，ANSI 颜色用两套固定调色板
+ * @returns {Object}
+ */
+function buildTheme() {
+  const dark = getResolvedTheme() === 'dark';
+  const background = readCssVar('--bg-surface') || (dark ? '#1e2128' : '#ffffff');
+  return {
+    background,
+    foreground: readCssVar('--text-primary') || (dark ? '#e8eaef' : '#333333'),
+    cursor: readCssVar('--brand-500') || '#667eea',
+    cursorAccent: background,
+    selectionBackground: dark ? 'rgba(141, 162, 242, 0.35)' : 'rgba(102, 126, 234, 0.25)',
+    // 自定义滚动条滑块颜色，与收藏/搜索等面板的 --border-default / --border-strong 一致
+    scrollbar: readCssVar('--border-default') || (dark ? '#3d4452' : '#afb8c1'),
+    scrollbarHover: readCssVar('--border-strong') || (dark ? '#525a6b' : '#8c959f'),
+    scrollbarActive: readCssVar('--border-strong') || (dark ? '#525a6b' : '#8c959f'),
+    // overviewRuler 启用后会画一条 1px 边框竖线，设为完全透明去掉它（xterm 不识别 'transparent'）
+    overviewRulerBorder: '#00000000',
+    ...(dark ? ANSI_DARK : ANSI_LIGHT),
+  };
+}
+
+/**
+ * 适配某个标签的行列数并把新尺寸同步给它的 PTY（只有当前激活且可见的标签能测量）
+ * @param {Object|null} tab
+ * @param {boolean} [force] 是否强制发送（全屏切换 / 首次连接）
+ * @returns {{ cols: number, rows: number }|null}
+ */
+function fitTab(tab, force = false) {
+  if (!tab?.term || !tab.fitAddon || !isOpen() || tab !== activeTab()) return null;
+  try {
+    tab.fitAddon.fit();
+  } catch {
+    return null;
+  }
+  const size = { cols: tab.term.cols, rows: tab.term.rows };
+  if (tab.socket && (force || !tab.lastSize || size.cols !== tab.lastSize.cols || size.rows !== tab.lastSize.rows)) {
+    tab.socket.resize(size.cols, size.rows);
+    tab.lastSize = size;
+  }
+  return size;
+}
+
+function scheduleFit() {
+  if (fitTimer) return;
+  fitTimer = setTimeout(() => {
+    fitTimer = null;
+    fitTab(activeTab());
+  }, 80);
+}
+
+/* ==================== 会话连接 ==================== */
+
+async function ensureContext() {
+  if (ctx) return ctx;
+  return refreshContext();
+}
+
+async function refreshContext() {
+  const token = ++contextToken;
+  const next = await getTerminalContext();
+  if (token !== contextToken) return ctx;
+  ctx = next;
+  updateHeader();
+  return ctx;
+}
+
+function updateHeader() {
+  if (!dom.agentName) return;
+  dom.agentName.textContent = ctx?.agentName || t('terminal.noAgent');
+  dom.agentName.title = ctx
+    ? [ctx.agentName, ctx.shell, ctx.workdir].filter(Boolean).join(' · ')
+    : t('terminal.agentUnavailable');
+}
+
+function setTabStatus(tab, kind) {
+  if (!tab) return;
+  tab.status = kind;
+  if (tab.tabEl) tab.tabEl.dataset.status = kind;
+  if (tab === activeTab()) updateStatusFromActive();
+}
+
+/** 头部状态跟随当前激活标签 */
+function updateStatusFromActive() {
+  const kind = activeTab()?.status || 'disconnected';
+  if (!dom.status) return;
+  dom.status.classList.toggle('connected', kind === 'connected');
+  // 安装依赖期间复用 connecting 的脉冲圆点
+  dom.status.classList.toggle('connecting', kind === 'connecting' || kind === 'installing');
+  dom.status.classList.toggle('disconnected', kind === 'disconnected');
+  dom.statusText.textContent = kind === 'connected'
+    ? t('terminal.statusConnected')
+    : kind === 'installing'
+      ? t('terminal.statusInstalling')
+      : kind === 'connecting'
+        ? t('terminal.statusConnecting')
+        : t('terminal.statusDisconnected');
+}
+
+/* ==================== 标签管理 ==================== */
+
+function activeTab() {
+  return tabs.find(item => item.id === activeTabId) || null;
+}
+
+function currentSessionId() {
+  return state.activeSessionId || null;
+}
+
+/** 同会话内的第几个终端，用于生成「目录名 (2)」这样的标题 */
+function tabTitleFor(cwd, sessionId) {
+  const base = String(cwd || '').split(/[\\/]/).filter(Boolean).pop() || t('terminal.title');
+  const same = tabs.filter(item => item.sessionId === (sessionId ?? null)).length;
+  return same > 0 ? `${base} (${same + 1})` : base;
+}
+
+/**
+ * 新建一个标签：独立 xterm + 独立容器，并挂进标签栏
+ * @param {{ cwd?: string, sessionId?: string|null, termId?: string|null }} [opts]
+ * @returns {Object} tab
+ */
+function createTab({ cwd = '', sessionId = null, termId = null } = {}) {
+  const id = `tab_${++tabSeq}`;
+  const el = document.createElement('div');
+  el.className = 'terminal-xterm';
+  el.innerHTML = '<div class="xterm-host"></div>';
+  dom.stage.appendChild(el);
+
+  const tabEl = document.createElement('div');
+  tabEl.className = 'terminal-tab';
+  tabEl.dataset.tabId = id;
+  tabEl.innerHTML = `
+    <i class="terminal-tab-dot"></i>
+    <span class="terminal-tab-title"></span>
+    <button class="terminal-tab-close" title="${t('terminal.tabCloseTitle')}">
+      <svg viewBox="0 0 16 16" fill="currentColor"><path d="M4.646 4.646a.5.5 0 0 1 .708 0L8 7.293l2.646-2.647a.5.5 0 0 1 .708.708L8.707 8l2.647 2.646a.5.5 0 0 1-.708.708L8 8.707l-2.646 2.647a.5.5 0 0 1-.708-.708L7.293 8 4.646 5.354a.5.5 0 0 1 0-.708z"/></svg>
+    </button>`;
+  dom.tabs.appendChild(tabEl);
+
+  const tab = {
+    id,
+    sessionId: sessionId ?? null,
+    cwd: cwd || '',
+    termId: termId || null,
+    title: tabTitleFor(cwd, sessionId),
+    term: null,
+    fitAddon: null,
+    el,
+    tabEl,
+    socket: null,
+    lastSize: null,
+    status: 'connecting',
+    connToken: 0,
+    installWatchId: 0,
+  };
+  tabEl.querySelector('.terminal-tab-title').textContent = tab.title;
+  tabEl.title = [tab.title, tab.cwd].filter(Boolean).join('\n');
+
+  tabEl.addEventListener('click', () => activateTab(tab));
+  tabEl.querySelector('.terminal-tab-close').addEventListener('click', (e) => {
+    e.stopPropagation();
+    closeTab(tab);
+  });
+
+  createTerminalForTab(tab);
+  tabs.push(tab);
+  setTabStatus(tab, 'connecting');
+  activateTab(tab);
+  return tab;
+}
+
+/**
+ * 激活标签：只切换可见性，不触碰连接
+ * @param {Object} tab
+ */
+function activateTab(tab) {
+  if (!tab) return;
+  activeTabId = tab.id;
+  for (const item of tabs) {
+    const on = item === tab;
+    item.el.classList.toggle('active', on);
+    item.tabEl.classList.toggle('active', on);
+  }
+  updateStatusFromActive();
+  updateSessionHint();
+  requestAnimationFrame(() => {
+    fitTab(tab, true);
+    tab.term?.focus();
+  });
+}
+
+/**
+ * 关闭标签：断开连接、回收代理端 PTY、销毁 xterm
+ * @param {Object} tab
+ */
+function closeTab(tab) {
+  if (!tab) return;
+  tab.connToken++;
+  tab.installWatchId++;
+  const current = tab.socket;
+  tab.socket = null;
+  try { current?.close(); } catch { /* 已关闭 */ }
+  if (tab.termId) closeTerminalSession(tab.termId).catch(() => {});
+  tab.termId = null;
+  try { tab.term?.dispose(); } catch { /* 已销毁 */ }
+  tab.el.remove();
+  tab.tabEl.remove();
+  tabs = tabs.filter(item => item !== tab);
+  if (activeTabId === tab.id) {
+    activeTabId = null;
+    const next = tabs[tabs.length - 1] || null;
+    if (next) activateTab(next);
+    else updateStatusFromActive();
+  }
+  updateSessionHint();
+  if (tabs.length === 0) closePanel();
+}
+
+/**
+ * 确保当前聊天会话有终端：已有标签则激活，没有则新建
+ * （面板重开时优先接管代理端仍在运行的该会话终端，避免重复建 shell）
+ * @returns {Promise<Object|null>}
+ */
+async function ensureTabForCurrentSession() {
+  const sessionId = currentSessionId();
+  const existing = tabs.find(item => item.sessionId === sessionId) || null;
+  if (existing) {
+    activateTab(existing);
+    if (!existing.socket) await connectTab(existing);
+    return existing;
+  }
+
+  let workdir = '';
+  try {
+    const info = await ensureContext();
+    workdir = info?.workdir || '';
+  } catch { /* 拿不到目录就交给代理端默认值 */ }
+
+  let termId = null;
+  try {
+    const list = await listTerminalSessions();
+    const found = list.find(item => item.alive && item.sessionId && item.sessionId === sessionId);
+    if (found) termId = found.termId;
+  } catch { /* 列表失败不影响新建 */ }
+
+  const tab = createTab({ cwd: workdir, sessionId, termId });
+  await connectTab(tab);
+  return tab;
+}
+
+/**
+ * 用户点「+」：以当前会话的工作目录新开一个终端（可以同会话开多个）
+ */
+async function newTabForCurrentSession() {
+  const sessionId = currentSessionId();
+  let workdir = '';
+  try {
+    const info = await ensureContext();
+    workdir = info?.workdir || '';
+  } catch { /* 同上 */ }
+  if (!isOpen()) {
+    dom.panel.classList.add('expanded');
+    clampPanelToViewport(dom.panel);
+  }
+  const tab = createTab({ cwd: workdir, sessionId });
+  await connectTab(tab);
+}
+
+/**
+ * 会话提示条：当前终端不属于「现在这个聊天会话」时，给一条轻提示 + 一键操作
+ * 不做任何自动切换/自动新建
+ */
+function updateSessionHint() {
+  if (!dom.hint) return;
+  const tab = activeTab();
+  const sessionId = currentSessionId();
+  dom.hint.textContent = '';
+  if (!tab || !sessionId || tab.sessionId === sessionId) {
+    dom.hint.classList.remove('visible');
+    return;
+  }
+
+  const hasTab = tabs.some(item => item.sessionId === sessionId);
+  const text = document.createElement('span');
+  text.textContent = hasTab ? t('terminal.hintOtherSessionHasTab') : t('terminal.hintOtherSession');
+
+  const btn = document.createElement('button');
+  btn.className = 'terminal-hint-action';
+  btn.textContent = hasTab ? t('terminal.hintSwitch') : t('terminal.hintNew');
+  btn.addEventListener('click', () => {
+    if (hasTab) {
+      const target = tabs.find(item => item.sessionId === sessionId);
+      if (target) activateTab(target);
+      return;
+    }
+    newTabForCurrentSession().catch(() => {});
+  });
+
+  dom.hint.appendChild(text);
+  dom.hint.appendChild(btn);
+  dom.hint.classList.add('visible');
+}
+
+/**
+ * 建立/复用某个标签的终端会话与 WebSocket 通道
+ * @param {Object} tab
+ * @param {boolean} [allowRetry] 复用旧会话失败时是否新建会话重试
+ */
+async function connectTab(tab, allowRetry = true) {
+  if (!tab || tab.socket || !isOpen()) return;
+  const token = ++tab.connToken;
+
+  setTabStatus(tab, 'connecting');
+  let info = null;
+  try {
+    info = await ensureContext();
+  } catch {
+    info = null;
+  }
+  if (token !== tab.connToken) return;
+  if (!info) {
+    setTabStatus(tab, 'disconnected');
+    tab.term?.writeln(`\x1b[31m${t('terminal.agentNotPaired')}\x1b[0m`);
+    return;
+  }
+
+  const size = fitTab(tab) || { cols: 80, rows: 24 };
+
+  try {
+    let wsUrl = null;
+    if (tab.termId) wsUrl = await buildTerminalWsUrl(tab.termId);
+    if (!wsUrl) {
+      const created = await createTerminalSession({ cwd: tab.cwd || info.workdir || undefined, cols: size.cols, rows: size.rows });
+      if (token !== tab.connToken) return;
+      tab.termId = created.termId;
+      wsUrl = created.wsUrl;
+    }
+    if (token !== tab.connToken) return;
+
+    tab.lastSize = null;
+    let instance = null;
+    instance = await openTerminalSocket(wsUrl, {
+      cols: size.cols,
+      rows: size.rows,
+      onOutput: data => tab.term?.write(data),
+      onExit: ({ exitCode }) => handleTabSessionExit(tab, token, instance, exitCode),
+      onClose: () => handleTabSocketClose(tab, token, instance),
+      onError: (err) => {
+        if (token !== tab.connToken) return;
+        tab.term?.writeln(`\r\n\x1b[31m${err.message}\x1b[0m`);
+      },
+    });
+    tab.socket = instance;
+    if (token !== tab.connToken) {
+      tab.socket?.close();
+      tab.socket = null;
+      return;
+    }
+    setTabStatus(tab, 'connected');
+    if (tab === activeTab()) tab.term?.focus();
+    fitTab(tab, true);
+  } catch (err) {
+    if (token !== tab.connToken) return;
+    tab.socket = null;
+    if (err?.code === 'pty_installing') {
+      // 代理端正在后台安装终端组件：就地轮询进度，装好后自动连上
+      watchDependencyInstall(tab, token);
+      return;
+    }
+    if (tab.termId && allowRetry) {
+      tab.termId = null;
+      tab.lastSize = null;
+      return connectTab(tab, false);
+    }
+    setTabStatus(tab, 'disconnected');
+    tab.term?.writeln(`\r\n\x1b[31m${err?.message || t('terminal.createFailed')}\x1b[0m`);
+  }
+}
+
+// 依赖安装进度轮询间隔与总等待上限
+const INSTALL_POLL_INTERVAL_MS = 1500;
+const INSTALL_WATCH_TIMEOUT_MS = 3 * 60 * 1000;
+
+/**
+ * 终端组件缺失时轮询安装进度，装好自动连接
+ * 避免「提示等待、让用户自己猜时间并手动重开」的体验
+ * @param {number} token 建立连接时的世代号
+ */
+async function watchDependencyInstall(tab, token) {
+  const watchId = ++tab.installWatchId;
+  const alive = () => watchId === tab.installWatchId && token === tab.connToken && isOpen() && tabs.includes(tab);
+  const startedAt = Date.now();
+  let lastElapsed = -1;
+
+  setTabStatus(tab, 'installing');
+  tab.term?.writeln(`\r\n\x1b[2m${t('terminal.installWaiting')}\x1b[0m`);
+
+  while (alive()) {
+    if (Date.now() - startedAt > INSTALL_WATCH_TIMEOUT_MS) {
+      tab.term?.writeln(`\r\x1b[2K\x1b[31m${t('terminal.installTimeout')}\x1b[0m`);
+      setTabStatus(tab, 'disconnected');
+      return;
+    }
+
+    const status = await getTerminalInstallStatus();
+    if (!alive()) return;
+
+    if (status?.done && status.success) {
+      tab.term?.writeln(`\r\x1b[2K\x1b[2m${t('terminal.installDone')}\x1b[0m`);
+      setTabStatus(tab, 'connecting');
+      tab.termId = null;
+      tab.lastSize = null;
+      return connectTab(tab);
+    }
+    if (status?.done && !status.success) {
+      tab.term?.writeln(`\r\x1b[2K\x1b[31m${status.error || t('terminal.installFailed')}\x1b[0m`);
+      setTabStatus(tab, 'disconnected');
+      return;
+    }
+
+    // 进度行原地刷新（EL 清行，避免文案长度变化留下残字）
+    const elapsed = Math.max(1, Math.round((Date.now() - startedAt) / 1000));
+    if (elapsed !== lastElapsed) {
+      lastElapsed = elapsed;
+      tab.term?.write(`\r\x1b[2K\x1b[2m${t('terminal.installElapsed', { seconds: elapsed })}\x1b[0m`);
+    }
+    await new Promise(resolve => setTimeout(resolve, INSTALL_POLL_INTERVAL_MS));
+  }
+}
+
+/**
+ * 回调是否属于该标签的当前连接：令牌与连接实例都要匹配
+ * 旧连接（例如 PTY 退出后残留的那条）迟到的关闭事件不能影响新连接
+ * @param {Object} tab
+ * @param {number} token
+ * @param {Object|null} instance
+ * @returns {boolean}
+ */
+function isCurrentSocket(tab, token, instance) {
+  return token === tab.connToken && !!instance && instance === tab.socket;
+}
+
+function handleTabSessionExit(tab, token, instance, exitCode) {
+  if (!isCurrentSocket(tab, token, instance)) return;
+  const closed = tab.socket;
+  tab.socket = null;
+  tab.termId = null;
+  tab.lastSize = null;
+  setTabStatus(tab, 'disconnected');
+  tab.term?.writeln(`\r\n\x1b[2m[${t('terminal.sessionEnded')} · exit ${exitCode}]\x1b[0m`);
+  // PTY 已退出，主动关闭这条 WebSocket，避免旧连接悬挂后迟到的关闭事件干扰新连接
+  try { closed?.close(); } catch { /* 已关闭 */ }
+}
+
+function handleTabSocketClose(tab, token, instance) {
+  if (!isCurrentSocket(tab, token, instance)) return;
+  tab.socket = null;
+  tab.lastSize = null;
+  setTabStatus(tab, 'disconnected');
+  tab.term?.writeln(`\r\n\x1b[2m[${t('terminal.disconnected')}]\x1b[0m`);
+}

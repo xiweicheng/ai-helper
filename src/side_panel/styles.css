@@ -20155,14 +20155,24 @@ body {
   width: 100%;
 }
 
-/* 矮窗口兜底：6 个入口（6×34 + 5×10 = 254px）可能挤压聊天区，
-   把槽高与间距一起压缩到 30/8（220px），保持等距且不重叠 */
+/* 矮窗口兜底：7 个入口（7×34 + 6×10 = 298px）可能挤压聊天区，
+   把槽高与间距一起压缩到 30/8（258px），保持等距且不重叠 */
 @media (max-height: 620px) {
   .side-rail {
     gap: 8px;
   }
   .side-rail-slot {
     height: 30px;
+  }
+}
+
+/* 极矮窗口：再压一档，避免 7 个入口溢出轨道 */
+@media (max-height: 540px) {
+  .side-rail {
+    gap: 4px;
+  }
+  .side-rail-slot {
+    height: 26px;
   }
 }
 
@@ -20173,12 +20183,14 @@ body {
 .side-rail .search-panel-toggle,
 .side-rail .todo-panel-toggle,
 .side-rail .schedule-panel-toggle,
+.side-rail .terminal-panel-toggle,
 .side-rail .workspace-panel,
 .side-rail .bookmark-panel,
 .side-rail .message-toc-panel,
 .side-rail .search-panel,
 .side-rail .todo-panel,
-.side-rail .schedule-panel {
+.side-rail .schedule-panel,
+.side-rail .terminal-panel {
   pointer-events: auto;
 }
 
@@ -20603,6 +20615,7 @@ body.voice-recording-active .input-container {
 .bookmark-panel.panel-fullscreen,
 .message-toc-panel.panel-fullscreen,
 .schedule-panel.panel-fullscreen,
+.terminal-panel.panel-fullscreen,
 .workspace-panel.panel-fullscreen {
   position: fixed;
   inset: 8px;
@@ -24087,3 +24100,381 @@ body.has-session-dock .chat-container {
   background: transparent; color: var(--text-secondary);
 }
 .welcome-example:hover { border-color: var(--brand-500); color: var(--text-primary); }
+
+/* ========== 终端（命令控制台） ========== */
+/* 形态对齐搜索/收藏：侧栏图标 + 浮层面板 + 全屏；代理未连接时整个容器隐藏 */
+.terminal-panel-container {
+  position: relative;
+  display: flex;
+  justify-content: flex-end;
+  width: 100%;
+  font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+}
+
+/* 入口按钮（与其余轨道入口同规格：品牌色 tinted + 右侧圆角） */
+.terminal-panel-toggle {
+  background: rgba(var(--brand-rgb), 0.14);
+  color: var(--brand-600);
+  border: none;
+  border-radius: 6px 0 0 6px;
+  padding: 8px 4px;
+  cursor: pointer;
+  font-size: 14px;
+  box-shadow: -1px 1px 4px rgba(var(--overlay-rgb), 0.12);
+  transition: all 0.3s ease;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.terminal-panel-toggle:hover {
+  background: rgba(var(--brand-rgb), 0.24);
+  box-shadow: -2px 2px 8px rgba(var(--brand-rgb), 0.2);
+}
+
+.terminal-panel-toggle svg {
+  width: 16px;
+  height: 16px;
+}
+
+/* 浮层面板：固定定位在视口右侧，避免被入口槽位（34px 高）当作 top 的包含块，
+   否则锚定在轨道底部的入口会把 520px 高的面板顶到视口下沿之外 */
+.terminal-panel {
+  position: fixed;
+  right: 34px;
+  top: 50%;
+  /* --clamp-y 为打开时的视口夹取偏移（见 utils.js clampPanelToViewport） */
+  transform: translateY(calc(-50% + var(--clamp-y, 0px))) translateX(8px);
+  background: rgba(var(--surface-rgb), 1);
+  backdrop-filter: blur(20px);
+  -webkit-backdrop-filter: blur(20px);
+  border-radius: 12px;
+  border: 1px solid var(--border-strong);
+  box-shadow: 0 8px 32px rgba(var(--overlay-rgb), 0.18);
+  opacity: 0;
+  visibility: hidden;
+  transition: opacity 0.25s ease, visibility 0.25s ease, transform 0.25s ease;
+  width: min(420px, calc(100vw - 68px));
+  height: min(60vh, 520px);
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+}
+
+.terminal-panel.expanded {
+  opacity: 1;
+  visibility: visible;
+  transform: translateY(calc(-50% + var(--clamp-y, 0px))) translateX(0);
+}
+
+/* 全屏时铺满侧边面板视口，输出区自动撑高；
+   transform 必须显式清零：本规则与 .expanded 同优先级且在其后，才能压住 translateY(-50%) */
+.terminal-panel.panel-fullscreen {
+  display: flex;
+  top: 8px;
+  right: 8px;
+  bottom: 8px;
+  left: 8px;
+  width: auto;
+  height: auto;
+  transform: none;
+}
+
+.terminal-panel.panel-fullscreen .terminal-output {
+  flex: 1 1 auto;
+}
+
+.terminal-panel-header {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 10px 12px;
+  border-bottom: 1px solid var(--border-subtle);
+  background: var(--bg-subtle);
+  border-radius: 8px 8px 0 0;
+  flex-shrink: 0;
+}
+
+.terminal-panel-title {
+  font-weight: 600;
+  color: var(--text-primary);
+  font-size: 13px;
+}
+
+.terminal-agent-name {
+  font-size: 11px;
+  color: var(--text-tertiary);
+  max-width: 92px;
+  min-width: 0;
+  flex: 0 1 auto;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.terminal-status {
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 10px;
+  color: var(--text-tertiary);
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.terminal-status-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--text-tertiary);
+  flex-shrink: 0;
+}
+
+.terminal-status.connected .terminal-status-dot {
+  background: var(--success-500);
+}
+
+.terminal-status.connecting .terminal-status-dot {
+  background: var(--warning-500, var(--warning-text-soft));
+  animation: terminal-status-pulse 1.2s ease-in-out infinite;
+}
+
+.terminal-status.disconnected .terminal-status-dot {
+  background: var(--text-tertiary);
+}
+
+@keyframes terminal-status-pulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.3; }
+}
+
+.terminal-icon-btn,
+.terminal-panel-close-btn {
+  width: 22px;
+  height: 22px;
+  border: none;
+  border-radius: 4px;
+  background: transparent;
+  cursor: pointer;
+  color: var(--text-tertiary);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  flex-shrink: 0;
+  transition: all 0.2s;
+}
+
+.terminal-icon-btn:hover,
+.terminal-panel-close-btn:hover {
+  color: var(--text-primary);
+  background: var(--border-subtle);
+}
+
+.terminal-icon-btn svg {
+  width: 14px;
+  height: 14px;
+}
+
+.terminal-panel-close-btn svg {
+  width: 14px;
+  height: 14px;
+}
+
+.terminal-stop-btn {
+  color: var(--danger-500);
+}
+
+/* xterm 终端：撑满面板内容区。
+   结构：.terminal-xterm（带 padding，提供视觉留白）> .xterm-host（无 padding，xterm 挂载点）。
+   FitAddon 测量的是 xterm 挂载元素的父级（即 .xterm-host）的高度；若把 padding 加在被测量的父级上，
+   在全局 box-sizing:border-box 下 getComputedStyle().height 会包含 padding，导致多算行数、底部溢出被 overflow:hidden 裁切。
+   因此 padding 留在外层 .terminal-xterm，.xterm-host 保持无 padding，使测量高度 = 实际可用内容高度。
+   右侧：xterm 通过 overviewRuler.width（terminal-panel.js 中设为 6）预留滚动条槽位；
+   padding-right 取 8px，使右侧总留白 = 6 + 8 = 14px，与左侧 14px 视觉对称。
+   滚动条：xterm 6.x 用 VS Code 自定义滚动条组件（.xterm-scrollable-element > .scrollbar），
+   其宽度由 overviewRuler.width、颜色由 theme.scrollbar* 控制。viewport 上的原生滚动条必须隐藏，
+   否则系统经典滚动条会在右下角留下一块异色 corner 区域。 */
+/* 多终端标签栏：标签可横向滚动，不换行 */
+.terminal-tabs {
+  display: flex;
+  align-items: stretch;
+  gap: 2px;
+  padding: 4px 8px 0;
+  background: var(--bg-subtle);
+  border-bottom: 1px solid var(--border-subtle);
+  overflow-x: auto;
+  flex-shrink: 0;
+  scrollbar-width: none;
+}
+
+.terminal-tabs::-webkit-scrollbar {
+  display: none;
+}
+
+.terminal-tab {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  max-width: 140px;
+  flex-shrink: 0;
+  padding: 4px 6px 4px 8px;
+  border: 1px solid transparent;
+  border-bottom: none;
+  border-radius: 6px 6px 0 0;
+  font-size: 11px;
+  color: var(--text-secondary);
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background 0.15s, color 0.15s;
+}
+
+.terminal-tab:hover {
+  background: var(--border-subtle);
+}
+
+.terminal-tab.active {
+  background: var(--bg-surface);
+  border-color: var(--border-subtle);
+  color: var(--text-primary);
+}
+
+.terminal-tab-title {
+  max-width: 96px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.terminal-tab-dot {
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--text-tertiary);
+  flex-shrink: 0;
+}
+
+.terminal-tab[data-status="connected"] .terminal-tab-dot {
+  background: var(--success-500);
+}
+
+.terminal-tab[data-status="connecting"] .terminal-tab-dot,
+.terminal-tab[data-status="installing"] .terminal-tab-dot {
+  background: var(--warning-500, var(--warning-text-soft));
+  animation: terminal-status-pulse 1.2s ease-in-out infinite;
+}
+
+.terminal-tab-close {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 14px;
+  height: 14px;
+  padding: 0;
+  border: none;
+  border-radius: 3px;
+  background: transparent;
+  color: var(--text-tertiary);
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.terminal-tab-close:hover {
+  background: var(--border-default);
+  color: var(--text-primary);
+}
+
+.terminal-tab-close svg {
+  width: 9px;
+  height: 9px;
+}
+
+/* 会话提示条：当前终端不属于当前聊天会话时出现，不做任何自动切换 */
+.terminal-session-hint {
+  display: none;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 12px;
+  font-size: 11px;
+  color: var(--text-secondary);
+  background: var(--bg-subtle);
+  border-bottom: 1px solid var(--border-subtle);
+  flex-shrink: 0;
+}
+
+.terminal-session-hint.visible {
+  display: flex;
+}
+
+.terminal-hint-action {
+  margin-left: auto;
+  padding: 2px 8px;
+  border: 1px solid var(--border-default);
+  border-radius: 10px;
+  background: var(--bg-surface);
+  color: var(--brand-600);
+  font-size: 11px;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.terminal-hint-action:hover {
+  background: var(--border-subtle);
+}
+
+/* 标签容器：每个标签绝对定位铺满，只有 active 的显示 */
+.terminal-stage {
+  position: relative;
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: hidden;
+}
+
+/* xterm 终端：撑满面板内容区。
+   结构：.terminal-xterm（带 padding，提供视觉留白）> .xterm-host（无 padding，xterm 挂载点）。
+   FitAddon 测量的是 xterm 挂载元素的父级（即 .xterm-host）的高度；若把 padding 加在被测量的父级上，
+   在全局 box-sizing:border-box 下 getComputedStyle().height 会包含 padding，导致多算行数、底部溢出被 overflow:hidden 裁切。
+   因此 padding 留在外层 .terminal-xterm，.xterm-host 保持无 padding，使测量高度 = 实际可用内容高度。
+   右侧：xterm 通过 overviewRuler.width（terminal-panel.js 中设为 6）预留滚动条槽位；
+   padding-right 取 8px，使右侧总留白 = 6 + 8 = 14px，与左侧 14px 视觉对称。
+   滚动条：xterm 6.x 用 VS Code 自定义滚动条组件（.xterm-scrollable-element > .scrollbar），
+   其宽度由 overviewRuler.width、颜色由 theme.scrollbar* 控制。viewport 上的原生滚动条必须隐藏，
+   否则系统经典滚动条会在右下角留下一块异色 corner 区域。 */
+.terminal-xterm {
+  position: absolute;
+  inset: 0;
+  display: none;
+  padding: 10px 8px 10px 14px;
+  background: var(--bg-surface);
+  overflow: hidden;
+}
+
+.terminal-xterm.active {
+  display: block;
+}
+
+.terminal-xterm .xterm-host {
+  height: 100%;
+  position: relative;
+}
+
+.terminal-xterm .xterm {
+  height: 100%;
+}
+
+/* 隐藏 viewport 原生滚动条及 corner（滚动由 xterm 自定义滚动条负责，wheel 事件不受影响） */
+.terminal-xterm .xterm-viewport {
+  background: transparent !important;
+  scrollbar-width: none;
+}
+
+.terminal-xterm .xterm-viewport::-webkit-scrollbar {
+  display: none;
+}
+
+/* 自定义滚动条滑块圆角，与 .agent-list-scroll 的 3px 圆角一致 */
+.terminal-xterm .xterm-scrollable-element > .scrollbar > .slider {
+  border-radius: 3px;
+}
+
+

@@ -21,6 +21,7 @@ import { isInSelectionScope } from './selection-scope.js';
 import { initSearchPanel } from './search-panel.js';
 import { initSchedulePanel } from './schedule-panel.js';
 import { initWorkspacePanel, updateWorkspacePanelVisibility, resetAndRefreshWorkspace, attachFilesForQuestion } from './workspace-panel.js';
+import { initTerminalPanel, updateTerminalPanelVisibility, resetTerminalContext } from './terminal-panel.js';
 import { loadBookmarks } from './bookmark-manager.js';
 import { loadTodos } from './todo-manager.js';
 import { initTodoPanel } from './todo-panel.js';
@@ -1444,8 +1445,9 @@ async function updateAgentIndicator(platformInfo, skipPing = false) {
     }
   }
 
-  // 同步更新工作目录面板入口可见性
+  // 同步更新工作目录与终端面板入口可见性（代理未连接时都隐藏）
   updateWorkspacePanelVisibility(connected);
+  updateTerminalPanelVisibility(connected);
   // 目录 chip 与连接态/代理信息绑定，一起刷新
   updateWorkdirTag();
   // 自动检测兼容区间内的新版本（内部 1h 缓存，老代理 404 时静默）
@@ -2445,6 +2447,7 @@ document.addEventListener('DOMContentLoaded', async () => {
               updateFileInputVisibility();
               refreshToolPopupIfOpen();
               resetAndRefreshWorkspace();
+              resetTerminalContext(t('terminal.agentSwitched'));
               return;
             }
 
@@ -2528,6 +2531,7 @@ document.addEventListener('DOMContentLoaded', async () => {
           refreshToolPopupIfOpen();
           // 代理切换后重置并刷新工作目录
           resetAndRefreshWorkspace();
+          resetTerminalContext(t('terminal.agentSwitched'));
         })();
       }
     }
@@ -5064,6 +5068,7 @@ document.addEventListener('DOMContentLoaded', async () => {
   initSchedulePanel();
   initAgentDropdown();
   initWorkspacePanel();
+  initTerminalPanel();
   initVersionInfo();
   // 收藏加载完成后刷新所有消息的收藏按钮状态（消息可能先于收藏加载渲染）
   const { updateBookmarkButtons, updateBookmarkBadge } = await import('./bookmark-panel.js');

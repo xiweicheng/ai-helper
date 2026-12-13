@@ -1,4 +1,4 @@
-// agent/src/optional-deps.js - 可选依赖（RAG 知识库 / ASR 语音输入）的隔离安装目录与加载入口
+// agent/src/optional-deps.js - 可选依赖（RAG 知识库 / ASR 语音输入 / 终端 PTY）的隔离安装目录与加载入口
 //
 // 为什么需要隔离（2026-12）：
 //   RAG/ASR 依赖原先以 `npm install --no-save` 装在代理包自身的 node_modules 里。升级执行
@@ -7,10 +7,11 @@
 //   200-300MB，网络不通/安装失败还会把服务带坏。
 //
 //   现在改为独立根目录（默认 ~/.ai-helper-agent/deps/<component>）：
-//     rag/  ← package.json（ragDependencies 清单 + overrides）+ node_modules
-//     asr/  ← package.json（asrDependencies 清单）+ node_modules
+//     rag/       ← package.json（ragDependencies 清单 + overrides）+ node_modules
+//     asr/       ← package.json（asrDependencies 清单）+ node_modules
+//     terminal/  ← package.json（terminalDependencies 清单）+ node_modules
 //   代理包升级只替换全局包目录，不会触碰这里；每个目录有自己的清单，npm install 只在该
-//   目录内增量执行，已装依赖不会被重复下载或删除。两个组件互不共用目录，也不再互相清理。
+//   目录内增量执行，已装依赖不会被重复下载或删除。各组件互不共用目录，也不再互相清理。
 //
 // 加载约定：所有可选依赖都经 resolveOptional / loadOptionalSync / importOptional 加载。
 // 独立目录尚未安装时（开发环境、迁移前的旧安装位置）回落到包自身 node_modules，
@@ -41,8 +42,8 @@ export function getOptionalDepsRoot() {
 }
 
 /**
- * 单个组件的依赖目录（'rag' | 'asr'）
- * @param {'rag'|'asr'} component
+ * 单个组件的依赖目录（'rag' | 'asr' | 'terminal'）
+ * @param {'rag'|'asr'|'terminal'} component
  * @returns {string}
  */
 export function getComponentDepsDir(component) {
@@ -51,7 +52,7 @@ export function getComponentDepsDir(component) {
 
 /**
  * 单个组件的清单文件路径（也是安装根项目的 package.json）
- * @param {'rag'|'asr'} component
+ * @param {'rag'|'asr'|'terminal'} component
  * @returns {string}
  */
 export function getComponentManifestPath(component) {
@@ -72,16 +73,18 @@ function readAgentPackageJson() {
 
 /**
  * 组件清单字段名
- * @param {'rag'|'asr'} component
- * @returns {'ragDependencies'|'asrDependencies'}
+ * @param {'rag'|'asr'|'terminal'} component
+ * @returns {'ragDependencies'|'asrDependencies'|'terminalDependencies'}
  */
 function dependencyField(component) {
-  return component === 'asr' ? 'asrDependencies' : 'ragDependencies';
+  if (component === 'asr') return 'asrDependencies';
+  if (component === 'terminal') return 'terminalDependencies';
+  return 'ragDependencies';
 }
 
 /**
- * 读取组件依赖清单（单一事实来源：包自身 package.json 的 ragDependencies / asrDependencies）
- * @param {'rag'|'asr'} component
+ * 读取组件依赖清单（单一事实来源：包自身 package.json 的 ragDependencies / asrDependencies / terminalDependencies）
+ * @param {'rag'|'asr'|'terminal'} component
  * @returns {Array<[string, string]>} [name, spec] 二元组
  */
 export function getComponentSpecs(component) {
@@ -134,7 +137,7 @@ export function writeComponentManifest(component) {
 
 /**
  * 组件目录的 require（解析与加载基准 = 该目录的 package.json）
- * @param {'rag'|'asr'} component
+ * @param {'rag'|'asr'|'terminal'} component
  * @returns {NodeRequire}
  */
 export function getComponentRequire(component) {
@@ -147,7 +150,7 @@ export function getComponentRequire(component) {
  * 独立目录存在时它是**权威来源**：解析失败即失败（安装不完整 → 检测判不可用并引导重装），
  * 不再回落到其他位置，避免新旧两份依赖混用导致版本不一致。
  * 只有独立目录尚未创建时（开发环境 / 迁移前的旧安装位置）才回落到包自身 node_modules。
- * @param {'rag'|'asr'} component
+ * @param {'rag'|'asr'|'terminal'} component
  * @param {string} name
  * @returns {string}
  */
@@ -160,7 +163,7 @@ export function resolveOptional(component, name) {
 
 /**
  * 同步加载可选依赖（CJS 包：vectra / mammoth / pdf-parse / sherpa-onnx-node）
- * @param {'rag'|'asr'} component
+ * @param {'rag'|'asr'|'terminal'} component
  * @param {string} name
  * @returns {any}
  */

@@ -41,6 +41,9 @@
   "asrDependencies": {
     "sherpa-onnx-node": "^2.0.0"
   },
+  "terminalDependencies": {
+    "@homebridge/node-pty-prebuilt-multiarch": "^0.15.0"
+  },
   "overrides": {
     "onnxruntime-node": "~1.23.0"
   },

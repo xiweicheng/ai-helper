@@ -4780,3 +4780,97 @@ textarea {
   line-height: 1.6;
   opacity: 0.7;
 }
+
+/* ==================== 侧栏入口开关（单行胶囊组） ====================
+   7 个入口若各占一行垂直开关会占掉近 400px；改为可换行的胶囊组：
+   未选中=描边空芯，选中=品牌色淡底 + 实心对勾；常规宽度下一行排完，窄窗口自动换行。 */
+.side-rail-entry-head {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 10px;
+}
+
+.side-rail-entry-head label {
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.side-rail-entry-grid {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.side-rail-entry-grid .toggle-label {
+  display: inline-flex;
+  align-items: center;
+  margin: 0;
+  padding: 4px 8px;
+  border: 1px solid var(--border-default);
+  border-radius: 999px;
+  background: var(--bg-surface);
+  font-size: 12px;
+  line-height: 1.5;
+  transition: background 0.15s, border-color 0.15s, color 0.15s;
+}
+
+.side-rail-entry-grid .toggle-label:hover {
+  border-color: var(--border-strong);
+}
+
+/* 复用原生 checkbox 承载状态，但隐藏开关外观（仍可聚焦、可点击整块胶囊） */
+.side-rail-entry-grid .toggle-label input[type="checkbox"] {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.side-rail-entry-grid .toggle-label .toggle-text {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--text-secondary);
+  font-weight: 500;
+}
+
+/* 胶囊内的勾选框：未选中为空芯描边 */
+.side-rail-entry-grid .toggle-label .toggle-text::before {
+  content: '';
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 12px;
+  height: 12px;
+  border: 1px solid var(--border-strong);
+  border-radius: 3px;
+  font-size: 9px;
+  font-weight: 700;
+  line-height: 1;
+  color: transparent;
+  transition: background 0.15s, border-color 0.15s;
+}
+
+.side-rail-entry-grid .toggle-label:has(input:checked) {
+  border-color: rgba(var(--brand-rgb), 0.45);
+  background: rgba(var(--brand-rgb), 0.08);
+}
+
+.side-rail-entry-grid .toggle-label:has(input:checked) .toggle-text {
+  color: var(--brand-600);
+}
+
+.side-rail-entry-grid .toggle-label:has(input:checked) .toggle-text::before {
+  content: '✓';
+  border-color: var(--brand-fill);
+  background: var(--brand-fill);
+  color: var(--text-on-brand);
+}
+
+.side-rail-entry-grid .toggle-label:has(input:focus-visible) {
+  outline: 2px solid rgba(var(--brand-rgb), 0.45);
+  outline-offset: 2px;
+}
