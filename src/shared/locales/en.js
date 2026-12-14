@@ -704,6 +704,7 @@ export default {
   // Selection indicators
   selection: {
     clearSelection: 'Clear selected content',
+    disableSelection: 'Turn off text selection',
     page: '🌐 Page',
     clearPage: 'Clear page',
     clearMcp: 'Clear MCP service',

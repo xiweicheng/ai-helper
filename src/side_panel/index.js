@@ -5012,6 +5012,17 @@ document.addEventListener('DOMContentLoaded', async () => {
     });
   }
 
+  // 关闭划词功能：与「更多」菜单里的划词开关等价，走同一份 change 逻辑（状态、存储、清理选中）
+  const selectionDisableBtn = document.getElementById('selectionDisable');
+  if (selectionDisableBtn) {
+    selectionDisableBtn.addEventListener('click', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      const selectionToggle = document.getElementById('enableSelectionQueryBtn');
+      if (selectionToggle && selectionToggle.checked) selectionToggle.click();
+    });
+  }
+
   // 输入框输入时清除选中上下文
   userInput.addEventListener('input', () => {
   });

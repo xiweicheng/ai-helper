@@ -704,6 +704,7 @@ export default {
   // 选中内容指示器
   selection: {
     clearSelection: '取消选中内容',
+    disableSelection: '关闭划词',
     page: '🌐 网页',
     clearPage: '取消网页',
     clearMcp: '取消MCP服务',
