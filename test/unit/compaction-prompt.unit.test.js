@@ -97,4 +97,14 @@ describe('buildCompactionPrompt', () => {
     expect(zh).not.toContain('标签0-');
     expect(en).not.toContain('标签0-');
   });
+
+  test('素材超限时已有摘要条不参与淘汰（否则重复压缩丢早期结论）', () => {
+    const chunk = 'y'.repeat(MATERIAL_MAX_CHARS);
+    const material = [{ role: 'user', content: '【已有摘要】\nOLD-KEY-FACT' }];
+    for (let i = 0; i < 30; i++) material.push({ role: 'user', content: `标签${i}-` + chunk });
+    const prompt = buildCompactionPrompt(material);
+    expect(prompt).toContain('OLD-KEY-FACT');
+    expect(prompt).toContain('标签29-');
+    expect(prompt).not.toContain('标签0-');
+  });
 });

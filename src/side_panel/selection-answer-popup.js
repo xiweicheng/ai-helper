@@ -548,10 +548,12 @@ function handleTransferToChat() {
 
   // 动态导入避免循环依赖
   import('./chat-manager.js').then(({ addMessage }) => {
-    addMessage('user', questionContent, true, [], null, false, userMessage);
-    state.messageHistory.push({ role: 'user', content: userMessage, timestamp: new Date().toISOString() });
-    addMessage('assistant', assistantContent, true);
-    state.messageHistory.push({ role: 'assistant', content: assistantContent });
+    // messageId 取自 addMessage 的返回值，保证历史与 DOM 同 id；
+    // 缺 id 的消息一旦成为压缩点，压缩记录会永久失效
+    const { messageId: userMsgId } = addMessage('user', questionContent, true, [], null, false, userMessage);
+    state.messageHistory.push({ role: 'user', content: userMessage, messageId: userMsgId, timestamp: new Date().toISOString() });
+    const { messageId: assistantMsgId } = addMessage('assistant', assistantContent, true);
+    state.messageHistory.push({ role: 'assistant', content: assistantContent, messageId: assistantMsgId });
     import('./session-manager.js').then(({ saveCurrentSession }) => {
       saveCurrentSession();
     });

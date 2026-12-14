@@ -14,6 +14,7 @@
 // 不碰的东西：callApi 主监听、sendMessage 主链路、会话切换/队列接力逻辑。
 import logger from '../shared/logger.js';
 import { t } from '../shared/i18n.js';
+import { generateMessageId } from '../shared/utils.js';
 import state from './state.js';
 import { notifyGenerationEnded } from './generation-lifecycle.js';
 import {
@@ -391,9 +392,10 @@ async function _persistFinal(payload, sessionId, el) {
     resumable: payload.budgetEnded ? 'budget' : false,
   };
   if (!isError && el) {
-    entry.messageId = el.dataset.messageId || undefined;
     entry.htmlContent = el.dataset.htmlContent || el.outerHTML;
   }
+  // 错误消息也必须带 messageId：缺 id 的消息成为压缩点时，压缩记录会永久失效
+  entry.messageId = (el && el.dataset.messageId) || generateMessageId();
 
   if (state.activeSessionId === sessionId) {
     // 活动会话：同步进内存历史（刷新/切换回都会按它重建），DB 写入照常

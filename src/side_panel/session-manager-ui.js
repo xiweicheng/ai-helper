@@ -8,6 +8,7 @@ import { renderAgentSelector } from './agent-manager.js';
 import { getAgent } from './agent-store.js';
 import { renderToolsPopupList, updateCategoryBadges, updateToolsPopupTitle, updateToolsToggleState, applyRagToolIntroduction, getValidToolIdUniverse } from './tool-panel.js';
 import { showToast, focusMessageInView } from './utils.js';
+import { normalizeCompaction } from '../shared/context-usage.js';
 import {
   createSession,
   switchToSession,
@@ -2528,8 +2529,8 @@ async function reloadAfterDelete() {
   state.sessions = sessionsData.list;
   const active = sessionsData.list.find(s => s.id === sessionsData.activeSessionId);
   state.messageHistory = active ? (active.messageHistory || []) : [];
-  // 恢复会话级上下文压缩记录（无则置 null）
-  state.activeCompaction = active?.contextCompaction || null;
+  // 恢复会话级上下文压缩记录（无则置 null；缺锚点的废记录直接丢弃）
+  state.activeCompaction = normalizeCompaction(active?.contextCompaction);
   // 恢复新活跃会话的目录绑定（否则后续保存会把绑定抹掉）
   hydrateSessionWorkdir(active);
 

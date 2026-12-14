@@ -14,7 +14,7 @@ import { restoreChatScroll } from './scroll-memory.js';
 import { ICON_COPY_16, ICON_IMAGE_24, ICON_CLOCK_24, ICON_QUOTE_1024, ICON_EXPORT_1024, ICON_WORD_1024, ICON_PDF_1024, ICON_DROPDOWN_ARROW } from './icons.js';
 import { loadAndShowPrototype } from './ui-prototype.js';
 import { estimateTokens, estimateMessagesTokens, assessContextPressure, getContextWindow, trimMessagesByBudget, compressQuotedContext, pickApiFields } from '../shared/token-counter.js';
-import { selectHistoryForSend, applyCompactionInjection } from '../shared/context-usage.js';
+import { selectHistoryForSend, applyCompactionInjection, normalizeCompaction } from '../shared/context-usage.js';
 import { renderCompactionDivider, runCompaction, computeCurrentUsage } from './context-indicator.js';
 import { runAutoCompactionBeforeSend } from './auto-compaction.js';
 import { playCompletionFeedback, playFailureFeedback } from './completion-feedback.js';
@@ -430,8 +430,8 @@ async function _loadChatHistoryImpl() {
     const activeSession = sessionsData.list.find(s => s.id === sessionsData.activeSessionId);
     if (activeSession) {
       state.messageHistory = activeSession.messageHistory || [];
-      // 恢复会话级上下文压缩记录（无则置 null）
-      state.activeCompaction = activeSession.contextCompaction || null;
+      // 恢复会话级上下文压缩记录（无则置 null；缺锚点的废记录直接丢弃）
+      state.activeCompaction = normalizeCompaction(activeSession.contextCompaction);
       // 恢复会话级工作目录绑定：漏了这句，首次保存就会把库里的绑定写成 null
       hydrateSessionWorkdir(activeSession);
       notifySessionHydrated();

@@ -2,13 +2,15 @@
 import state from './state.js';
 import { t, registerTranslations } from '../shared/i18n.js';
 import { computeContextUsage, assembleCompactionMaterial } from '../shared/context-usage.js';
-import { estimateTokens, estimateMessagesTokens } from '../shared/token-counter.js';
+import { estimateTokens, estimateMessagesTokens, getContextWindow } from '../shared/token-counter.js';
+import { COMPACTION_OUTPUT_TOKENS } from '../shared/compaction-prompt.js';
 import { getSystemPrompt, formatTokenCount, formatTokenFull, showToast } from './utils.js';
 import { getCurrentAgentPrompt } from './agent-manager.js';
 import { saveCurrentSession } from './session-manager.js';
 import logger from '../shared/logger.js';
 import { resetAutoCompactionBackoff } from './auto-compaction.js';
 import { formatMarkdown, addCodeCopyButtons } from './markdown-render.js';
+import { generateMessageId } from '../shared/utils.js';
 
 registerTranslations('zh', {
   contextUsage: {
@@ -354,10 +356,23 @@ export async function runCompaction({ silent = false } = {}) {
   }
 
   const old = state.activeCompaction;
-  const { material, includedCount, hasOldSummary } = assembleCompactionMaterial(history, {
+  // 锚点依赖 messageId：老数据/后台兜底写入的消息可能没 id，先补齐再组素材，
+  // 否则锚点落空会让压缩记录一保存就判「压缩点已失效」
+  for (const m of history) {
+    if (!m.messageId) m.messageId = generateMessageId();
+  }
+  // 压缩请求本身也要塞进当前模型的上下文：窗口 - 摘要输出预留 - 安全余量 - 指令块，
+  // 超出预算时只压最旧的一段连续前缀，更新的消息继续原样下发（不会被无声丢掉）
+  const contextWindow = getContextWindow(state.currentModel, 0, state.customModelMap);
+  const materialBudgetTokens = Math.max(contextWindow - COMPACTION_OUTPUT_TOKENS - 2000 - 600, 2000);
+  const { material, includedCount, hasOldSummary, budgetTrimmed, coveredCount } = assembleCompactionMaterial(history, {
     maxMemoryMessages: state.chatConfig?.maxMemoryMessages ?? null,
     compaction: old,
+    materialBudgetTokens,
   });
+  if (budgetTrimmed > 0) {
+    logger.debug(`[ContextIndicator] material capped by model window: compacting oldest ${coveredCount}/${coveredCount + budgetTrimmed} messages (budget ${materialBudgetTokens} tokens)`);
+  }
   if (includedCount === 0) {
     if (!silent) showToast(t('contextUsage.nothingToCompactToast'), 'warning');
     return { success: false, reason: 'nothing_to_compact' };
@@ -403,13 +418,20 @@ export async function runCompaction({ silent = false } = {}) {
       return { success: false, reason: resp?.error || 'failed' };
     }
 
-    // 压缩点 = 被压缩素材的最后一条消息（历史最后一条）
-    const lastMsg = history[history.length - 1];
+    // 压缩点 = 摘要真正覆盖到的最后一条消息。
+    // 后台在超限重试时可能只压了素材里更靠前的一段，锚点必须跟着回退，
+    // 否则没被摘要覆盖的消息会被锚点挡在发送之外（等于静默丢上下文）。
+    const summaryOffset = hasOldSummary ? 1 : 0;
+    const materialMsgs = material.slice(summaryOffset);
+    const requested = Number.isFinite(resp.coveredMessageCount) ? resp.coveredMessageCount : materialMsgs.length;
+    const covered = Math.min(Math.max(requested, 1), materialMsgs.length);
+    const anchorMsg = materialMsgs[covered - 1];
+    const anchorId = anchorMsg?.messageId || history[history.length - 1]?.messageId;
     const summaryTokens = estimateTokens(resp.summary);
     state.activeCompaction = {
       summary: resp.summary,
-      upToMessageId: lastMsg?.messageId,
-      compressedCount: (old?.compressedCount || 0) + includedCount,
+      upToMessageId: anchorId,
+      compressedCount: (old?.compressedCount || 0) + covered,
       summaryTokens,
       savedTokens: Math.max(materialTokens - summaryTokens, 0),
       model: state.currentModel,

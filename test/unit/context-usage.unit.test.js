@@ -336,4 +336,37 @@ describe('assembleCompactionMaterial', () => {
     expect(r.hasOldSummary).toBe(false);
     expect(r.includedCount).toBe(76);
   });
+
+  test('模型窗口预算：只压最旧的一段连续前缀，更新的消息留待原样下发', () => {
+    const r = assembleCompactionMaterial(makeHistory(20), { materialBudgetTokens: 80 });
+    expect(r.includedCount).toBeLessThan(20);
+    expect(r.budgetTrimmed).toBe(20 - r.includedCount);
+    // 前缀语义：最早一条一定在素材里（会被摘要覆盖），最新一条一定不在（继续原样发送）
+    expect(r.material[0].content).toContain('这是第1条');
+    expect(r.material.some(m => m.content.includes('这是第20条'))).toBe(false);
+    // coveredCount 必须是前缀长度，调用方据此定位锚点
+    expect(r.coveredCount).toBe(r.includedCount);
+  });
+
+  test('模型窗口预算：素材带 messageId，供锚点定位', () => {
+    const r = assembleCompactionMaterial(makeHistory(3), { materialBudgetTokens: 1000 });
+    expect(r.material.map(m => m.messageId)).toEqual(['m1', 'm2', 'm3']);
+  });
+
+  test('模型窗口预算：已有摘要条不参与裁剪', () => {
+    const r = assembleCompactionMaterial(makeHistory(20), {
+      compaction: { summary: 'S1旧摘要内容', upToMessageId: 'm1', compressedCount: 1 },
+      materialBudgetTokens: 60,
+    });
+    expect(r.hasOldSummary).toBe(true);
+    expect(r.material[0].content).toContain('S1旧摘要内容');
+    expect(r.includedCount).toBeLessThan(19);
+    expect(r.budgetTrimmed).toBeGreaterThan(0);
+  });
+
+  test('未传预算时不做窗口裁剪（默认行为不变）', () => {
+    const r = assembleCompactionMaterial(makeHistory(20), {});
+    expect(r.budgetTrimmed).toBe(0);
+    expect(r.includedCount).toBe(20);
+  });
 });

@@ -7,6 +7,8 @@ import { removeDocImageSnapshot } from '../side_panel/doc-images.js';
 import state from '../side_panel/state.js';
 import logger from '../shared/logger.js';
 import { t, registerTranslations } from '../shared/i18n.js';
+import { generateMessageId } from '../shared/utils.js';
+import { normalizeCompaction } from '../shared/context-usage.js';
 import {
   bindSessionWorkdirRemote,
   getProxyAgentConfig,
@@ -590,8 +592,13 @@ export async function appendMessageToSession(sessionId, message) {
       resumed: entry.resumed || prev.resumed,
       resumable: entry.resumable !== undefined ? entry.resumable : prev.resumable,
     };
+    // 两侧都没有 id（老数据交叉写入）时补一个，避免合并结果仍然不可定位
+    if (!session.messageHistory[idx].messageId) {
+      session.messageHistory[idx].messageId = generateMessageId();
+    }
   } else {
-    session.messageHistory.push(entry);
+    // 新消息必须有 messageId：缺 id 的消息一旦成为压缩点，锚点会永久失效
+    session.messageHistory.push({ ...entry, messageId: entry.messageId || generateMessageId() });
   }
 
   session.updatedAt = new Date().toISOString();
@@ -645,8 +652,8 @@ export async function switchToSession(sessionId) {
 
   state.activeSessionId = sessionId;
   state.messageHistory = targetSession.messageHistory || [];
-  // 恢复会话级上下文压缩记录（无则置 null）
-  state.activeCompaction = targetSession.contextCompaction || null;
+  // 恢复会话级上下文压缩记录（无则置 null；缺锚点的废记录直接丢弃）
+  state.activeCompaction = normalizeCompaction(targetSession.contextCompaction);
   // 会话切换时从会话恢复 model/temperature
   // 如果会话绑定了 Agent，优先使用 Agent 配置；否则使用会话存储的值
   state.currentModel = targetSession.model || state.currentModel;
@@ -1270,19 +1277,32 @@ export async function duplicateSession(sourceSessionId, upToMessageId = null) {
   }
 
   // 完整复制消息历史，深拷贝避免引用共享；重新生成 messageId 避免冲突
-  const clonedMessages = srcMessages.map((msg) => ({
-    ...msg,
-    executionLog: Array.isArray(msg.executionLog) ? [...msg.executionLog] : [],
-    contextBubbles: Array.isArray(msg.contextBubbles) ? [...msg.contextBubbles] : undefined,
-    // 重新生成 messageId（遵循项目约定：所有消息必须有唯一 messageId）
-    messageId: 'msg_' + Date.now().toString(36) + '_' + Math.random().toString(36).substring(2, 8),
-  }));
+  // 压缩记录的锚点必须同步重映射：新会话里旧 id 找不到，会让每次发送都判「压缩点已失效」
+  const idMap = new Map();
+  const clonedMessages = srcMessages.map((msg) => {
+    const newMessageId = generateMessageId();
+    if (msg.messageId) idMap.set(msg.messageId, newMessageId);
+    return {
+      ...msg,
+      executionLog: Array.isArray(msg.executionLog) ? [...msg.executionLog] : [],
+      contextBubbles: Array.isArray(msg.contextBubbles) ? [...msg.contextBubbles] : undefined,
+      messageId: newMessageId,
+    };
+  });
+  // 新会话的压缩记录：锚点能重映射才保留（消息级分叉截断掉锚点则丢弃，
+  // 留着旧 id 只会让新会话永久显示「压缩点已失效」）
+  const sourceCompaction = source.contextCompaction || null;
+  const remappedAnchor = sourceCompaction?.upToMessageId ? idMap.get(sourceCompaction.upToMessageId) : undefined;
+  const clonedCompaction = sourceCompaction && remappedAnchor
+    ? { ...sourceCompaction, upToMessageId: remappedAnchor }
+    : undefined;
 
   const newSession = {
     ...source,
     id: newSessionId,
     title: `${source.title || t('session.newSession')} - ${t('session.forkSuffix')}`,
     messageHistory: clonedMessages,
+    contextCompaction: clonedCompaction,
     // 重置运行时状态
     isGenerating: false,
     lastExecutionLog: [],

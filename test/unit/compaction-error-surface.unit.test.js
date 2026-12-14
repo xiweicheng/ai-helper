@@ -108,3 +108,61 @@ describe('压缩失败原因上屏', () => {
     expect(r.error).not.toBe('empty_summary');
   });
 });
+
+describe('压缩素材超模型窗口的自愈重试', () => {
+  it('400 超限：降半素材重试一次，第二次成功则返回摘要', async () => {
+    let calls = 0;
+    const sentBodies = [];
+    vi.stubGlobal('fetch', vi.fn(async (url, options) => {
+      calls++;
+      sentBodies.push(JSON.parse(options.body));
+      if (calls === 1) {
+        return {
+          ok: false,
+          status: 400,
+          headers: { get: () => 'application/json' },
+          text: async () => '{"error":{"message":"context length exceeded"}}',
+        };
+      }
+      return {
+        ok: true,
+        status: 200,
+        headers: { get: () => 'application/json' },
+        json: async () => ({ choices: [{ message: { content: '结构化摘要' } }], usage: {} }),
+      };
+    }));
+    const longMaterial = [
+      { role: 'user', content: 'a'.repeat(200) },
+      { role: 'assistant', content: 'b'.repeat(200) },
+      { role: 'user', content: 'c'.repeat(200) },
+      { role: 'assistant', content: 'd'.repeat(200) },
+    ];
+    const r = await generateCompactionSummary({ material: longMaterial });
+    expect(r.success).toBe(true);
+    expect(r.summary).toBe('结构化摘要');
+    expect(calls).toBe(2);
+    // 第二次请求的素材更短（只保留最旧一半，保证锚点可以落在前缀末尾）
+    expect(sentBodies[1].messages[0].content.length).toBeLessThan(sentBodies[0].messages[0].content.length);
+    expect(sentBodies[1].messages[0].content).toContain('a'.repeat(200));
+    expect(sentBodies[1].messages[0].content).not.toContain('d'.repeat(200));
+    // 回报实际覆盖条数：侧边栏据此回退锚点，未覆盖消息不会被吞
+    expect(r.coveredMessageCount).toBe(2);
+  });
+
+  it('401 配置类错误不重试（重试只会白花钱）', async () => {
+    let calls = 0;
+    vi.stubGlobal('fetch', vi.fn(async () => {
+      calls++;
+      return {
+        ok: false,
+        status: 401,
+        headers: { get: () => 'application/json' },
+        text: async () => '{"error":{"message":"unauthorized"}}',
+      };
+    }));
+    const r = await generateCompactionSummary({ material });
+    expect(r.success).toBe(false);
+    expect(r.error).toContain('http_401');
+    expect(calls).toBe(1);
+  });
+});

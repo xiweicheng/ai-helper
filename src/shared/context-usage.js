@@ -10,6 +10,7 @@ import {
   OUTPUT_BUDGET,
 } from './token-counter.js';
 import { t, registerTranslations } from './i18n.js';
+import { OLD_SUMMARY_MARKER, MATERIAL_TOTAL_MAX_CHARS, sanitizeMaterialContent } from './compaction-prompt.js';
 
 registerTranslations('zh', {
   contextUsage: {
@@ -28,6 +29,18 @@ export const SAFETY_MARGIN = 2000;
 export const HISTORY_BUDGET_RATIO = 0.7;
 // 被裁消息规则摘要的注入上限（与 chat-manager.js 现行实现一致：1000 tokens ≈ 4000 字符）
 const SUMMARY_MAX_TOKENS = 1000;
+
+/**
+ * 过滤不可用的压缩记录。
+ * 没有锚点 ID 时无法定位"哪些消息已被摘要替代"（旧版本存在缺 messageId 的消息，
+ * 压缩点会落成 undefined），这类记录永远不可能生效，一律视为无压缩，
+ * 避免界面一直提示"压缩点已失效"却不给出可用入口。
+ * @param {{summary?: string, upToMessageId?: string}|null} compaction
+ * @returns {object|null}
+ */
+export function normalizeCompaction(compaction) {
+  return compaction && compaction.summary && compaction.upToMessageId ? compaction : null;
+}
 
 /**
  * 选择发送用历史消息（记忆层 → 窗口层 → 压缩层 → 预算层）
@@ -214,10 +227,10 @@ export function computeContextUsage({
 /**
  * 组装压缩素材（点击"压缩上下文"那一刻，按记忆设置窗口选出的全部携带内容）
  * - 素材 = 【已有摘要】条目（若有）+ 窗口内压缩点之后的消息
- * - 不经发送时预算裁剪（超长由提示词构建环节逐条截断），避免"被裁头部永久丢失"
+ * - 超长时只压"最旧的一段连续前缀"（见 materialBudgetTokens），更新的消息保持原样继续下发
  * - 当前输入框未发送的内容不参与压缩素材
  */
-export function assembleCompactionMaterial(history, { maxMemoryMessages = null, compaction = null } = {}) {
+export function assembleCompactionMaterial(history, { maxMemoryMessages = null, compaction = null, materialBudgetTokens = Number.POSITIVE_INFINITY } = {}) {
   const selection = selectHistoryForSend(history, {
     isolateChat: true,
     maxMemoryMessages,
@@ -226,14 +239,58 @@ export function assembleCompactionMaterial(history, { maxMemoryMessages = null, 
     currentMessage: null,
   });
 
-  const material = [];
   const hasOldSummary = !!(selection.compactionApplied && compaction?.summary);
-  if (hasOldSummary) {
-    material.push({ role: 'user', content: `【已有摘要】\n${compaction.summary}` });
-  }
+  const summaryContent = hasOldSummary ? `${OLD_SUMMARY_MARKER}\n${compaction.summary}` : null;
+  const messages = [];
   for (const m of selection.keptHistory) {
     const raw = stripImagesFromContent(m.content);
-    material.push({ role: m.role, content: typeof raw === 'string' ? raw : (JSON.stringify(raw ?? '') || '') });
+    messages.push({
+      role: m.role,
+      content: typeof raw === 'string' ? raw : (JSON.stringify(raw ?? '') || ''),
+      // 锚点定位靠它：压缩点必须落在"真正被摘要覆盖"的那条消息上
+      messageId: m.messageId || undefined,
+    });
   }
-  return { material, includedCount: selection.keptHistory.length, hasOldSummary };
+
+  // 模型窗口层：压缩请求本身也要塞进当前模型的上下文，超了会直接 400 / 返回空。
+  // 关键安全语义：超预算时只取"最旧的一段连续前缀"作为素材，锚点落在该前缀最后一条，
+  // 更旧的消息本来就在前缀里被摘要覆盖，更新的消息继续原样下发 —— 不允许从最旧侧丢弃，
+  // 否则被丢的消息既没进摘要、又会被锚点挡在发送之外，等于静默丢上下文。
+  let kept = messages;
+  let budgetTrimmed = 0;
+  if (Number.isFinite(materialBudgetTokens)) {
+    const summaryTokens = summaryContent ? estimateTokens(summaryContent) + 4 : 0;
+    const tokenBudget = Math.max(materialBudgetTokens - summaryTokens, 0);
+    // 同时受提示词字符上限约束：与后台 buildCompactionPrompt 同口径，
+    // 否则后台还会再裁一次，锚点就会指向并未被摘要覆盖的消息。
+    // 后台每行是 "[Role]\n" + 内容（≤11 字符前缀），这里按每条 +12、摘要条 +8 的
+    // 保守口径计数：面板算出来"塞得下"的，后台一定也算塞得下，绝不会从最旧侧再丢。
+    const summaryChars = summaryContent ? sanitizeMaterialContent(summaryContent).length + 8 : 0;
+    const charBudget = Math.max(MATERIAL_TOTAL_MAX_CHARS - summaryChars, 0);
+    const picked = [];
+    let usedTokens = 0;
+    let usedChars = 0;
+    for (const msg of messages) {
+      const tokens = estimateTokens(msg.content) + 4;
+      const chars = sanitizeMaterialContent(msg.content).length + 12;
+      if (picked.length > 0 && (usedTokens + tokens > tokenBudget || usedChars + chars > charBudget)) break;
+      picked.push(msg);
+      usedTokens += tokens;
+      usedChars += chars;
+    }
+    budgetTrimmed = messages.length - picked.length;
+    kept = picked;
+  }
+
+  const material = summaryContent
+    ? [{ role: 'user', content: summaryContent }, ...kept]
+    : kept;
+  return {
+    material,
+    includedCount: kept.length,
+    hasOldSummary,
+    budgetTrimmed,
+    // 被摘要覆盖的消息数（前缀长度）：调用方据此把锚点落在正确的那条消息上
+    coveredCount: kept.length,
+  };
 }

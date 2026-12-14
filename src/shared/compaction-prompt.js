@@ -5,6 +5,11 @@
 const MATERIAL_MAX_CHARS = 4000;
 // 素材总字符上限（超出时从最早素材开始丢弃，保留最近内容）
 const MATERIAL_TOTAL_MAX_CHARS = 80000;
+// 摘要请求的输出 token 上限：面板按模型窗口裁剪素材、后台发请求共用同一口径
+export const COMPACTION_OUTPUT_TOKENS = 2048;
+// 已有摘要条目的标记：素材首条带此前缀时必须优先保留，
+// 否则"从新到旧"裁剪会先把旧摘要丢掉，重复压缩就会丢早期结论
+export const OLD_SUMMARY_MARKER = '【已有摘要】';
 
 export { MATERIAL_MAX_CHARS, MATERIAL_TOTAL_MAX_CHARS };
 
@@ -67,17 +72,20 @@ export function buildCompactionPrompt(material, lang = 'zh') {
   });
 
   // 总长控制：从最新往旧保留，保证最近内容优先进入提示词
-  let total = 0;
+  // 已有摘要条（素材首条）不参与淘汰：它是更早历史的唯一载体，丢了等于永久失忆
+  const head = lines.length > 1 && lines[0].startsWith(`[User]\n${OLD_SUMMARY_MARKER}`) ? lines[0] : null;
+  const body = head ? lines.slice(1) : lines;
+  let total = head ? head.length : 0;
   const kept = [];
-  for (let i = lines.length - 1; i >= 0; i--) {
-    total += lines[i].length;
+  for (let i = body.length - 1; i >= 0; i--) {
+    total += body[i].length;
     if (total > MATERIAL_TOTAL_MAX_CHARS && kept.length > 0) break;
-    kept.unshift(lines[i]);
+    kept.unshift(body[i]);
   }
 
   const instructions = INSTRUCTIONS[lang] || INSTRUCTIONS.zh;
   return `${instructions}
 
 对话内容：
-${kept.join('\n\n')}`;
+${(head ? [head, ...kept] : kept).join('\n\n')}`;
 }

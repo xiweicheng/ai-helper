@@ -43,6 +43,15 @@ export function generateId() {
   return Date.now().toString(36) + Math.random().toString(36).substr(2);
 }
 
+/**
+ * 生成消息 ID
+ * 会话历史里的每条消息都必须带唯一 messageId：上下文压缩、分叉、删除、滚动定位都靠它定位。
+ * 缺 id 的消息一旦成为压缩点，压缩记录会永久判「锚点失效」。
+ */
+export function generateMessageId() {
+  return 'msg_' + Date.now().toString(36) + '_' + Math.random().toString(36).substring(2, 8);
+}
+
 export function deepClone(obj) {
   return JSON.parse(JSON.stringify(obj));
 }
