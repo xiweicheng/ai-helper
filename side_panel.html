@@ -935,7 +935,7 @@
         <div id="fileAtList"></div>
       </div>
     </div>
-    <!-- 输入区信息带：上下文占用 / 本会话工作目录 / 免责声明 / 模型名，同一行 flex 排布 -->
+    <!-- 输入区信息带：上下文占用 / 本会话工作目录 / 模型名，同一行 flex 排布 -->
     <div class="input-meta-band" id="inputMetaBand">
       <button id="contextUsageIndicator" class="context-usage-indicator" type="button" data-level="safe">
         <span class="context-usage-ring" aria-hidden="true"></span>
@@ -945,7 +945,11 @@
         <svg class="workdir-tag-icon" viewBox="0 0 24 24" width="10" height="10" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h3.6l2 2H19a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7z"/></svg>
         <span class="workdir-tag-name" id="workdirTagName"></span>
       </button>
-      <div class="input-disclaimer" data-i18n="input.aiDisclaimer">内容由 AI 生成，仅供参考</div>
+      <button id="workdirBranchTag" class="workdir-branch-tag" type="button" style="display: none;" aria-haspopup="dialog" aria-expanded="false">
+        <svg class="workdir-branch-tag-icon" viewBox="0 0 24 24" width="10" height="10" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="6" cy="5" r="2.2"/><circle cx="6" cy="19" r="2.2"/><circle cx="18" cy="8" r="2.2"/><path d="M6 7.2v9.6"/><path d="M18 10.2v1a4 4 0 0 1-4 4H6"/></svg>
+        <span class="workdir-branch-tag-name"></span>
+        <svg class="workdir-branch-tag-caret" viewBox="0 0 24 24" width="8" height="8" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>
+      </button>
       <button id="currentModelTag" class="current-model-tag" type="button"></button>
     </div>
     <div class="queue-strip" id="queueStrip" style="display:none;">

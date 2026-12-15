@@ -127,24 +127,47 @@ describe('请求链路按会话透传', () => {
 });
 
 describe('界面：信息带与目录 chip', () => {
-  test('信息带容器包住四个成员并含目录 chip', () => {
+  test('信息带容器包住三个成员并含目录 chip', () => {
     const html = readFileSync(join(ROOT, 'side_panel.html'), 'utf-8');
     expect(html).toMatch(/class="input-meta-band"/);
     expect(html).toMatch(/id="workdirTag"/);
     expect(html).toMatch(/id="workdirTagName"/);
-    // 四个成员都在信息带内部（顺序：上下文环 → 目录名 → 免责声明 → 模型名）
+    // 三个成员都在信息带内部（顺序：上下文环 → 目录名 → 模型名）
     const band = html.slice(html.indexOf('input-meta-band'), html.indexOf('id="queueStrip"'));
     expect(band).toMatch(/id="contextUsageIndicator"/);
     expect(band).toMatch(/id="workdirTag"/);
-    expect(band).toMatch(/class="input-disclaimer"/);
     expect(band).toMatch(/id="currentModelTag"/);
   });
 
-  test('窄屏降级断点：先压目录名，再隐藏免责声明，最后只留环', () => {
+  test('窄屏降级断点：目录 chip 靠 flex 收缩，窄屏只隐藏占比文字', () => {
     const css = readFileSync(join(ROOT, 'src/side_panel/styles.css'), 'utf-8');
     expect(css).toMatch(/\.input-meta-band\s*\{[^}]*display:\s*flex/);
-    expect(css).toMatch(/@media \(max-width: 520px\)\s*\{\s*\.workdir-tag\s*\{/);
-    expect(css).toMatch(/@media \(max-width: 460px\)\s*\{\s*\/\*[^*]*\*\/\s*\.input-disclaimer\s*\{\s*display:\s*none/);
+    // 目录/分支 chip 不再写死宽度上限：空白充足时完整展示，不足时按比例收缩
+    expect(css).toMatch(/\.workdir-tag\s*\{[^}]*flex:\s*0 1 auto/);
+    expect(css).not.toMatch(/\.workdir-tag\s*\{[^}]*max-width/);
+    expect(css).not.toMatch(/\.workdir-branch-tag\s*\{[^}]*max-width/);
     expect(css).toMatch(/@media \(max-width: 420px\)\s*\{[^}]*\.context-usage-percent\s*\{\s*display:\s*none/);
+  });
+});
+
+describe('分支 chip 与 Git 面板的状态同步', () => {
+  test('面板在分支/HEAD 变化时派发事件，chip 收到后强制刷新', () => {
+    const panel = readCode('src/side_panel/git-panel.js');
+    const chip = readCode('src/side_panel/workdir-git-tag.js');
+    // 事件名由 git-panel 导出、chip 直接复用，避免两处字符串漂移
+    expect(panel).toMatch(/export const GIT_STATE_CHANGED_EVENT = 'git-state-changed'/);
+    expect(chip).toMatch(/GIT_STATE_CHANGED_EVENT/);
+    // 面板侧：只在分支/HEAD 签名变化时派发，避免每次刷新都触发
+    expect(panel).toMatch(/buildHeadSignature\(state\.repo\)/);
+    expect(panel).toMatch(/new CustomEvent\(GIT_STATE_CHANGED_EVENT\)/);
+    // chip 侧：收事件后清缓存并强制取数，不算缓存
+    expect(chip).toMatch(/addEventListener\(GIT_STATE_CHANGED_EVENT/);
+    expect(chip).toMatch(/updateWorkdirBranchTag\(\{ workdir: ctx\.workdir, sessionId: ctx\.sessionId \}, true\)/);
+  });
+
+  test('chip 只保留一条状态缓存，不跨会话累积', () => {
+    const chip = readCode('src/side_panel/workdir-git-tag.js');
+    expect(chip).toMatch(/let cacheEntry = null/);
+    expect(chip).not.toMatch(/new Map\(\)/);
   });
 });

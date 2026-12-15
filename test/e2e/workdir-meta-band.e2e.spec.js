@@ -1,9 +1,9 @@
 // test/e2e/workdir-meta-band.e2e.spec.js - 输入区信息带的窄屏降级视觉验证
 //
-// 计划 §8 / §12 要求：侧边栏 520 / 460 / 400 / 320 四档下确认
-//   1) 信息带四个成员（上下文环 / 目录名 / 免责声明 / 模型名）不重叠、不溢出容器；
-//   2) 目录名过长时单行省略（chip 宽度受断点约束）；
-//   3) 免责声明在 ≤460px 隐藏，百分比文字在 ≤420px 隐藏（只留环）。
+// 要求：侧边栏 520 / 460 / 400 / 320 四档下确认
+//   1) 信息带三个成员（上下文环 / 目录名 / 模型名）不重叠、不溢出容器；
+//   2) 目录名宽度随空白伸缩：空间充足时完整展示，不足时单行省略；
+//   3) 百分比文字在 ≤420px 隐藏（只留环）。
 //
 // 用真实 side_panel.html 的输入区片段 + 真实 styles.css，避免手搓 DOM 与线上不一致。
 // 截图落在 test-results-probes/workdir-meta-band/（探针产物，不进仓库）。
@@ -72,7 +72,6 @@ function bandMetrics(page) {
       percent: rect(document.querySelector('.context-usage-percent')),
       workdir: rect(document.getElementById('workdirTag')),
       workdirName: rect(document.getElementById('workdirTagName')),
-      disclaimer: rect(document.querySelector('.input-disclaimer')),
       model: rect(document.getElementById('currentModelTag')),
     };
   });
@@ -96,8 +95,8 @@ for (const width of WIDTHS) {
     expect(m.band.top).toBeGreaterThanOrEqual(m.textarea.bottom - 1);
     expect(m.band.bottom).toBeLessThanOrEqual(m.container.bottom + 1);
 
-    // 四个成员按顺序横排、互不重叠
-    const order = [m.ring, m.workdir, m.disclaimer, m.model].filter((r) => r && r.visible);
+    // 三个成员按顺序横排、互不重叠
+    const order = [m.ring, m.workdir, m.model].filter((r) => r && r.visible);
     for (let i = 1; i < order.length; i += 1) {
       expect(order[i].left, `第 ${i} 项左边界应在上一项右侧`).toBeGreaterThanOrEqual(order[i - 1].right - 0.6);
     }
@@ -105,28 +104,22 @@ for (const width of WIDTHS) {
     await page.screenshot({ path: path.join(SHOT_DIR, `band-${width}.png`) });
   });
 
-  test(`侧边栏 ${width}px：目录名省略与断点降级`, async ({ page }) => {
+  test(`侧边栏 ${width}px：目录名随可用空间伸缩`, async ({ page }) => {
     await setup(page, width);
     const m = await bandMetrics(page);
 
-    // 目录 chip 可见且单行省略：内容被截断（scrollWidth > clientWidth）
+    // 目录 chip 可见，且不压到模型名
     expect(m.workdir.visible).toBe(true);
-    expect(m.workdir.width).toBeLessThanOrEqual(141);
-    expect(m.workdirName.scrollWidth).toBeGreaterThan(m.workdirName.clientWidth);
+    expect(m.workdir.right).toBeLessThanOrEqual(m.model.left + 0.6);
+    expect(m.model.visible).toBe(true);
     // 完整路径放在 title 里
     expect(await page.getAttribute('#workdirTag', 'title')).toContain(LONG_DIR);
 
-    if (width <= 520) {
-      expect(m.workdir.width).toBeLessThanOrEqual(111);
-    }
-    if (width <= 460) {
-      // 免责声明让位（保住目录名与模型名）
-      expect(m.disclaimer.display).toBe('none');
-      expect(m.workdir.visible).toBe(true);
-      expect(m.model.visible).toBe(true);
-    } else {
-      expect(m.disclaimer.visible).toBe(true);
-    }
+    // 宽度不再写死：空间充足时不省略，空间不足才单行省略
+    const truncated = m.workdirName.scrollWidth > m.workdirName.clientWidth + 1;
+    if (width >= 520) expect(truncated).toBe(false);
+    if (width <= 400) expect(truncated).toBe(true);
+
     if (width <= 420) {
       // 只留环，百分比文字隐藏
       expect(m.percent.display).toBe('none');

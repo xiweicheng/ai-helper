@@ -6170,20 +6170,6 @@ body {
 }
 .input-meta-band > * { pointer-events: auto; }
 
-/* 免责声明：吃掉中间全部剩余空间，文字居中省略；窄屏按断点整块隐藏 */
-.input-disclaimer {
-  flex: 1 1 auto;
-  min-width: 0;
-  text-align: center;
-  font-size: 10px;
-  line-height: 1;
-  color: var(--text-tertiary);
-  pointer-events: none;
-  user-select: none;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
 /* ========== 上下文占用指示器（信息带首位） ==========
    进度由图标本身的圆环承载：占用越高，彩色弧越长；颜色表达安全/预警/危险，
    文字保持中性色，避免整个指示器被染色后显得像状态链接。 */
@@ -6235,7 +6221,7 @@ body {
 .workdir-tag {
   flex: 0 1 auto;
   min-width: 0;
-  max-width: 140px;
+  /* 不设固定上限：空白充足时完整展示，空间不足时与分支 chip 一起按内容比例收缩 */
   display: inline-flex;
   align-items: center;
   gap: 4px;
@@ -6266,10 +6252,183 @@ body {
 /* 绑定目录已失效（被删除/改名/代理端注册表剪枝）：用警示色提示，不做静默回落 */
 .workdir-tag[data-invalid="true"] { color: var(--warning-500); }
 
+/* ========== 本会话 Git 分支 chip（紧邻工作目录 chip；点击就地切换仓库/分支） ========== */
+.workdir-branch-tag {
+  flex: 0 1 auto;
+  min-width: 0;
+  /* 同样不设固定上限，宽度随信息带剩余空间伸缩 */
+  /* 信息带 gap 是 8px：负 4px 让分支标签与目录名视觉上归为一组 */
+  margin-left: -4px;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 4px;
+  background: none;
+  border: none;
+  cursor: pointer;
+  font-size: 10px;
+  line-height: 1;
+  color: var(--text-tertiary);
+  border-radius: 4px;
+  transition: color 0.15s ease, background 0.15s ease;
+}
+
+.workdir-branch-tag:hover {
+  color: var(--text-secondary);
+  background: var(--bg-subtle);
+}
+
+.workdir-branch-tag svg { flex: none; }
+
+/* 展开指示：让「可点击切换」在静止态就可见，不必靠悬停猜 */
+.workdir-branch-tag-caret { opacity: 0.6; }
+
+.workdir-branch-tag:hover .workdir-branch-tag-caret { opacity: 1; }
+
+.workdir-branch-tag-name {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+/* 分支/仓库切换弹层：挂在 body 上向上展开，避免被输入区容器的 overflow 裁切 */
+.workdir-git-menu {
+  position: fixed;
+  z-index: 10002;
+  display: flex;
+  flex-direction: column;
+  background: var(--elev-surface);
+  border: 1px solid var(--border-default);
+  border-radius: 10px;
+  box-shadow: var(--elev-float);
+  font-size: 12px;
+  color: var(--text-primary);
+  overflow: hidden;
+  animation: tokenPopupFadeIn 0.15s ease-out;
+}
+
+.workdir-git-menu-head {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 9px 12px;
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.workdir-git-menu-title {
+  min-width: 0;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-primary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.workdir-git-menu-branch {
+  flex: none;
+  max-width: 45%;
+  margin-left: auto;
+  font-size: 11px;
+  color: var(--text-tertiary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.workdir-git-menu-body {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 6px;
+}
+
+.workdir-git-section-label {
+  padding: 6px 8px 4px;
+  font-size: 11px;
+  color: var(--text-tertiary);
+}
+
+.workdir-git-row {
+  width: 100%;
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 8px;
+  border: none;
+  background: none;
+  border-radius: 6px;
+  cursor: pointer;
+  font-size: 12px;
+  color: var(--text-primary);
+  text-align: left;
+}
+
+.workdir-git-row:hover { background: var(--bg-subtle); }
+.workdir-git-row.current { color: var(--brand-600); }
+
+.workdir-git-row-icon {
+  flex: none;
+  display: inline-flex;
+  color: var(--text-tertiary);
+}
+
+.workdir-git-row-icon svg { width: 12px; height: 12px; }
+
+.workdir-git-row-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.workdir-git-row-mark {
+  flex: none;
+  display: inline-flex;
+  color: var(--brand-500);
+}
+
+.workdir-git-row-mark svg { width: 12px; height: 12px; }
+
+.workdir-git-search-wrap { padding: 4px 6px 6px; }
+
+.workdir-git-search {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 5px 8px;
+  font-size: 12px;
+  border: 1px solid var(--border-default);
+  border-radius: 6px;
+  background: var(--bg-surface);
+  color: var(--text-primary);
+}
+
+.workdir-git-search:focus {
+  outline: none;
+  border-color: var(--brand-500);
+}
+
+.workdir-git-empty {
+  padding: 14px 8px;
+  text-align: center;
+  font-size: 12px;
+  color: var(--text-tertiary);
+}
+
+.workdir-git-hint {
+  padding: 2px 8px 4px;
+  font-size: 11px;
+  color: var(--text-tertiary);
+}
+
 /* ========== 当前模型名指示（信息带末位；点击打开模型设置） ========== */
 .current-model-tag {
   flex: none;
-  /* 免责声明隐藏后由 auto 外边距把模型名顶到右端；声明可见时无剩余空间，不起作用 */
+  /* auto 外边距把模型名顶到右端 */
   margin-left: auto;
   max-width: 40%;
   display: inline-block;
@@ -6295,17 +6454,9 @@ body {
 
 .context-usage-percent { font-variant-numeric: tabular-nums; }
 
-/* 窄屏降级（优先级：模型名 > 上下文环 > 目录名 > 免责声明） */
-@media (max-width: 520px) {
-  .workdir-tag { max-width: 110px; }
-}
-@media (max-width: 460px) {
-  /* 先牺牲免责声明，保住目录名与模型名 */
-  .input-disclaimer { display: none; }
-}
+/* 窄屏降级：模型名与上下文环优先，只隐藏占比文字 */
 @media (max-width: 420px) {
   .context-usage-percent { display: none; }
-  .workdir-tag { max-width: 96px; }
 }
 /* ========== 压缩分隔条（聊天区内） ========== */
 .compaction-divider {

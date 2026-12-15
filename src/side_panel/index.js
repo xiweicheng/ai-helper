@@ -31,6 +31,7 @@ import { newSession, closeCurrentSession } from './session-manager-ui.js';
 import { restoreChatScroll, saveChatScroll, scrollStorageKey } from './scroll-memory.js';
 import { initVersionInfo } from './version-info.js';
 import { initPanelContext } from './panel-context.js';
+import { initWorkdirBranchTag, updateWorkdirBranchTag, hideWorkdirBranchTag } from './workdir-git-tag.js';
 import logger from '../shared/logger.js';
 import { initI18n, applyI18n, subscribe, t, registerTranslations } from '../shared/i18n.js';
 import { playCompletionFeedback, playFailureFeedback } from './completion-feedback.js';
@@ -659,6 +660,7 @@ async function updateWorkdirTag() {
   const execEnabled = Array.isArray(state.enabledTools) && state.enabledTools.includes('agent_exec');
   if (state.agentPlatform?.connected !== true || !execEnabled) {
     el.style.display = 'none';
+    hideWorkdirBranchTag();
     return;
   }
   let resolved = null;
@@ -671,11 +673,14 @@ async function updateWorkdirTag() {
   const workdir = (resolved && resolved.workdir) || '';
   if (!workdir) {
     el.style.display = 'none';
+    hideWorkdirBranchTag();
     return;
   }
   el.style.display = '';
   const homeDir = state.agentPlatform?.homeDir || '';
   nameEl.textContent = formatWorkdirLabel(workdir, { homeDir });
+  // 分支 chip：同一份目录解析结果驱动，内部按「会话 + 目录」缓存 Git 状态
+  updateWorkdirBranchTag({ workdir, sessionId: sid });
   // 同会话任务执行中 / 队列非空：禁止切换（点击只提示，不弹窗）
   syncWorkdirTagLock();
   // 与代理端权威值比对。两种不一致要分开处理：
@@ -732,6 +737,9 @@ function initWorkdirTag() {
       await showSwitchWorkdirDialog({ sessionId: state.activeSessionId || null });
     });
   }
+  // 分支 chip 的点击与全局关闭只绑一次（DOM 已在信息带里）；必须在首次刷新前绑好，
+  // 否则首批 Git 状态可能在绑定前返回，chip 要等到下一次事件才出现
+  initWorkdirBranchTag();
   updateWorkdirTag();
   // 会话切换 / 本会话目录切换 / 代理切换 / 平台信息刷新都走这几条事件
   // 注意：新建会话(newSession)、删除后重建只派发 session-switched，没有 session-workdir-changed，

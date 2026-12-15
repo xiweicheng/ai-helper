@@ -73,6 +73,10 @@ import { showInputDialog } from './input-dialog.js';
 import { generateCommitMessage } from './commit-message-generator.js';
 import panelState from './state.js';
 
+// 分支/HEAD 发生变化时派发的全局事件：输入区分支 chip 订阅它并强制重新取数，
+// 避免「Git 面板已切分支、输入区还显示旧分支」
+export const GIT_STATE_CHANGED_EVENT = 'git-state-changed';
+
 registerTranslations('zh', {
   gitView: {
     tab: 'Git',
@@ -947,6 +951,8 @@ const state = {
   generatingCommit: false,
   autoRefreshTimer: null,
   lastStatusSignature: '',
+  // 上一次的「分支/HEAD」签名：只在真正变化时通知输入区 chip，避免每次刷新都触发
+  lastHeadSignature: '',
   commitHistoryMap: {},
   commitHistory: [],
   commitHistoryIndex: -1,
@@ -1028,6 +1034,31 @@ function rememberRepo(sessionId, repoRoot) {
   } catch {
     // 存储不可用时只是没有记忆，不影响 Git 操作
   }
+}
+
+/**
+ * 读取会话记住的仓库根（供输入区分支 chip 复用，保证两处选中一致）
+ */
+export function getRememberedRepo(sessionId) {
+  return readRememberedRepo(sessionId);
+}
+
+/**
+ * 写入会话记住的仓库根（输入区分支 chip 切换仓库时调用）
+ */
+export function setRememberedRepo(sessionId, repoRoot) {
+  rememberRepo(sessionId, repoRoot);
+}
+
+/**
+ * 输入区分支 chip 切换仓库后同步 Git 视图：
+ * 面板没开着时只落记忆（下次打开自动对齐），开着时立即切过去。
+ */
+export function syncGitRepoFromChip(repoRoot) {
+  const sid = panelState.activeSessionId || '';
+  rememberRepo(sid, repoRoot);
+  if (!isGitMode()) return;
+  selectRepo(repoRoot);
 }
 
 /**
@@ -1470,6 +1501,13 @@ export async function loadGitStatus(options = {}) {
         rememberRepo(requestSessionId, state.repo.root);
       }
     }
+    // 分支/HEAD 有变化（切分支、提交、合并等最终都会刷新到这里）才通知输入区 chip，
+    // 首次加载只记签名，避免面板刚打开就白跑一次请求
+    const headSignature = buildHeadSignature(state.repo);
+    if (state.lastHeadSignature && headSignature !== state.lastHeadSignature) {
+      document.dispatchEvent(new CustomEvent(GIT_STATE_CHANGED_EVENT));
+    }
+    state.lastHeadSignature = headSignature;
     state.branchesRemotes = Array.isArray(result.remotes) ? result.remotes : [];
     setCommitHistoryRepo(state.repo ? state.repo.root : '');
 
@@ -2682,9 +2720,9 @@ function renderDiffHtml(text, options = {}) {
 }
 
 /**
- * 自定义确认弹窗（不使用浏览器原生 confirm）
+ * 自定义确认弹窗（不使用浏览器原生 confirm）；输入区分支 chip 复用以确认带脏改动切换
  */
-function confirmModal({ title, message, confirmText, danger = false, onConfirm }) {
+export function confirmModal({ title, message, confirmText, danger = false, onConfirm }) {
   const overlay = document.createElement('div');
   overlay.className = 'modal-overlay show';
   overlay.innerHTML = `
@@ -6422,6 +6460,22 @@ async function showReflogDialog() {
   });
 
   renderEntries();
+}
+
+/**
+ * 分支/HEAD 状态签名：只含会让输入区 chip 变旧的信息（仓库、分支、游离 HEAD、领先/落后、进行中操作）
+ */
+function buildHeadSignature(repo) {
+  if (!repo) return 'none';
+  return [
+    repo.root,
+    repo.branch || '',
+    repo.head || '',
+    repo.detached ? 1 : 0,
+    repo.ahead || 0,
+    repo.behind || 0,
+    repo.operation || '',
+  ].join('::');
 }
 
 function buildStatusSignature(repo, repos) {

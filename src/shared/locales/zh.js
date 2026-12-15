@@ -578,7 +578,6 @@ export default {
     attachFileTitle: '上传文件（PDF/Word/Excel/文本）',
     screenshot: '截取当前页面',
     uploadFile: '上传文件（PDF/Word/Excel/文本）',
-    aiDisclaimer: '内容由 AI 生成，仅供参考',
     addMenuTitle: '添加内容',
     addMenuPrompt: '提示词',
     addMenuScreenshot: '截图',

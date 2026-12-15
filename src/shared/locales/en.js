@@ -578,7 +578,6 @@ export default {
     attachFileTitle: 'Upload file (PDF/Word/Excel/Text)',
     screenshot: 'Capture current page',
     uploadFile: 'Upload file (PDF/Word/Excel/Text)',
-    aiDisclaimer: 'AI-generated content, for reference only.',
     addMenuTitle: 'Add content',
     addMenuPrompt: 'Prompts',
     addMenuScreenshot: 'Screenshot',
