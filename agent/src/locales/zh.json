@@ -422,6 +422,8 @@
   "git": {
     "notAvailable": "未检测到 Git，请确认已安装并加入 PATH",
     "noRepo": "当前工作目录不在任何 Git 仓库内",
+    "initAlreadyRepo": "当前工作目录已在 Git 仓库内，无需初始化",
+    "initFailed": "初始化 Git 仓库失败：{message}",
     "repoNotAllowed": "该仓库不在当前工作目录范围内",
     "pathNotAllowed": "文件不在当前工作目录范围内",
     "logFailed": "读取提交历史失败：{message}",

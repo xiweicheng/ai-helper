@@ -360,6 +360,39 @@ export function clearRepoDiscoveryCache(workdir) {
 }
 
 /**
+ * 在工作目录初始化一个 Git 仓库（git init）
+ * 分支名不写死，跟随本机 init.defaultBranch 配置；已在仓库内（含子目录）时拒绝，
+ * 避免在既有仓库里静默造出嵌套仓库。
+ * @param {string} workdir 目标目录
+ * @returns {Promise<{ ok: boolean, root?: string, code?: string, error?: string }>}
+ */
+export async function initRepo(workdir) {
+  const target = resolve(workdir || '');
+  if (!workdir || !existsSync(target)) {
+    return { ok: false, code: 'missing_dir', error: 'directory not found' };
+  }
+  if (!(await isGitAvailable())) {
+    return { ok: false, code: 'git_missing', error: 'git not available' };
+  }
+  const inside = await runGit(['rev-parse', '--show-toplevel'], target, { timeoutMs: 5000 });
+  if (inside.ok && inside.stdout.trim()) {
+    return { ok: false, code: 'already_repo', error: 'already inside a git repository' };
+  }
+  // 只有 git 明确回报「不是仓库」才继续 init：超时（无 stderr）、safe.directory 归属校验、
+  // .git 损坏等失败同样返回 ok=false，此时目录可能仍属于既有仓库，继续 init 会静默造出嵌套仓库
+  if (!inside.ok && !/not a git repository/i.test(inside.stderr || '')) {
+    return { ok: false, code: 'probe_failed', error: (inside.stderr || '').trim() || 'rev-parse failed' };
+  }
+  const result = await runGit(['init'], target, { timeoutMs: 30000 });
+  if (!result.ok) {
+    return { ok: false, code: 'init_failed', error: result.stderr.trim() || result.stdout.trim() || 'git init failed' };
+  }
+  // 新建仓库后必须让发现缓存失效，否则面板仍会拿到「没有仓库」的旧结果
+  clearRepoDiscoveryCache(target);
+  return { ok: true, root: target };
+}
+
+/**
  * 解析 porcelain v1 `-z` 输出
  * 格式：`XY path\0`；重命名/复制为 `XY newPath\0oldPath\0`
  * @param {string} output

@@ -9,6 +9,7 @@ import { resolveHistoryNav } from './input-history-nav.js';
 import {
   gitStatus,
   gitRecheck,
+  gitInit,
   gitDiff,
   gitStage,
   gitUnstage,
@@ -461,6 +462,10 @@ registerTranslations('zh', {
     installGit: '前往下载 Git',
     recheckGit: '重新检测',
     recheckingGit: '检测中…',
+    initRepo: '初始化 Git 仓库',
+    initRepoRunning: '初始化中…',
+    initRepoDone: '已初始化 Git 仓库',
+    initRepoFailed: '初始化 Git 仓库失败',
     trashed: '已移入回收站',
     historyEmpty: '暂无提交记录',
     historyLoadFailed: '读取提交历史失败',
@@ -862,6 +867,10 @@ registerTranslations('en', {
     installGit: 'Download Git',
     recheckGit: 'Recheck',
     recheckingGit: 'Checking…',
+    initRepo: 'Initialize Git repository',
+    initRepoRunning: 'Initializing…',
+    initRepoDone: 'Git repository initialized',
+    initRepoFailed: 'Failed to initialize Git repository',
     trashed: 'Moved to trash',
     historyEmpty: 'No commits yet',
     historyLoadFailed: 'Failed to load commit history',
@@ -1330,6 +1339,9 @@ function renderEmpty(message, options = {}) {
   if (options.install) {
     actions.push(`<button class="git-empty-action" id="gitInstallBtn" type="button">${escapeHtml(t('gitView.installGit'))}</button>`);
   }
+  if (options.initRepo) {
+    actions.push(`<button class="git-empty-action" id="gitInitBtn" type="button">${escapeHtml(t('gitView.initRepo'))}</button>`);
+  }
   content.innerHTML = `
     <div class="workspace-panel-empty git-empty">
       <div>${escapeHtml(message)}</div>
@@ -1338,6 +1350,10 @@ function renderEmpty(message, options = {}) {
   if (options.recheck) {
     const btn = $('gitRecheckBtn');
     if (btn) btn.addEventListener('click', handleRecheckGit);
+  }
+  if (options.initRepo) {
+    const btn = $('gitInitBtn');
+    if (btn) btn.addEventListener('click', handleInitRepo);
   }
   if (options.install) {
     const btn = $('gitInstallBtn');
@@ -1376,6 +1392,34 @@ async function handleRecheckGit() {
   }
 }
 
+/**
+ * 「当前目录不是仓库」空态下的一键初始化：Agent 端执行 git init 后重新加载状态。
+ * 成功后空态会被正常的更改视图替换，按钮自然消失；失败则提示并恢复按钮。
+ */
+async function handleInitRepo() {
+  const btn = $('gitInitBtn');
+  if (btn) { btn.disabled = true; btn.textContent = t('gitView.initRepoRunning'); }
+  try {
+    const result = await gitInit();
+    if (!result || result.success === false) {
+      showToast((result && result.error) || t('gitView.initRepoFailed'), 'error');
+      return;
+    }
+    showToast(t('gitView.initRepoDone'), 'success');
+    // 与重新检测同理：等静默刷新收尾，避免随后这次加载被 loading 守卫吞掉
+    await waitForStatusIdle();
+    await loadGitStatus();
+  } catch {
+    showToast(t('gitView.initRepoFailed'), 'error');
+  } finally {
+    const current = $('gitInitBtn');
+    if (current) {
+      current.disabled = false;
+      current.textContent = t('gitView.initRepo');
+    }
+  }
+}
+
 function updateToolbar() {
   const repoWrap = $('gitRepoWrap');
   if (!repoWrap) return;
@@ -1391,6 +1435,14 @@ function updateToolbar() {
   }
   const repoBtn = $('gitRepoBtn');
   if (repoBtn) repoBtn.disabled = state.busy || !state.repo;
+
+  // 无仓库时的工具栏：刷新之外的按钮（暂存全部、fetch/pull/push、更多）都依赖
+  // state.repo，保持可点只会让人误以为能操作，统一置灰；刷新保留，它负责重新发现仓库
+  ['gitFetchBtn', 'gitPullBtn', 'gitPushBtn', 'gitMoreBtn'].forEach((id) => {
+    const btn = $(id);
+    if (btn) btn.disabled = state.busy || !state.repo;
+  });
+  if (!state.repo) closeMoreMenu();
 
   const branchWrap = $('gitBranchWrap');
   const branchName = $('gitBranchName');
@@ -1524,7 +1576,7 @@ export async function loadGitStatus(options = {}) {
       return;
     }
     if (!state.repo) {
-      renderEmpty(t('gitView.noRepo'));
+      renderEmpty(t('gitView.noRepo'), { initRepo: true });
       return;
     }
 
@@ -6580,7 +6632,7 @@ function switchView(view) {
   updateToolbar();
   if (!state.repo) {
     if (!state.gitAvailable) renderEmpty(t('gitView.gitMissing'), { install: true, recheck: true });
-    else renderEmpty(t('gitView.noRepo'));
+    else renderEmpty(t('gitView.noRepo'), { initRepo: true });
     return;
   }
   if (view === 'history') {

@@ -834,6 +834,13 @@ export async function gitRecheck() {
 }
 
 /**
+ * 把当前会话工作目录初始化成 Git 仓库（Agent 端执行 git init）
+ */
+export async function gitInit() {
+  return agentRequest('/api/git/init', {});
+}
+
+/**
  * 读取单个文件的 diff
  * @param {string} repoRoot 仓库根
  * @param {string} filePath 仓库内相对路径

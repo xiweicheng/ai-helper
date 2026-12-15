@@ -157,6 +157,7 @@ import {
   renameRemote as renameGitRemote,
   setRemoteUrl as setGitRemoteUrl,
   getWebUrl,
+  initRepo as initGitRepo,
 } from './git.js';
 
 // 目录浏览频控：按配对扩展（extId）限速，防止被刷成目录枚举器
@@ -1761,6 +1762,27 @@ export function startServer() {
         // 完整状态由前端拿到结果后再调 /api/git/status 加载，保持轻量。
         if (action === 'recheck') {
           resetGitAvailability();
+          const fresh = await discoverRepos(scope.workdir, { fresh: true });
+          const repos = fresh.repos.map(r => ({ root: r.root, name: r.name, mode: r.mode }));
+          return jsonResponse(res, 200, { success: true, gitAvailable: fresh.gitAvailable, repos, repo: null });
+        }
+
+        // 一键初始化：把当前会话工作目录变成 Git 仓库。目标目录固定取 scope.workdir，
+        // 不接受客户端指定任意路径；已存在仓库（含子目录）时拒绝，避免造出嵌套仓库。
+        if (action === 'init') {
+          const result = await initGitRepo(scope.workdir);
+          if (!result.ok) {
+            const already = result.code === 'already_repo';
+            const message = already
+              ? t('git.initAlreadyRepo')
+              : t('git.initFailed', { message: result.error || '' });
+            return jsonResponse(res, already ? 400 : 500, {
+              success: false,
+              gitAvailable: result.code !== 'git_missing',
+              error: message,
+            });
+          }
+          // 初始化成功后立刻重新发现，面板可直接拿到新仓库并继续加载状态
           const fresh = await discoverRepos(scope.workdir, { fresh: true });
           const repos = fresh.repos.map(r => ({ root: r.root, name: r.name, mode: r.mode }));
           return jsonResponse(res, 200, { success: true, gitAvailable: fresh.gitAvailable, repos, repo: null });

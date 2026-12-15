@@ -62,6 +62,7 @@ const mocks = vi.hoisted(() => ({
   gitRemoteRename: vi.fn(),
   gitWebUrl: vi.fn(),
   gitRecheck: vi.fn(),
+  gitInit: vi.fn(),
 }));
 
 vi.mock('../../src/side_panel/workspace-manager.js', () => ({
@@ -126,6 +127,7 @@ vi.mock('../../src/side_panel/workspace-manager.js', () => ({
   gitRemoteRename: (...args) => mocks.gitRemoteRename(...args),
   gitWebUrl: (...args) => mocks.gitWebUrl(...args),
   gitRecheck: (...args) => mocks.gitRecheck(...args),
+  gitInit: (...args) => mocks.gitInit(...args),
 }));
 
 vi.mock('../../src/side_panel/commit-message-generator.js', () => ({
@@ -343,6 +345,7 @@ describe('git-panel 渲染与 diff 预览', () => {
     mocks.gitRemoteRename.mockReset();
     mocks.gitWebUrl.mockReset();
     mocks.gitRecheck.mockReset();
+    mocks.gitInit.mockReset();
   });
 
   afterEach(() => {
@@ -501,6 +504,72 @@ describe('git-panel 渲染与 diff 预览', () => {
     expect(btnAfter).toBeTruthy();
     expect(btnAfter.disabled).toBe(false);
     expect(btnAfter.textContent).toBe('重新检测');
+  });
+
+  it('「当前目录不是仓库」空态提供一键初始化，成功后自动渲染仓库视图', async () => {
+    mocks.gitStatus.mockResolvedValue({ success: true, gitAvailable: true, repos: [], repo: null });
+    await showGitView();
+
+    const content = document.getElementById('workspacePanelContent');
+    const initBtn = content.querySelector('#gitInitBtn');
+    expect(initBtn).toBeTruthy();
+    expect(initBtn.textContent).toBe('初始化 Git 仓库');
+    // 有仓库可用性但目录为空：只给初始化入口，不出现「重新检测」
+    expect(content.querySelector('#gitRecheckBtn')).toBeNull();
+    // 无仓库时仓库相关工具栏按钮置灰，刷新保留（它负责重新发现仓库）
+    ['gitFetchBtn', 'gitPullBtn', 'gitPushBtn', 'gitMoreBtn'].forEach((id) => {
+      expect(document.getElementById(id).disabled).toBe(true);
+    });
+    expect(document.getElementById('gitRefreshBtn').disabled).toBe(false);
+
+    mocks.gitInit.mockResolvedValue({
+      success: true,
+      gitAvailable: true,
+      repos: [{ root: '/repo', name: 'repo', mode: 'inside' }],
+      repo: null,
+    });
+    mocks.gitStatus.mockResolvedValue({
+      success: true,
+      gitAvailable: true,
+      repos: [{ root: '/repo', name: 'repo', mode: 'inside' }],
+      repo: { root: '/repo', branch: 'main', changes: [] },
+    });
+
+    initBtn.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    expect(initBtn.disabled).toBe(true);
+    expect(initBtn.textContent).toBe('初始化中…');
+
+    await flush();
+    await flush();
+
+    expect(mocks.gitInit).toHaveBeenCalledTimes(1);
+    // 初始化后重新加载状态，面板自愈成仓库视图
+    expect(mocks.gitStatus).toHaveBeenCalledTimes(2);
+    expect(content.querySelector('#gitInitBtn')).toBeNull();
+    expect(document.getElementById('gitBranchWrap').style.display).toBe('');
+    // 仓库出现后工具栏按钮恢复可用
+    ['gitFetchBtn', 'gitPullBtn', 'gitPushBtn', 'gitMoreBtn'].forEach((id) => {
+      expect(document.getElementById(id).disabled).toBe(false);
+    });
+  });
+
+  it('初始化失败：按钮恢复可用，仍停在空态', async () => {
+    mocks.gitStatus.mockResolvedValue({ success: true, gitAvailable: true, repos: [], repo: null });
+    await showGitView();
+
+    const content = document.getElementById('workspacePanelContent');
+    const initBtn = content.querySelector('#gitInitBtn');
+    mocks.gitInit.mockResolvedValue({ success: false, error: '当前工作目录已在 Git 仓库内，无需初始化' });
+
+    initBtn.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    await flush();
+    await flush();
+
+    const btnAfter = content.querySelector('#gitInitBtn');
+    expect(btnAfter).toBeTruthy();
+    expect(btnAfter.disabled).toBe(false);
+    expect(btnAfter.textContent).toBe('初始化 Git 仓库');
+    expect(mocks.gitStatus).toHaveBeenCalledTimes(1);
   });
 
   it('点击变更行打开 diff 预览并渲染增删行', async () => {

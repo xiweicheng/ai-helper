@@ -422,6 +422,8 @@
   "git": {
     "notAvailable": "Git was not detected. Make sure it is installed and on PATH",
     "noRepo": "The working directory is not inside a Git repository",
+    "initAlreadyRepo": "The working directory is already inside a Git repository; initialization is not needed",
+    "initFailed": "Failed to initialize the Git repository: {message}",
     "repoNotAllowed": "This repository is outside the working directory scope",
     "pathNotAllowed": "File is outside the working directory scope",
     "logFailed": "Failed to load commit history: {message}",
