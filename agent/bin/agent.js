@@ -7,6 +7,7 @@ import { spawn, spawnSync } from 'child_process';
 import { homedir } from 'os';
 import { fileURLToPath } from 'url';
 import { detectSystemLang } from '../src/sys-lang.js';
+import { getNpmPath, getRegistryUrl } from '../src/install-mode.js';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const AGENT_DIR = join(homedir(), '.ai-helper-agent');
@@ -51,6 +52,109 @@ function filterLangArgs(args) {
     }
   }
   return filtered;
+}
+
+/**
+ * 当前 agent 包版本：与 --version 同源（bin/../package.json），读取失败返回空串
+ */
+function readAgentVersion() {
+  try {
+    return JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf-8')).version || '';
+  } catch {
+    // 读不到就当作未知，不阻塞启动
+    return '';
+  }
+}
+
+/** 启动横幅第一行：当前版本 */
+function printVersionLine(version) {
+  if (version) console.log(`[Agent] ${t('version')}: ${version}`);
+}
+
+/** latest 是否比 current 更新（按点分数字段比较，忽略预发布后缀差异） */
+function isNewerVersion(latest, current) {
+  const a = String(latest).split('.').map((n) => parseInt(n, 10) || 0);
+  const b = String(current).split('.').map((n) => parseInt(n, 10) || 0);
+  for (let i = 0; i < Math.max(a.length, b.length); i++) {
+    const x = a[i] || 0;
+    const y = b[i] || 0;
+    if (x !== y) return x > y;
+  }
+  return false;
+}
+
+/**
+ * 启动横幅第二行：npm 上的最新版本，让用户自行决定是否升级。
+ * 拿不到最新版本（离线 / npm 不可用）时整行跳过，不误导用户；
+ * 本地版本领先于 npm（开发中的版本）时不提示升级，只报 npm 上的版本。
+ */
+function printLatestHint(currentVersion, latestVersion) {
+  if (!currentVersion || !latestVersion) return;
+  if (latestVersion === currentVersion) {
+    console.log(`[Agent] ${t('updateLatest', { version: currentVersion })}`);
+  } else if (isNewerVersion(latestVersion, currentVersion)) {
+    console.log(`[Agent] ${t('updateAvailable', { current: currentVersion, latest: latestVersion })}`);
+  } else {
+    console.log(`[Agent] ${t('latestOnNpm', { version: latestVersion })}`);
+  }
+}
+
+/**
+ * 异步查询 npm 上的最新版本：带超时、失败返回空串，绝不阻塞或拖垮启动。
+ * 超时给到 8 秒——npm 首次调用本身就要几秒，太短会让提示经常查不到。
+ * @param {number} [timeoutMs]
+ * @returns {Promise<string>}
+ */
+function fetchLatestVersion(timeoutMs = 8000) {
+  return new Promise((resolve) => {
+    let stdout = '';
+    let child;
+    try {
+      const registry = getRegistryUrl();
+      child = spawn(getNpmPath(), [
+        'view', 'ai-helper-agent', 'version',
+        ...(registry ? ['--registry', registry] : []),
+      ], { windowsHide: true, shell: process.platform === 'win32' });
+    } catch {
+      resolve('');
+      return;
+    }
+    const timer = setTimeout(() => {
+      // 超时直接 SIGKILL：npm 进程留着也没意义，避免杀掉失败后残留
+      try { child.kill('SIGKILL'); } catch { /* 已退出 */ }
+      resolve('');
+    }, timeoutMs);
+    child.stdout.on('data', (chunk) => { stdout += chunk; });
+    child.on('error', () => {
+      clearTimeout(timer);
+      resolve('');
+    });
+    child.on('close', () => {
+      clearTimeout(timer);
+      resolve(stdout.trim().split('\n').pop() || '');
+    });
+  });
+}
+
+/**
+ * 给版本查询加一层等待上限：后台启动时只为多打一行提示，
+ * 不允许因为 npm/网络慢把 `start -b` 的命令返回拖住
+ */
+function withDeadline(promise, ms) {
+  return Promise.race([
+    promise,
+    new Promise((resolve) => setTimeout(() => resolve(''), ms)),
+  ]);
+}
+
+/**
+ * 前台启动：版本提示完全异步，查询失败/被超时都只是少一行提示，
+ * 不能因为联网问题影响服务启动，也不能让异常冒泡成未处理拒绝
+ */
+function scheduleLatestHint(currentVersion) {
+  fetchLatestVersion()
+    .then((latest) => printLatestHint(currentVersion, latest))
+    .catch(() => {});
 }
 
 // 健康检查：轮询 GET /api/status，直到成功或超时（最多 8 秒）
@@ -340,9 +444,13 @@ if (command === 'start') {
       process.exit(1);
     });
 
-    // 健康检查：轮询 /api/status，最多等待 8 秒，确保服务真正就绪
+    // 健康检查：轮询 /api/status，最多等待 8 秒，确保服务真正就绪；
+    // 最新版本查询与之并行，不额外拖慢启动
     const readyConfig = applyCliArgs(readAgentConfig(), passArgs);
-    const healthy = !spawnFailed && child.pid ? await waitForAgentReady(readyConfig.port, readyConfig.host) : false;
+    const [healthy, latestVersion] = await Promise.all([
+      !spawnFailed && child.pid ? waitForAgentReady(readyConfig.port, readyConfig.host) : Promise.resolve(false),
+      withDeadline(fetchLatestVersion(), 2500),
+    ]);
 
     if (!spawnFailed && child.pid && healthy) {
       try {
@@ -352,6 +460,9 @@ if (command === 'start') {
         process.exit(1);
       }
       child.unref();
+      const currentVersion = readAgentVersion();
+      printVersionLine(currentVersion);
+      printLatestHint(currentVersion, latestVersion);
       console.log(`[Agent] ${t('agentStartedBg', { pid: child.pid })}`);
       console.log(`[Agent] ${t('stopHint')}`);
       console.log(`[Agent] ${t('statusHint')}`);
@@ -377,6 +488,10 @@ if (command === 'start') {
   const { loadConfig } = await import('../src/config.js');
 
   console.log(`[Agent] ${t('agentStarting')}`);
+  const currentVersion = readAgentVersion();
+  printVersionLine(currentVersion);
+  // 最新版本异步查询：服务先跑起来，查到结果再补一行提示，不阻塞启动
+  scheduleLatestHint(currentVersion);
 
   const config = applyCliArgs(loadConfig(), passArgs);
 
@@ -487,9 +602,12 @@ if (command === 'start') {
       process.exit(1);
     });
 
-    // 健康检查：轮询 /api/status，最多等待 8 秒，确保服务真正就绪
+    // 健康检查与最新版本查询并行，不额外拖慢重启
     const readyConfig = applyCliArgs(readAgentConfig(), passArgs);
-    const healthy = !spawnFailed && child.pid ? await waitForAgentReady(readyConfig.port, readyConfig.host) : false;
+    const [healthy, latestVersion] = await Promise.all([
+      !spawnFailed && child.pid ? waitForAgentReady(readyConfig.port, readyConfig.host) : Promise.resolve(false),
+      withDeadline(fetchLatestVersion(), 2500),
+    ]);
 
     if (!spawnFailed && child.pid && healthy) {
       try {
@@ -499,6 +617,9 @@ if (command === 'start') {
         process.exit(1);
       }
       child.unref();
+      const currentVersion = readAgentVersion();
+      printVersionLine(currentVersion);
+      printLatestHint(currentVersion, latestVersion);
       console.log(`[Agent] ${t('agentRestartedBg', { pid: child.pid })}`);
       console.log(`[Agent] ${t('stopHint')}`);
     } else if (!spawnFailed && child.pid && !healthy) {
@@ -512,6 +633,9 @@ if (command === 'start') {
 
   // Foreground mode
   console.log(`[Agent] ${t('agentRestarting')}`);
+  const currentVersion = readAgentVersion();
+  printVersionLine(currentVersion);
+  scheduleLatestHint(currentVersion);
   ensureAgentDir();
   try {
     writeFileSync(PID_FILE, String(process.pid));
