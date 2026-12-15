@@ -2393,22 +2393,21 @@ chrome.runtime?.onMessage?.addListener?.((message, sender, sendResponse) => {
       });
     }
     
-    // 存储待发送的文本到 session storage（防止侧边栏未打开时丢失）
-    chrome.storage.session.set({
-      pendingDirectSend: {
-        text: text,
-        selectedText: selectedText,
-        timestamp: Date.now()
-      }
-    }).catch(() => {});
-    
-    // 发送消息给 Side Panel
+    // 优先实时投递；只有 Side Panel 未接收时才保留恢复副本。
+    // 两条路径同时执行会在初始化竞态下重复发送，后一次 callApi 将前一次误判为旧任务取消。
     chrome.runtime.sendMessage({
       type: 'DIRECT_SEND',
       text: text,
       selectedText: selectedText
     }).catch(() => {
       logger.debug('[Background] Side Panel  not open,sendcontentstorage,waiting Side Panel load');
+      chrome.storage.session.set({
+        pendingDirectSend: {
+          text: text,
+          selectedText: selectedText,
+          timestamp: Date.now()
+        }
+      }).catch(() => {});
     });
     
     return false;

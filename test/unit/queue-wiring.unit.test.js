@@ -5,7 +5,7 @@
 //   - 生成中按 Enter 又走回 sendMessage → 内容被静默吞掉（本功能要解决的原始痛点）
 //   - 第三态吃掉停止入口 → 用户想停却停不下来
 // 这些都无法用纯函数单测覆盖，沿用仓库既有的源码守卫写法。
-import { describe, test, expect } from 'vitest';
+import { describe, test, expect, vi } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import zh from '../../src/shared/locales/zh.js';
@@ -121,6 +121,58 @@ describe('队列复用发送管线', () => {
 
   test('用户点停止会广播 task-stop-requested（供队列暂停接力）', () => {
     expect(read('src/side_panel/chat-streaming.js')).toContain("new CustomEvent('task-stop-requested'");
+  });
+});
+
+describe('划词追问 DIRECT_SEND 投递', () => {
+  function runDirectSendBranch(sendMessage) {
+    const src = read('src/background/index.js');
+    const start = src.indexOf("  if (message.type === 'DIRECT_SEND') {");
+    const end = src.indexOf("  if (message.type === 'TRIGGER_AGENT_HEALTH_CHECK')", start);
+    expect(start).toBeGreaterThan(-1);
+    expect(end).toBeGreaterThan(start);
+
+    const chrome = {
+      sidePanel: { open: vi.fn().mockResolvedValue(undefined) },
+      storage: { session: { set: vi.fn().mockResolvedValue(undefined) } },
+      runtime: { sendMessage },
+    };
+    const handler = new Function(
+      'chrome', 'logger', 'bindSidePanelToTab', 'message', 'sender',
+      src.slice(start, end),
+    );
+    const result = handler(
+      chrome,
+      { debug: vi.fn(), warn: vi.fn() },
+      vi.fn(),
+      { type: 'DIRECT_SEND', text: '推荐问题', selectedText: '选中内容' },
+      { tab: { id: 7 } },
+    );
+    expect(result).toBe(false);
+    return chrome;
+  }
+
+  test('实时投递成功时不保留 pendingDirectSend，避免启动恢复重复发送', () => {
+    const chrome = runDirectSendBranch(vi.fn().mockResolvedValue(undefined));
+    expect(chrome.runtime.sendMessage).toHaveBeenCalledWith({
+      type: 'DIRECT_SEND',
+      text: '推荐问题',
+      selectedText: '选中内容',
+    });
+    expect(chrome.storage.session.set).not.toHaveBeenCalled();
+  });
+
+  test('侧边栏未接收时才写入 pendingDirectSend 供启动恢复', async () => {
+    const chrome = runDirectSendBranch(vi.fn().mockRejectedValue(new Error('no receiver')));
+    await vi.waitFor(() => {
+      expect(chrome.storage.session.set).toHaveBeenCalledWith({
+        pendingDirectSend: {
+          text: '推荐问题',
+          selectedText: '选中内容',
+          timestamp: expect.any(Number),
+        },
+      });
+    });
   });
 });
 
