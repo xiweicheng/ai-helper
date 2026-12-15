@@ -1165,11 +1165,14 @@ function sendToSidePanelInput(text) {
   if (!text || !isExtensionValid()) return;
   
   const selText = currentSelectedText || savedActionText || '';
+  // 原始消息可同时到 Side Panel，background 也会转发；两处必须凭同一 ID 去重。
+  const requestId = `direct_${Date.now()}_${Math.random().toString(36).substring(2, 8)}`;
   try {
     chrome.runtime.sendMessage({
       type: 'DIRECT_SEND',
       text: text,
-      selectedText: selText
+      selectedText: selText,
+      requestId: requestId
     }).catch(err => {
       logger.error('[SelectionToolbar] sendfollow-up tosidebar failed:', err);
     });
@@ -1181,11 +1184,13 @@ function sendToSidePanelInput(text) {
 function sendToSidePanelInputWithContext(text, selectedText) {
   if (!text || !isExtensionValid()) return;
   
+  const requestId = `direct_${Date.now()}_${Math.random().toString(36).substring(2, 8)}`;
   try {
     chrome.runtime.sendMessage({
       type: 'DIRECT_SEND',
       text: text,
-      selectedText: selectedText || ''
+      selectedText: selectedText || '',
+      requestId: requestId
     }).catch(err => {
       logger.error('[SelectionToolbar] send to sidesidebar failed:', err);
     });

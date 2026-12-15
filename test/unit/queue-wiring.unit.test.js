@@ -125,7 +125,7 @@ describe('队列复用发送管线', () => {
 });
 
 describe('划词追问 DIRECT_SEND 投递', () => {
-  function runDirectSendBranch(sendMessage) {
+  function runDirectSendBranch(sendMessage, requestId = '') {
     const src = read('src/background/index.js');
     const start = src.indexOf("  if (message.type === 'DIRECT_SEND') {");
     const end = src.indexOf("  if (message.type === 'TRIGGER_AGENT_HEALTH_CHECK')", start);
@@ -145,7 +145,7 @@ describe('划词追问 DIRECT_SEND 投递', () => {
       chrome,
       { debug: vi.fn(), warn: vi.fn() },
       vi.fn(),
-      { type: 'DIRECT_SEND', text: '推荐问题', selectedText: '选中内容' },
+      { type: 'DIRECT_SEND', text: '推荐问题', selectedText: '选中内容', requestId },
       { tab: { id: 7 } },
     );
     expect(result).toBe(false);
@@ -158,21 +158,79 @@ describe('划词追问 DIRECT_SEND 投递', () => {
       type: 'DIRECT_SEND',
       text: '推荐问题',
       selectedText: '选中内容',
+      requestId: expect.any(String),
     });
     expect(chrome.storage.session.set).not.toHaveBeenCalled();
   });
 
-  test('侧边栏未接收时才写入 pendingDirectSend 供启动恢复', async () => {
+  test('实时投递与恢复副本携带同一个 requestId', async () => {
     const chrome = runDirectSendBranch(vi.fn().mockRejectedValue(new Error('no receiver')));
+    const runtimePayload = chrome.runtime.sendMessage.mock.calls[0][0];
+    expect(runtimePayload.requestId).toEqual(expect.any(String));
     await vi.waitFor(() => {
       expect(chrome.storage.session.set).toHaveBeenCalledWith({
         pendingDirectSend: {
           text: '推荐问题',
           selectedText: '选中内容',
+          requestId: runtimePayload.requestId,
           timestamp: expect.any(Number),
         },
       });
     });
+  });
+
+  test('content 原始消息与 background 转发必须共用 requestId', () => {
+    const src = read('src/content/selection-toolbar.js');
+    const start = src.indexOf('function sendToSidePanelInput(text) {');
+    const end = src.indexOf('\n}\n', start) + 3;
+    expect(start).toBeGreaterThan(-1);
+    expect(end).toBeGreaterThan(start);
+
+    const chrome = { runtime: { sendMessage: vi.fn().mockResolvedValue(undefined) } };
+    const sendToSidePanelInput = new Function(
+      'chrome', 'isExtensionValid', 'currentSelectedText', 'savedActionText', 'logger',
+      `${src.slice(start, end)}\nreturn sendToSidePanelInput;`,
+    )(chrome, () => true, '选中内容', '', { error: vi.fn() });
+
+    sendToSidePanelInput('推荐问题');
+    const originalPayload = chrome.runtime.sendMessage.mock.calls[0][0];
+    expect(originalPayload.requestId).toEqual(expect.any(String));
+
+    const background = runDirectSendBranch(vi.fn().mockResolvedValue(undefined), originalPayload.requestId);
+    expect(background.runtime.sendMessage).toHaveBeenCalledWith(expect.objectContaining({
+      requestId: originalPayload.requestId,
+    }));
+  });
+
+  test('directSend 在等待聊天历史期间按 requestId 去重', async () => {
+    const src = read('src/side_panel/chat-manager.js');
+    const start = src.indexOf('export async function directSend(');
+    const end = src.indexOf('\n}\n', start) + 3;
+    expect(start).toBeGreaterThan(-1);
+    expect(end).toBeGreaterThan(start);
+
+    const userInput = { value: '', style: {}, dispatchEvent: vi.fn(), focus: vi.fn() };
+    const state = { isGenerating: false, selectedContextText: '', quotedContextText: '' };
+    const sendMessage = vi.fn();
+    const enqueueFromInput = vi.fn();
+    const directSend = new Function(
+      'chatHistoryReady', 'document', 'state', 'enqueueFromInput', 'sendMessage', 'directSendRequestIds',
+      `${src.slice(start, end).replace('export async function', 'async function')}\nreturn directSend;`,
+    )(
+      Promise.resolve(),
+      { getElementById: () => userInput },
+      state,
+      enqueueFromInput,
+      sendMessage,
+      new Set(),
+    );
+
+    await Promise.all([
+      directSend('推荐问题', '选中内容', 'request-1'),
+      directSend('推荐问题', '选中内容', 'request-1'),
+    ]);
+    expect(sendMessage).toHaveBeenCalledTimes(1);
+    expect(enqueueFromInput).not.toHaveBeenCalled();
   });
 });
 

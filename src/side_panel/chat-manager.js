@@ -1850,10 +1850,19 @@ export function fillSidePanelInput(text) {
   userInput.focus();
 }
 
+const directSendRequestIds = new Set();
+
 // 直接发送文本到侧边栏（填充输入框并自动发送，可选带上选中文本上下文）
-export async function directSend(text, selectedText = '') {
-  // 等待聊天历史加载完成再发送，避免 activeSessionId 未就绪时保存失败丢失消息；
-  // 与 pending 恢复路径竞争时由下方 isGenerating 检查防止重复发送
+export async function directSend(text, selectedText = '', requestId = '') {
+  // 实时消息与 pending 恢复可能在等待聊天历史期间汇合；isGenerating 尚未置位，
+  // 只能靠请求 ID 在去重后放行一次，否则两次发送会在 callApi 中互相替代。
+  if (requestId) {
+    if (directSendRequestIds.has(requestId)) return;
+    directSendRequestIds.add(requestId);
+    if (directSendRequestIds.size > 100) {
+      directSendRequestIds.delete(directSendRequestIds.values().next().value);
+    }
+  }
   await chatHistoryReady;
   const userInput = document.getElementById('userInput');
   if (!userInput || !text) return;

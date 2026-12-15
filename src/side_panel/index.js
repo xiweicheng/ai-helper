@@ -2404,7 +2404,7 @@ document.addEventListener('DOMContentLoaded', async () => {
       if (message.selectedText) {
         setSelectedContext(message.selectedText);
       }
-      directSend(message.text, message.selectedText || '');
+      directSend(message.text, message.selectedText || '', message.requestId || '');
       // 清除存储的待发送文本
       chrome.storage.session.remove('pendingDirectSend').catch(() => {});
     }
@@ -2966,13 +2966,13 @@ document.addEventListener('DOMContentLoaded', async () => {
 
   // 检查是否有待直接发送的文本（Side Panel 刚打开时）
   if (pendingTasks.pendingDirectSend && pendingTasks.pendingDirectSend.text) {
-    const { text, selectedText } = pendingTasks.pendingDirectSend;
+    const { text, selectedText, requestId } = pendingTasks.pendingDirectSend;
     logger.debug('[SidePanel] pending directsend text:', text?.substring(0, 50));
     if (selectedText) {
       setSelectedContext(selectedText);
     }
     setTimeout(() => {
-      directSend(text, selectedText || '');
+      directSend(text, selectedText || '', requestId || '');
     }, 500);
     keysToRemove.push('pendingDirectSend');
   }

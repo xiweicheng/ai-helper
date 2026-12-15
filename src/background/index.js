@@ -2383,6 +2383,7 @@ chrome.runtime?.onMessage?.addListener?.((message, sender, sendResponse) => {
     const tabId = sender.tab?.id;
     const text = message.text;
     const selectedText = message.selectedText || '';
+    const requestId = message.requestId || `direct_${Date.now()}_${Math.random().toString(36).substring(2, 8)}`;
     logger.debug('[Background] received directsendrequested :', text?.substring(0, 50));
     
     // 打开侧边栏
@@ -2393,18 +2394,20 @@ chrome.runtime?.onMessage?.addListener?.((message, sender, sendResponse) => {
       });
     }
     
-    // 优先实时投递；只有 Side Panel 未接收时才保留恢复副本。
-    // 两条路径同时执行会在初始化竞态下重复发送，后一次 callApi 将前一次误判为旧任务取消。
+    // 实时投递与恢复副本共用 requestId，Side Panel 据此兜底去重。
+    // 只有 Side Panel 未接收时才保留恢复副本。
     chrome.runtime.sendMessage({
       type: 'DIRECT_SEND',
       text: text,
-      selectedText: selectedText
+      selectedText: selectedText,
+      requestId: requestId
     }).catch(() => {
       logger.debug('[Background] Side Panel  not open,sendcontentstorage,waiting Side Panel load');
       chrome.storage.session.set({
         pendingDirectSend: {
           text: text,
           selectedText: selectedText,
+          requestId: requestId,
           timestamp: Date.now()
         }
       }).catch(() => {});
