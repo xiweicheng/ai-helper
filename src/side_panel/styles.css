@@ -20709,6 +20709,57 @@ body.voice-recording-active .input-container {
   color: var(--text-primary);
 }
 
+/* 标题右侧的 AI 对话提示：非交互元素，悬停才浮出说明（沿用 usage-tips 的深色气泡样式） */
+.todo-panel-hint {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+  color: var(--text-tertiary);
+  cursor: help;
+}
+
+.todo-panel-hint:hover {
+  color: var(--brand-violet-500);
+}
+
+.todo-panel-hint svg {
+  display: block;
+  width: 14px;
+  height: 14px;
+}
+
+.todo-panel-hint-tip {
+  position: absolute;
+  left: -10px;
+  top: calc(100% + 6px);
+  z-index: 30;
+  width: max-content;
+  max-width: 210px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: var(--tooltip-bg);
+  color: #fff;
+  font-size: 12px;
+  font-weight: 400;
+  line-height: 1.55;
+  text-align: left;
+  white-space: normal;
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.22);
+  opacity: 0;
+  visibility: hidden;
+  transform: translateY(-2px);
+  transition: opacity 0.15s ease, transform 0.15s ease, visibility 0s linear;
+  pointer-events: none;
+}
+
+.todo-panel-hint:hover .todo-panel-hint-tip {
+  opacity: 1;
+  visibility: visible;
+  transform: none;
+  transition-delay: 0.35s;
+}
+
 .todo-panel-count {
   font-size: 11px;
   color: var(--text-tertiary);

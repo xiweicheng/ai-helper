@@ -66,8 +66,9 @@ import logger from '../shared/logger.js';
 
 registerTranslations('zh', {
   todo: {
-    toggleTitle: '待办',
-    title: '待办',
+    toggleTitle: '待办清单',
+    title: '待办清单',
+    aiHint: '除了在这里手动操作，也可以直接和 AI 对话：添加待办、维护和管理待办，以及管理定时任务。',
     fillInput: '填入输入框',
     fillInputTitle: '把待办清单填入问答输入框',
     placeholder: '添加待办，回车保存',
@@ -189,8 +190,9 @@ registerTranslations('zh', {
 
 registerTranslations('en', {
   todo: {
-    toggleTitle: 'Todos',
-    title: 'Todos',
+    toggleTitle: 'Todo list',
+    title: 'Todo list',
+    aiHint: 'Besides doing it here, you can just ask the AI in chat: add, maintain and manage todos, and manage scheduled tasks.',
     fillInput: 'To input',
     fillInputTitle: 'Insert todo list into the chat input',
     placeholder: 'Add a todo, press Enter',
@@ -325,6 +327,7 @@ const ADD_TOP_KEY = 'todoAddToTop';
 
 const ICONS = {
   listCheck: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 11l3 3L22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/></svg>',
+  info: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 11v5"/><path d="M12 7.6v.01"/></svg>',
   more: '<svg viewBox="0 0 24 24" fill="currentColor"><circle cx="5" cy="12" r="1.7"/><circle cx="12" cy="12" r="1.7"/><circle cx="19" cy="12" r="1.7"/></svg>',
   close: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M18 6L6 18"/><path d="M6 6l12 12"/></svg>',
   expand: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M8 3H5a2 2 0 0 0-2 2v3"/><path d="M16 3h3a2 2 0 0 1 2 2v3"/><path d="M8 21H5a2 2 0 0 1-2-2v-3"/><path d="M16 21h3a2 2 0 0 0 2-2v-3"/></svg>',
@@ -439,6 +442,10 @@ export function initTodoPanel() {
       <div class="todo-panel-header">
         <span class="todo-panel-icon">${ICONS.listCheck}</span>
         <span class="todo-panel-title" data-i18n="todo.title"></span>
+        <span class="todo-panel-hint" data-i18n-aria-label="todo.aiHint">
+          ${ICONS.info}
+          <span class="todo-panel-hint-tip" data-i18n="todo.aiHint"></span>
+        </span>
         <div class="todo-panel-actions">
           <button class="todo-icon-btn todo-view-toggle" data-action="toggle-view-tools" data-i18n-title="todo.viewTools" data-i18n-aria-label="todo.viewTools">${ICONS.filter}</button>
           <button class="todo-icon-btn todo-fullscreen-btn" data-action="toggle-fullscreen">${ICONS.expand}</button>

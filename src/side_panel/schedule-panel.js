@@ -13,6 +13,7 @@ registerTranslations('zh', {
     toggleTitle: '定时任务',
     toggleRunning: '执行中',
     title: '定时任务',
+    aiHint: '除了在这里手动操作，也可以直接和 AI 对话：创建、修改和删除定时任务，以及管理待办任务。',
     newTask: '新建任务',
     close: '关闭',
     empty: '暂无定时任务',
@@ -83,6 +84,7 @@ registerTranslations('en', {
     toggleTitle: 'Scheduled tasks',
     toggleRunning: 'Running',
     title: 'Scheduled tasks',
+    aiHint: 'Besides doing it here, you can just ask the AI in chat: create, edit and delete scheduled tasks, and manage todos.',
     newTask: 'New task',
     close: 'Close',
     empty: 'No scheduled tasks',
@@ -241,10 +243,16 @@ export function initSchedulePanel() {
       .schedule-panel-toggle.running { animation: sched-btn-glow 1.4s ease-in-out infinite; }
       @keyframes sched-icon-spin { to { transform: rotate(360deg); } }
       @keyframes sched-btn-glow { 0%, 100% { box-shadow: -2px 2px 8px rgba(var(--brand-rgb), 0.3); } 50% { box-shadow: -2px 2px 18px rgba(var(--brand-rgb), 0.85); } }
-      .schedule-panel { position: absolute; right: 26px; bottom: -40px; width: 360px; max-height: 70vh; background: rgba(var(--surface-rgb), 1); backdrop-filter: blur(20px); -webkit-backdrop-filter: blur(20px); border: 1px solid var(--border-strong); border-radius: 12px; box-shadow: 0 8px 32px rgba(var(--overlay-rgb), 0.18); display: none; flex-direction: column; overflow: hidden; transform: translateY(var(--clamp-y, 0px)); }
+      .schedule-panel { position: absolute; right: 26px; bottom: -40px; width: 360px; max-height: 70vh; background: rgba(var(--surface-rgb), 1); backdrop-filter: blur(20px); -webkit-backdrop-filter: blur(20px); border: 1px solid var(--border-strong); border-radius: 12px; box-shadow: 0 8px 32px rgba(var(--overlay-rgb), 0.18); display: none; flex-direction: column; overflow: visible; transform: translateY(var(--clamp-y, 0px)); }
       .schedule-panel.open { display: flex; }
       .schedule-panel-header { display: flex; align-items: center; gap: 6px; padding: 10px 14px; border-bottom: 1px solid var(--border-subtle); flex-shrink: 0; }
-      .schedule-panel-header .title { font-weight: 600; font-size: 13px; color: var(--text-primary); flex: 1; }
+      .schedule-panel-header .title { display: flex; align-items: center; gap: 4px; font-weight: 600; font-size: 13px; color: var(--text-primary); flex: 1; }
+      /* 标题右侧的 AI 对话提示：只做悬停说明，不占交互 */
+      .sched-hint { position: relative; display: inline-flex; align-items: center; flex: none; color: var(--text-tertiary); cursor: help; }
+      .sched-hint:hover { color: var(--success-strong); }
+      .sched-hint svg { display: block; width: 14px; height: 14px; }
+      .sched-hint-tip { position: absolute; left: -10px; top: calc(100% + 6px); z-index: 30; width: max-content; max-width: 210px; padding: 8px 10px; border-radius: 8px; background: var(--tooltip-bg); color: #fff; font-size: 12px; font-weight: 400; line-height: 1.55; text-align: left; white-space: normal; box-shadow: 0 6px 20px rgba(0, 0, 0, 0.22); opacity: 0; visibility: hidden; transform: translateY(-2px); transition: opacity 0.15s ease, transform 0.15s ease, visibility 0s linear; pointer-events: none; }
+      .sched-hint:hover .sched-hint-tip { opacity: 1; visibility: visible; transform: none; transition-delay: 0.35s; }
       .schedule-panel-count { font-weight: normal; font-size: 11px; color: var(--text-tertiary); }
       .schedule-panel-header button { border: none; background: transparent; cursor: pointer; font-size: 13px; padding: 4px 8px; border-radius: 6px; }
       .schedule-panel-header .new-btn { color: var(--text-inverse); background: var(--info-500); }
@@ -316,7 +324,12 @@ export function initSchedulePanel() {
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="width:16px;height:16px;color:var(--success-strong);">
           <circle cx="12" cy="12" r="9"/><polyline points="12 7 12 12 15 14"/>
         </svg>
-        <span class="title">${t('schedPanel.title')}</span>
+        <span class="title">${t('schedPanel.title')}<span class="sched-hint">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <circle cx="12" cy="12" r="9"/><path d="M12 11v5"/><path d="M12 7.6v.01"/>
+          </svg>
+          <span class="sched-hint-tip">${t('schedPanel.aiHint')}</span>
+        </span></span>
         <span class="schedule-panel-count" id="schedulePanelCount"></span>
         <button class="new-btn" id="scheduleNewTask">${t('schedPanel.newTask')}</button>
         <button class="close-btn" id="schedulePanelClose" title="${t('schedPanel.close')}">✕</button>
