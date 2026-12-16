@@ -7,6 +7,10 @@
 
 import logger from '../shared/logger.js';
 import { t, registerTranslations } from '../shared/i18n.js';
+import state from './state.js';
+import { addBookmark, removeBookmark, isBookmarked } from './bookmark-manager.js';
+import { updateBookmarkBtnState } from './bookmark-panel.js';
+import { createSpeakButton } from './message-speech.js';
 
 registerTranslations('zh', {
   msgFullscreen: {
@@ -15,6 +19,9 @@ registerTranslations('zh', {
     btnLabel: '全屏',
     copy: '复制',
     copyTitle: '复制回答内容（Ctrl/⌘+点击复制富文本）',
+    bookmark: '收藏',
+    bookmarkTitle: '收藏本条回答',
+    removeBookmarkTitle: '取消收藏',
     export: '导出',
     exportTitle: '导出下载本回答',
     exportWord: '导出 Word',
@@ -33,6 +40,9 @@ registerTranslations('en', {
     btnLabel: 'Fullscreen',
     copy: 'Copy',
     copyTitle: 'Copy answer (Ctrl/Cmd+click for rich text)',
+    bookmark: 'Bookmark',
+    bookmarkTitle: 'Bookmark this answer',
+    removeBookmarkTitle: 'Remove bookmark',
     export: 'Export',
     exportTitle: 'Export / download this answer',
     exportWord: 'Export Word',
@@ -51,6 +61,10 @@ const COPY_BTN_ID = 'messageFullscreenCopyBtn';
 const CLOSE_BTN_ID = 'messageFullscreenCloseBtn';
 const EXPORT_BTN_ID = 'messageFullscreenExportBtn';
 const EXPORT_DROPDOWN_ID = 'messageFullscreenExportDropdown';
+const SPEAK_BTN_ID = 'messageFullscreenSpeakBtn';
+const BOOKMARK_BTN_ID = 'messageFullscreenBookmarkBtn';
+const HEADER_COMPACT = 'compact-actions';
+const HEADER_MEASURING = 'header-measuring';
 
 // 当前全屏中的消息节点与其在原容器中的前兄弟锚点（注释节点，DOM 顺序标记）
 let currentEl = null;
@@ -94,6 +108,7 @@ export function createFullscreenButton() {
   const btn = document.createElement('button');
   btn.className = 'fullscreen-btn';
   btn.title = t('msgFullscreen.btnTitle');
+  btn.setAttribute('aria-label', t('msgFullscreen.btnLabel'));
   btn.innerHTML = [
     '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" width="14" height="14">',
     '<path d="M6 2H2v4M10 2h4v4M6 14H2v-4M10 14h4v-4"/>',
@@ -153,6 +168,11 @@ export function openMessageFullscreen(messageEl) {
   if (parts.closeBtn) parts.closeBtn.title = t('msgFullscreen.closeTitle');
   // 头栏导出菜单（惰性构建一次，插在退出按钮之前）
   ensureHeaderExportMenu();
+  // 头栏朗读按钮：按当前全屏消息重建（显示条件与 footer 朗读按钮一致）
+  ensureHeaderSpeakButton();
+  // 头栏收藏按钮：按当前全屏消息重建（收藏状态随消息/会话而定）
+  ensureHeaderBookmarkButton();
+  adaptFullscreenHeader();
 
   // 流式跟随：全屏 body 是新的滚动容器，内容增高时滚到底（用户上滚则暂停跟随）
   startFollowScroll(parts.body);
@@ -164,6 +184,11 @@ export function closeMessageFullscreen() {
   const parts = getOverlayParts();
   stopFollowScroll();
   hideHeaderExportDropdown();
+  // 退出全屏不打断朗读：仅移除头栏按钮，播放状态由底部朗读按钮继续承接
+  const speakBtn = document.getElementById(SPEAK_BTN_ID);
+  if (speakBtn) speakBtn.remove();
+  const bookmarkBtn = document.getElementById(BOOKMARK_BTN_ID);
+  if (bookmarkBtn) bookmarkBtn.remove();
 
   if (anchor && anchor.parentNode) {
     anchor.parentNode.insertBefore(currentEl, anchor);
@@ -342,6 +367,90 @@ function ensureHeaderExportMenu() {
   host.insertBefore(buildHeaderExportMenu(), closeBtn || null);
 }
 
+/** 按当前全屏消息重建头栏朗读按钮，插在导出按钮之前（不清除则旧监听器指向旧消息） */
+function ensureHeaderSpeakButton() {
+  const old = document.getElementById(SPEAK_BTN_ID);
+  if (old) old.remove();
+  if (!currentEl) return;
+  const speakBtn = createSpeakButton(currentEl, 'message-fullscreen-icon-btn');
+  if (!speakBtn) return;
+  speakBtn.id = SPEAK_BTN_ID;
+  const closeBtn = document.getElementById(CLOSE_BTN_ID);
+  const host = closeBtn ? closeBtn.parentNode : document.querySelector('.message-fullscreen-actions');
+  if (!host) return;
+  const exportBtn = document.getElementById(EXPORT_BTN_ID);
+  const exportWrap = exportBtn?.closest('.message-fullscreen-export');
+  host.insertBefore(speakBtn, exportWrap || closeBtn || null);
+}
+
+/** 按当前全屏消息重建头栏收藏按钮，插在朗读/导出之前 */
+function ensureHeaderBookmarkButton() {
+  const old = document.getElementById(BOOKMARK_BTN_ID);
+  if (old) old.remove();
+  if (!currentEl) return;
+  const closeBtn = document.getElementById(CLOSE_BTN_ID);
+  const host = closeBtn ? closeBtn.parentNode : document.querySelector('.message-fullscreen-actions');
+  if (!host) return;
+
+  const messageEl = currentEl;
+  const mid = messageEl.dataset.messageId || '';
+  const sid = state.activeSessionId || '';
+  const btn = document.createElement('button');
+  btn.className = 'message-fullscreen-icon-btn bookmark-btn';
+  btn.id = BOOKMARK_BTN_ID;
+  btn.type = 'button';
+  btn.innerHTML = [
+    '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" width="16" height="16">',
+    '<path d="M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z"/>',
+    '</svg>',
+    `<span>${t('msgFullscreen.bookmark')}</span>`,
+  ].join('');
+
+  const sync = () => {
+    const bm = !!isBookmarked(sid, mid);
+    btn.classList.toggle('bookmarked', bm);
+    btn.title = bm ? t('msgFullscreen.removeBookmarkTitle') : t('msgFullscreen.bookmarkTitle');
+    btn.setAttribute('aria-label', btn.title);
+    btn.querySelector('svg')?.setAttribute('fill', bm ? 'currentColor' : 'none');
+  };
+  sync();
+
+  btn.addEventListener('click', async (e) => {
+    e.stopPropagation();
+    if (btn.classList.contains('bookmarked')) {
+      await removeBookmark(sid, mid);
+    } else {
+      const textContent = messageEl.dataset.textContent_ || '';
+      const sessionTitle = state.sessions?.find(s => s.id === sid)?.title || '';
+      await addBookmark(sid, mid, textContent, sessionTitle);
+    }
+    sync();
+    // 同步底部工具条上的收藏按钮状态，退出全屏后不残留旧图标
+    const footerBookmark = messageEl.querySelector('.message-footer .bookmark-btn');
+    if (footerBookmark) updateBookmarkBtnState(footerBookmark, sid, mid);
+    const { refreshBookmarkPanel } = await import('./bookmark-panel.js');
+    refreshBookmarkPanel();
+  });
+
+  const exportWrap = document.getElementById(EXPORT_BTN_ID)?.closest('.message-fullscreen-export');
+  const anchor = document.getElementById(SPEAK_BTN_ID) || exportWrap || closeBtn;
+  host.insertBefore(btn, anchor || null);
+}
+
+/** 头栏宽度不足时收起按钮文字只留图标（标题保留，过长由 CSS 省略），避免按钮溢出被裁 */
+export function adaptFullscreenHeader() {
+  const header = document.querySelector('.message-fullscreen-header');
+  if (!header || !currentEl) return;
+  if (header.clientWidth <= 0) return;
+  header.classList.add(HEADER_MEASURING);
+  header.classList.remove(HEADER_COMPACT);
+  try {
+    if (header.scrollWidth > header.clientWidth) header.classList.add(HEADER_COMPACT);
+  } finally {
+    header.classList.remove(HEADER_MEASURING);
+  }
+}
+
 function hideHeaderExportDropdown() {
   const dd = document.getElementById(EXPORT_DROPDOWN_ID);
   if (dd) dd.classList.remove('show');
@@ -382,4 +491,10 @@ export function initMessageFullscreen() {
 
   document.addEventListener('keydown', onDocKeydown, true);
   document.addEventListener('dblclick', onDocDblClick, true);
+  window.addEventListener('resize', adaptFullscreenHeader);
+  const headerEl = document.querySelector('.message-fullscreen-header');
+  if (headerEl && typeof ResizeObserver !== 'undefined') {
+    new ResizeObserver(() => adaptFullscreenHeader()).observe(headerEl);
+  }
+  document.fonts?.ready?.then(adaptFullscreenHeader).catch(() => {});
 }

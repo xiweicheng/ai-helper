@@ -16,6 +16,19 @@ vi.mock('../../src/side_panel/chat-export.js', () => ({
   exportAssistantMessageToImage: vi.fn(),
 }));
 
+const bookmarkMockState = vi.hoisted(() => ({ bookmarked: false, added: 0, removed: 0 }));
+vi.mock('../../src/side_panel/bookmark-manager.js', () => ({
+  isBookmarked: vi.fn(() => (bookmarkMockState.bookmarked ? { id: 'b1' } : null)),
+  addBookmark: vi.fn(async () => { bookmarkMockState.bookmarked = true; bookmarkMockState.added += 1; return { id: 'b1' }; }),
+  removeBookmark: vi.fn(async () => { bookmarkMockState.bookmarked = false; bookmarkMockState.removed += 1; return true; }),
+}));
+vi.mock('../../src/side_panel/bookmark-panel.js', () => ({
+  updateBookmarkBtnState: vi.fn(),
+  refreshBookmarkPanel: vi.fn(),
+}));
+
+import state from '../../src/side_panel/state.js';
+
 const noop = () => {};
 
 globalThis.chrome = {
@@ -343,6 +356,103 @@ describe('全屏内目录导航清理', () => {
     expect(rail.querySelector('.message-toc-container')).toBeTruthy();
     mod.closeMessageFullscreen();
     expect(rail.querySelector('.message-toc-container')).toBe(null);
+  });
+});
+
+describe('头栏朗读按钮', () => {
+  test('打开全屏后在复制与导出之间插入朗读按钮，点击开始朗读，退出时移除', () => {
+    const spoken = [];
+    let cancelCount = 0;
+    globalThis.speechSynthesis = {
+      speak(u) { spoken.push(u); },
+      cancel() { cancelCount += 1; },
+      pause() {},
+      resume() {},
+      getVoices() { return []; },
+    };
+    globalThis.SpeechSynthesisUtterance = class {
+      constructor(text) {
+        this.text = text;
+        this.onend = null;
+        this.onerror = null;
+      }
+    };
+    try {
+      const msgA = document.getElementById('msgA');
+      msgA.querySelector('.markdown-body').textContent =
+        '这是一段足够长的正文内容，用于全屏模式下朗读按钮测试，确保长度超过显示阈值。';
+      mod.openMessageFullscreen(msgA);
+      const speakBtn = document.getElementById('messageFullscreenSpeakBtn');
+      expect(speakBtn).not.toBeNull();
+      expect(speakBtn.classList.contains('speech-btn')).toBe(true);
+      expect(speakBtn.classList.contains('message-fullscreen-icon-btn')).toBe(true);
+      const exportBtn = document.getElementById('messageFullscreenExportBtn');
+      expect(speakBtn.compareDocumentPosition(exportBtn) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+      speakBtn.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+      expect(spoken.length).toBe(1);
+      expect(speakBtn.classList.contains('speaking')).toBe(true);
+      mod.closeMessageFullscreen();
+      expect(document.getElementById('messageFullscreenSpeakBtn')).toBeNull();
+      // 退出全屏不打断朗读，播放状态继续保留
+      expect(cancelCount).toBe(0);
+      expect(spoken.length).toBe(1);
+    } finally {
+      delete globalThis.speechSynthesis;
+      delete globalThis.SpeechSynthesisUtterance;
+    }
+  });
+});
+
+describe('头栏收藏按钮', () => {
+  test('打开全屏插入收藏按钮，点击切换收藏状态，退出时移除', async () => {
+    bookmarkMockState.bookmarked = false;
+    bookmarkMockState.added = 0;
+    bookmarkMockState.removed = 0;
+    state.activeSessionId = 's-test';
+    state.sessions = [{ id: 's-test', title: '测试会话' }];
+    const msgA = document.getElementById('msgA');
+    msgA.dataset.messageId = 'a1';
+    msgA.dataset.textContent_ = '回答内容';
+
+    mod.openMessageFullscreen(msgA);
+    const btn = document.getElementById('messageFullscreenBookmarkBtn');
+    expect(btn).not.toBeNull();
+    expect(btn.classList.contains('bookmarked')).toBe(false);
+    const copyBtn = document.getElementById('messageFullscreenCopyBtn');
+    expect(copyBtn.compareDocumentPosition(btn) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+
+    btn.click();
+    await new Promise((r) => setTimeout(r, 0));
+    expect(btn.classList.contains('bookmarked')).toBe(true);
+    expect(bookmarkMockState.added).toBe(1);
+
+    btn.click();
+    await new Promise((r) => setTimeout(r, 0));
+    expect(btn.classList.contains('bookmarked')).toBe(false);
+    expect(bookmarkMockState.removed).toBe(1);
+
+    mod.closeMessageFullscreen();
+    expect(document.getElementById('messageFullscreenBookmarkBtn')).toBeNull();
+  });
+});
+
+describe('头栏宽度自适应', () => {
+  test('放不下时加 compact-actions 只留图标，宽度恢复后还原文案', () => {
+    mod.openMessageFullscreen(document.getElementById('msgA'));
+    const header = document.querySelector('.message-fullscreen-header');
+    Object.defineProperty(header, 'clientWidth', { configurable: true, get: () => 200 });
+    Object.defineProperty(header, 'scrollWidth', {
+      configurable: true,
+      get: () => (header.classList.contains('compact-actions') ? 180 : 320),
+    });
+    mod.adaptFullscreenHeader();
+    expect(header.classList.contains('compact-actions')).toBe(true);
+    expect(header.classList.contains('header-measuring')).toBe(false);
+
+    Object.defineProperty(header, 'scrollWidth', { configurable: true, get: () => 180 });
+    mod.adaptFullscreenHeader();
+    expect(header.classList.contains('compact-actions')).toBe(false);
+    mod.closeMessageFullscreen();
   });
 });
 

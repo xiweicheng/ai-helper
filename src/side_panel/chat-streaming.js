@@ -17,6 +17,7 @@ import { handleDuplicateSession } from './session-manager-ui.js';
 import { buildArtifactsForMessage, parseDeclaredArtifactsFromText, showArtifactsModal, preFilterDeletedArtifacts, validateArtifactsAsync } from './artifacts-manager.js';
 import { t, registerTranslations } from '../shared/i18n.js';
 import { createFullscreenButton } from './message-fullscreen.js';
+import { createSpeakButton } from './message-speech.js';
 import { scheduleStreamSnapshot, cancelPendingStreamSnapshot, clearStreamSnapshot } from './stream-snapshot.js';
 
 registerTranslations('zh', {
@@ -2450,6 +2451,7 @@ export function finalizeStreamingMessage(element, content, executionLog = [], re
   const copyBtn = document.createElement('button');
   copyBtn.className = 'copy-btn';
   copyBtn.title = t('chatStream.copyMarkdown');
+  copyBtn.setAttribute('aria-label', t('chatStream.copy'));
   copyBtn.innerHTML = [
     '<svg viewBox="0 0 16 16" fill="currentColor">',
     '<path d="M0 6.75C0 5.784.784 5 1.75 5h1.5a.75.75 0 0 1 0 1.5h-1.5a.25.25 0 0 0-.25.25v7.5c0 .138.112.25.25.25h7.5a.25.25 0 0 0 .25-.25v-1.5a.75.75 0 0 1 1.5 0v1.5A1.75 1.75 0 0 1 9.25 16h-7.5A1.75 1.75 0 0 1 0 14.25zM5 1.75C5 .784 5.784 0 6.75 0h7.5C15.216 0 16 .784 16 1.75v7.5A1.75 1.75 0 0 1 14.25 11h-7.5A1.75 1.75 0 0 1 5 9.25zm1.75-.25a.25.25 0 0 0-.25.25v7.5c0 .138.112.25.25.25h7.5a.25.25 0 0 0 .25-.25v-7.5a.25.25 0 0 0-.25-.25z"/>',
@@ -2466,6 +2468,7 @@ export function finalizeStreamingMessage(element, content, executionLog = [], re
   const quoteBtn = document.createElement('button');
   quoteBtn.className = 'quote-btn';
   quoteBtn.title = t('chatStream.quoteTitle');
+  quoteBtn.setAttribute('aria-label', t('chatStream.quote'));
   quoteBtn.innerHTML = [
     '<svg t="1781246498458" class="icon" viewBox="0 0 1024 1024" version="1.1" xmlns="http://www.w3.org/2000/svg" p-id="9645" width="14" height="14"><path d="M156.09136 606.57001a457.596822 457.596822 0 0 1 221.680239-392.516385 50.844091 50.844091 0 1 1 50.844091 86.943396 355.90864 355.90864 0 0 0-138.804369 152.532274h16.77855a152.532274 152.532274 0 1 1-152.532274 152.532274z m406.752731 0a457.596822 457.596822 0 0 1 221.680239-392.007944 50.844091 50.844091 0 1 1 50.844091 86.943396 355.90864 355.90864 0 0 0-138.804369 152.532274h16.77855a152.532274 152.532274 0 1 1-152.532274 152.532274z" fill="#8a8a8a" p-id="9646"></path></svg>',
     '<span>' + t('chatStream.quote') + '</span>'
@@ -2476,6 +2479,10 @@ export function finalizeStreamingMessage(element, content, executionLog = [], re
   });
   footer.appendChild(quoteBtn);
 
+  // 语音朗读按钮：仅正文足够且非代码主导的回答显示
+  const speakBtn = createSpeakButton(element);
+  if (speakBtn) footer.appendChild(speakBtn);
+
   // 全屏查看按钮（点击由 message-fullscreen 的 document 委托处理）
   footer.appendChild(createFullscreenButton());
   
@@ -2485,6 +2492,8 @@ export function finalizeStreamingMessage(element, content, executionLog = [], re
   
   const exportTriggerBtn = document.createElement('button');
   exportTriggerBtn.className = 'export-trigger-btn';
+  exportTriggerBtn.title = t('chatStream.export');
+  exportTriggerBtn.setAttribute('aria-label', t('chatStream.export'));
   exportTriggerBtn.innerHTML = '<svg t="1781245244396" class="icon" viewBox="0 0 1024 1024" version="1.1" xmlns="http://www.w3.org/2000/svg" p-id="5115" width="14" height="14"><path d="M496.213333 739.84c2.133333 2.133333 4.693333 3.84 7.68 5.12 0.853333 0.426667 2.133333 0.426667 2.986667 0.853333 1.706667 0.426667 2.986667 0.853333 4.693333 0.853334 5.546667 0 11.093333-2.133333 14.933334-6.4l256-256c8.533333-8.533333 8.533333-21.76 0-30.293334s-21.76-8.533333-30.293334 0L533.333333 674.133333V128c0-11.946667-9.386667-21.333333-21.333333-21.333333s-21.333333 9.386667-21.333333 21.333333v545.706667l-219.306667-219.306667c-8.533333-8.533333-21.76-8.533333-30.293333 0s-8.533333 21.76 0 30.293333l255.146666 255.146667zM768 874.666667H256c-11.946667 0-21.333333 9.386667-21.333333 21.333333s9.386667 21.333333 21.333333 21.333333h512c11.946667 0 21.333333-9.386667 21.333333-21.333333s-9.386667-21.333333-21.333333-21.333333z" fill="#8a8a8a" p-id="5116"></path></svg><span>' + t('chatStream.export') + '</span><svg class="dropdown-arrow" width="8" height="6" viewBox="0 0 8 6" fill="currentColor"><path d="M0 0l4 6 4-6z"/></svg>';
   
   const exportDropdown = document.createElement('div');

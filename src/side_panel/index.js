@@ -17,6 +17,7 @@ import { initSessionDock } from './session-dock.js';
 import { initBookmarkPanel } from './bookmark-panel.js';
 import { initMessageJumpNav } from './message-jump-nav.js';
 import { initMessageFullscreen, getSessionDOMSnapshot, isFullscreenActive, closeMessageFullscreen } from './message-fullscreen.js';
+import { stopSpeech } from './message-speech.js';
 import { isInSelectionScope } from './selection-scope.js';
 import { initSearchPanel } from './search-panel.js';
 import { initSchedulePanel } from './schedule-panel.js';
@@ -3033,6 +3034,9 @@ document.addEventListener('DOMContentLoaded', async () => {
     const chatContainerEl = document.getElementById('chatContainer');
     const userInput = document.getElementById('userInput');
     if (!chatContainerEl) return;
+
+    // 切换会话时停止当前朗读：原消息节点会被缓存替换脱离文档，继续播报既无法操作也易残留播放态
+    stopSpeech();
 
     // 缓存离开的会话 DOM（无流式任务时缓存，流式元素已被 detach 不在 DOM 中）
     // 如果当前会话有 resumable 消息（恢复卡片），不缓存（避免缓存中包含不完整的恢复卡片）

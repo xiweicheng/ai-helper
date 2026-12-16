@@ -8110,11 +8110,94 @@ body {
   flex-shrink: 0;
 }
 
+/* 导出菜单改为从导出按钮左缘向右展开：去掉文字后按钮变窄，若仍以按钮右缘对齐，
+   160px 宽的菜单会向左伸出消息区被裁掉；同时也避免对齐 footer 右缘导致菜单漂离按钮 */
+.message.assistant .message-footer .export-dropdown {
+  left: 0;
+  right: auto;
+}
+
 .footer-right-actions {
   display: flex;
   align-items: center;
   gap: 8px;
   margin-left: auto;
+}
+
+/* 底部工具栏统一为纯图标：复制/引用/朗读/全屏/导出 只显示图标，文案仅保留在
+   DOM 中作为可访问名称（title/aria-label 提供提示），避免按钮过多时文字折行 */
+.message.assistant .message-footer .copy-btn,
+.message.assistant .message-footer .quote-btn,
+.message.assistant .message-footer .fullscreen-btn,
+.message.assistant .message-footer .export-trigger-btn,
+.message.assistant .message-footer .speech-btn {
+  justify-content: center;
+  height: 20px;
+  padding: 0 4px;
+}
+
+.message.assistant .message-footer .copy-btn span,
+.message.assistant .message-footer .quote-btn span,
+.message.assistant .message-footer .fullscreen-btn span,
+.message.assistant .message-footer .export-trigger-btn span,
+.message.assistant .message-footer .speech-btn span {
+  display: none;
+}
+
+/* 语音朗读按钮：空闲显示喇叭，播放中显示播报，暂停中显示继续 */
+.message.assistant .message-footer .speech-btn {
+  display: flex;
+  align-items: center;
+  border: none;
+  background: transparent;
+  border-radius: 4px;
+  cursor: pointer;
+  color: var(--text-tertiary);
+  transition: all 0.2s;
+}
+
+.message.assistant .message-footer .speech-btn:hover {
+  background: rgba(var(--brand-rgb), 0.1);
+  color: var(--brand-500);
+}
+
+.message.assistant .message-footer .speech-btn.speaking {
+  color: var(--brand-500);
+  background: rgba(var(--brand-rgb), 0.1);
+}
+
+.message.assistant .message-footer .speech-btn.paused {
+  background: transparent;
+}
+
+.message.assistant .message-footer .speech-btn svg {
+  width: 14px;
+  height: 14px;
+}
+
+/* 图标切换规则不限定 footer：全屏头栏朗读按钮共用同一套 .speech-btn 状态 */
+.speech-btn .speech-icon {
+  display: none;
+}
+
+.speech-btn .speech-icon-idle {
+  display: block;
+}
+
+.speech-btn.speaking .speech-icon-idle {
+  display: none;
+}
+
+.speech-btn.speaking .speech-icon-broadcast {
+  display: block;
+}
+
+.speech-btn.speaking.paused .speech-icon-broadcast {
+  display: none;
+}
+
+.speech-btn.speaking.paused .speech-icon-resume {
+  display: block;
 }
 
 /* ==================== AI 推荐追问 ==================== */
@@ -20571,12 +20654,35 @@ body {
   font-size: 13px;
   font-weight: 600;
   color: var(--text-primary, #333);
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .message-fullscreen-actions {
   margin-left: auto;
   display: flex;
   align-items: center;
   gap: 8px;
+  flex-shrink: 0;
+}
+/* 头栏宽度不足时由 adaptFullscreenHeader 加 compact-actions：只收起按钮文案，标题保留（过长时省略号） */
+.message-fullscreen-header.header-measuring,
+.message-fullscreen-header.header-measuring * {
+  transition: none !important;
+}
+/* 测量期间让标题不参与收缩：否则标题会被 flex 压到省略号，scrollWidth 永远不大于
+   clientWidth，导致 compact-actions 判定不到溢出、按钮文案一直收不起来 */
+.message-fullscreen-header.header-measuring .message-fullscreen-title {
+  flex-shrink: 0;
+  overflow: visible;
+  text-overflow: clip;
+}
+.message-fullscreen-header.compact-actions .message-fullscreen-icon-btn {
+  padding: 0 8px;
+}
+.message-fullscreen-header.compact-actions .message-fullscreen-icon-btn span {
+  display: none;
 }
 .message-fullscreen-icon-btn {
   display: inline-flex;
@@ -20596,6 +20702,16 @@ body {
   background: rgba(var(--brand-rgb), 0.1);
   color: var(--brand-500);
   border-color: var(--brand-500);
+}
+.message-fullscreen-icon-btn.speech-btn.speaking {
+  background: rgba(var(--brand-rgb), 0.1);
+  color: var(--brand-500);
+  border-color: var(--brand-500);
+}
+.message-fullscreen-icon-btn.bookmark-btn.bookmarked {
+  background: rgba(var(--warning-rgb), 0.1);
+  color: var(--warning-500);
+  border-color: var(--warning-500);
 }
 .message-fullscreen-icon-btn svg {
   width: 14px;
