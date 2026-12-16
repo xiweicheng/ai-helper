@@ -1,0 +1,184 @@
+// @vitest-environment jsdom
+// 验证推荐追问：提示词构建、解析清洗、DOM 挂载与点击带入/恢复逻辑
+import { describe, test, expect, beforeAll, beforeEach } from 'vitest';
+
+const noop = () => {};
+
+globalThis.chrome = {
+  storage: {
+    local: {
+      get: (keys, cb) => {
+        const result = {};
+        if (typeof cb === 'function') cb(result);
+        else return Promise.resolve(result);
+      },
+      set: noop,
+    },
+    onChanged: { addListener: noop },
+    session: { set: () => Promise.resolve(), get: () => Promise.resolve({}), remove: () => Promise.resolve() },
+  },
+  runtime: {
+    lastError: null,
+    getManifest: () => ({ content_scripts: [{ js: [] }] }),
+    getURL: (p) => p,
+    sendMessage: () => Promise.resolve({}),
+    connect: () => ({ onMessage: { addListener: noop }, postMessage: noop, disconnect: noop }),
+    onMessage: { addListener: noop, removeListener: noop },
+    getContexts: noop,
+  },
+  tabs: {
+    query: noop, get: noop, sendMessage: noop, create: noop, update: noop,
+    remove: noop, reload: noop, goBack: noop, goForward: noop,
+    captureVisibleTab: noop, onUpdated: { addListener: noop }, onActivated: { addListener: noop },
+  },
+  scripting: { executeScript: noop },
+  bookmarks: { getTree: noop, search: noop },
+  history: { search: noop },
+  cookies: { get: noop, getAll: noop, set: noop, remove: noop },
+  downloads: { download: noop },
+  notifications: { create: noop },
+  offscreen: { createDocument: noop, hasDocument: noop },
+};
+
+let generator;
+let suggestions;
+let state;
+
+beforeAll(async () => {
+  generator = await import('../../src/side_panel/followup-generator.js');
+  state = (await import('../../src/side_panel/state.js')).default;
+  suggestions = await import('../../src/side_panel/followup-suggestions.js');
+  suggestions.initFollowupSuggestions();
+});
+
+beforeEach(() => {
+  document.body.innerHTML = `
+    <div id="chatContainer"></div>
+    <textarea id="userInput"></textarea>
+  `;
+  state.activeSessionId = 'test-session-followup';
+  state.messageHistory = [];
+  state.chatConfig.enableFollowupSuggestions = true;
+});
+
+function makeAssistantMessage(messageId, body = '回答正文') {
+  const el = document.createElement('div');
+  el.className = 'message assistant';
+  el.dataset.messageId = messageId;
+  el.innerHTML = `<div class="message-content">${body}</div><div class="message-footer"></div>`;
+  document.getElementById('chatContainer').appendChild(el);
+  return el;
+}
+
+describe('followup-generator 解析与提示词', () => {
+  test('解析纯 JSON 数组', () => {
+    expect(generator.parseFollowups('["什么是 X？","如何配置 Y？"]')).toEqual(['什么是 X？', '如何配置 Y？']);
+  });
+
+  test('解析代码围栏 / 对象字段 / 带编号列表并去重限 3 条', () => {
+    expect(generator.parseFollowups('```json\n["A？","B？"]\n```')).toEqual(['A？', 'B？']);
+    expect(generator.parseFollowups('{"questions":["Q1？","Q2？"]}')).toEqual(['Q1？', 'Q2？']);
+    expect(generator.parseFollowups('1. 问题一？\n2. 问题二？\n- 问题一？\n\n3) 问题三？\n4. 问题四？'))
+      .toEqual(['问题一？', '问题二？', '问题三？']);
+  });
+
+  test('非法或空输入返回空数组', () => {
+    expect(generator.parseFollowups('')).toEqual([]);
+    expect(generator.parseFollowups('   ')).toEqual([]);
+    expect(generator.parseFollowups('没有可解析的内容')).toEqual([]);
+  });
+
+  test('提示词会截断过长的问题与回答', () => {
+    const longQ = '问'.repeat(1500);
+    const longA = '答'.repeat(7000);
+    const { system, user } = generator.buildFollowupPrompt({ question: longQ, answer: longA });
+    expect(system).toContain('JSON');
+    expect(user).toContain('问'.repeat(1000));
+    expect(user).not.toContain('问'.repeat(1001));
+    expect(user).toContain('答'.repeat(6000));
+    expect(user).not.toContain('答'.repeat(6001));
+  });
+});
+
+describe('followup-suggestions DOM 与交互', () => {
+  test('挂载在 footer 之后，文本按纯文本写入', () => {
+    const el = makeAssistantMessage('msg_1');
+    suggestions.mountFollowups(el, ['<img src=x onerror=alert(1)>', '第二条追问？']);
+    const block = el.querySelector('.followup-suggestions');
+    expect(block).toBeTruthy();
+    expect(el.lastElementChild).toBe(block);
+    expect(block.firstElementChild?.classList.contains('followup-header')).toBe(true);
+    expect(block.querySelector('.followup-header')?.textContent).toBeTruthy();
+    expect(block.querySelector('.followup-header .followup-close-btn')).toBeTruthy();
+    const texts = [...block.querySelectorAll('.followup-text')].map(n => n.textContent);
+    expect(texts).toEqual(['<img src=x onerror=alert(1)>', '第二条追问？']);
+    expect(block.querySelector('img')).toBeNull();
+    expect(block.querySelectorAll('.followup-item')).toHaveLength(2);
+  });
+
+  test('点击带入图标 / 修饰键点击：填入输入框（已有草稿时换行追加）', () => {
+    const el = makeAssistantMessage('msg_2');
+    suggestions.mountFollowups(el, ['推荐问题 A？']);
+    const input = document.getElementById('userInput');
+
+    el.querySelector('.followup-import-btn').click();
+    expect(input.value).toBe('推荐问题 A？');
+    expect(document.activeElement).toBe(input);
+
+    input.value = '已有草稿';
+    const textBtn = el.querySelector('.followup-text-btn');
+    textBtn.dispatchEvent(new MouseEvent('click', { bubbles: true, metaKey: true, ctrlKey: true }));
+    expect(input.value).toBe('已有草稿\n推荐问题 A？');
+  });
+
+  test('右上角关闭按钮：确认后关闭推荐追问并移除块，取消则保持不变', async () => {
+    const el = makeAssistantMessage('msg_close');
+    suggestions.mountFollowups(el, ['追问 A？']);
+    const closeBtn = el.querySelector('.followup-close-btn');
+    expect(closeBtn).toBeTruthy();
+
+    const setCalls = [];
+    chrome.storage.local.set = (payload) => { setCalls.push(payload); };
+
+    // 取消确认：块保留、开关不变、不写 storage
+    window.showCustomConfirm = async () => false;
+    closeBtn.click();
+    await new Promise(r => setTimeout(r, 0));
+    expect(document.querySelectorAll('.followup-suggestions')).toHaveLength(1);
+    expect(state.chatConfig.enableFollowupSuggestions).toBe(true);
+    expect(setCalls).toHaveLength(0);
+
+    // 确认关闭：块移除、开关置为关闭、写入 storage
+    let confirmMessage = '';
+    window.showCustomConfirm = async (message) => { confirmMessage = message; return true; };
+    closeBtn.click();
+    await new Promise(r => setTimeout(r, 0));
+    expect(confirmMessage).toContain('设置');
+    expect(document.querySelectorAll('.followup-suggestions')).toHaveLength(0);
+    expect(state.chatConfig.enableFollowupSuggestions).toBe(false);
+    expect(setCalls).toEqual([{ enableFollowupSuggestions: false }]);
+
+    delete window.showCustomConfirm;
+    state.chatConfig.enableFollowupSuggestions = true;
+  });
+
+  test('恢复只给最后一条助手消息挂载，且受开关控制', () => {
+    state.messageHistory = [
+      { role: 'user', content: '问题', messageId: 'u1' },
+      { role: 'assistant', content: '回答', messageId: 'msg_last', followups: ['追问一？', '追问二？'] },
+    ];
+    makeAssistantMessage('msg_last');
+
+    suggestions.restoreFollowupsForActiveSession();
+    expect(document.querySelectorAll('.followup-suggestions')).toHaveLength(1);
+
+    state.chatConfig.enableFollowupSuggestions = false;
+    suggestions.restoreFollowupsForActiveSession();
+    expect(document.querySelectorAll('.followup-suggestions')).toHaveLength(0);
+
+    state.chatConfig.enableFollowupSuggestions = true;
+    state.messageHistory.push({ role: 'user', content: '新问题', messageId: 'u2' });
+    suggestions.restoreFollowupsForActiveSession();
+    expect(document.querySelectorAll('.followup-suggestions')).toHaveLength(0);
+  });
+});

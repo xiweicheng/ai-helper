@@ -119,7 +119,8 @@ export const DEFAULT_CHAT_CONFIG = {
   persistSummaryToMemory: true,  // 压缩摘要自动沉淀为长期记忆（不新增 LLM 调用）
   // 队列「自动顺带」：运行中的任务在迭代边界自动带上队首一条（不打断原任务）
   queueAutoCarry: true,               // 总开关，默认开；关掉只剩手动 ⚡
-  queueAutoCarryEveryNIterations: 3   // 至少间隔 N 轮才再带一条（防一口气把队列倒进上下文）
+  queueAutoCarryEveryNIterations: 3,  // 至少间隔 N 轮才再带一条（防一口气把队列倒进上下文）
+  enableFollowupSuggestions: true     // AI 回答后生成推荐追问（额外一次轻量模型调用）
 };
 
 // ==================== 工具定义（按类别拆分到 tools/ 目录） ====================

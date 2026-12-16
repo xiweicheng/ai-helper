@@ -3,7 +3,7 @@ import { showToast, adjustInputHeight, getSystemPrompt, getApiParams, ensureChat
 import { addToInputHistory } from './input-history.js';
 import { callApi, addContextBubble, addMessage, buildUserContent, stripImagesFromContent, addLoadingMessage, removeLoadingMessage, saveChatHistory, renderMessageMermaid, buildKnowledgeContextText, renderKnowledgeContextBubbles, refreshSelectionIndicatorFromState } from './chat-manager.js';
 import { markSessionCompleted } from './session-manager.js';
-import { notifyGenerationEnded } from './generation-lifecycle.js';
+import { notifyGenerationEnded, notifyAssistantAnswerCompleted } from './generation-lifecycle.js';
 import { compressQuotedContext, getMessageBudget } from '../shared/token-counter.js';
 import { selectHistoryForSend, applyCompactionInjection } from '../shared/context-usage.js';
 import { runCompaction, computeCurrentUsage } from './context-indicator.js';
@@ -953,6 +953,9 @@ export async function sendPromptByCode(code) {
 
     // 保存历史
     saveChatHistory();
+
+    // 广播回答完成（推荐追问等后置增强功能订阅）
+    notifyAssistantAnswerCompleted(mySessionId, assistantMsgId);
 
     // 回答成功完成：触发用户配置的反馈（音效 / 彩带 + 桌面通知），错误路径已在 catch 中提前 return，不会到达此处
     playCompletionFeedback(mySessionId, promptContentAtEntry);

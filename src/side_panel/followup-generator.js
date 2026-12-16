@@ -1,0 +1,189 @@
+// followup-generator.js - AI 回答后的推荐追问生成（纯调用与解析逻辑）
+//
+// 回答成功后用主模型再发起一次轻量补全（非工具循环）：
+// 只带最近一轮问答，要求模型输出 2~3 条 JSON 字符串数组。
+// 失败一律返回空数组，调用方静默隐藏，不打扰用户。
+
+import { callChatCompletion, readStreamEnabledFromStorage } from '../shared/chat-client.js';
+import { decodeSecret } from '../shared/secret.js';
+import logger from '../shared/logger.js';
+
+const MAX_QUESTION_CHARS = 1000;
+const MAX_ANSWER_CHARS = 6000;
+const MAX_SUGGESTIONS = 3;
+const MAX_ITEM_CHARS = 120;
+
+const SYSTEM_PROMPT = [
+  '你是一个对话推荐追问生成器。根据用户上一轮的问题和 AI 的回答，推测用户接下来最可能继续追问的 2~3 个问题。',
+  '要求：',
+  '1. 使用与 AI 回答相同的语言。',
+  '2. 每个问题一句话，简短自然（中文不超过 30 个汉字，英文不超过 15 个单词），从用户视角提出，可以直接点击发送。',
+  '3. 问题要具体、紧扣回答内容，帮助用户深入理解、验证或落地；避免空泛的“还有别的问题吗”。',
+  '4. 严格只输出 JSON 字符串数组，例如 ["问题一","问题二","问题三"]；不要输出编号、解释、markdown 代码块或多余文字。',
+].join('\n');
+
+/**
+ * 构建推荐追问提示词
+ * @param {{ question?: string, answer?: string }} input
+ * @returns {{ system: string, user: string }}
+ */
+export function buildFollowupPrompt({ question = '', answer = '' } = {}) {
+  const q = String(question || '').trim().slice(0, MAX_QUESTION_CHARS);
+  const a = String(answer || '').trim().slice(0, MAX_ANSWER_CHARS);
+  return {
+    system: SYSTEM_PROMPT,
+    user: `[用户问题]\n${q}\n\n[AI 回答]\n${a}`,
+  };
+}
+
+/**
+ * 从模型响应中取出文本（兼容 content 为字符串/数组以及 choices[0].text）
+ * @param {Object} data
+ * @returns {string}
+ */
+export function extractModelText(data) {
+  const choice = data?.choices?.[0];
+  const content = choice?.message?.content ?? choice?.text ?? '';
+  if (Array.isArray(content)) {
+    return content.map(part => (typeof part === 'string' ? part : (part?.text || ''))).join('');
+  }
+  return typeof content === 'string' ? content : '';
+}
+
+function stripFence(text) {
+  const fence = text.match(/```(?:[a-zA-Z]+)?\s*\n?([\s\S]*?)\n?\s*```/);
+  if (fence) return fence[1].trim();
+  return text.replace(/^```[a-zA-Z]*\n?/, '').replace(/\n?```$/, '').trim();
+}
+
+function cleanItem(raw) {
+  if (raw === null || raw === undefined) return '';
+  let text = String(raw).trim();
+  // 去掉列表前缀与包裹引号
+  text = text.replace(/^\s*(?:[-*•]|\d+[.、)）])\s*/, '');
+  text = text.replace(/^["'「『“]+/, '').replace(/["'」』”]+$/, '');
+  text = text.replace(/\s+/g, ' ').trim();
+  if (!text) return '';
+  if (text.length > MAX_ITEM_CHARS) text = text.slice(0, MAX_ITEM_CHARS);
+  return text;
+}
+
+function normalizeList(list) {
+  const out = [];
+  const seen = new Set();
+  for (const item of list) {
+    const text = cleanItem(item);
+    if (!text || text.length < 2) continue;
+    if (seen.has(text)) continue;
+    seen.add(text);
+    out.push(text);
+    if (out.length >= MAX_SUGGESTIONS) break;
+  }
+  return out;
+}
+
+/**
+ * 解析模型输出为推荐追问数组（最多 3 条，已清洗去重）。
+ * 依次尝试：JSON 数组 → 文本中的 JSON 数组片段 → 按行拆分。
+ * @param {string} raw
+ * @returns {string[]}
+ */
+export function parseFollowups(raw) {
+  if (!raw) return [];
+  const text = stripFence(String(raw)).trim();
+  if (!text) return [];
+
+  // 直接 JSON 解析（数组，或带 questions/followups 字段的对象）
+  try {
+    const parsed = JSON.parse(text);
+    if (Array.isArray(parsed)) return normalizeList(parsed);
+    if (parsed && typeof parsed === 'object') {
+      const nested = parsed.questions || parsed.followups || parsed.suggestions;
+      if (Array.isArray(nested)) return normalizeList(nested);
+    }
+  } catch { /* 继续尝试其它形态 */ }
+
+  // 从混杂文本里截取 JSON 数组片段
+  const arrMatch = text.match(/\[[\s\S]*\]/);
+  if (arrMatch) {
+    try {
+      const parsed = JSON.parse(arrMatch[0]);
+      if (Array.isArray(parsed)) return normalizeList(parsed);
+    } catch { /* 回退按行拆分 */ }
+  }
+
+  // 最后兜底：只接受带列表标记或以问号结尾的行，避免把模型的解释性文字当追问展示
+  const lines = text.split(/\r?\n/).map(line => line.trim()).filter(Boolean);
+  const questionLike = lines.filter(line => /^([-*•]|\d+[.、)）])/.test(line) || /[?？]$/.test(line));
+  return normalizeList(questionLike);
+}
+
+async function readModelConfig() {
+  const cfg = await new Promise((resolve) => {
+    try {
+      chrome.storage.local.get(['apiBase', 'apiKey', 'modelName'], resolve);
+    } catch {
+      resolve({});
+    }
+  });
+  return {
+    apiBase: String(cfg.apiBase || '').trim().replace(/\/+$/, ''),
+    apiKey: decodeSecret(cfg.apiKey) || '',
+    model: cfg.modelName || '',
+  };
+}
+
+/**
+ * 生成推荐追问
+ * @param {{ question?: string, answer?: string, model?: string, signal?: AbortSignal, fetchImpl?: Function }} options
+ * @returns {Promise<string[]>} 失败或为空时返回 []
+ */
+export async function generateFollowups({ question = '', answer = '', model = '', signal, fetchImpl } = {}) {
+  if (!String(question || '').trim() || !String(answer || '').trim()) return [];
+  if (signal?.aborted) return [];
+
+  const { apiBase, apiKey, model: storedModel } = await readModelConfig();
+  const useModel = String(model || storedModel || '').trim();
+  if (!apiBase || !useModel) return [];
+
+  const headers = { 'Content-Type': 'application/json' };
+  if (apiKey) headers.Authorization = `Bearer ${apiKey}`;
+
+  const { system, user } = buildFollowupPrompt({ question, answer });
+  const useStream = await readStreamEnabledFromStorage();
+
+  const request = (attempt) => callChatCompletion(`${apiBase}/chat/completions`, {
+    headers: headers,
+    body: {
+      model: useModel,
+      temperature: 0.5,
+      max_tokens: attempt === 1 ? 1024 : 2048,
+      messages: [
+        { role: 'system', content: system },
+        { role: 'user', content: user },
+      ],
+    },
+    // 首轮跟随流式开关；空结果重试时改用非流式，规避只回思考增量的网关
+    useStream: attempt === 1 ? useStream : false,
+    signal,
+    fetchImpl,
+  });
+
+  try {
+    let result = await request(1);
+    if (!result.ok) return [];
+    let items = parseFollowups(extractModelText(result.data));
+    if (items.length > 0) return items;
+
+    // 推理型模型可能把 token 全花在思考内容上导致 content 为空：非流式 + 更大预算重试一次
+    if (signal?.aborted) return [];
+    result = await request(2);
+    if (!result.ok) return [];
+    items = parseFollowups(extractModelText(result.data));
+    return items;
+  } catch (err) {
+    if (err?.name === 'AbortError') return [];
+    logger.debug('[FollowupGenerator] generate followups failed:', err?.message || err);
+    return [];
+  }
+}

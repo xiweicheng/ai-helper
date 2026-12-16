@@ -280,6 +280,14 @@
 
     <div class="form-group">
       <label class="toggle-label">
+        <input type="checkbox" id="enableFollowupSuggestions" checked>
+        <span class="toggle-text" data-i18n="settings.enableFollowupSuggestions">AI 回答后生成推荐追问</span>
+      </label>
+      <span class="hint" style="display:block;margin-top:4px;" data-i18n="settings.enableFollowupSuggestionsHint">（回答完成后生成 2~3 条推荐追问，点击可直接发送或带入输入框；会额外调用一次模型，消耗少量 token）</span>
+    </div>
+
+    <div class="form-group">
+      <label class="toggle-label">
         <input type="checkbox" id="usageTipsEnabled" checked>
         <span class="toggle-text" data-i18n="settings.usageTips">在输入框上方轮播使用技巧</span>
       </label>

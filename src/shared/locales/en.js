@@ -193,6 +193,8 @@ export default {
     interactionNotificationHint: 'Shows a desktop reminder while the reasoning loop waits for your action; stays quiet when the side panel is in view; click the notification to open the side panel',
     showMessageTimestamp: 'Show message timestamps',
     showMessageTimestampHint: '(Shows the asking time below each user question; time only for today, date included for other days)',
+    enableFollowupSuggestions: 'Generate suggested follow-ups after AI answers',
+    enableFollowupSuggestionsHint: '(Generates 2–3 follow-up questions below each answer; click to send directly or insert into the input box. Uses one extra lightweight model call with a small token cost.)',
     // Queue auto-carry
     queueAutoCarry: 'While a task is running, automatically carry queued messages into it',
     queueAutoCarryHint: 'Never interrupts the current task: at a natural breakpoint in the reasoning loop the head of the queue is merged into the current round, one item at a time. Turn this off to only use the manual ⚡ button.',

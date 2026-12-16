@@ -60,6 +60,21 @@ export function notifyGenerationEnded(sessionId) {
   }
 }
 
+/**
+ * 广播「AI 回答成功完成」事件（供推荐追问等后置增强功能订阅）。
+ * 只在最终答案已落到消息历史后调用；取消/报错/预算中断路径不调用。
+ * @param {string} sessionId - 目标会话，缺省取当前激活会话
+ * @param {string} messageId - 对应助手消息的 messageId
+ */
+export function notifyAssistantAnswerCompleted(sessionId, messageId) {
+  const sid = sessionId || state.activeSessionId;
+  if (!sid || !messageId) return;
+  if (typeof document === 'undefined' || typeof CustomEvent !== 'function') return;
+  document.dispatchEvent(new CustomEvent('assistant-answer-completed', {
+    detail: { sessionId: sid, messageId },
+  }));
+}
+
 /** 仅供测试：清空回调 */
 export function __resetLifecycleForTest() {
   handlers.clear();

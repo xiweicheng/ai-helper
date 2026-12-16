@@ -19,7 +19,7 @@ import { renderCompactionDivider, runCompaction, computeCurrentUsage } from './c
 import { runAutoCompactionBeforeSend } from './auto-compaction.js';
 import { playCompletionFeedback, playFailureFeedback } from './completion-feedback.js';
 import { markSessionHostTab, getPanelWindowId, setSessionHostTab } from './panel-context.js';
-import { notifyGenerationEnded } from './generation-lifecycle.js';
+import { notifyGenerationEnded, notifyAssistantAnswerCompleted } from './generation-lifecycle.js';
 import { enqueueFromInput, resolveDefaultPrompt, hasUnreadyFiles } from './queue-runner.js';
 import { prepareGoalForSend, summarizeGoalAttachments } from './goal-panel.js';
 import { abortVoiceInput } from './voice-input.js';
@@ -1776,6 +1776,8 @@ export async function sendMessage(opts = {}) {
     }
 
     state.messageHistory.push(msgEntry);
+    // 广播回答完成（推荐追问等后置增强功能订阅；错误/取消路径已在上面提前 return）
+    notifyAssistantAnswerCompleted(mySessionId, assistantMsgId);
 
     // 回答成功完成：触发用户配置的反馈（音效 / 彩带 + 桌面通知），错误路径已在 catch 中提前 return，不会到达此处
     playCompletionFeedback(mySessionId, text);
@@ -1848,6 +1850,22 @@ export function fillSidePanelInput(text) {
   userInput.value = text;
   userInput.dispatchEvent(new Event('input'));
   userInput.focus();
+}
+
+/**
+ * 发送推荐追问（纯文本直发）：
+ * 不消费/不清空输入区草稿与上下文（引用、选中内容、技能、附件），也不中断语音输入。
+ * @param {string} text - 推荐追问文本
+ * @returns {boolean} 是否已发起发送
+ */
+export function sendSuggestedQuestion(text) {
+  const question = String(text || '').trim();
+  if (!question) return false;
+  if (!state.activeSessionId) return false;
+  if (state.generatingSessionIds.has(state.activeSessionId)) return false;
+  Promise.resolve(sendMessage({ text: question, fromQueue: true, context: EMPTY_INPUT_CONTEXT }))
+    .catch((err) => logger.warn('[SidePanel] send suggested question failed:', err?.message || err));
+  return true;
 }
 
 const directSendRequestIds = new Set();

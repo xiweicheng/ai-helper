@@ -16,7 +16,7 @@ import logger from '../shared/logger.js';
 import { t } from '../shared/i18n.js';
 import { generateMessageId } from '../shared/utils.js';
 import state from './state.js';
-import { notifyGenerationEnded } from './generation-lifecycle.js';
+import { notifyGenerationEnded, notifyAssistantAnswerCompleted } from './generation-lifecycle.js';
 import {
   addStreamingMessage,
   updateStreamingMessage,
@@ -403,6 +403,9 @@ async function _persistFinal(payload, sessionId, el) {
     try {
       document.dispatchEvent(new CustomEvent('session-cache-invalidate', { detail: { sessionId } }));
     } catch { /* 非浏览器环境 */ }
+    if (!isError && !entry.resumable) {
+      try { notifyAssistantAnswerCompleted(sessionId, entry.messageId); } catch { /* 非浏览器环境 */ }
+    }
   }
   const { appendMessageToSession } = await import('./session-manager.js');
   await appendMessageToSession(sessionId, entry);

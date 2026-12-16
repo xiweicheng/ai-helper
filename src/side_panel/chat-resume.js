@@ -6,7 +6,7 @@ import state from './state.js';
 import { formatDuration } from './utils.js';
 import { renderMessageMermaid } from './markdown-render.js';
 import { appendMessageToSession, markSessionCompleted } from './session-manager.js';
-import { notifyGenerationEnded } from './generation-lifecycle.js';
+import { notifyGenerationEnded, notifyAssistantAnswerCompleted } from './generation-lifecycle.js';
 import logger from '../shared/logger.js';
 import { t, registerTranslations } from '../shared/i18n.js';
 
@@ -514,6 +514,7 @@ export async function resumeTask(sessionId, userGuidance = '') {
       htmlContent: streamingHtml,
     });
     saveChatHistory();
+    notifyAssistantAnswerCompleted(mySessionId, assistantMsgId);
     if (resumable) {
       const streamedEl = assistantMsgId ? document.querySelector(`[data-message-id="${assistantMsgId}"]`) : null;
       _mountResumeButton(streamedEl, resumable);
@@ -535,6 +536,7 @@ export async function resumeTask(sessionId, userGuidance = '') {
     resumed: true,
   });
   saveChatHistory();
+  notifyAssistantAnswerCompleted(mySessionId, messageId);
   if (messageDiv) renderMessageMermaid(messageDiv);
   return true;
 }

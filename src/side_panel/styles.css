@@ -8117,6 +8117,166 @@ body {
   margin-left: auto;
 }
 
+/* ==================== AI 推荐追问 ==================== */
+/* 独立卡片块：放在 message-footer 之后，与工具条区域分开，只增加下方高度，不推动复制/导出按钮 */
+.followup-suggestions {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  box-sizing: border-box;
+  width: 100%;
+  max-width: 100%;
+  margin-top: 12px;
+  padding: 10px 12px 12px;
+  border: 1px solid var(--border-subtle);
+  border-radius: 10px;
+  background: var(--bg-subtle);
+  animation: followupFadeIn 0.18s ease-out;
+}
+
+.followup-header {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 2px;
+  font-size: 12px;
+  line-height: 1.4;
+  color: var(--text-tertiary);
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.followup-header > svg {
+  flex-shrink: 0;
+  color: var(--brand-500);
+}
+
+.followup-close-btn {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  margin-left: auto;
+  padding: 0;
+  border: none;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--text-tertiary);
+  cursor: pointer;
+  /* 常驻占位但不显示，悬停推荐追问区域时才出现，避免布局跳动 */
+  visibility: hidden;
+  transition: color 0.15s, background-color 0.15s;
+}
+
+.followup-suggestions:hover .followup-close-btn,
+.followup-suggestions:focus-within .followup-close-btn,
+.followup-close-btn:focus-visible {
+  visibility: visible;
+}
+
+.followup-close-btn:hover,
+.followup-close-btn:focus-visible {
+  color: var(--text-primary);
+  background: var(--bg-hover);
+}
+
+/* 触屏设备没有 hover，关闭按钮常显 */
+@media (hover: none) {
+  .followup-close-btn {
+    visibility: visible;
+  }
+}
+
+.followup-item {
+  display: flex;
+  align-items: stretch;
+  width: 100%;
+  max-width: 100%;
+  border: 1px solid var(--border-default);
+  border-radius: 8px;
+  background: var(--bg-surface);
+  transition: border-color 0.15s, background-color 0.15s;
+}
+
+.followup-item:hover,
+.followup-item:focus-within {
+  border-color: var(--brand-soft-border);
+  background: var(--brand-soft-bg);
+}
+
+.followup-text-btn,
+.followup-import-btn {
+  border: none;
+  background: transparent;
+  font: inherit;
+  color: inherit;
+  cursor: pointer;
+}
+
+.followup-text-btn {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  padding: 7px 4px 7px 10px;
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--text-primary);
+  text-align: left;
+}
+
+.followup-text-btn:hover {
+  color: var(--brand-600);
+}
+
+.followup-text {
+  overflow-wrap: anywhere;
+}
+
+.followup-import-btn {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  padding: 0;
+  color: var(--text-tertiary);
+  border-radius: 0 8px 8px 0;
+  /* 常驻占位，避免 hover 出现时文字宽度跳动 */
+  visibility: hidden;
+  transition: color 0.15s, background-color 0.15s;
+}
+
+.followup-item:hover .followup-import-btn,
+.followup-item:focus-within .followup-import-btn {
+  visibility: visible;
+}
+
+.followup-import-btn:hover {
+  color: var(--brand-500);
+  background: rgba(var(--brand-rgb), 0.12);
+}
+
+/* 触屏设备没有 hover，带入图标常显 */
+@media (hover: none) {
+  .followup-import-btn {
+    visibility: visible;
+  }
+}
+
+@keyframes followupFadeIn {
+  from {
+    opacity: 0;
+    transform: translateY(-2px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
 .message.assistant .copy-btn {
   display: flex;
   align-items: center;
@@ -20508,6 +20668,7 @@ body {
 /* 只展示最终回答：隐藏过程区、工具调用、折叠头与消息自带 footer（覆盖层已有操作栏） */
 .message-fullscreen-body .message .message-toolbar,
 .message-fullscreen-body .message .message-footer,
+.message-fullscreen-body .message .followup-suggestions,
 .message-fullscreen-body .message .thinking-process,
 .message-fullscreen-body .message .process-history {
   display: none !important;

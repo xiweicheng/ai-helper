@@ -89,7 +89,9 @@ export let chatConfig = {
   persistSummaryToMemory: true,
   // 队列「自动顺带」：开关默认开，至少间隔 3 轮才再带一条
   queueAutoCarry: true,
-  queueAutoCarryEveryNIterations: 3
+  queueAutoCarryEveryNIterations: 3,
+  // AI 推荐追问：回答完成后额外调用一次模型生成 2~3 条追问，默认开
+  enableFollowupSuggestions: true
 };
 
 // 温度设置

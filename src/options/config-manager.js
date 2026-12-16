@@ -997,7 +997,7 @@ export function loadConfig() {
     'streamExpandTools',
     'completionSoundEnabled', 'completionConfettiEnabled',
     'completionNotificationEnabled', 'scheduledNotificationEnabled', 'interactionNotificationEnabled',
-    'showMessageTimestamp', 'sidePanelScope', 'autoGroupTabs',
+    'showMessageTimestamp', 'enableFollowupSuggestions', 'sidePanelScope', 'autoGroupTabs',
     'queueAutoCarry', 'queueAutoCarryEveryNIterations',
     'usageTipsEnabled'
   ], function(result) {
@@ -1166,6 +1166,10 @@ export function loadConfig() {
     const showMessageTimestampEl = document.getElementById('showMessageTimestamp');
     if (showMessageTimestampEl) showMessageTimestampEl.checked = result.showMessageTimestamp !== false;
 
+    // 加载 AI 推荐追问开关（默认开启，undefined 视为 true）
+    const enableFollowupSuggestionsEl = document.getElementById('enableFollowupSuggestions');
+    if (enableFollowupSuggestionsEl) enableFollowupSuggestionsEl.checked = result.enableFollowupSuggestions !== false;
+
     // 加载队列「自动顺带」（默认开启 + 间隔 3 轮）
     const queueAutoCarryEl = document.getElementById('queueAutoCarry');
     if (queueAutoCarryEl) queueAutoCarryEl.checked = result.queueAutoCarry !== false;
@@ -1278,6 +1282,7 @@ export function saveConfig() {
   const scheduledNotificationEnabled = document.getElementById('scheduledNotificationEnabled')?.checked !== false;
   const interactionNotificationEnabled = document.getElementById('interactionNotificationEnabled')?.checked !== false;
   const showMessageTimestamp = document.getElementById('showMessageTimestamp')?.checked !== false;
+  const enableFollowupSuggestions = document.getElementById('enableFollowupSuggestions')?.checked !== false;
   
   // 获取图片识别配置
   const enableImageInput = document.getElementById('enableImageInput')?.checked || false;
@@ -1359,6 +1364,7 @@ export function saveConfig() {
     scheduledNotificationEnabled: scheduledNotificationEnabled,
     interactionNotificationEnabled: interactionNotificationEnabled,
     showMessageTimestamp: showMessageTimestamp,
+    enableFollowupSuggestions: enableFollowupSuggestions,
     // 侧边栏作用域模式
     sidePanelScope: document.querySelector('input[name="sidePanelScope"]:checked')?.value || 'global',
     // 自动分组开关

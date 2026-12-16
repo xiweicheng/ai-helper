@@ -41,6 +41,7 @@ import { initToolbarAdaptive } from './toolbar-adapt.js';
 import { initMessageFooterAdaptive } from './message-footer-adapt.js';
 import { initInputAddMenu } from './input-add-menu.js';
 import { initUsageTips } from './usage-tips.js';
+import { initFollowupSuggestions, syncFollowupSettingFromConfig } from './followup-suggestions.js';
 import { initOnboardingWizard, maybeShowOnboardingWizard } from './onboarding-wizard.js';
 import { resolveHistoryNav } from './input-history-nav.js';
 import { resolveActiveTrigger } from './input-trigger.js';
@@ -49,7 +50,7 @@ import { decodeSecret } from '../shared/secret.js';
 import { debounce } from '../shared/utils.js';
 import { initQueuePanel, refreshQueueUI, editQueueTail } from './queue-panel.js';
 import { initQueueRunner, bindDispatcher, enqueueFromInput, injectAdHocText, markStopAndSend, hasQueuedItems, currentInputHasContext, runQueueNow } from './queue-runner.js';
-import { notifyGenerationEnded } from './generation-lifecycle.js';
+import { notifyGenerationEnded, notifyAssistantAnswerCompleted } from './generation-lifecycle.js';
 import { initVoiceInput, toggleVoiceInput, handleVoiceEscape, matchVoiceShortcut } from './voice-input.js';
 import { resolveWorkdirForSession, formatWorkdirLabel } from '../shared/workdir-scope.js';
 import { reconcileSessionWorkdir } from './workdir-reconcile.js';
@@ -1357,12 +1358,14 @@ async function handleSelectionPromptClick(prompt, selectedText) {
         if (result.streamingMsgId) {
           state.messageHistory.push({ role: 'assistant', content: content, executionLog: executionLog, messageId: result.streamingMsgId });
           saveChatHistory();
+          notifyAssistantAnswerCompleted(mySessionId, result.streamingMsgId);
         }
       } else {
         const { element: messageDiv, messageId } = addMessage('assistant', content, true, executionLog);
         await renderMessageMermaid(messageDiv);
         state.messageHistory.push({ role: 'assistant', content: content, executionLog: executionLog, messageId });
         saveChatHistory();
+        notifyAssistantAnswerCompleted(mySessionId, messageId);
       }
       // 回答成功完成：触发用户配置的反馈（音效 / 彩带 + 桌面通知），错误路径已在 catch 中处理，不会到达此处
       playCompletionFeedback(mySessionId, prompt.content);
@@ -2889,6 +2892,28 @@ document.addEventListener('DOMContentLoaded', async () => {
     });
   });
 
+  /**
+   * 切换厂商后同步当前模型：读取新激活配置的选中模型，更新界面选中态；
+   * 自定义助手还需把该模型写回其绑定配置，保持会话重启后一致
+   */
+  async function syncModelAfterProviderSwitch() {
+    try {
+      const result = await chrome.storage.local.get('modelName');
+      const newModelName = result.modelName;
+      if (!newModelName) return;
+      const isDefaultAgent = !state.activeAgentId || state.activeAgentId === 'default';
+      state.currentModel = newModelName;
+      updateModelSelection(newModelName);
+      updateContextIndicator();
+      if (!isDefaultAgent) {
+        const { updateAgent } = await import('./agent-store.js');
+        await updateAgent(state.activeAgentId, { model: newModelName });
+      }
+    } catch (err) {
+      logger.debug('[SidePanel] sync model after provider switch failed:', err && err.message);
+    }
+  }
+
   // 监听 storage 变化以更新自定义模型列表和模型选中状态
   chrome.storage.onChanged.addListener((changes, areaName) => {
     if (areaName === 'local') {
@@ -2898,13 +2923,18 @@ document.addEventListener('DOMContentLoaded', async () => {
           updateModelSelection(state.currentModel);
         });
       }
-      if (changes.modelName) {
+      if (changes.modelName && !changes.activeProfileId) {
         const newModelName = changes.modelName.newValue;
         // 仅默认助手跟随全局模型名；自定义助手使用自己的模型，避免切厂商时被覆盖
         if (newModelName && (!state.activeAgentId || state.activeAgentId === 'default')) {
           state.currentModel = newModelName;
           updateModelSelection(newModelName);
         }
+      }
+      // 切换厂商（同一次写入带 activeProfileId）：选中模型联动到新配置的模型，
+      // 自定义助手也跟随，并同步回其绑定模型，避免界面与请求仍用旧厂商的模型名
+      if (changes.activeProfileId) {
+        syncModelAfterProviderSwitch();
       }
       if (changes.enableImageInput) {
         state.enableImageInput = changes.enableImageInput.newValue;
@@ -2938,6 +2968,9 @@ document.addEventListener('DOMContentLoaded', async () => {
       }
     }
   });
+
+  // 推荐追问须在历史加载前初始化，才能接住 chat-history-rendered 恢复已持久化的追问
+  initFollowupSuggestions();
 
   // 加载保存的对话历史（必须 await：后续 pending 任务恢复依赖 activeSessionId 就绪，
   // 否则 sendMessage/saveCurrentSession 在会话未加载时会静默失败，刷新即丢消息）
@@ -5045,6 +5078,7 @@ loadChatConfig().then(() => {
   // 开关勾选态以 storage 配置为唯一真源：初始化早于本次往返，必须用真实值回填
   syncAutoCompactToggle();
   syncPersistSummaryToggle();
+  syncFollowupSettingFromConfig();
 });
 
 // 初始化记忆限制标签点击事件

@@ -202,6 +202,7 @@ function historySignature(history) {
       msg.executionLog ? msg.executionLog.length : 0,
       msg.resumable ? 1 : 0,
       msg.resumed ? 1 : 0,
+      msg.followups ? `${msg.followups.length}:${msg.followups.join('\u0001').length}` : 0,
     ].join(':'));
   }
   return parts.join('|');
@@ -344,6 +345,7 @@ function samePersistedHistory(a, b) {
     if (!!p.wasRevised !== !!q.wasRevised) return false;
     if (!!p.resumable !== !!q.resumable) return false;
     if (!!p.resumed !== !!q.resumed) return false;
+    if (JSON.stringify(p.followups || null) !== JSON.stringify(q.followups || null)) return false;
     const pe = p.executionLog || [];
     const qe = q.executionLog || [];
     if (pe.length !== qe.length) return false;
@@ -375,6 +377,8 @@ export function serializeMessageHistory(list) {
     // 白名单漏了它，任何一次常规保存都会把键抹掉，之后的重试/重放会真的写出两条同源消息。
     callId: msg.callId || undefined,
     resumed: msg.resumed || undefined,
+    // 推荐追问：生成晚于回答落盘，挂在消息上并随会话持久化（仅最后一条回答会展示）
+    followups: Array.isArray(msg.followups) && msg.followups.length ? msg.followups : undefined,
   }));
 }
 
@@ -512,6 +516,7 @@ export async function importSessions(sessionsData) {
         htmlContent: msg.htmlContent || undefined,
         messageId: msg.messageId || undefined,
         timestamp: msg.timestamp || undefined,
+        followups: Array.isArray(msg.followups) && msg.followups.length ? msg.followups : undefined,
       })),
       scrollPosition: 0,
       createdAt: sessionData.createdAt || new Date().toISOString(),
@@ -564,6 +569,7 @@ export async function appendMessageToSession(sessionId, message) {
     callId: message.callId || undefined,
     resumed: message.resumed || undefined,
     resumable: message.resumable !== undefined ? message.resumable : undefined,
+    followups: Array.isArray(message.followups) && message.followups.length ? message.followups : undefined,
   };
 
   // 同一 callId 已有记录 → 原地合并，不新增重复消息。
@@ -591,6 +597,7 @@ export async function appendMessageToSession(sessionId, message) {
       callId,
       resumed: entry.resumed || prev.resumed,
       resumable: entry.resumable !== undefined ? entry.resumable : prev.resumable,
+      followups: entry.followups || prev.followups,
     };
     // 两侧都没有 id（老数据交叉写入）时补一个，避免合并结果仍然不可定位
     if (!session.messageHistory[idx].messageId) {
@@ -1179,6 +1186,7 @@ export async function archiveCurrentSession() {
     reflectionScore: msg.reflectionScore,
     wasRevised: msg.wasRevised || false,
     htmlContent: msg.htmlContent || undefined,
+    followups: Array.isArray(msg.followups) && msg.followups.length ? msg.followups : undefined,
   }));
 
   // 保存到归档

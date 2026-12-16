@@ -88,7 +88,8 @@ export function getChatConfig() {
       'chatMaxMemoryMessages', 'enableExecutionLog', 'customModels',
       'streamExpandTools', 'showMessageTimestamp',
       'chatAutoCompaction', 'chatAutoCompactionThreshold', 'chatPersistSummaryToMemory',
-      'queueAutoCarry', 'queueAutoCarryEveryNIterations'
+      'queueAutoCarry', 'queueAutoCarryEveryNIterations',
+      'enableFollowupSuggestions'
     ], (result) => {
       resolve({
         maxMemoryMessages: result.chatMaxMemoryMessages !== undefined ? result.chatMaxMemoryMessages : DEFAULT_CHAT_CONFIG.maxMemoryMessages,
@@ -109,7 +110,9 @@ export function getChatConfig() {
         queueAutoCarryEveryNIterations: typeof result.queueAutoCarryEveryNIterations === 'number'
           && result.queueAutoCarryEveryNIterations > 0
           ? result.queueAutoCarryEveryNIterations
-          : DEFAULT_CHAT_CONFIG.queueAutoCarryEveryNIterations
+          : DEFAULT_CHAT_CONFIG.queueAutoCarryEveryNIterations,
+        // AI 推荐追问：默认开启（undefined 视为 true）
+        enableFollowupSuggestions: result.enableFollowupSuggestions !== false
       });
     });
   });

@@ -193,6 +193,8 @@ export default {
     interactionNotificationHint: '推理循环等待你操作时弹桌面提醒；仅在看得到侧边栏时不打扰，点击通知打开侧边栏',
     showMessageTimestamp: '显示消息时间戳',
     showMessageTimestampHint: '（在用户问题气泡下方显示发问时间，今天显示时分，非今天显示日期）',
+    enableFollowupSuggestions: 'AI 回答后生成推荐追问',
+    enableFollowupSuggestionsHint: '（回答完成后生成 2~3 条推荐追问，点击可直接发送或带入输入框；会额外调用一次模型，消耗少量 token）',
     // 队列自动顺带
     queueAutoCarry: '任务执行中，自动把排队的消息顺带进当前任务',
     queueAutoCarryHint: '不打断原任务：在推理循环的自然断点把队首一条并入本轮，一次只带 1 条；关闭后只能手动点队列里的 ⚡',

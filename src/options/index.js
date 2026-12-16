@@ -1462,6 +1462,14 @@ document.addEventListener('DOMContentLoaded', async function() {
     });
   }
 
+  // AI 推荐追问开关（切换即写入 storage，无需点保存按钮）
+  const enableFollowupSuggestionsEl = document.getElementById('enableFollowupSuggestions');
+  if (enableFollowupSuggestionsEl) {
+    enableFollowupSuggestionsEl.addEventListener('change', function() {
+      chrome.storage.local.set({ enableFollowupSuggestions: this.checked });
+    });
+  }
+
   // 侧栏入口显隐：切换即写入 storage，侧边栏通过 storage.onChanged 实时生效
   const sideRailEntryToggles = Array.from(document.querySelectorAll('.side-rail-entry-toggle'));
   if (sideRailEntryToggles.length) {

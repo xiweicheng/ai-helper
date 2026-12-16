@@ -31,6 +31,8 @@ const EXPORT_KEYS = [
   'completionNotificationEnabled', 'scheduledNotificationEnabled', 'interactionNotificationEnabled',
   // 消息时间戳显示开关
   'showMessageTimestamp',
+  // AI 回答后生成推荐追问
+  'enableFollowupSuggestions',
   // 队列「自动顺带」（运行中任务自动带入队首一条）
   'queueAutoCarry', 'queueAutoCarryEveryNIterations',
   // 侧边栏作用域模式
