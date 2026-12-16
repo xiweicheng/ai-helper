@@ -923,6 +923,37 @@ describe('生产接线：接管的气泡只在目标会话可见时进 DOM', () 
     expect(appendMessageToSession.mock.calls.at(-1)[1]).toMatchObject({ callId: 'auto_2', content: '续跑完成' });
   });
 
+  test('接管成功收尾先清理生成态再广播回答完成（推荐追问可正常生成）', async () => {
+    const { syncReattachForSession } = await import('../../src/side_panel/chat-reattach.js');
+    const { appendMessageToSession } = await import('../../src/side_panel/session-manager.js');
+    await api.syncFromBackground();
+    state.activeSessionId = 's1';
+    syncReattachForSession('s1');
+    const listener = chrome.runtime.onMessage.addListener.mock.calls.at(-1)[0];
+
+    const events = [];
+    const onEnded = (e) => events.push({ type: 'ended', generating: state.generatingSessionIds.has('s1'), detail: e.detail });
+    const onCompleted = (e) => events.push({ type: 'completed', generating: state.generatingSessionIds.has('s1'), detail: e.detail });
+    document.addEventListener('generation-ended', onEnded);
+    document.addEventListener('assistant-answer-completed', onCompleted);
+    try {
+      listener({ type: 'API_COMPLETE', sessionId: 's1', callId: 'auto_1', content: '完成', executionLog: [] });
+      await vi.waitFor(() => expect(events.some(ev => ev.type === 'completed')).toBe(true));
+
+      const endedIndex = events.findIndex(ev => ev.type === 'ended');
+      const completedIndex = events.findIndex(ev => ev.type === 'completed');
+      expect(endedIndex).toBeGreaterThan(-1);
+      expect(completedIndex).toBeGreaterThan(endedIndex);
+      expect(events[completedIndex].generating).toBe(false);
+      expect(events[completedIndex].detail).toMatchObject({ sessionId: 's1' });
+      expect(events[completedIndex].detail.messageId).toBeTruthy();
+      expect(appendMessageToSession).toHaveBeenCalledTimes(1);
+    } finally {
+      document.removeEventListener('generation-ended', onEnded);
+      document.removeEventListener('assistant-answer-completed', onCompleted);
+    }
+  });
+
   test('接管期间登记「生成中」：按钮是停止而不是发送（否则会和后台任务并发）', async () => {
     // sendMessage 的并发早退、停止按钮、队列接力都只看 generatingSessionIds；
     // 只记 pendingCallApiSessionIds 等于「界面以为自己闲着」，一点发送就在后台

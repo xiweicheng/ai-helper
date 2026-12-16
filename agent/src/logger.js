@@ -3,6 +3,7 @@ import { appendFileSync, mkdirSync, existsSync, readdirSync, statSync, unlinkSyn
 import { join } from 'path';
 import { homedir } from 'os';
 import { detectSystemLang } from './sys-lang.js';
+import { redactDetails } from './redact.js';
 
 const LOG_DIR = join(homedir(), '.ai-helper-agent', 'logs');
 const MAX_LOG_FILES = 30;               // Max log files to retain
@@ -130,12 +131,14 @@ function cleanOldLogs() {
  * @param {Object} details - Additional details
  */
 function log(level, category, action, details = {}) {
+  // 落盘/输出前统一脱敏，避免命令、参数里的密钥被写进日志
+  const safeDetails = redactDetails(details);
   const entry = {
     timestamp: new Date().toISOString(),
     level,
     category,
     action,
-    ...details
+    ...safeDetails
   };
 
   // Output to stderr (visible in foreground mode)
@@ -144,7 +147,7 @@ function log(level, category, action, details = {}) {
     const levelTag = LEVEL_LABELS[level] || level.toUpperCase();
     const labels = getCategoryLabels();
     const catTag = labels[category] || category;
-    const detailStr = formatDetails(details);
+    const detailStr = formatDetails(safeDetails);
     const msg = detailStr
       ? `[${time}] [${levelTag}] [${catTag}:${action}] ${detailStr}`
       : `[${time}] [${levelTag}] [${catTag}:${action}]`;
@@ -195,7 +198,8 @@ function queryLogs(options = {}) {
         try {
           const entry = JSON.parse(line);
           if (category && entry.category !== category) continue;
-          entries.push(entry);
+          // 兼容脱敏前写入的历史日志：查询时再脱敏一次，审计弹窗不会看到旧明文
+          entries.push(redactDetails(entry));
         } catch {}
       }
     }

@@ -1856,16 +1856,19 @@ export function fillSidePanelInput(text) {
  * 发送推荐追问（纯文本直发）：
  * 不消费/不清空输入区草稿与上下文（引用、选中内容、技能、附件），也不中断语音输入。
  * @param {string} text - 推荐追问文本
- * @returns {boolean} 是否已发起发送
+ * @returns {Promise<{ok:boolean, delivered?:boolean, reason?:string}>} 发送结果
  */
-export function sendSuggestedQuestion(text) {
+export async function sendSuggestedQuestion(text) {
   const question = String(text || '').trim();
-  if (!question) return false;
-  if (!state.activeSessionId) return false;
-  if (state.generatingSessionIds.has(state.activeSessionId)) return false;
-  Promise.resolve(sendMessage({ text: question, fromQueue: true, context: EMPTY_INPUT_CONTEXT }))
-    .catch((err) => logger.warn('[SidePanel] send suggested question failed:', err?.message || err));
-  return true;
+  if (!question) return { ok: false, reason: 'empty' };
+  if (!state.activeSessionId) return { ok: false, reason: 'no_session' };
+  if (state.generatingSessionIds.has(state.activeSessionId)) return { ok: false, reason: 'generating' };
+  try {
+    return await sendMessage({ text: question, fromQueue: true, context: EMPTY_INPUT_CONTEXT });
+  } catch (err) {
+    logger.warn('[SidePanel] send suggested question failed:', err?.message || err);
+    return { ok: false, reason: err?.message || 'exception' };
+  }
 }
 
 const directSendRequestIds = new Set();

@@ -234,8 +234,15 @@ function sendFollowup(text) {
     return;
   }
   if (state.generatingSessionIds?.has?.(state.activeSessionId) || state.isGenerating) return;
-  cancelPendingFollowups({ removeBlocks: true });
-  sendSuggestedQuestion(question);
+  cancelPendingFollowups();
+  Promise.resolve(sendSuggestedQuestion(question))
+    .then((result) => {
+      // 只有用户消息真正进入对话后才移除推荐追问；后台运行中/未配置模型等提前失败时保留
+      if (result && (result.ok || result.delivered === true)) {
+        removeAllFollowupBlocks();
+      }
+    })
+    .catch((err) => logger.debug('[FollowupSuggestions] send followup failed:', err?.message || err));
 }
 
 async function confirmAndDisableFollowups() {
@@ -368,7 +375,7 @@ export function handleAnswerCompleted(detail = {}) {
  * 历史渲染/会话切换后恢复：只给最后一条助手消息挂载已持久化的推荐追问
  */
 export function restoreFollowupsForActiveSession() {
-  cancelPendingFollowups();
+  // 历史重渲染可能发生在推荐追问生成在途时：只重建已持久化块，不取消仍针对当前最后回答的请求
   removeAllFollowupBlocks();
   if (!isEnabled()) return;
   if (state.generatingSessionIds?.has?.(state.activeSessionId) || state.isGenerating) return;

@@ -1,6 +1,22 @@
 // @vitest-environment jsdom
 // 验证推荐追问：提示词构建、解析清洗、DOM 挂载与点击带入/恢复逻辑
-import { describe, test, expect, beforeAll, beforeEach } from 'vitest';
+import { describe, test, expect, beforeAll, beforeEach, vi } from 'vitest';
+
+const mocks = vi.hoisted(() => ({
+  generateFollowups: vi.fn(),
+  sendSuggestedQuestion: vi.fn(),
+  saveChatHistory: vi.fn(),
+}));
+
+vi.mock('../../src/side_panel/followup-generator.js', async (importOriginal) => {
+  const actual = await importOriginal();
+  return { ...actual, generateFollowups: mocks.generateFollowups };
+});
+
+vi.mock('../../src/side_panel/chat-manager.js', () => ({
+  saveChatHistory: mocks.saveChatHistory,
+  sendSuggestedQuestion: mocks.sendSuggestedQuestion,
+}));
 
 const noop = () => {};
 
@@ -52,6 +68,7 @@ beforeAll(async () => {
 });
 
 beforeEach(() => {
+  suggestions.__resetFollowupSuggestionsForTest();
   document.body.innerHTML = `
     <div id="chatContainer"></div>
     <textarea id="userInput"></textarea>
@@ -59,6 +76,11 @@ beforeEach(() => {
   state.activeSessionId = 'test-session-followup';
   state.messageHistory = [];
   state.chatConfig.enableFollowupSuggestions = true;
+  state.generatingSessionIds.clear();
+  state.pendingCallApiSessionIds?.clear?.();
+  mocks.generateFollowups.mockReset();
+  mocks.sendSuggestedQuestion.mockReset();
+  mocks.saveChatHistory.mockReset();
 });
 
 function makeAssistantMessage(messageId, body = '回答正文') {
@@ -180,5 +202,53 @@ describe('followup-suggestions DOM 与交互', () => {
     state.messageHistory.push({ role: 'user', content: '新问题', messageId: 'u2' });
     suggestions.restoreFollowupsForActiveSession();
     expect(document.querySelectorAll('.followup-suggestions')).toHaveLength(0);
+  });
+
+  test('发送未成功时保留推荐追问块，发送成功后才移除', async () => {
+    const el = makeAssistantMessage('msg_send');
+    suggestions.mountFollowups(el, ['追问发送？']);
+    const textBtn = el.querySelector('.followup-text-btn');
+
+    mocks.sendSuggestedQuestion.mockResolvedValueOnce({ ok: false, reason: 'generating' });
+    textBtn.click();
+    await new Promise(r => setTimeout(r, 0));
+    expect(el.querySelector('.followup-suggestions')).toBeTruthy();
+    expect(mocks.sendSuggestedQuestion).toHaveBeenCalledTimes(1);
+
+    mocks.sendSuggestedQuestion.mockResolvedValueOnce({ ok: true, delivered: true });
+    textBtn.click();
+    await new Promise(r => setTimeout(r, 0));
+    expect(mocks.sendSuggestedQuestion).toHaveBeenCalledTimes(2);
+    expect(document.querySelector('.followup-suggestions')).toBeNull();
+  });
+
+  test('历史重渲染不会中止在途推荐追问，完成后挂载到新渲染的 DOM', async () => {
+    state.messageHistory = [
+      { role: 'user', content: '问题', messageId: 'u_hist' },
+      { role: 'assistant', content: '回答正文', messageId: 'msg_hist' },
+    ];
+    makeAssistantMessage('msg_hist');
+
+    let resolveGenerate;
+    mocks.generateFollowups.mockImplementationOnce(() => new Promise((resolve) => {
+      resolveGenerate = resolve;
+    }));
+    suggestions.handleAnswerCompleted({ sessionId: state.activeSessionId, messageId: 'msg_hist' });
+    expect(mocks.generateFollowups).toHaveBeenCalledTimes(1);
+    const callOpts = mocks.generateFollowups.mock.calls[0][0];
+    expect(callOpts.signal.aborted).toBe(false);
+
+    // 模拟会话历史重渲染替换掉旧消息 DOM
+    document.getElementById('chatContainer').innerHTML = '';
+    makeAssistantMessage('msg_hist', '回答正文');
+    document.dispatchEvent(new CustomEvent('chat-history-rendered', { detail: { sessionId: state.activeSessionId } }));
+    expect(callOpts.signal.aborted).toBe(false);
+
+    resolveGenerate(['重渲染后的追问？']);
+    await new Promise(r => setTimeout(r, 0));
+    const el = document.querySelector('[data-message-id="msg_hist"]');
+    expect(el.querySelector('.followup-suggestions')).toBeTruthy();
+    expect(el.querySelector('.followup-text').textContent).toBe('重渲染后的追问？');
+    expect(mocks.saveChatHistory).toHaveBeenCalled();
   });
 });

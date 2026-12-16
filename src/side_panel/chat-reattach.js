@@ -397,18 +397,18 @@ async function _persistFinal(payload, sessionId, el) {
   // 错误消息也必须带 messageId：缺 id 的消息成为压缩点时，压缩记录会永久失效
   entry.messageId = (el && el.dataset.messageId) || generateMessageId();
 
+  let completedMessageId = null;
   if (state.activeSessionId === sessionId) {
     // 活动会话：同步进内存历史（刷新/切换回都会按它重建），DB 写入照常
     state.messageHistory.push(entry);
     try {
       document.dispatchEvent(new CustomEvent('session-cache-invalidate', { detail: { sessionId } }));
     } catch { /* 非浏览器环境 */ }
-    if (!isError && !entry.resumable) {
-      try { notifyAssistantAnswerCompleted(sessionId, entry.messageId); } catch { /* 非浏览器环境 */ }
-    }
+    if (!isError && !entry.resumable) completedMessageId = entry.messageId;
   }
   const { appendMessageToSession } = await import('./session-manager.js');
   await appendMessageToSession(sessionId, entry);
+  return completedMessageId;
 }
 
 /**
@@ -455,12 +455,15 @@ function _attach(sessionId, callId) {
     document.dispatchEvent(new CustomEvent('generating-state-changed'));
   } catch { /* 非浏览器环境 */ }
 
+  let completedMessageId = null;
   const mirror = createSessionStreamMirror({
     sessionId,
     callId,
     awaitSnapshot: true,
     renderer: _buildRenderer(sessionId, el),
-    persist: (payload) => _persistFinal(payload, sessionId, el),
+    persist: async (payload) => {
+      completedMessageId = await _persistFinal(payload, sessionId, el);
+    },
     emptyFallback: t('chatMsg.emptyModelReply'),
     onFinished: () => {
       // 落库是异步的：这段时间里后台可能已换轮、同一会话建出了新镜像。
@@ -478,6 +481,10 @@ function _attach(sessionId, callId) {
       // 收尾必须走统一入口：完成标记（markSessionCompleted）、generating-state-changed、
       // generation-ended 与队列接力全挂在这一处。镜像自己再手写一遍必然漏掉后面的接线。
       notifyGenerationEnded(sessionId);
+      // 回答完成广播必须放在生成态清理之后：推荐追问等订阅者会检查会话是否仍在生成中
+      if (completedMessageId && state.activeSessionId === sessionId) {
+        try { notifyAssistantAnswerCompleted(sessionId, completedMessageId); } catch { /* 非浏览器环境 */ }
+      }
     },
   });
 

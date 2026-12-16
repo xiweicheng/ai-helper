@@ -1468,6 +1468,12 @@ document.addEventListener('DOMContentLoaded', async function() {
     enableFollowupSuggestionsEl.addEventListener('change', function() {
       chrome.storage.local.set({ enableFollowupSuggestions: this.checked });
     });
+    // 侧边栏关闭按钮会直接改写 storage，这里同步回填勾选态，
+    // 避免页面内缓存的旧值在之后保存其它配置时被整包写回
+    chrome.storage.onChanged.addListener((changes, areaName) => {
+      if (areaName !== 'local' || !changes.enableFollowupSuggestions) return;
+      enableFollowupSuggestionsEl.checked = changes.enableFollowupSuggestions.newValue !== false;
+    });
   }
 
   // 侧栏入口显隐：切换即写入 storage，侧边栏通过 storage.onChanged 实时生效
