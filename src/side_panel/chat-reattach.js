@@ -21,7 +21,7 @@ import { notifyGenerationEnded, notifyAssistantAnswerCompleted } from './generat
 import {
   addStreamingMessage,
   updateStreamingMessage,
-  appendThinkingIndicator,
+  beginThinkingRound,
   markStreamingRetrying,
   appendToolCallItems,
   appendToolResult,
@@ -322,8 +322,8 @@ function _buildRenderer(sessionId, el) {
       setReasoningContent('');
       setThinkingStartTime(Date.now());
       // 后续轮次：上一轮指示器已被 appendToolCallItems 移除，不补就是
-      // 「工具跑完到下一段输出之间界面是死的」
-      appendThinkingIndicator(el);
+      // 「工具跑完到下一段输出之间界面是死的」；连续命令阶段复用卡片/分组活动态避免跳动
+      beginThinkingRound(el);
       scrollStreamingToBottom(el);
     },
     chunk(full) {

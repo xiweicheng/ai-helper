@@ -12,6 +12,7 @@
 import { describe, test, expect, beforeAll, beforeEach } from 'vitest';
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
+import { getMessageExecutionLog, getMessageTextContent, getMessageRawContent } from '../../src/side_panel/message-dataset.js';
 
 const noop = () => {};
 
@@ -103,6 +104,29 @@ describe('空内容 finalize 仍清除"思考中"占位', () => {
     finalizeStreamingMessage(el, '这是正常回答', [], null, null, false);
     expect(el.querySelector('.thinking-indicator:not(.hidden)')).toBeNull();
     expect(el.textContent).toContain('这是正常回答');
+  });
+
+  test('流式完成时大字段不写入 DOM dataset，读取回退到内存记录', () => {
+    const el = buildStreamingEl();
+    const bigLog = [{ nodeType: 'tool_exec', action: { name: 'agent_exec' }, observation: 'x'.repeat(9000) }];
+    const bigText = '很长的回答内容'.repeat(2000);
+    finalizeStreamingMessage(el, bigText, bigLog, null, null, false);
+
+    expect(el.hasAttribute('data-execution-log')).toBe(false);
+    expect(el.hasAttribute('data-raw-content')).toBe(false);
+    expect(el.hasAttribute('data-text-content_')).toBe(false);
+    expect(getMessageExecutionLog(el)).toBe(bigLog);
+    expect(getMessageTextContent(el)).toBe(bigText);
+    expect(getMessageRawContent(el)).toBe(bigText);
+  });
+
+  test('流式完成时小体积字段仍内联到 DOM dataset', () => {
+    const el = buildStreamingEl();
+    finalizeStreamingMessage(el, '小内容', [{ nodeType: 'api_call', status: 'success' }], null, null, false);
+
+    expect(el.dataset.rawContent).toBe('小内容');
+    expect(el.dataset.textContent_).toBe('小内容');
+    expect(getMessageExecutionLog(el).length).toBe(1);
   });
 });
 

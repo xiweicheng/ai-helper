@@ -17,7 +17,7 @@ import { handleDuplicateSession } from './session-manager-ui.js';
 import { buildArtifactsForMessage, parseDeclaredArtifactsFromText, showArtifactsModal, preFilterDeletedArtifacts, validateArtifactsAsync } from './artifacts-manager.js';
 import { t, registerTranslations } from '../shared/i18n.js';
 import { createFullscreenButton } from './message-fullscreen.js';
-import { getMessageExecutionLog, getMessageTextContent } from './message-dataset.js';
+import { getMessageExecutionLog, getMessageTextContent, writeMessageDatasetAttrs } from './message-dataset.js';
 import { createSpeakButton } from './message-speech.js';
 import { scheduleStreamSnapshot, cancelPendingStreamSnapshot, clearStreamSnapshot } from './stream-snapshot.js';
 
@@ -629,6 +629,8 @@ function applyNodeFilter(processHistory, filter) {
     if (prev && prev.classList.contains('thinking-badge')) return;
     content.style.display = matchFilter('success') ? '' : 'none';
   });
+  // 折叠分组的标题统计与显隐需要跟随筛选结果（无匹配卡片时隐藏整个分组）
+  refreshToolGroupHeaders(processHistory);
 }
 
 /**
@@ -934,6 +936,8 @@ export function applyStreamSnapshot(element, html) {
   element.innerHTML = html;
 
   bindStreamingStopButton(element);
+  // 快照可能抓在轮次活动态中途：先清掉临时「思考中/输出中」活动痕迹再归一化分组
+  _clearRoundActivity(element);
   normalizeToolCallGroups(element);
   refreshToolGroupHeaders(element);
   bindToolGroupHeaders(element);
@@ -998,6 +1002,90 @@ export function appendThinkingIndicator(element) {
   contentDiv.appendChild(node);
   bindStreamingStopButton(node);
   return node;
+}
+
+function _roundActivityText(phase) {
+  return phase === 'outputting' ? t('chatStream.outputting') : t('chatStream.thinking');
+}
+
+/** 在工具卡片标题栏/分组标题上显示临时轮次状态，避免独立「思考中」整行反复插入消失造成跳动 */
+function _renderToolCardRoundActivity(card, phase) {
+  if (!card) return;
+  let el = card.querySelector('.tool-call-round-activity');
+  if (!el) {
+    el = document.createElement('span');
+    el.className = 'tool-call-round-activity';
+    const header = card.querySelector('.tool-call-header');
+    const chevron = header?.querySelector('.tool-call-chevron');
+    if (chevron) chevron.before(el);
+    else if (header) header.appendChild(el);
+  }
+  el.innerHTML = `<span class="tool-call-round-spinner"></span><span>${_roundActivityText(phase)}</span>`;
+}
+
+function _setRoundActivity(element, host, phase) {
+  if (!element || !host) return;
+  if (element._roundActivityHost === host && element._roundActivityPhase === phase) return;
+  _clearRoundActivity(element);
+  element._roundActivityHost = host;
+  element._roundActivityPhase = phase;
+  if (host.classList.contains('tool-call-group')) {
+    host._roundActivity = phase;
+    updateToolGroupHeader(host);
+  } else {
+    _renderToolCardRoundActivity(host, phase);
+  }
+}
+
+function _clearRoundActivity(element) {
+  if (!element) return;
+  const host = element._roundActivityHost;
+  if (host) {
+    if (host.classList.contains('tool-call-group')) {
+      delete host._roundActivity;
+      updateToolGroupHeader(host);
+    }
+    delete element._roundActivityHost;
+    delete element._roundActivityPhase;
+  }
+  element.querySelectorAll('.tool-call-round-activity').forEach(el => el.remove());
+  element.querySelectorAll('.tool-call-group').forEach(group => {
+    if (!group._roundActivity) return;
+    delete group._roundActivity;
+    updateToolGroupHeader(group);
+  });
+}
+
+function _getLastMeaningfulStreamNode(contentDiv) {
+  let node = contentDiv?.lastChild;
+  while (node && _isIgnorableToolGroupNode(node)) node = node.previousSibling;
+  return node;
+}
+
+/**
+ * 新一轮思考开始：连续工具调用阶段把「思考中」显示在已有工具卡片/分组头部，
+ * 不再额外插入整行指示器，避免每条命令之间 46px 高度反复出现/消失造成界面跳动。
+ * 没有可复用的工具节点时仍按原逻辑插入独立思考指示器。
+ * @param {HTMLElement} element 流式消息 wrapper
+ * @returns {HTMLElement|null}
+ */
+export function beginThinkingRound(element) {
+  if (!element) return null;
+  if (element.querySelector('.thinking-indicator:not(.hidden)')) return null;
+  const contentDiv = element.querySelector('.stream-content');
+  if (!contentDiv) return null;
+  const last = _getLastMeaningfulStreamNode(contentDiv);
+  if (last && last.nodeType === 1) {
+    if (last.classList.contains('tool-call-group')) {
+      _setRoundActivity(element, last, 'thinking');
+      return last.querySelector('.tool-call-group-header');
+    }
+    if (_isGroupableToolCard(last)) {
+      _setRoundActivity(element, last, 'thinking');
+      return last.querySelector('.tool-call-header');
+    }
+  }
+  return appendThinkingIndicator(element);
 }
 
 /**
@@ -1182,9 +1270,19 @@ const _liteRenderStates = new WeakMap();
 const LITE_RENDER_LOOKAHEAD_LINES = 5;
 
 /** 找到/创建「本轮思考内容」容器，选择规则与旧实现逐条一致 */
-function _ensureThinkingContent(element) {
+function _ensureThinkingContent(element, preferEnd = false) {
   const contentDiv = element.querySelector('.stream-content');
   if (!contentDiv) return null;
+
+  // 连续命令阶段正文必须落在工具分组/卡片之后，不能塞进分组 body
+  if (preferEnd) {
+    const lastEl = contentDiv.lastElementChild;
+    if (lastEl && lastEl.classList.contains('thinking-content')) return lastEl;
+    const wrapper = document.createElement('div');
+    wrapper.className = 'thinking-content';
+    contentDiv.appendChild(wrapper);
+    return wrapper;
+  }
 
   const visibleThinking = contentDiv.querySelector('.thinking-indicator:not(.hidden)')
     || element.querySelector('.thinking-indicator:not(.hidden)');
@@ -1394,7 +1492,7 @@ function _renderLiteContent(container, fullContent) {
  */
 export function renderStreamingContentFull(element, content) {
   if (!element || !content) return;
-  const container = _ensureThinkingContent(element);
+  const container = _ensureThinkingContent(element, !!element._roundActivityHost);
   if (!container) return;
   _rebuildLiteContent(container, content);
 }
@@ -1412,6 +1510,12 @@ export function updateStreamingMessage(element, fullContent) {
   // 优先查找 stream-content 内的指示器，然后查找 message-content 内的
   const visibleThinking = contentDiv.querySelector('.thinking-indicator:not(.hidden)')
     || element.querySelector('.thinking-indicator:not(.hidden)');
+
+  // 连续工具调用阶段没有独立指示器：沿用卡片/分组标题上的活动态并切成"输出中"
+  const inlineHost = element._roundActivityHost;
+  if (!visibleThinking && inlineHost) {
+    _setRoundActivity(element, inlineHost, 'outputting');
+  }
   
   if (visibleThinking) {
     // 当前正在思考中：检查是否是第一次收到内容，如果是，将"思考中"改为"输出中"
@@ -1422,7 +1526,7 @@ export function updateStreamingMessage(element, fullContent) {
     }
   }
 
-  const container = _ensureThinkingContent(element);
+  const container = _ensureThinkingContent(element, !!inlineHost && !visibleThinking);
   if (container) _renderLiteContent(container, fullContent);
   
   snapshotStreamingBubble(element);
@@ -1515,7 +1619,16 @@ function updateToolGroupHeader(group) {
   if (!group) return;
   const body = _toolGroupBody(group);
   if (!body) return;
-  const cards = Array.from(body.children).filter(_isGroupableToolCard);
+  const allCards = Array.from(body.children).filter(_isGroupableToolCard);
+  if (!allCards.length) return;
+
+  // 分组位于思考过程内且处于状态筛选时，标题统计只计算匹配筛选的卡片；
+  // 没有任何匹配卡片时隐藏整个分组，恢复到「全部」时由下方清空 display 还原。
+  const activeFilter = group.closest?.('.thinking-process')?.dataset.activeFilter || 'all';
+  const cards = activeFilter === 'all'
+    ? allCards
+    : allCards.filter(card => card.dataset.status === activeFilter);
+  group.style.display = cards.length ? '' : 'none';
   if (!cards.length) return;
 
   const allCommands = cards.every(card => card.getAttribute('data-meta-type') === 'exec');
@@ -1565,6 +1678,9 @@ function updateToolGroupHeader(group) {
     if (executing) {
       status.className = 'tool-call-group-status running';
       status.innerHTML = `<span class="tool-call-group-spinner"></span><span>${t('chatStream.toolGroupRunning')}</span>`;
+    } else if (group._roundActivity) {
+      status.className = 'tool-call-group-status thinking';
+      status.innerHTML = `<span class="tool-call-group-spinner"></span><span>${_roundActivityText(group._roundActivity)}</span>`;
     } else if (cancelled) {
       status.className = 'tool-call-group-status cancelled';
       status.textContent = t('chatStream.cancelled');
@@ -1725,6 +1841,9 @@ export function appendToolCallItems(element, toolCalls) {
   
   const contentDiv = element.querySelector('.stream-content');
   if (!contentDiv) return;
+
+  // 工具调用到达：结束卡片/分组标题上的临时轮次活动态
+  _clearRoundActivity(element);
   
   // 一轮思考结束：隐藏思考指示器，添加思考结果badge（在思考内容上面）
   // 查找所有可见的思考指示器（可能在 message-content 或 stream-content 中）
@@ -2394,6 +2513,9 @@ export function finalizeStreamingMessage(element, content, executionLog = [], re
 
   // 本轮已经收口：快照必须一起清掉，否则下一次接管会把上一轮的半截流接进来
   if (element.dataset.sessionId) clearStreamSnapshot(element.dataset.sessionId);
+
+  // 收口后不再显示任何「思考中/输出中」临时活动态
+  _clearRoundActivity(element);
   
   const messageContent = element.querySelector('.message-content');
   const streamContent = element.querySelector('.stream-content');
@@ -2778,9 +2900,13 @@ export function finalizeStreamingMessage(element, content, executionLog = [], re
   // 设置数据属性（供工具栏按钮使用）
   element.classList.add('assistant', 'message');
   refreshToolGroupHeaders(element);
-  element.dataset.rawContent = typeof content === 'string' ? stripArtifactMarkers(content) : JSON.stringify(content);
-  element.dataset.textContent_ = stripArtifactMarkers(extractTextContent(content));
-  element.dataset.executionLog = JSON.stringify(executionLog);
+  writeMessageDatasetAttrs(element, {
+    role: 'assistant',
+    content,
+    executionLog,
+    messageId: element.dataset.messageId || null,
+    rawTextContent: extractTextContent(content),
+  });
   
   // 添加底部工具栏
   const footer = document.createElement('div');
@@ -3215,6 +3341,8 @@ export function cancelStreamingTask(stopBtn) {
  */
 export function finalizeCancelledStream(element) {
   if (!element) return;
+
+  _clearRoundActivity(element);
 
   // 隐藏所有思考指示器
   element.querySelectorAll('.thinking-indicator').forEach(el => el.classList.add('hidden'));

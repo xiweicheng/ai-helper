@@ -282,8 +282,15 @@ describe('「继续执行」入口：单一实现 + 选择器兼容 budget 语�
   test('流式元素已脱离 DOM 的重渲染也必须带 resumable（否则预算报告当场没有续跑入口）', () => {
     // 该分支走的是 restoreMessageFromHtml 重渲染：上面的 _mountResumeButton 因元素不在 DOM 中
     // 已放弃挂载，若重渲染不带 resumable，用户只有切会话/刷新才看得到按钮
-    expect(CHAT_MANAGER_SRC).toMatch(/restoreMessageFromHtml\(streamingHtml, assistantMsgId, budgetEnded \? 'budget' : false\)/);
+    expect(CHAT_MANAGER_SRC).toMatch(/restoreMessageFromHtml\(streamingHtml, assistantMsgId, budgetEnded \? 'budget' : false, false, msgEntry\)/);
     expect(CHAT_MANAGER_SRC).not.toMatch(/restoreMessageFromHtml\(streamingHtml\);/);
+  });
+
+  test('预算恢复在消息入历史前透传 msgEntry，保证原型按钮能读到被剥离的执行日志', () => {
+    expect(CHAT_MANAGER_SRC).toMatch(/restoreMessageFromHtml\(htmlContent, messageId = null, resumable = false, suppressCompactionDivider = false, recordOverride = null\)/);
+    const fn = between(CHAT_MANAGER_SRC, 'export function restoreMessageFromHtml', 'repairEmptyThinkingDurations(messageEl)');
+    expect(fn).toMatch(/recordOverride \|\|/);
+    expect(fn).toMatch(/if \(record\) attachMessageRecord\(messageEl, record\);/);
   });
 
   test('_clearResumableFlagsForSession 只在目标会话激活时清理（跨会话清会抹掉用户正看着的入口）', () => {

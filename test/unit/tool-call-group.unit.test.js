@@ -1,6 +1,15 @@
 // @vitest-environment jsdom
 // 回归：连续工具调用折叠分组 + 思考耗时不能因空 thinking-content 跑到最右侧
-import { describe, test, expect, beforeAll, beforeEach, afterEach } from 'vitest';
+import { describe, test, expect, beforeAll, beforeEach, afterEach, vi } from 'vitest';
+import { readFileSync } from 'node:fs';
+import path from 'node:path';
+
+const { loadPrototypeSpy } = vi.hoisted(() => ({ loadPrototypeSpy: vi.fn() }));
+vi.mock('../../src/side_panel/ui-prototype.js', () => ({
+  loadAndShowPrototype: loadPrototypeSpy,
+}));
+
+const CHAT_MANAGER_SRC = readFileSync(path.resolve(process.cwd(), 'src/side_panel/chat-manager.js'), 'utf8');
 
 const noop = () => {};
 
@@ -46,6 +55,11 @@ let repairEmptyThinkingDurations;
 let thinkingContentHasContent;
 let normalizeToolCallGroups;
 let refreshToolGroupHeaders;
+let bindProcessHeaderClick;
+let restoreMessageFromHtml;
+let beginThinkingRound;
+let updateStreamingMessage;
+let finalizeStreamingMessage;
 
 beforeAll(async () => {
   ({
@@ -56,7 +70,12 @@ beforeAll(async () => {
     thinkingContentHasContent,
     normalizeToolCallGroups,
     refreshToolGroupHeaders,
+    bindProcessHeaderClick,
+    beginThinkingRound,
+    updateStreamingMessage,
+    finalizeStreamingMessage,
   } = await import('../../src/side_panel/chat-streaming.js'));
+  ({ restoreMessageFromHtml } = await import('../../src/side_panel/chat-manager.js'));
 });
 
 function buildStreamingEl() {
@@ -202,6 +221,173 @@ describe('连续工具调用折叠分组', () => {
     expect(meta.querySelector('.tool-call-group-duration').textContent).toContain('67ms');
     expect(meta.querySelector('.tool-call-group-chevron')).toBeTruthy();
     expect(scope.querySelector('.tool-call-group-header > .tool-call-group-chevron')).toBeNull();
+  });
+
+  test('状态筛选同步更新分组标题/耗时，并在无匹配时隐藏整个分组', () => {
+    const scope = document.createElement('div');
+    scope.innerHTML = `
+      <div class="thinking-process">
+        <div class="thinking-process-header">
+          <span class="thinking-process-stat">3</span>
+          <span class="thinking-process-stat">2</span>
+          <span class="thinking-process-stat">1</span>
+        </div>
+        <div class="thinking-process-content">
+          <div class="tool-call-item" data-meta-type="exec" data-status="success" data-duration="10"></div>
+          <div class="tool-call-item" data-meta-type="exec" data-status="failed" data-duration="20"></div>
+          <div class="tool-call-item" data-meta-type="exec" data-status="success" data-duration="30"></div>
+        </div>
+      </div>
+    `;
+    document.body.appendChild(scope);
+    normalizeToolCallGroups(scope.querySelector('.thinking-process-content'));
+    const processHistory = scope.querySelector('.thinking-process');
+    const header = processHistory.querySelector('.thinking-process-header');
+    bindProcessHeaderClick(header);
+    const group = processHistory.querySelector('.tool-call-group');
+    const title = group.querySelector('.tool-call-group-title');
+    const duration = group.querySelector('.tool-call-group-duration');
+
+    expect(group.style.display).toBe('');
+    expect(title.textContent).toContain('3');
+    expect(duration.textContent).toContain('60ms');
+
+    const stats = header.querySelectorAll('.thinking-process-stat');
+    // 点击成功筛选：只统计 2 条成功命令共 40ms
+    stats[1].dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    expect(group.style.display).toBe('');
+    expect(title.textContent).toContain('2');
+    expect(duration.textContent).toContain('40ms');
+
+    // 点击失败筛选：只统计 1 条失败命令共 20ms
+    stats[2].dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    expect(group.style.display).toBe('');
+    expect(title.textContent).toContain('1');
+    expect(duration.textContent).toContain('20ms');
+
+    // 再次点击取消筛选：恢复全量统计
+    stats[2].dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    expect(group.style.display).toBe('');
+    expect(title.textContent).toContain('3');
+    expect(duration.textContent).toContain('60ms');
+
+    // 分组内没有失败命令时，筛选失败应隐藏整个分组
+    processHistory.querySelector('.tool-call-item[data-status="failed"]').dataset.status = 'success';
+    stats[2].dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    expect(group.style.display).toBe('none');
+    stats[2].dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    expect(group.style.display).toBe('');
+  });
+});
+
+describe('连续命令轮次状态避免整行指示器反复跳动', () => {
+  beforeEach(() => {
+    document.body.innerHTML = '';
+    setThinkingStartTime(0);
+  });
+  afterEach(() => {
+    document.body.innerHTML = '';
+  });
+
+  test('轮次之间复用卡片/分组标题活动态，不再插入整行思考指示器', async () => {
+    const el = buildStreamingEl();
+    appendRoundWithoutThinking(el, [toolCall('tc-1')]);
+    appendToolResult({ toolCallId: 'tc-1', success: true, content: 'ok', duration: 5 }, el);
+    await new Promise(r => setTimeout(r, 450));
+    const contentDiv = el.querySelector('.stream-content');
+    const card1 = contentDiv.querySelector('.tool-call-item[data-tool-call-id="tc-1"]');
+
+    // 第二轮思考开始：状态显示在已有工具卡片标题中，不新增整行指示器
+    beginThinkingRound(el);
+    expect(contentDiv.querySelector('.thinking-indicator:not(.hidden)')).toBeNull();
+    expect(card1.querySelector('.tool-call-round-activity').textContent).toContain('思考中');
+
+    // 第二轮无正文直接发起命令：活动态清除，两张卡片折叠进分组
+    appendToolCallItems(el, [toolCall('tc-2')]);
+    expect(contentDiv.querySelector('.tool-call-round-activity')).toBeNull();
+    expect(contentDiv.querySelectorAll('.tool-call-group').length).toBe(1);
+    expect(contentDiv.querySelector('.thinking-indicator:not(.hidden)')).toBeNull();
+
+    appendToolResult({ toolCallId: 'tc-2', success: true, content: 'ok', duration: 5 }, el);
+    await new Promise(r => setTimeout(r, 450));
+    const group = contentDiv.querySelector('.tool-call-group');
+
+    // 第三轮思考开始：状态显示在分组标题中，仍然没有整行指示器
+    beginThinkingRound(el);
+    expect(contentDiv.querySelector('.thinking-indicator:not(.hidden)')).toBeNull();
+    expect(group.querySelector('.tool-call-group-status.thinking').textContent).toContain('思考中');
+
+    // 第三条命令到达：活动态切成执行中，分组追加到 3 条
+    appendToolCallItems(el, [toolCall('tc-3')]);
+    expect(group.querySelector('.tool-call-round-activity')).toBeNull();
+    expect(group.querySelectorAll('.tool-call-item').length).toBe(3);
+    expect(group.querySelector('.tool-call-group-status.thinking')).toBeNull();
+    expect(group.querySelector('.tool-call-group-status.running')).toBeTruthy();
+  });
+
+  test('轮次间有正文输出时活动态切为输出中，正文落在分组之后而非组内', async () => {
+    const el = buildStreamingEl();
+    appendRoundWithoutThinking(el, [toolCall('tc-1')]);
+    appendToolResult({ toolCallId: 'tc-1', success: true, content: 'ok', duration: 5 }, el);
+    await new Promise(r => setTimeout(r, 450));
+    const contentDiv = el.querySelector('.stream-content');
+    const card1 = contentDiv.querySelector('.tool-call-item[data-tool-call-id="tc-1"]');
+
+    beginThinkingRound(el);
+    updateStreamingMessage(el, '我现在检查一下目录结构');
+    expect(card1.querySelector('.tool-call-round-activity').textContent).toContain('输出中');
+    expect(contentDiv.querySelector('.thinking-indicator:not(.hidden)')).toBeNull();
+    expect(contentDiv.lastElementChild.classList.contains('thinking-content')).toBe(true);
+    expect(contentDiv.lastElementChild.textContent).toContain('我现在检查一下目录结构');
+    expect(card1.querySelector('.thinking-content')).toBeNull();
+
+    // 正文之后的工具调用不应并入此前的卡片分组（中间有思考正文）
+    appendToolCallItems(el, [toolCall('tc-2')]);
+    expect(contentDiv.querySelector('.tool-call-round-activity')).toBeNull();
+    expect(contentDiv.querySelectorAll('.tool-call-group').length).toBe(0);
+    expect(contentDiv.querySelectorAll('.tool-call-item').length).toBe(2);
+  });
+
+  test('finalize 收口清除卡片上的临时活动态', async () => {
+    const el = buildStreamingEl();
+    appendRoundWithoutThinking(el, [toolCall('tc-1')]);
+    appendToolResult({ toolCallId: 'tc-1', success: true, content: 'ok', duration: 5 }, el);
+    await new Promise(r => setTimeout(r, 450));
+    beginThinkingRound(el);
+    expect(el.querySelector('.tool-call-round-activity')).toBeTruthy();
+
+    finalizeStreamingMessage(el, '最终回答', [], null, null, false);
+    expect(el.querySelector('.tool-call-round-activity')).toBeNull();
+    expect(el.querySelector('.thinking-indicator:not(.hidden)')).toBeNull();
+  });
+});
+
+describe('预算软着陆恢复消息的原型预览按钮', () => {
+  beforeEach(() => {
+    document.body.innerHTML = '<div id="chatContainer"></div>';
+    loadPrototypeSpy.mockClear();
+  });
+
+  test('恢复时透传 msgEntry，剥离执行日志属性后原型按钮仍可点击', () => {
+    const msgEntry = {
+      role: 'assistant',
+      content: '预览已生成',
+      messageId: 'msg-budget-1',
+      executionLog: [{ nodeType: 'tool_exec', status: 'success', action: { name: 'preview_ui' }, prototypeId: 'proto-1' }],
+    };
+    const html = `
+      <div class="message assistant" data-message-id="msg-budget-1">
+        <div class="message-content"><div class="markdown-body">预览已生成</div></div>
+        <div class="message-footer"><button class="prototype-btn-small" type="button">查看原型</button></div>
+      </div>
+    `;
+    const restored = restoreMessageFromHtml(html, 'msg-budget-1', 'budget', false, msgEntry);
+    const btn = restored.querySelector('.prototype-btn-small');
+    btn.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    expect(loadPrototypeSpy).toHaveBeenCalledWith('proto-1');
+
+    // 源码守卫：预算分支调用处需把 msgEntry 作为第 5 个参数传入
+    expect(CHAT_MANAGER_SRC).toMatch(/restoreMessageFromHtml\(streamingHtml, assistantMsgId, budgetEnded \? 'budget' : false, false, msgEntry\)/);
   });
 });
 

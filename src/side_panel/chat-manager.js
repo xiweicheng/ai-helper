@@ -79,6 +79,7 @@ import {
   updateStreamingMessage,
   markStreamingRetrying,
   appendToolCallItems,
+  beginThinkingRound,
   createCodeBlockHtml,
   appendToolResult,
   attachAgentStreamChunk,
@@ -1782,7 +1783,7 @@ export async function sendMessage(opts = {}) {
           // 预算软着陆时这次重渲染就是用户唯一能看到的回复：上面的 _mountResumeButton 因为
           // 元素当时不在 DOM 里已经放弃了挂载，这里不把 resumable 传下去，用户就会看到
           // 「部分完成」报告却没有任何续跑入口（必须切会话/刷新才出现）
-          const restoredEl = restoreMessageFromHtml(streamingHtml, assistantMsgId, budgetEnded ? 'budget' : false);
+          const restoredEl = restoreMessageFromHtml(streamingHtml, assistantMsgId, budgetEnded ? 'budget' : false, false, msgEntry);
           attachMessageRecord(restoredEl, msgEntry);
           bindExecutionLogDelegate();
           bindReflectionBadgeDelegate();
@@ -2907,16 +2908,16 @@ function ensureRestoredSpeakButton(messageEl, footer) {
  * 从保存的 HTML 恢复消息（用于流式消息的持久化恢复）
  * @param {string} htmlContent - 消息的 outerHTML
  */
-export function restoreMessageFromHtml(htmlContent, messageId = null, resumable = false, suppressCompactionDivider = false) {
+export function restoreMessageFromHtml(htmlContent, messageId = null, resumable = false, suppressCompactionDivider = false, recordOverride = null) {
   const chatContainer = document.getElementById('chatContainer');
   if (!chatContainer || !htmlContent) return;
 
   // 旧版快照把 executionLog / 原始内容也序列化进了 data-* 属性（HTML 转义后体积成倍放大），
   // 解析前先剥离再由会话历史按需回填，避免重会话恢复时一次性构造超大 DOM 属性
   const cleanedHtml = stripHeavyDatasetAttrsFromHtml(htmlContent);
-  const record = messageId
+  const record = recordOverride || (messageId
     ? (state.messageHistory || []).find(m => m && m.messageId === messageId)
-    : null;
+    : null);
   if (record && cleanedHtml !== htmlContent) {
     // 回写瘦身结果：下次保存时新 HTML 会覆盖掉旧库里的大字符串
     record.htmlContent = cleanedHtml;
@@ -4473,30 +4474,8 @@ export async function callApi(messages, model, useTools = false, apiParams = {},
               logger.warn('[STREAM_START]  has can seen thinking indicator,skipcreate:', existingThinking);
             }
             if (!existingThinking) {
-              const newThinking = document.createElement('div');
-              newThinking.className = 'thinking-indicator';
-              newThinking.innerHTML = `
-                <svg class="thinking-icon pulse-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                  <path d="M12 2a3 3 0 0 0-3 3v1a3 3 0 0 0 3 3 3 3 0 0 1 3 3v1a3 3 0 0 1-3 3 3 3 0 0 0-3 3v1a3 3 0 0 0 3 3"/>
-                  <circle cx="8" cy="12" r="1.5"/>
-                  <circle cx="16" cy="12" r="1.5"/>
-                </svg>
-                <div class="thinking-dots"><span></span><span></span><span></span></div>
-                <span class="thinking-label">${t('chatMsg.thinking')}</span>
-                <button class="streaming-stop-btn" title="${t('chatMsg.stopGeneration')}">
-                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                    <rect x="3" y="3" width="18" height="18" rx="2" ry="2"></rect>
-                  </svg>
-                </button>
-              `;
-              const stopBtn = newThinking.querySelector('.streaming-stop-btn');
-              if (stopBtn) {
-                stopBtn.addEventListener('click', (e) => {
-                  e.stopPropagation();
-                  cancelStreamingTask(stopBtn);
-                });
-              }
-              contentDiv.appendChild(newThinking);
+              // 连续工具调用阶段把「思考中」挂到现有卡片/分组标题上，不再插整行指示器
+              beginThinkingRound(_se());
             }
           }
         }

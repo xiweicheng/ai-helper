@@ -4955,6 +4955,13 @@ body {
 .tool-call-group-status:empty {
   display: none;
 }
+.tool-call-group-status.thinking {
+  color: var(--brand-violet-500);
+}
+.tool-call-group-status.thinking .tool-call-group-spinner {
+  border-color: rgba(var(--brand-violet-rgb), 0.3);
+  border-top-color: var(--brand-violet-500);
+}
 .tool-call-group-status.cancelled {
   color: var(--text-tertiary);
 }
@@ -5124,6 +5131,26 @@ body {
 }
 .tool-call-header .tool-result-status {
   flex-shrink: 0;
+}
+/* 连续工具调用轮次间复用卡片标题行显示「思考中/输出中」，不额外占一行高度 */
+.tool-call-round-activity {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 12px;
+  line-height: 1.2;
+  color: var(--brand-violet-500);
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+.tool-call-round-spinner {
+  width: 10px;
+  height: 10px;
+  border: 2px solid rgba(var(--brand-violet-rgb), 0.3);
+  border-top-color: var(--brand-violet-500);
+  border-radius: 50%;
+  flex-shrink: 0;
+  animation: icon-spin 0.8s linear infinite;
 }
 .tool-call-header .tool-result-duration {
   flex-shrink: 0;

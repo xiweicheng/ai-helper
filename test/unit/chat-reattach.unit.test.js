@@ -492,9 +492,10 @@ describe('生产接线：接管的气泡只在目标会话可见时进 DOM', () 
     expect(label.textContent).toContain('2');
   });
 
-  test('接管后新一轮 STREAM_START 要重新出现「思考中」指示器（与正常路径同构）', async () => {
+  test('接管后新一轮 STREAM_START 要重新出现「思考中」活动态（与正常路径同构）', async () => {
     // 口径对齐正常路径：appendToolCallItems 会隐掉（并移除）本轮指示器，
-    // 下一轮 STREAM_START 必须补一个新的，否则工具执行完到下次输出之间界面是死的。
+    // 下一轮 STREAM_START 必须补上活动态，否则工具执行完到下次输出之间界面是死的；
+    // 连续工具调用阶段复用最近工具卡片标题行显示状态，不再插整行指示器避免跳动。
     await api.syncFromBackground();
     state.activeSessionId = 's1';
     const { syncReattachForSession } = await import('../../src/side_panel/chat-reattach.js');
@@ -511,7 +512,10 @@ describe('生产接线：接管的气泡只在目标会话可见时进 DOM', () 
     expect(el.querySelector('.thinking-indicator:not(.hidden)')).toBe(null);
 
     listener({ type: 'STREAM_START', sessionId: 's1', callId: 'auto_1' });
-    expect(el.querySelector('.thinking-indicator:not(.hidden)')).toBeTruthy();
+    const activity = el.querySelector('.tool-call-round-activity')
+      || el.querySelector('.tool-call-group-status.thinking');
+    expect(activity).toBeTruthy();
+    expect(activity.textContent).toContain('思考中');
   });
 
   // ==================== 接管时必须还原「脱落期间已经输出」的内容 ====================

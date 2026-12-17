@@ -9,7 +9,8 @@
 // —— 该捕获在 finalize 返回后“同步”执行，早于 .then() 的微任务。于是：
 //   · 异步那次写对持久化从不生效，只把“已含 data-html-content 的整段 HTML”再塞回活元素属性 → 活 DOM ~2× 自我嵌套膨胀；
 //   · 同步那次写与 `|| outerHTML` 兜底给出的是同一时刻、同样不含该属性的 HTML → 对持久化逐字节等价、纯冗余。
-// 修复：删掉这两处写入，靠既有 `|| outerHTML` 兜底。承重 dataset（rawContent / textContent_ / executionLog）不动。
+// 修复：删掉这两处写入，靠既有 `|| outerHTML` 兜底。承重字段（rawContent / textContent_ / executionLog）
+// 经 writeMessageDatasetAttrs 按体积阈值写入，避免大字段常驻 DOM。
 //
 // 覆盖两层：
 //   1) 行为——真跑 finalizeStreamingMessage，断言收尾后活元素不带 data-html-content、兜底捕获往返不丢正文；
@@ -146,9 +147,10 @@ describe('PERF-11 接线：嵌套写已移除、消费端兜底仍在、承重 d
     expect(MESSAGE_DATASET_SRC).toMatch(/return el\.outerHTML/);
   });
 
-  test('chat-streaming.js 仍保留 rawContent / textContent_ / executionLog 的 dataset 写（承重，不得删）', () => {
-    expect(CHAT_STREAMING_SRC).toMatch(/dataset\.rawContent\s*=/);
-    expect(CHAT_STREAMING_SRC).toMatch(/dataset\.textContent_\s*=/);
-    expect(CHAT_STREAMING_SRC).toMatch(/dataset\.executionLog\s*=/);
+  test('chat-streaming.js 通过 writeMessageDatasetAttrs 写入承重字段，不再无条件直接写 dataset', () => {
+    expect(CHAT_STREAMING_SRC).toMatch(/writeMessageDatasetAttrs\(element,\s*\{/);
+    expect(CHAT_STREAMING_SRC).not.toMatch(/dataset\.rawContent\s*=/);
+    expect(CHAT_STREAMING_SRC).not.toMatch(/dataset\.textContent_\s*=/);
+    expect(CHAT_STREAMING_SRC).not.toMatch(/dataset\.executionLog\s*=/);
   });
 });
