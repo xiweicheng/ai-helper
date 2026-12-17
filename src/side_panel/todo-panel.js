@@ -555,7 +555,7 @@ export function initTodoPanel() {
   document.addEventListener('keydown', (e) => {
     if (e.key === 'Escape' && menuEl) closeMenu();
   });
-  // Alt+字母 快捷键：与侧边栏其它快捷键同一套（Alt+N/W/E/V/F/S）
+  // Alt+字母 快捷键：与侧边栏其它快捷键同一套（Alt+N/Q/E/V/F/S；Alt+W 为会话切换）
   document.addEventListener('keydown', handleTodoShortcut);
   document.addEventListener('click', (e) => {
     if (!menuEl) return;
@@ -1700,7 +1700,7 @@ function handleKeydown(e) {
 
 // ==================== 快捷键（Alt + 字母） ====================
 //
-// 与侧边栏其它快捷键同一套约定（Alt+N/W/E/V/F/S）：裸字母会被正在打字的问答
+// 与侧边栏其它快捷键同一套约定（Alt+N/Q/E/V/F/S；Alt+W 为会话切换）：裸字母会被正在打字的问答
 // 输入框吃掉，修饰键才能全局可用。行动作作用于「当前选中行」。
 
 const TODO_SHORTCUTS = {

@@ -16973,11 +16973,30 @@ body {
 .git-change-name {
   flex: 1;
   min-width: 0;
+  display: flex;
+  align-items: baseline;
   overflow: hidden;
-  text-overflow: ellipsis;
   white-space: nowrap;
   font-size: 12px;
   color: var(--text-primary);
+}
+
+/* 目录是可收缩项，空间不足时自行省略；文件名不参与收缩以保证完整显示 */
+.git-change-dir {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.git-change-file {
+  flex: 0 0 auto;
+  max-width: 100%;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .git-change-item.staged .git-change-name {
@@ -24982,6 +25001,207 @@ body.has-session-dock .chat-container {
 /* 自定义滚动条滑块圆角，与 .agent-list-scroll 的 3px 圆角一致 */
 .terminal-xterm .xterm-scrollable-element > .scrollbar > .slider {
   border-radius: 3px;
+}
+
+/* ========== 会话切换浮层（Alt+W，类 Alt+Tab） ========== */
+.session-switcher-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 10050;
+  display: none;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+  box-sizing: border-box;
+  /* 半透明遮罩：聚焦浮层同时保留背景轮廓 */
+  background: rgba(0, 0, 0, 0.25);
+  background: color-mix(in srgb, var(--scrim) 42%, transparent);
+  -webkit-backdrop-filter: blur(2px);
+  backdrop-filter: blur(2px);
+  /* 纯展示浮层：不拦截点击，避免过程中挡住操作 */
+  pointer-events: none;
+}
+
+.session-switcher-overlay.show {
+  display: flex;
+  animation: switcherScrimIn 0.12s ease-out;
+}
+
+.session-switcher-card {
+  width: calc(100% - 8px);
+  max-width: 460px;
+  max-height: 74vh;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px;
+  box-sizing: border-box;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-default);
+  border-radius: 16px;
+  box-shadow: var(--shadow-lg), 0 0 0 1px rgba(var(--brand-rgb), 0.08);
+  color: var(--text-primary);
+  overflow: hidden;
+  /* 遮罩层不拦截点击，仅卡片本身接收鼠标悬停 / 单击 */
+  pointer-events: auto;
+  user-select: none;
+  cursor: default;
+  animation: switcherCardIn 0.16s cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+
+@keyframes switcherScrimIn {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+@keyframes switcherCardIn {
+  from { opacity: 0; transform: translateY(6px) scale(0.97); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
+}
+
+.session-switcher-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 4px;
+}
+
+.session-switcher-heading {
+  font-size: 13px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+}
+
+.session-switcher-counter {
+  flex-shrink: 0;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--bg-subtle);
+  color: var(--text-tertiary);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+
+.session-switcher-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-height: 0;
+  overflow-y: auto;
+}
+
+.session-switcher-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 9px 10px;
+  border-radius: 10px;
+  font-size: 13px;
+  color: var(--text-primary);
+  box-shadow: inset 0 0 0 1px transparent;
+  cursor: pointer;
+  transition: background 0.12s ease;
+}
+
+/* 鼠标悬停只给轻量 focus 色，不改变键盘选中项（选中项仍为更醒目的品牌底色） */
+.session-switcher-item:hover:not(.selected) {
+  background: rgba(var(--brand-rgb), 0.07);
+  box-shadow: inset 0 0 0 1px rgba(var(--brand-rgb), 0.18);
+}
+
+.session-switcher-item.selected {
+  background: var(--brand-soft-bg);
+  box-shadow: inset 0 0 0 1px rgba(var(--brand-rgb), 0.35);
+}
+
+/* 图标槽：默认会话图标，执行中 / 完成待查看圆点顶替，占位恒定不跳动 */
+.session-switcher-icon {
+  flex-shrink: 0;
+  width: 22px;
+  height: 22px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 7px;
+  background: var(--bg-subtle);
+  color: var(--text-tertiary);
+}
+
+.session-switcher-item.selected .session-switcher-icon {
+  background: var(--brand-500);
+  color: #fff;
+}
+
+.session-switcher-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+}
+
+.session-switcher-dot.running {
+  background: var(--brand-500);
+  animation: sessionPulse 1.5s ease-in-out infinite;
+}
+
+.session-switcher-dot.completed {
+  background: var(--success-500);
+  box-shadow: 0 0 0 2px rgba(var(--success-rgb), 0.18);
+}
+
+.session-switcher-item.selected .session-switcher-dot.running,
+.session-switcher-item.selected .session-switcher-dot.completed {
+  background: #fff;
+  box-shadow: none;
+}
+
+.session-switcher-title-wrap {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.session-switcher-title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.session-switcher-item.selected .session-switcher-title {
+  color: var(--brand-500);
+  font-weight: 600;
+}
+
+.session-switcher-meta {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 11px;
+  color: var(--text-tertiary);
+}
+
+.session-switcher-tag {
+  flex-shrink: 0;
+  padding: 2px 7px;
+  border-radius: 999px;
+  font-size: 10px;
+  line-height: 1.4;
+  background: rgba(var(--brand-rgb), 0.12);
+  color: var(--brand-500);
+  white-space: nowrap;
+}
+
+.session-switcher-footer {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding-top: 9px;
+  border-top: 1px solid var(--border-default);
+  font-size: 11px;
+  line-height: 1.5;
+  color: var(--text-tertiary);
+  text-align: center;
 }
 
 

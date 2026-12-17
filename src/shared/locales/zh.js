@@ -264,6 +264,9 @@ export default {
   // 会话管理
   session: {
     allSessions: '全部会话',
+    switcherTitle: '切换会话',
+    switcherCurrent: '当前会话',
+    switcherHint: '按住 Alt 连按 W 循环 · 松开 Alt 或单击确认 · Esc 取消',
     newSessionTitle: '新建会话 (Alt+N)',
     searchPlaceholder: '搜索会话...',
     closeAll: '删除全部',
@@ -438,6 +441,7 @@ export default {
     newSession: '新建会话',
     closeSession: '删除当前会话',
     closeCurrentSession: '删除当前会话',
+    switchSession: '切换会话（按住 Alt 连续按循环，松开确认）',
     editLastMessage: '编辑最近一条用户消息',
     messageFullscreen: '全屏查看 / 退出查看回答',
     todoToggle: '开关待办面板',

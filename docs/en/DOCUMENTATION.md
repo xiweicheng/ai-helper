@@ -1263,7 +1263,8 @@ Model packs live in `~/.ai-helper-agent/asr/models/<id>/` (one directory per pac
 | `Alt+S` | Full-page screenshot |
 | `Alt+Shift+S` | Region screenshot |
 | `Alt+N` | New session |
-| `Alt+W` | Close current session |
+| `Alt+W` / `Alt+Shift+W` | Switch session (Alt+Tab-like: hold Alt and press repeatedly to cycle, release to confirm; Shift reverses) |
+| `Alt+Q` | Close current session |
 | `Alt+E` | Edit the latest user message |
 | `Alt+V` | Voice input: start / stop recording (also fires while focus is on the page) |
 | Right `Alt` / right `Ctrl` | Voice input single-key trigger (optional, off by default; enable under Options → Voice → Quick trigger) |

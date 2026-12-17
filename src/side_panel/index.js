@@ -17,6 +17,7 @@ import { initSessionDock } from './session-dock.js';
 import { initBookmarkPanel } from './bookmark-panel.js';
 import { initMessageJumpNav } from './message-jump-nav.js';
 import { initMessageFullscreen, getSessionDOMSnapshot, isFullscreenActive, closeMessageFullscreen } from './message-fullscreen.js';
+import { initSessionSwitcher } from './session-switcher.js';
 import { stopSpeech } from './message-speech.js';
 import { isInSelectionScope } from './selection-scope.js';
 import { initSearchPanel } from './search-panel.js';
@@ -3405,6 +3406,7 @@ document.addEventListener('DOMContentLoaded', async () => {
 
   const navApi = initMessageJumpNav();
   initMessageFullscreen();
+  initSessionSwitcher();
 
   // 语音输入：按钮门控 + 录音条 + 流式草稿通道（内部自行门控，未就绪时按钮保持隐藏）
   initVoiceInput({ adjustInputHeight }).catch((err) => {
@@ -3475,8 +3477,8 @@ document.addEventListener('DOMContentLoaded', async () => {
       return;
     }
 
-    // Alt+W ：关闭当前会话
-    if (e.altKey && !e.shiftKey && !e.ctrlKey && !e.metaKey && e.code === 'KeyW') {
+    // Alt+Q ：关闭当前会话（Alt+W 已让位给会话切换器，见 session-switcher.js）
+    if (e.altKey && !e.shiftKey && !e.ctrlKey && !e.metaKey && e.code === 'KeyQ') {
       e.preventDefault();
       closeCurrentSession();
       return;

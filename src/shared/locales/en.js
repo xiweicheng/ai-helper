@@ -264,6 +264,9 @@ export default {
   // Session management
   session: {
     allSessions: 'All Sessions',
+    switcherTitle: 'Switch Session',
+    switcherCurrent: 'Current Session',
+    switcherHint: 'Hold Alt + W to cycle · Release Alt or click to confirm · Esc to cancel',
     newSessionTitle: 'New Session (Alt+N)',
     searchPlaceholder: 'Search sessions...',
     closeAll: 'Delete All',
@@ -438,6 +441,7 @@ export default {
     newSession: 'New session',
     closeSession: 'Delete current session',
     closeCurrentSession: 'Delete current session',
+    switchSession: 'Switch session (hold Alt and press repeatedly to cycle, release to confirm)',
     editLastMessage: 'Edit last user message',
     messageFullscreen: 'View answer fullscreen / exit',
     todoToggle: 'Toggle todo panel',

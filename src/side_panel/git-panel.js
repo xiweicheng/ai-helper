@@ -1177,6 +1177,21 @@ function canCommit() {
  * @param {'staged'|'unstaged'} group
  * @param {{ depth?: number }} [options] depth > 0 时用于目录树缩进
  */
+/**
+ * 文件名区域：目录与文件名拆成独立 flex 项，宽度不足时优先压缩目录并省略号，
+ * 保持末尾文件名完整可见（整体文本内容仍为完整路径）。
+ */
+function renderChangeLabel(label) {
+  const idx = label.lastIndexOf('/');
+  if (idx <= 0 || idx === label.length - 1) {
+    return `<span class="git-change-file">${escapeHtml(label)}</span>`;
+  }
+  const dir = label.slice(0, idx);
+  // 文件项带上前导 '/'，目录被压缩省略后仍显示为 路径…/文件名
+  const file = label.slice(idx);
+  return `<span class="git-change-dir">${escapeHtml(dir)}</span><span class="git-change-file">${escapeHtml(file)}</span>`;
+}
+
 function renderChangeRow(change, group, options = {}) {
   const label = options.label !== undefined ? options.label : displayPath(change.path);
   const title = change.oldPath
@@ -1202,7 +1217,7 @@ function renderChangeRow(change, group, options = {}) {
   return `
     <div class="git-change-item ${rowClass}" data-path="${escapeHtml(change.path)}" data-group="${group}" title="${escapeHtml(title)}"${indent}>
       <span class="git-status-badge ${statusClass(change.code)}">${escapeHtml(change.code)}</span>
-      <span class="git-change-name">${escapeHtml(label)}</span>
+      <span class="git-change-name">${renderChangeLabel(label)}</span>
       <span class="git-change-actions">
         ${conflictActions}
         ${action}
