@@ -21204,6 +21204,7 @@ body.voice-recording-active .input-container {
 .message-toc-panel.panel-fullscreen,
 .schedule-panel.panel-fullscreen,
 .terminal-panel.panel-fullscreen,
+.session-artifacts-drawer.panel-fullscreen,
 .workspace-panel.panel-fullscreen {
   position: fixed;
   inset: 8px;
@@ -23836,7 +23837,10 @@ body.has-session-dock .chat-container {
 }
 
 .chat-session-bar-search,
-.session-tab-hover-search {
+.chat-session-bar-files,
+.session-tab-hover-search,
+.session-tab-hover-files {
+  position: relative;
   width: 24px;
   height: 24px;
   border: none;
@@ -23853,15 +23857,43 @@ body.has-session-dock .chat-container {
 }
 
 .chat-session-bar-search:hover,
-.session-tab-hover-search:hover {
+.chat-session-bar-files:hover,
+.session-tab-hover-search:hover,
+.session-tab-hover-files:hover {
   background: var(--border-subtle);
   color: var(--text-primary);
 }
 
+.chat-session-bar-files.active {
+  background: var(--border-subtle);
+  color: var(--brand-500);
+}
+
 .chat-session-bar-search svg,
-.session-tab-hover-search svg {
+.chat-session-bar-files svg,
+.session-tab-hover-search svg,
+.session-tab-hover-files svg {
   width: 14px;
   height: 14px;
+}
+
+/* 文件产物计数徽标：叠在按钮右上角，不额外占位 */
+.chat-session-bar-badge {
+  position: absolute;
+  top: -2px;
+  right: -4px;
+  min-width: 13px;
+  height: 14px;
+  padding: 0 3px;
+  border-radius: 7px;
+  background: var(--brand-500);
+  color: var(--text-on-brand);
+  font-size: 9px;
+  font-weight: 600;
+  line-height: 14px;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+  pointer-events: none;
 }
 
 /* ---- 会话标签悬停浮层：完整标题 + 会话内搜索入口（body 级 fixed，避开标签滚动容器裁切） ---- */
@@ -23974,6 +24006,340 @@ mark.session-find-match.is-current {
   background: var(--fill-warning);
   color: var(--text-on-brand);
   box-shadow: 0 0 0 1px var(--fill-warning);
+}
+
+/* ---- 会话文件产物抽屉（贴在对话区右侧的浮层） ---- */
+.session-artifacts-drawer {
+  position: fixed;
+  z-index: 10004;
+  display: none;
+  flex-direction: column;
+  border-radius: 10px;
+  border: 1px solid var(--border-subtle);
+  background: var(--elev-surface);
+  box-shadow: var(--elev-pop);
+  overflow: hidden;
+  font-size: 12px;
+  color: var(--text-primary);
+}
+
+.session-artifacts-drawer.show {
+  display: flex;
+  animation: sessionArtifactsDrawerIn 0.14s ease-out;
+}
+
+.session-artifacts-drawer.panel-fullscreen {
+  border-radius: 12px;
+  animation: none;
+}
+
+/* 浮窗工作目录面板展开且宽度不足以并排时：抽屉临时让到工作目录浮窗下方，关闭浮窗后自动恢复 */
+.session-artifacts-drawer.under-workspace {
+  z-index: 9998;
+  /* 侧边功能轨道（28px）与工作目录浮窗同层：给轨道让出右侧宽度，避免入口按钮压住抽屉内容 */
+  padding-right: 28px;
+}
+
+@keyframes sessionArtifactsDrawerIn {
+  from {
+    opacity: 0;
+    transform: translateX(8px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .session-artifacts-drawer.show {
+    animation: none;
+  }
+}
+
+.session-artifacts-header {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+  min-height: 36px;
+  padding: 6px 6px 6px 12px;
+  background: var(--bg-sunken);
+  border-bottom: 1px solid var(--border-default);
+}
+
+.session-artifacts-title-icon {
+  display: flex;
+  align-items: center;
+  flex-shrink: 0;
+  color: var(--text-tertiary);
+}
+
+.session-artifacts-title-icon svg {
+  width: 14px;
+  height: 14px;
+}
+
+.session-artifacts-title {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-primary);
+  white-space: nowrap;
+}
+
+.session-artifacts-count {
+  flex: 1;
+  min-width: 0;
+  font-size: 11px;
+  color: var(--text-tertiary);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.session-artifacts-icon-btn {
+  width: 24px;
+  height: 24px;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-tertiary);
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  flex-shrink: 0;
+  transition: background 0.15s ease, color 0.15s ease;
+}
+
+.session-artifacts-icon-btn:hover {
+  background: var(--border-subtle);
+  color: var(--text-primary);
+}
+
+.session-artifacts-icon-btn svg {
+  width: 14px;
+  height: 14px;
+}
+
+.session-artifacts-filter {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+  padding: 6px 8px;
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.session-artifacts-filter-icon {
+  display: flex;
+  align-items: center;
+  flex-shrink: 0;
+  color: var(--text-tertiary);
+}
+
+.session-artifacts-filter-icon svg {
+  width: 13px;
+  height: 13px;
+}
+
+.session-artifacts-filter-input {
+  flex: 1;
+  min-width: 0;
+  border: none;
+  outline: none;
+  background: transparent;
+  padding: 2px 0;
+  font-size: 12px;
+  color: var(--text-primary);
+}
+
+.session-artifacts-filter-input::placeholder {
+  color: var(--text-disabled);
+}
+
+.session-artifacts-deleted-toggle {
+  flex-shrink: 0;
+  border: none;
+  border-radius: 4px;
+  background: transparent;
+  padding: 2px 4px;
+  font-size: 11px;
+  color: var(--text-tertiary);
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background 0.15s ease, color 0.15s ease;
+}
+
+.session-artifacts-deleted-toggle:hover {
+  color: var(--text-primary);
+  background: var(--border-subtle);
+}
+
+.session-artifacts-deleted-toggle.active {
+  color: var(--brand-500);
+}
+
+.session-artifacts-list {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 4px;
+}
+
+.session-artifact-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px;
+  border-radius: 7px;
+  transition: background 0.12s ease;
+}
+
+.session-artifact-row:hover {
+  background: var(--border-subtle);
+}
+
+.session-artifact-row.is-deleted {
+  opacity: 0.55;
+}
+
+.session-artifact-icon {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  width: 18px;
+  font-size: 16px;
+  line-height: 1;
+}
+
+.session-artifact-main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.session-artifact-main.is-previewable {
+  cursor: pointer;
+}
+
+.session-artifact-name-line {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+}
+
+.session-artifact-name {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--text-primary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.session-artifact-times {
+  flex-shrink: 0;
+  padding: 0 4px;
+  border-radius: 4px;
+  background: var(--bg-subtle);
+  color: var(--text-tertiary);
+  font-size: 10px;
+  line-height: 16px;
+  font-variant-numeric: tabular-nums;
+}
+
+.session-artifact-meta {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  font-size: 11px;
+  color: var(--text-tertiary);
+}
+
+.session-artifact-dir {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.session-artifact-action-label,
+.session-artifact-time,
+.session-artifact-deleted-tag {
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+
+.session-artifact-deleted-tag {
+  color: var(--danger-500);
+}
+
+.session-artifact-actions {
+  display: flex;
+  align-items: center;
+  flex-shrink: 0;
+}
+
+.session-artifact-action-btn {
+  width: 22px;
+  height: 22px;
+  border: none;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--text-tertiary);
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  transition: background 0.15s ease, color 0.15s ease;
+}
+
+.session-artifact-action-btn:hover {
+  background: var(--bg-subtle);
+  color: var(--text-primary);
+}
+
+.session-artifact-action-btn svg {
+  width: 13px;
+  height: 13px;
+}
+
+.session-artifacts-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 32px 16px;
+  text-align: center;
+}
+
+.session-artifacts-empty-icon {
+  color: var(--text-tertiary);
+  opacity: 0.5;
+}
+
+.session-artifacts-empty-icon svg {
+  width: 30px;
+  height: 30px;
+}
+
+.session-artifacts-empty-text {
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+
+.session-artifacts-empty-hint {
+  font-size: 11px;
+  color: var(--text-tertiary);
 }
 
 /* ---- 展开态：会话管理面板 ---- */

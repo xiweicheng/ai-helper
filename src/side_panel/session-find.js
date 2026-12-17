@@ -299,6 +299,8 @@ export function openSessionFind() {
   inputEl.select();
   if (inputEl.value.trim()) runSearch({ resetIndex: true });
   else updateCount();
+  // 通知其它浮层（如会话文件产物抽屉）让位，避免两根浮层叠在对话区右上角互相遮挡
+  document.dispatchEvent(new CustomEvent('session-find-opened'));
 }
 
 /** 关闭查找条并清除全部高亮 */

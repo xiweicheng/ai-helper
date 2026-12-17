@@ -1490,10 +1490,7 @@ function bindArtifactRowEvents(modal, sortedList) {
       clearTimeout(pendingLocateTimer);
       pendingLocateTimer = setTimeout(() => {
         pendingLocateTimer = null;
-        closeWorkspacePreview().catch(() => {});
-        locateFileInWorkspace(artifact.path).catch(err => {
-          logger.error('[Artifacts] locate failed:', err);
-        });
+        void locateArtifact(artifact);
       }, 250);
     });
 
@@ -1508,9 +1505,7 @@ function bindArtifactRowEvents(modal, sortedList) {
         pendingLocateTimer = null;
         // 不可预览的文件：保留单击的定位行为
         if (!canPreview(artifact.fileName)) return;
-        previewArtifactFile(artifact.path, artifact.fileName).catch(err => {
-          logger.error('[Artifacts] preview failed:', err);
-        });
+        void previewArtifact(artifact);
       });
     }
 
@@ -1519,15 +1514,7 @@ function bindArtifactRowEvents(modal, sortedList) {
     if (copyBtn) {
       copyBtn.addEventListener('click', async (e) => {
         e.stopPropagation();
-        const copyPath = e.ctrlKey || e.metaKey;
-        let text = artifact.fileName;
-        if (copyPath) {
-          // 解析为工作目录内的绝对路径（失败时回退原始路径）
-          const abs = await resolveWorkspaceAbsolutePath(artifact.path);
-          text = abs || artifact.path;
-        }
-        copyToClipboard(text, copyBtn);
-        showToast(copyPath ? t('artifacts.copiedPath') : t('artifacts.copiedName', { name: artifact.fileName }), 'success');
+        await copyArtifact(artifact, { copyPath: e.ctrlKey || e.metaKey, btn: copyBtn });
       });
     }
 
@@ -1536,7 +1523,7 @@ function bindArtifactRowEvents(modal, sortedList) {
     if (dlBtn) {
       dlBtn.addEventListener('click', (e) => {
         e.stopPropagation();
-        handleArtifactDownload(artifact);
+        void downloadArtifact(artifact);
       });
     }
 
@@ -1545,18 +1532,9 @@ function bindArtifactRowEvents(modal, sortedList) {
       btn.addEventListener('click', async (e) => {
         e.stopPropagation();
         if (btn.classList.contains('locate-btn')) {
-          closeWorkspacePreview().catch(() => {});
-          try {
-            await locateFileInWorkspace(artifact.path);
-          } catch (err) {
-            logger.error('[Artifacts] locate failed:', err);
-          }
+          await locateArtifact(artifact);
         } else if (btn.classList.contains('preview-btn')) {
-          try {
-            await previewArtifactFile(artifact.path, artifact.fileName);
-          } catch (err) {
-            logger.error('[Artifacts] preview failed:', err);
-          }
+          await previewArtifact(artifact);
         }
       });
     });
@@ -1582,8 +1560,10 @@ function renderArtifactRows(modal, artifacts) {
 
 /**
  * 下载产物（文件走单文件流，目录走 Zip 流），失败时 Toast 提示
+ * 供消息产物弹框与会话文件面板共用
  */
-async function handleArtifactDownload(artifact) {
+export async function downloadArtifact(artifact) {
+  if (!artifact || !artifact.path) return;
   let result = null;
   try {
     if (artifact.type === 'directory') {
@@ -1615,6 +1595,60 @@ async function handleArtifactDownload(artifact) {
   a.click();
   a.remove();
   setTimeout(() => URL.revokeObjectURL(url), 5000);
+}
+
+/**
+ * 预览产物（不可预览时 Toast 提示），供消息产物弹框与会话文件面板共用
+ */
+export async function previewArtifact(artifact) {
+  if (!artifact || !artifact.path) return;
+  if (!canPreview(artifact.fileName || getFileName(artifact.path))) {
+    showToast(t('artifacts.previewNotSupported'), 'info');
+    return;
+  }
+  try {
+    await previewArtifactFile(artifact.path, artifact.fileName || getFileName(artifact.path));
+  } catch (err) {
+    logger.error('[Artifacts] preview failed:', err);
+    showToast(t('artifacts.previewFailed'), 'error');
+  }
+}
+
+/**
+ * 定位产物到工作目录面板，供消息产物弹框与会话文件面板共用
+ */
+export async function locateArtifact(artifact) {
+  if (!artifact || !artifact.path) return;
+  closeWorkspacePreview().catch(() => {});
+  try {
+    await locateFileInWorkspace(artifact.path);
+  } catch (err) {
+    logger.error('[Artifacts] locate failed:', err);
+    showToast(t('artifacts.locateFailed'), 'error');
+  }
+}
+
+/**
+ * 复制产物信息：copyPath=false 复制文件名，true 复制工作目录内绝对路径（解析失败回退原路径）
+ * @param {Object} artifact
+ * @param {{copyPath?: boolean, btn?: HTMLElement|null}} [options]
+ */
+export async function copyArtifact(artifact, { copyPath = false, btn = null } = {}) {
+  if (!artifact || !artifact.path) return;
+  const fileName = artifact.fileName || getFileName(artifact.path);
+  let text = fileName;
+  if (copyPath) {
+    const abs = await resolveWorkspaceAbsolutePath(artifact.path);
+    text = abs || artifact.path;
+  }
+  if (btn) {
+    copyToClipboard(text, btn);
+  } else if (navigator.clipboard?.writeText) {
+    try {
+      await navigator.clipboard.writeText(text);
+    } catch { /* 复制失败不弹成功提示 */ return; }
+  }
+  showToast(copyPath ? t('artifacts.copiedPath') : t('artifacts.copiedName', { name: fileName }), 'success');
 }
 
 /**

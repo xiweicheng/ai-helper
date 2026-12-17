@@ -1627,6 +1627,27 @@ async function tryApplyEmbedRestore() {
 }
 
 /**
+ * 会话文件产物抽屉触发预览/定位前调用：
+ * 只按用户当前/偏好的模式打开工作目录面板——偏好嵌入且宽度允许时进入嵌入分栏，
+ * 偏好浮窗（或宽度不足）时保持浮窗，绝不强行改成内嵌。
+ * @returns {boolean} 当前是否已处于/按偏好切入嵌入布局
+ */
+export function prepareWorkspacePanelForArtifacts() {
+  if (embedMode) return true;
+  if (!embedPreference) return false; // 用户没有选择内嵌：保持浮窗
+  const container = document.getElementById('workspacePanelContainer');
+  if (!container || container.style.display === 'none') return false; // Agent 未连接
+  const mainRow = document.getElementById('mainRow');
+  const avail = mainRow ? mainRow.clientWidth : window.innerWidth;
+  if (avail < EMBED_MIN_TOTAL_W) return false; // 宽度不足，保持浮窗
+  embedWidth = clampEmbedWidth(embedWidth);
+  applyEmbedMode();
+  embedMode = true;
+  pendingRestoreEmbed = false;
+  return true;
+}
+
+/**
  * 触发一次补恢复；失败（宽度/连接仍未就绪）时保持挂起等待后续时机
  */
 function deferredEmbedRestore() {

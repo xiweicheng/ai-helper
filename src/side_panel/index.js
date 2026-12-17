@@ -22,6 +22,7 @@ import { stopSpeech } from './message-speech.js';
 import { isInSelectionScope } from './selection-scope.js';
 import { initSearchPanel } from './search-panel.js';
 import { initSessionFind } from './session-find.js';
+import { initSessionArtifactsPanel } from './session-artifacts-panel.js';
 import { initSchedulePanel } from './schedule-panel.js';
 import { initWorkspacePanel, updateWorkspacePanelVisibility, resetAndRefreshWorkspace, attachFilesForQuestion } from './workspace-panel.js';
 import { initTerminalPanel, updateTerminalPanelVisibility, resetTerminalContext } from './terminal-panel.js';
@@ -5154,6 +5155,7 @@ document.addEventListener('DOMContentLoaded', async () => {
   initTodoPanel();
   initSearchPanel();
   initSessionFind();
+  initSessionArtifactsPanel();
   // 划词浮层解答：注册流式消息监听（浮层 UI 按需惰性创建）
   initSelectionAnswerPopup();
   initSchedulePanel();

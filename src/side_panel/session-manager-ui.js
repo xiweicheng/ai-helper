@@ -4,6 +4,12 @@
 import state from './state.js';
 import { restoreChatScroll } from './scroll-memory.js';
 import { openSessionFind } from './session-find.js';
+import {
+  openSessionArtifactsPanel,
+  closeSessionArtifactsPanel,
+  isSessionArtifactsPanelOpen,
+  syncSessionFilesBadge,
+} from './session-artifacts-panel.js';
 import { BUILTIN_TOOLS } from './constants.js';
 import { renderAgentSelector } from './agent-manager.js';
 import { getAgent } from './agent-store.js';
@@ -104,6 +110,7 @@ registerTranslations('zh', {
     sortManual: '手动排序（拖拽调整，与标签栏一致）',
     sortRecent: '最近更新优先（按时间倒序，带时间分组）',
     findInSessionTitle: '在当前会话中查找 (Alt+Shift+F)',
+    sessionFilesTitle: '会话文件产物',
   },
 });
 registerTranslations('en', {
@@ -173,6 +180,7 @@ registerTranslations('en', {
     sortManual: 'Manual order (drag to arrange, same as tabs)',
     sortRecent: 'Most recent first (time order with day groups)',
     findInSessionTitle: 'Find in current session (Alt+Shift+F)',
+    sessionFilesTitle: 'Session files',
   },
 });
 
@@ -1271,6 +1279,7 @@ function syncChatSessionBar() {
   const title = active?.title || t('session.newSession');
   titleEl.textContent = title;
   titleEl.title = title;
+  syncSessionFilesBadge();
 }
 
 /** 执行中会话停靠条（.session-dock 固定在视口左缘）为左栏让位：收起/隐藏 0 / 展开面板宽度 */
@@ -1529,6 +1538,11 @@ async function initSessionSidebar() {
   document.getElementById('sessionSidebarToggle')?.addEventListener('click', () => toggleSidebarOrOverlay());
   // 当前会话标题栏右侧的会话内搜索入口
   document.getElementById('chatSessionBarSearch')?.addEventListener('click', () => { openSessionFind(); });
+  // 当前会话标题栏右侧的会话文件产物入口（点击切换抽屉开合）
+  document.getElementById('chatSessionBarFiles')?.addEventListener('click', () => {
+    if (isSessionArtifactsPanelOpen()) closeSessionArtifactsPanel();
+    else openSessionArtifactsPanel();
+  });
 
   // 展开面板
   document.getElementById('sessionSidebarAdd')?.addEventListener('click', () => { void newSession(); });
@@ -1573,6 +1587,7 @@ async function initSessionSidebar() {
 const TAB_HOVER_SHOW_MS = 260;
 const TAB_HOVER_HIDE_MS = 180;
 const SEARCH_ICON_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>';
+const FILES_ICON_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg>';
 
 let tabHoverEl = null;
 let tabHoverSessionId = '';
@@ -1610,8 +1625,22 @@ function ensureTabHoverCard() {
     if (sid) void searchInSession(sid);
   });
 
+  const filesBtn = document.createElement('button');
+  filesBtn.type = 'button';
+  filesBtn.className = 'session-tab-hover-files';
+  filesBtn.title = t('session.sessionFilesTitle');
+  filesBtn.setAttribute('aria-label', t('session.sessionFilesTitle'));
+  filesBtn.innerHTML = FILES_ICON_SVG;
+  filesBtn.addEventListener('click', (e) => {
+    e.stopPropagation();
+    const sid = tabHoverSessionId;
+    hideTabHoverCard();
+    if (sid) void openArtifactsInSession(sid);
+  });
+
   tabHoverEl.appendChild(titleEl);
   tabHoverEl.appendChild(searchBtn);
+  tabHoverEl.appendChild(filesBtn);
   tabHoverEl.addEventListener('mouseenter', cancelTabHoverHide);
   tabHoverEl.addEventListener('mouseleave', scheduleTabHoverHide);
   document.body.appendChild(tabHoverEl);
@@ -1692,6 +1721,22 @@ async function searchInSession(sessionId) {
     if (state.activeSessionId !== sessionId) return;
   }
   openSessionFind();
+}
+
+/** 从指定会话的悬停浮层触发会话文件产物抽屉：非当前会话先切换再打开 */
+async function openArtifactsInSession(sessionId) {
+  if (!sessionId) return;
+  if (sessionId !== state.activeSessionId) {
+    if (isSwitching) return;
+    isSwitching = true;
+    try {
+      await handleSessionSwitch(sessionId);
+    } finally {
+      isSwitching = false;
+    }
+    if (state.activeSessionId !== sessionId) return;
+  }
+  openSessionArtifactsPanel();
 }
 
 // ==================== 自定义确认弹窗 ====================
