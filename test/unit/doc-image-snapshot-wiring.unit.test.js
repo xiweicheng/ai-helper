@@ -30,6 +30,7 @@ vi.mock('../../src/side_panel/doc-images.js', async (orig) => {
 
 // jsdom 环境下 import.meta.url 非 file scheme，按 vitest 工作目录（仓根）解析
 const CHAT_SRC = readFileSync(join(process.cwd(), 'src/side_panel/chat-manager.js'), 'utf8');
+const MESSAGE_DATASET_SRC = readFileSync(join(process.cwd(), 'src/side_panel/message-dataset.js'), 'utf8');
 const PROMPT_SRC = readFileSync(join(process.cwd(), 'src/side_panel/prompt-manager.js'), 'utf8');
 
 describe('发送链路快照写入（双链路对齐守卫）', () => {
@@ -72,7 +73,7 @@ describe('发送链路快照写入（双链路对齐守卫）', () => {
 
   it('贴图线索不外泄：历史回放与编辑回填都剥掉', () => {
     expect(CHAT_SRC).toContain("const displayContent = role === 'user' ? stripChatImageHint(rawDisplayContent) : rawDisplayContent;");
-    expect(CHAT_SRC).toMatch(/stripArtifactMarkers\(role === 'user'/);
+    expect(MESSAGE_DATASET_SRC).toMatch(/stripArtifactMarkers\(isUser \? stripChatImageHint\(plainSource\) : plainSource\)/);
   });
 });
 

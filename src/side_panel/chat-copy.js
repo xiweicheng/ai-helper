@@ -4,6 +4,7 @@
 import state from './state.js';
 import { showToast } from './utils.js';
 import { formatMarkdown, cleanTableForClipboard } from './markdown-render.js';
+import { getMessageRawContent, getMessageTextContent } from './message-dataset.js';
 import logger from '../shared/logger.js';
 import { t, registerTranslations } from '../shared/i18n.js';
 
@@ -71,7 +72,7 @@ function replaceMermaidWithCodeBlock(tempContainer) {
  */
 export function copyMessage(messageDiv, copyBtn) {
   try {
-    const textToCopy = messageDiv.dataset.textContent_ || messageDiv.dataset.rawContent || '';
+    const textToCopy = getMessageTextContent(messageDiv) || getMessageRawContent(messageDiv) || '';
 
     navigator.clipboard.writeText(textToCopy).then(() => {
       const originalHTML = copyBtn.innerHTML;
@@ -123,7 +124,7 @@ export function copyMessage(messageDiv, copyBtn) {
  */
 export function copyAssistantMessage(messageDiv, copyBtn, event) {
   try {
-    let textToCopy = messageDiv.dataset.rawMarkdown || messageDiv.dataset.rawContent || '';
+    let textToCopy = messageDiv.dataset.rawMarkdown || getMessageRawContent(messageDiv) || '';
     let htmlToCopy = '';
 
     if (!textToCopy) {
@@ -337,7 +338,7 @@ export function setQuoteContextInjector(fn) {
 
 export function quoteAndAsk(messageDiv) {
   try {
-    const content = messageDiv.dataset.rawMarkdown || messageDiv.dataset.rawContent || '';
+    const content = messageDiv.dataset.rawMarkdown || getMessageRawContent(messageDiv) || '';
 
     if (!content) {
       logger.warn('[SidePanel] unable to getmessagecontent');

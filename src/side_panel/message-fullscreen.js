@@ -11,6 +11,7 @@ import state from './state.js';
 import { addBookmark, removeBookmark, isBookmarked } from './bookmark-manager.js';
 import { updateBookmarkBtnState } from './bookmark-panel.js';
 import { createSpeakButton } from './message-speech.js';
+import { captureContainerHtml, getMessageTextContent } from './message-dataset.js';
 
 registerTranslations('zh', {
   msgFullscreen: {
@@ -89,7 +90,7 @@ export function isFullscreenActive() {
  */
 export function getSessionDOMSnapshot(container) {
   if (!container || isFullscreenActive()) return null;
-  return container.innerHTML;
+  return captureContainerHtml(container);
 }
 
 /** 取消息区最后一条助手消息（Alt+F 无上下文时的作用对象） */
@@ -420,7 +421,7 @@ function ensureHeaderBookmarkButton() {
     if (btn.classList.contains('bookmarked')) {
       await removeBookmark(sid, mid);
     } else {
-      const textContent = messageEl.dataset.textContent_ || '';
+      const textContent = getMessageTextContent(messageEl);
       const sessionTitle = state.sessions?.find(s => s.id === sid)?.title || '';
       await addBookmark(sid, mid, textContent, sessionTitle);
     }

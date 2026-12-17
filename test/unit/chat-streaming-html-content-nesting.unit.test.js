@@ -64,6 +64,10 @@ const CHAT_MANAGER_SRC = readFileSync(
   path.resolve(process.cwd(), 'src/side_panel/chat-manager.js'),
   'utf8'
 );
+const MESSAGE_DATASET_SRC = readFileSync(
+  path.resolve(process.cwd(), 'src/side_panel/message-dataset.js'),
+  'utf8'
+);
 
 let finalizeStreamingMessage;
 
@@ -136,8 +140,10 @@ describe('PERF-11 接线：嵌套写已移除、消费端兜底仍在、承重 d
     expect(CHAT_STREAMING_SRC).not.toMatch(/dataset\.htmlContent\s*=/);
   });
 
-  test('chat-manager.js 持久化捕获仍保留 `|| outerHTML` 兜底（否则删写会丢历史恢复）', () => {
-    expect(CHAT_MANAGER_SRC).toMatch(/dataset\.htmlContent\s*\|\|\s*\w+\.outerHTML/);
+  test('chat-manager.js 持久化捕获改走快照清洗 helper，`dataset.htmlContent || outerHTML` 兜底仍在', () => {
+    expect(CHAT_MANAGER_SRC).toMatch(/capturePersistedMessageHtml\(streamingEl\)/);
+    expect(MESSAGE_DATASET_SRC).toMatch(/el\.dataset\?\.htmlContent/);
+    expect(MESSAGE_DATASET_SRC).toMatch(/return el\.outerHTML/);
   });
 
   test('chat-streaming.js 仍保留 rawContent / textContent_ / executionLog 的 dataset 写（承重，不得删）', () => {

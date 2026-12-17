@@ -17,6 +17,7 @@ import { handleDuplicateSession } from './session-manager-ui.js';
 import { buildArtifactsForMessage, parseDeclaredArtifactsFromText, showArtifactsModal, preFilterDeletedArtifacts, validateArtifactsAsync } from './artifacts-manager.js';
 import { t, registerTranslations } from '../shared/i18n.js';
 import { createFullscreenButton } from './message-fullscreen.js';
+import { getMessageExecutionLog, getMessageTextContent } from './message-dataset.js';
 import { createSpeakButton } from './message-speech.js';
 import { scheduleStreamSnapshot, cancelPendingStreamSnapshot, clearStreamSnapshot } from './stream-snapshot.js';
 
@@ -86,6 +87,10 @@ registerTranslations('zh', {
     stopping: '停止中...',
     taskStopped: '任务已被用户停止',
     cancelled: '已取消',
+    toolGroupCommands: '执行了 {count} 条命令',
+    toolGroupActions: '执行了 {count} 个操作',
+    toolGroupRunning: '正在执行...',
+    toolGroupDuration: '总耗时 {duration}',
   },
 });
 
@@ -155,6 +160,10 @@ registerTranslations('en', {
     stopping: 'Stopping...',
     taskStopped: 'Task stopped by user',
     cancelled: 'Cancelled',
+    toolGroupCommands: 'Executed {count} commands',
+    toolGroupActions: 'Executed {count} actions',
+    toolGroupRunning: 'Executing...',
+    toolGroupDuration: 'Total {duration}',
   },
 });
 
@@ -653,8 +662,7 @@ export function bindProcessHeaderClick(header) {
       const messageEl = processHistory.closest('.message');
       if (messageEl) {
         try {
-          const rawLog = messageEl.dataset.executionLog;
-          const log = rawLog ? JSON.parse(rawLog) : [];
+          const log = getMessageExecutionLog(messageEl);
           const tokenSummary = aggregateTokenUsage(log);
           if (tokenSummary) {
             showTokenPopup(tokenSummary, stat);
@@ -926,6 +934,9 @@ export function applyStreamSnapshot(element, html) {
   element.innerHTML = html;
 
   bindStreamingStopButton(element);
+  normalizeToolCallGroups(element);
+  refreshToolGroupHeaders(element);
+  bindToolGroupHeaders(element);
 
   element.querySelectorAll('.tool-call-header').forEach((header) => {
     header.addEventListener('click', (e) => {
@@ -1022,13 +1033,56 @@ function insertThinkingBadge(contentDiv, badge, visibleThinking) {
 }
 
 /**
+ * 判断思考内容容器里是否有实际可见内容。
+ * 空容器（例如只有空白的 chunk 或被清理后的节点）不能当作「有正文」：
+ * 否则耗时会被挂到空容器上，CSS 的 float:right 会让它跑到整行最右侧。
+ * @param {HTMLElement|null} el .thinking-content 容器
+ * @returns {boolean}
+ */
+export function thinkingContentHasContent(el) {
+  if (!el) return false;
+  const clone = el.cloneNode(true);
+  // 历史恢复后 badge 可能已并入正文内部，判断正文不能把图标/耗时算进去
+  clone.querySelectorAll('.thinking-badge').forEach(b => b.remove());
+  if ((clone.textContent || '').replace(/[\s\u200b\u3000]+/g, '')) return true;
+  return !!clone.querySelector('img, video, canvas, svg, table, .mermaid');
+}
+
+/**
+ * 修复历史 HTML 里「空 thinking-content 被挂了 data-duration」的旧数据：
+ * 耗时挪回 badge（显示在左侧）并移除空容器。
+ * @param {HTMLElement} scope - 消息或容器元素
+ */
+export function repairEmptyThinkingDurations(scope) {
+  if (!scope || typeof scope.querySelectorAll !== 'function') return;
+  scope.querySelectorAll('.thinking-content[data-duration]').forEach(content => {
+    if (thinkingContentHasContent(content)) return;
+    const duration = content.dataset.duration;
+    delete content.dataset.duration;
+    const prev = content.previousElementSibling;
+    if (prev && prev.classList.contains('thinking-badge') && duration && !prev.querySelector('.thinking-duration')) {
+      const span = document.createElement('span');
+      span.className = 'thinking-duration';
+      span.textContent = duration;
+      prev.appendChild(span);
+    }
+    content.remove();
+  });
+}
+
+/**
  * 把耗时交给紧随其后的思考正文：CSS 会把它渲染到首行末尾右侧（类似工具行的耗时列）。
  * 若这一轮没有正文（只发起了工具调用），耗时直接跟在图标后面，
  * 让「这里发生过一次思考」留在时间线上，而不是整行消失。
  */
 function applyThinkingDuration(badge, duration) {
-  const next = badge.nextElementSibling;
-  const hasContent = !!next && next.classList.contains('thinking-content');
+  let next = badge.nextElementSibling;
+  // 空正文容器不参与耗时展示：移除它，避免 badge 被 :has(+ .thinking-content) 影响
+  if (next && next.classList.contains('thinking-content') && !thinkingContentHasContent(next)) {
+    next.remove();
+    next = badge.nextElementSibling;
+  }
+  const hasContent = !!next && next.classList.contains('thinking-content') && thinkingContentHasContent(next);
   if (!duration) {
     // 既没有正文、也没有耗时，图标说明不了任何信息
     if (!hasContent) badge.remove();
@@ -1383,6 +1437,285 @@ export function updateStreamingMessage(element, fullContent) {
   }
 }
 
+// ============================================================
+// 连续工具调用分组折叠
+// 同一段流程中连续执行、中间没有思考正文的工具卡片收进一个折叠组：
+// 默认收起只显示「执行了 N 条命令」摘要，最后一条还在跑时在组标题展示动态执行状态；
+// 一旦中间夹杂了有内容的思考正文/其它流式内容，就断开分组重新开始。
+// ============================================================
+
+function _isGroupableToolCard(node) {
+  return !!node && node.nodeType === 1
+    && node.classList.contains('tool-call-item')
+    && !node.classList.contains('preselect-card');
+}
+
+/** 卡片之间可被吸收进分组的中性节点：无正文的思考标记、空思考容器、已隐藏指示器、空白文本 */
+function _isIgnorableToolGroupNode(node) {
+  if (!node) return false;
+  if (node.nodeType === 8) return true;
+  if (node.nodeType === 3) return !node.nodeValue.trim();
+  if (node.nodeType !== 1) return false;
+  const el = node;
+  if (el.classList.contains('tool-call-group')) return false;
+  if (el.classList.contains('thinking-indicator')) return el.classList.contains('hidden');
+  if (el.classList.contains('thinking-content')) return !thinkingContentHasContent(el);
+  if (el.classList.contains('thinking-badge')) {
+    const next = el.nextElementSibling;
+    if (next && next.classList.contains('thinking-content') && thinkingContentHasContent(next)) return false;
+    return true;
+  }
+  return false;
+}
+
+function _createToolGroupElement() {
+  const group = document.createElement('div');
+  group.className = 'tool-call-group' + (state.chatConfig?.streamExpandTools ? ' expanded' : '');
+  group.innerHTML = `
+    <div class="tool-call-group-header">
+      <svg class="tool-call-group-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+        <polyline points="4 17 10 11 4 5"/><line x1="12" y1="19" x2="20" y2="19"/>
+      </svg>
+      <span class="tool-call-group-title"></span>
+      <span class="tool-call-group-status"></span>
+      <div class="tool-call-group-meta">
+        <span class="tool-call-group-duration"></span>
+        <svg class="tool-call-group-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="6 9 12 15 18 9"/></svg>
+      </div>
+    </div>
+    <div class="tool-call-group-body"></div>
+  `;
+  return group;
+}
+
+function _toolGroupBody(group) {
+  return group ? group.querySelector('.tool-call-group-body') : null;
+}
+
+/** 取单张工具卡片的耗时（优先 data-duration，兼容旧快照里的格式化文本） */
+function toolCardDurationMs(card) {
+  if (!card) return 0;
+  const raw = card.dataset?.duration;
+  if (raw !== undefined && raw !== '' && Number.isFinite(Number(raw))) return Number(raw);
+  const text = card.querySelector?.('.tool-result-duration')?.textContent?.trim();
+  if (!text) return 0;
+  const m = text.match(/^([\d.]+)\s*(ms|s|min|h)$/);
+  if (!m) return 0;
+  const value = parseFloat(m[1]);
+  if (!Number.isFinite(value)) return 0;
+  const unit = { ms: 1, s: 1000, min: 60000, h: 3600000 }[m[2]] || 0;
+  return value * unit;
+}
+
+/**
+ * 重算分组标题（数量/类型）、总耗时与执行状态（是否还有卡片在执行/已取消）
+ * @param {HTMLElement} group .tool-call-group
+ */
+function updateToolGroupHeader(group) {
+  if (!group) return;
+  const body = _toolGroupBody(group);
+  if (!body) return;
+  const cards = Array.from(body.children).filter(_isGroupableToolCard);
+  if (!cards.length) return;
+
+  const allCommands = cards.every(card => card.getAttribute('data-meta-type') === 'exec');
+  const title = group.querySelector('.tool-call-group-title');
+  if (title) {
+    title.textContent = allCommands
+      ? t('chatStream.toolGroupCommands', { count: cards.length })
+      : t('chatStream.toolGroupActions', { count: cards.length });
+  }
+
+  // 总耗时/折叠箭头收进右侧 meta：兼容旧快照里没有 meta 包裹的旧结构，
+  // 否则缺少 margin-left:auto 的旧 DOM 会把耗时和箭头都留在左侧
+  const header = group.querySelector('.tool-call-group-header');
+  let meta = group.querySelector('.tool-call-group-meta');
+  if (!meta && header) {
+    meta = document.createElement('div');
+    meta.className = 'tool-call-group-meta';
+    header.appendChild(meta);
+  }
+  let durationEl = group.querySelector('.tool-call-group-duration');
+  if (!durationEl) {
+    durationEl = document.createElement('span');
+    durationEl.className = 'tool-call-group-duration';
+  }
+  const chevron = group.querySelector('.tool-call-group-chevron');
+  if (meta) {
+    if (durationEl.parentElement !== meta) meta.insertBefore(durationEl, meta.firstChild);
+    if (chevron && chevron.parentElement !== meta) meta.appendChild(chevron);
+  } else if (!durationEl.parentElement) {
+    if (chevron) chevron.before(durationEl);
+    else if (title) title.after(durationEl);
+  }
+  if (durationEl) {
+    const totalMs = cards.reduce((sum, card) => sum + toolCardDurationMs(card), 0);
+    durationEl.textContent = totalMs > 0
+      ? t('chatStream.toolGroupDuration', { duration: formatDuration(Math.round(totalMs)) })
+      : '';
+  }
+
+  const status = group.querySelector('.tool-call-group-status');
+  if (status) {
+    const executing = cards.some(card => {
+      const badge = card.querySelector('.tool-call-executing');
+      return !!badge && !badge.classList.contains('tool-call-cancelled');
+    });
+    const cancelled = !executing && cards.some(card => !!card.querySelector('.tool-call-executing.tool-call-cancelled'));
+    if (executing) {
+      status.className = 'tool-call-group-status running';
+      status.innerHTML = `<span class="tool-call-group-spinner"></span><span>${t('chatStream.toolGroupRunning')}</span>`;
+    } else if (cancelled) {
+      status.className = 'tool-call-group-status cancelled';
+      status.textContent = t('chatStream.cancelled');
+    } else {
+      status.className = 'tool-call-group-status';
+      status.textContent = '';
+    }
+  }
+}
+
+/**
+ * 绑定分组折叠头点击（用 DOM 属性做幂等守卫，不写入 HTML，避免快照恢复后失效）
+ * @param {HTMLElement} scope
+ */
+export function bindToolGroupHeaders(scope) {
+  if (!scope || typeof scope.querySelectorAll !== 'function') return;
+  const headers = [];
+  if (scope.nodeType === 1 && scope.classList.contains('tool-call-group-header')) headers.push(scope);
+  scope.querySelectorAll('.tool-call-group-header').forEach(h => headers.push(h));
+  headers.forEach(header => {
+    if (header._toolGroupBound) return;
+    header._toolGroupBound = true;
+    header.addEventListener('click', (e) => {
+      if (e.ctrlKey || e.metaKey) return;
+      header.closest('.tool-call-group')?.classList.toggle('expanded');
+    });
+  });
+}
+
+/** 刷新范围内全部分组的标题与执行状态（不改变用户展开状态） */
+export function refreshToolGroupHeaders(scope) {
+  if (!scope || typeof scope.querySelectorAll !== 'function') return;
+  const groups = [];
+  if (scope.nodeType === 1 && scope.classList.contains('tool-call-group')) groups.push(scope);
+  scope.querySelectorAll('.tool-call-group').forEach(g => groups.push(g));
+  groups.forEach(updateToolGroupHeader);
+}
+
+/**
+ * 把新工具卡片放进合适的分组：连续的第二张卡片会创建折叠组并吸收前一张及其中间的
+ * 中性节点；已有分组则直接追加并刷新标题/运行状态。
+ * @param {HTMLElement} contentDiv .stream-content
+ * @param {HTMLElement} item 新卡片
+ */
+function _placeToolCard(contentDiv, item) {
+  const trailing = [];
+  let node = contentDiv.lastChild;
+  while (node && _isIgnorableToolGroupNode(node)) {
+    trailing.unshift(node);
+    node = node.previousSibling;
+  }
+  const anchor = node;
+
+  if (anchor && anchor.nodeType === 1 && anchor.classList.contains('tool-call-group')) {
+    const body = _toolGroupBody(anchor);
+    if (body) {
+      trailing.forEach(n => body.appendChild(n));
+      body.appendChild(item);
+      bindToolGroupHeaders(anchor);
+      updateToolGroupHeader(anchor);
+      return;
+    }
+  }
+
+  if (_isGroupableToolCard(anchor)) {
+    // 吸收紧邻在锚点卡片前面的中性节点（如无正文的思考耗时标记），折叠时一并收起
+    const leading = [];
+    let prev = anchor.previousSibling;
+    while (prev && _isIgnorableToolGroupNode(prev)) {
+      leading.unshift(prev);
+      prev = prev.previousSibling;
+    }
+    const group = _createToolGroupElement();
+    contentDiv.insertBefore(group, leading.length ? leading[0] : anchor);
+    const body = _toolGroupBody(group);
+    if (body) {
+      leading.forEach(n => body.appendChild(n));
+      body.appendChild(anchor);
+      trailing.forEach(n => body.appendChild(n));
+      body.appendChild(item);
+    }
+    bindToolGroupHeaders(group);
+    updateToolGroupHeader(group);
+    return;
+  }
+
+  contentDiv.appendChild(item);
+}
+
+/**
+ * 历史消息/缓存恢复时补齐分组：把直接相邻的连续工具卡片收进折叠组（已有分组跳过，幂等）
+ * @param {HTMLElement} scope - 消息或容器元素
+ */
+export function normalizeToolCallGroups(scope) {
+  if (!scope || typeof scope.querySelectorAll !== 'function') return;
+  const containers = [];
+  if (scope.nodeType === 1 && (scope.classList.contains('stream-content') || scope.classList.contains('thinking-process-content'))) {
+    containers.push(scope);
+  }
+  scope.querySelectorAll('.stream-content, .thinking-process-content').forEach(c => containers.push(c));
+
+  containers.forEach(container => {
+    const nodes = Array.from(container.childNodes);
+    let i = 0;
+    while (i < nodes.length) {
+      if (!_isGroupableToolCard(nodes[i])) { i++; continue; }
+      const runNodes = [nodes[i]];
+      let cardCount = 1;
+      let j = i + 1;
+      while (j < nodes.length) {
+        if (_isGroupableToolCard(nodes[j])) {
+          runNodes.push(nodes[j]);
+          cardCount++;
+          j++;
+          continue;
+        }
+        if (_isIgnorableToolGroupNode(nodes[j])) {
+          let k = j;
+          while (k < nodes.length && _isIgnorableToolGroupNode(nodes[k])) k++;
+          if (k < nodes.length && _isGroupableToolCard(nodes[k])) {
+            for (let t = j; t < k; t++) runNodes.push(nodes[t]);
+            runNodes.push(nodes[k]);
+            cardCount++;
+            j = k + 1;
+            continue;
+          }
+          break;
+        }
+        break;
+      }
+      if (cardCount >= 2) {
+        let start = i;
+        while (start > 0 && _isIgnorableToolGroupNode(nodes[start - 1])) start--;
+        const leading = nodes.slice(start, i);
+        const group = _createToolGroupElement();
+        container.insertBefore(group, leading.length ? leading[0] : nodes[i]);
+        const body = _toolGroupBody(group);
+        if (body) {
+          leading.forEach(n => body.appendChild(n));
+          runNodes.forEach(n => body.appendChild(n));
+        }
+        bindToolGroupHeaders(group);
+        updateToolGroupHeader(group);
+      }
+      i = j;
+    }
+    refreshToolGroupHeaders(container);
+    bindToolGroupHeaders(container);
+  });
+}
+
 /**
  * 追加工具调用卡片到流式消息
  * 一轮思考结束：隐藏思考指示器，添加思考结果badge（在思考内容上面）
@@ -1580,7 +1913,7 @@ export function appendToolCallItems(element, toolCalls) {
       item.classList.toggle('expanded');
     });
     
-    contentDiv.appendChild(item);
+    _placeToolCard(contentDiv, item);
   });
 
   // 卡片刚渲染出来：把先前因找不到卡片而暂存的命令输出回填进去
@@ -1869,6 +2202,8 @@ export function appendToolResult(result, streamingElement) {
   const delay = elapsed < MIN_DISPLAY_MS && elapsed >= 0 ? MIN_DISPLAY_MS - elapsed : 0;
   
   const renderResult = () => {
+    // 记录数值耗时，供分组头部汇总「总耗时」（历史/快照回填也能直接读）
+    if (result.duration) card.dataset.duration = String(result.duration);
     // 移除执行中状态标识
     const executingBadge = card.querySelector('.tool-call-executing');
     if (executingBadge) executingBadge.remove();
@@ -1956,6 +2291,9 @@ export function appendToolResult(result, streamingElement) {
     
     // 绑定代码块复制按钮
     addCodeCopyButtons();
+    // 分组头部同步执行状态（最后一条完成后去掉「正在执行」动态）
+    const group = card.closest('.tool-call-group');
+    if (group) updateToolGroupHeader(group);
     snapshotStreamingBubble(streamingElement);
     
     // 滚动到底部（等浏览器完成布局后）
@@ -2439,6 +2777,7 @@ export function finalizeStreamingMessage(element, content, executionLog = [], re
   
   // 设置数据属性（供工具栏按钮使用）
   element.classList.add('assistant', 'message');
+  refreshToolGroupHeaders(element);
   element.dataset.rawContent = typeof content === 'string' ? stripArtifactMarkers(content) : JSON.stringify(content);
   element.dataset.textContent_ = stripArtifactMarkers(extractTextContent(content));
   element.dataset.executionLog = JSON.stringify(executionLog);
@@ -2742,7 +3081,7 @@ export function finalizeStreamingMessage(element, content, executionLog = [], re
       const { refreshBookmarkPanel } = await import('./bookmark-panel.js');
       refreshBookmarkPanel();
     } else {
-      const textContent = element.dataset.textContent_ || '';
+      const textContent = getMessageTextContent(element);
       const sessionTitle = state.sessions.find(s => s.id === sid)?.title || '';
       await addBookmark(sid, mid, textContent, sessionTitle);
       updateBookmarkBtnState(bookmarkBtn, sid, mid);
@@ -2917,6 +3256,9 @@ export function finalizeCancelledStream(element) {
   element.querySelectorAll('.tool-call-abort-btn').forEach(el => el.style.display = 'none');
   // 隐藏所有"终止命令"按钮
   element.querySelectorAll('.tool-call-terminate-btn').forEach(el => el.style.display = 'none');
+
+  // 分组头部同步为已取消状态（停止转圈）
+  refreshToolGroupHeaders(element);
 }
 
 export { initScrollToBottomBtn, updateScrollButtonState, resetScrollState, notifyNonStreamContentArrived, autoScrollToBottom, scrollStreamingToBottom, cancelPendingAutoScroll };

@@ -41,6 +41,16 @@ import logger from '../shared/logger.js';
 import { t, registerTranslations } from '../shared/i18n.js';
 import { createFullscreenButton } from './message-fullscreen.js';
 import { createSpeakButton, resetSpeakButton } from './message-speech.js';
+import {
+  writeMessageDatasetAttrs,
+  attachMessageRecord,
+  hydrateMessageDatasets,
+  stripHeavyDatasetAttrsFromHtml,
+  capturePersistedMessageHtml,
+  getMessageExecutionLog,
+  getMessageRawContent,
+  getMessageTextContent,
+} from './message-dataset.js';
 import { decodeSecret } from '../shared/secret.js';
 import { isModelConfigured } from './onboarding-core.js';
 
@@ -90,6 +100,11 @@ import {
   autoScrollToBottom,
   scrollStreamingToBottom,
   renderStreamingContentFull,
+  thinkingContentHasContent,
+  repairEmptyThinkingDurations,
+  normalizeToolCallGroups,
+  bindToolGroupHeaders,
+  refreshToolGroupHeaders,
 } from './chat-streaming.js';
 // 重导出保持对外接口不变（其他模块可能通过 chat-manager 导入）
 export { reconnectStreamingElement, cancelStreamingTask };
@@ -1767,7 +1782,8 @@ export async function sendMessage(opts = {}) {
           // 预算软着陆时这次重渲染就是用户唯一能看到的回复：上面的 _mountResumeButton 因为
           // 元素当时不在 DOM 里已经放弃了挂载，这里不把 resumable 传下去，用户就会看到
           // 「部分完成」报告却没有任何续跑入口（必须切会话/刷新才出现）
-          restoreMessageFromHtml(streamingHtml, assistantMsgId, budgetEnded ? 'budget' : false);
+          const restoredEl = restoreMessageFromHtml(streamingHtml, assistantMsgId, budgetEnded ? 'budget' : false);
+          attachMessageRecord(restoredEl, msgEntry);
           bindExecutionLogDelegate();
           bindReflectionBadgeDelegate();
           const chatContainerEl = document.getElementById('chatContainer');
@@ -2037,16 +2053,11 @@ export function addMessage(role, content, scroll = true, executionLog = [], refl
   const displayContent = role === 'user' ? stripChatImageHint(rawDisplayContent) : rawDisplayContent;
   const hasImages = Array.isArray(content) && content.some(c => c.type === 'image_url');
 
-  // 存储原始内容：数组格式需要序列化，字符串直接存
-  messageDiv.dataset.rawContent = Array.isArray(content) ? JSON.stringify(content) : stripArtifactMarkers(content);
-  // 额外存储纯文本版本，供复制/编辑/引用使用（优先使用 rawTextContent 以保留完整上下文格式）
-  messageDiv.dataset.textContent_ = stripArtifactMarkers(role === 'user'
-    ? stripChatImageHint(rawTextContent || displayContent)
-    : (rawTextContent || displayContent));
+  // 存储原始内容 / 纯文本 / 执行日志：小体积保留 DOM 属性兼容旧逻辑，
+  // 大体积只留在内存记录里，避免 DOM 与快照长期持有大字符串（重会话切会话内存峰值）
+  writeMessageDatasetAttrs(messageDiv, { role, content, executionLog, messageId, rawTextContent });
   
   const textContent = displayContent;
-  
-  messageDiv.dataset.executionLog = JSON.stringify(executionLog);
   if (wasRevised) {
     messageDiv.dataset.wasRevised = 'true';
   }
@@ -2368,7 +2379,7 @@ export function addMessage(role, content, scroll = true, executionLog = [], refl
         const { refreshBookmarkPanel } = await import('./bookmark-panel.js');
         refreshBookmarkPanel();
       } else {
-        const textContent = messageDiv.dataset.textContent_ || '';
+        const textContent = getMessageTextContent(messageDiv);
         const sessionTitle = state.sessions.find(s => s.id === sid)?.title || '';
         await addBookmark(sid, mid, textContent, sessionTitle);
         updateBookmarkBtnState(bookmarkBtn, sid, mid);
@@ -2483,6 +2494,9 @@ export function addMessage(role, content, scroll = true, executionLog = [], refl
         const displayUrl = imgPart.image_url.original_url || imgPart.image_url.url;
         imgEl.src = displayUrl;
         imgEl.className = 'user-message-image';
+        // 历史消息一次性渲染时延迟解码，避免重会话里多张大图同时占用解码内存
+        imgEl.loading = 'lazy';
+        imgEl.decoding = 'async';
         imgEl.title = t('chatMsg.clickToEnlarge');
         imgEl.addEventListener('click', () => {
           openImagePreview(displayUrl, imgEl);
@@ -2629,11 +2643,10 @@ export function bindExecutionLogDelegate() {
     e.preventDefault();
     e.stopPropagation();
     
-    const rawLog = messageEl.dataset.executionLog;
-    if (!rawLog) return;
+    const log = getMessageExecutionLog(messageEl);
+    if (!log.length) return;
     
     try {
-      const log = JSON.parse(rawLog);
       logger.debug('[chat-manager] exec log buttonclick(delegate), entries:', log.length);
       showExecutionLog(log);
     } catch (err) {
@@ -2823,14 +2836,7 @@ export function removeLoadingMessage(loadingId) {
  */
 function rebindArtifactsButton(messageEl) {
   if (!messageEl) return;
-  const artifacts0 = extractArtifactsFromExecutionLog(
-    (() => {
-      try {
-        const raw = messageEl.dataset.executionLog;
-        return raw ? JSON.parse(raw) : [];
-      } catch { return []; }
-    })()
-  );
+  const artifacts0 = extractArtifactsFromExecutionLog(getMessageExecutionLog(messageEl));
   let declared = [];
   try { declared = JSON.parse(messageEl.dataset.declaredArtifacts || '[]'); } catch { declared = []; }
   const artifacts = declared.length ? mergeDeclaredArtifacts(artifacts0, declared) : artifacts0;
@@ -2905,8 +2911,19 @@ export function restoreMessageFromHtml(htmlContent, messageId = null, resumable 
   const chatContainer = document.getElementById('chatContainer');
   if (!chatContainer || !htmlContent) return;
 
+  // 旧版快照把 executionLog / 原始内容也序列化进了 data-* 属性（HTML 转义后体积成倍放大），
+  // 解析前先剥离再由会话历史按需回填，避免重会话恢复时一次性构造超大 DOM 属性
+  const cleanedHtml = stripHeavyDatasetAttrsFromHtml(htmlContent);
+  const record = messageId
+    ? (state.messageHistory || []).find(m => m && m.messageId === messageId)
+    : null;
+  if (record && cleanedHtml !== htmlContent) {
+    // 回写瘦身结果：下次保存时新 HTML 会覆盖掉旧库里的大字符串
+    record.htmlContent = cleanedHtml;
+  }
+
   const tempDiv = document.createElement('div');
-  tempDiv.innerHTML = htmlContent;
+  tempDiv.innerHTML = cleanedHtml;
   const messageEl = tempDiv.firstElementChild;
   if (!messageEl) return;
 
@@ -2914,6 +2931,11 @@ export function restoreMessageFromHtml(htmlContent, messageId = null, resumable 
   if (messageId) {
     messageEl.dataset.messageId = messageId;
   }
+  // 绑定会话历史记录：大体积 dataset 属性按需从这里取，不再常驻 DOM
+  if (record) attachMessageRecord(messageEl, record);
+
+  // 修复旧快照里「空 thinking-content 挂了耗时」导致耗时跑到最右侧的问题
+  repairEmptyThinkingDurations(messageEl);
 
   // 历史缓存里的思考标记是「浮动兄弟节点」：换行时浮动会把后续行挤出缩进。
   // 恢复时把耗时挪到正文右侧（首行末尾），标记并入首段内联，并清掉段落开头空白（含全角），
@@ -2921,10 +2943,15 @@ export function restoreMessageFromHtml(htmlContent, messageId = null, resumable 
   messageEl.querySelectorAll('.thinking-badge').forEach((badge) => {
     const next = badge.nextElementSibling;
     const insideContent = badge.closest('.thinking-content');
-    const content = next && next.classList.contains('thinking-content') ? next : insideContent;
+    let content = next && next.classList.contains('thinking-content') ? next : insideContent;
+    // 紧跟的空正文容器不算正文：移除它，耗时留在左侧 badge 里
+    if (content && content === next && !thinkingContentHasContent(content)) {
+      content.remove();
+      content = null;
+    }
     const durationEl = badge.querySelector('.thinking-duration');
-    if (durationEl) {
-      if (content) content.dataset.duration = durationEl.textContent.trim();
+    if (durationEl && content) {
+      content.dataset.duration = durationEl.textContent.trim();
       durationEl.remove();
     }
     // 已经在正文内部：原位保留
@@ -2940,6 +2967,11 @@ export function restoreMessageFromHtml(htmlContent, messageId = null, resumable 
     const first = p.firstChild;
     if (first && first.nodeType === 3) first.nodeValue = first.nodeValue.replace(/^[\s\u3000]+/, '');
   });
+
+  // 连续工具卡片折叠分组（兼容旧快照：扁平连续的卡片恢复时补成分组）
+  normalizeToolCallGroups(messageEl);
+  refreshToolGroupHeaders(messageEl);
+  bindToolGroupHeaders(messageEl);
 
   // 如果标记为可恢复，在 footer 中挂「继续执行」入口（HTML 中可能不存在）
   // 单一实现在 chat-resume._mountResumeButton：这里的旧内联副本已合并，避免两处按钮行为漂移
@@ -3083,12 +3115,7 @@ export function restoreMessageFromHtml(htmlContent, messageId = null, resumable 
     // 重新绑定原型预览按钮事件
     const prototypeBtn = footer.querySelector('.prototype-btn-small');
     if (prototypeBtn) {
-      const logs = (() => {
-        try {
-          const raw = messageEl.dataset.executionLog;
-          return raw ? JSON.parse(raw) : [];
-        } catch { return []; }
-      })();
+      const logs = getMessageExecutionLog(messageEl);
       const prototypeCall = logs.find(e => e.nodeType === 'tool_exec' && e.action?.name === 'preview_ui' || e.action?.name === 'preview_preview_ui' && e.status === 'success');
       if (prototypeCall) {
         prototypeBtn.addEventListener('click', () => {
@@ -3124,7 +3151,7 @@ export function restoreMessageFromHtml(htmlContent, messageId = null, resumable 
           const { refreshBookmarkPanel } = await import('./bookmark-panel.js');
           refreshBookmarkPanel();
         } else {
-          const textContent = messageEl.dataset.textContent_ || '';
+          const textContent = getMessageTextContent(messageEl);
           const sessionTitle = state.sessions.find(s => s.id === sid)?.title || '';
           await addBookmark(sid, mid, textContent, sessionTitle);
           updateBookmarkBtnState(bookmarkBtn, sid, mid);
@@ -3184,8 +3211,7 @@ export function restoreMessageFromHtml(htmlContent, messageId = null, resumable 
       tokenTag.addEventListener('click', (e) => {
         e.stopPropagation();
         try {
-          const rawLog = messageEl.dataset.executionLog;
-          const log = rawLog ? JSON.parse(rawLog) : [];
+          const log = getMessageExecutionLog(messageEl);
           const tokenSummary = aggregateTokenUsage(log);
           if (tokenSummary) {
             showTokenPopup(tokenSummary, tokenTag);
@@ -3225,6 +3251,8 @@ export function restoreMessageFromHtml(htmlContent, messageId = null, resumable 
 
   // 用户消息图片点击预览事件
   messageEl.querySelectorAll('.user-message-image').forEach(imgEl => {
+    if (!imgEl.hasAttribute('loading')) imgEl.setAttribute('loading', 'lazy');
+    if (!imgEl.hasAttribute('decoding')) imgEl.setAttribute('decoding', 'async');
     imgEl.addEventListener('click', () => {
       openImagePreview(imgEl.src, imgEl);
     });
@@ -3237,6 +3265,7 @@ export function restoreMessageFromHtml(htmlContent, messageId = null, resumable 
   // 渲染压缩分隔条（恢复渲染后）。批量重建时由调用方在循环结束后统一调用一次，
   // 避免每条消息都做一次 document 全表扫描（O(n²)）。
   if (!suppressCompactionDivider) renderCompactionDivider();
+  return messageEl;
 }
 
 /**
@@ -3245,6 +3274,13 @@ export function restoreMessageFromHtml(htmlContent, messageId = null, resumable 
  * @param {HTMLElement} container - chatContainer 元素
  */
 export function rebindAllMessages(container) {
+  // DOM 快照里大体积 dataset 属性已被剥离，按当前会话历史重新绑定记录引用
+  hydrateMessageDatasets(container, state.messageHistory);
+  // 历史图片延迟解码，避免重会话一次性把全部原图解码进内存
+  container.querySelectorAll('.user-message-image').forEach(imgEl => {
+    if (!imgEl.hasAttribute('loading')) imgEl.setAttribute('loading', 'lazy');
+    if (!imgEl.hasAttribute('decoding')) imgEl.setAttribute('decoding', 'async');
+  });
   // 向后兼容：为缓存恢复的旧版消息中未包裹的裸代码块添加复制按钮
   container.querySelectorAll('.tool-call-body > pre, .tool-result-content > pre, .agent-stream-output > pre').forEach(preEl => {
     if (preEl.parentElement.classList.contains('code-block-container')) return;
@@ -3264,6 +3300,12 @@ export function rebindAllMessages(container) {
   container.querySelectorAll('.thinking-process-header').forEach(header => {
     bindProcessHeaderClick(header);
   });
+
+  // 修复旧缓存里的空思考容器耗时 + 连续工具卡片分组
+  repairEmptyThinkingDurations(container);
+  normalizeToolCallGroups(container);
+  refreshToolGroupHeaders(container);
+  bindToolGroupHeaders(container);
 
   // 工具卡片展开/折叠
   container.querySelectorAll('.tool-call-header').forEach(header => {
@@ -3380,12 +3422,7 @@ export function rebindAllMessages(container) {
 
     const prototypeBtn = footer.querySelector('.prototype-btn-small');
     if (prototypeBtn) {
-      const logs = (() => {
-        try {
-          const raw = messageEl.dataset.executionLog;
-          return raw ? JSON.parse(raw) : [];
-        } catch { return []; }
-      })();
+      const logs = getMessageExecutionLog(messageEl);
       const prototypeCall = logs.find(e => e.nodeType === 'tool_exec' && e.action?.name === 'preview_ui' || e.action?.name === 'preview_preview_ui' && e.status === 'success');
       if (prototypeCall) {
         prototypeBtn.addEventListener('click', () => {
@@ -3419,7 +3456,7 @@ export function rebindAllMessages(container) {
           const { refreshBookmarkPanel } = await import('./bookmark-panel.js');
           refreshBookmarkPanel();
         } else {
-          const textContent = messageEl.dataset.textContent_ || '';
+          const textContent = getMessageTextContent(messageEl);
           const sessionTitle = state.sessions.find(s => s.id === sid)?.title || '';
           await addBookmark(sid, mid, textContent, sessionTitle);
           updateBookmarkBtnState(bookmarkBtn, sid, mid);
@@ -3478,8 +3515,7 @@ export function rebindAllMessages(container) {
       tokenTag.addEventListener('click', (e) => {
         e.stopPropagation();
         try {
-          const rawLog = messageEl.dataset.executionLog;
-          const log = rawLog ? JSON.parse(rawLog) : [];
+          const log = getMessageExecutionLog(messageEl);
           const tokenSummary = aggregateTokenUsage(log);
           if (tokenSummary) {
             showTokenPopup(tokenSummary, tokenTag);
@@ -3681,7 +3717,7 @@ export async function deleteMessage(messageElement, skipConfirm = false) {
   if (role === 'user') {
     previewText = messageElement.textContent.trim();
   } else {
-    previewText = messageElement.dataset.textContent_ || '';
+    previewText = getMessageTextContent(messageElement);
   }
 
   if (!skipConfirm) {
@@ -4559,7 +4595,7 @@ export async function callApi(messages, model, useTools = false, apiParams = {},
         }
         const streamingEl = _se();
         const wasStreamed = !!streamingEl;
-        const streamingHtml = streamingEl ? (streamingEl.dataset.htmlContent || streamingEl.outerHTML) : null;
+        const streamingHtml = streamingEl ? capturePersistedMessageHtml(streamingEl) : null;
         const streamingConnected = streamingEl ? streamingEl.isConnected : false;
         const streamingMsgId = streamingEl ? streamingEl.dataset.messageId : null;
         cleanupCallApi();
@@ -4662,8 +4698,8 @@ export async function callApi(messages, model, useTools = false, apiParams = {},
 
 export function editAndResendMessage(messageDiv) {
   try {
-    const rawContent = messageDiv.dataset.rawContent || '';
-    const textContent_ = messageDiv.dataset.textContent_ || '';
+    const rawContent = getMessageRawContent(messageDiv);
+    const textContent_ = getMessageTextContent(messageDiv);
     
     if (!textContent_ && !rawContent) {
       showToast(t('chatMsg.cannotGetMessageContent'), 'error');

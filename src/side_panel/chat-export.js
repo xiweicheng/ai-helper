@@ -5,6 +5,7 @@
 
 import { showToast } from './utils.js';
 import { formatMarkdown, tableRowCells, extractTableBlocks, renderSingleMermaid } from './markdown-render.js';
+import { getMessageRawContent } from './message-dataset.js';
 import { resolveExportFileName, normalizeExportMarkdown } from './export-filename.js';
 import { loadPdfExportLibs, loadHtml2Canvas } from './libs-loader.js';
 import logger from '../shared/logger.js';
@@ -976,7 +977,7 @@ export async function exportAssistantMessageToDocx(messageDiv, exportBtn, export
   requestAnimationFrame(() => {
     requestAnimationFrame(async () => {
   try {
-    let markdownContent = messageDiv.dataset.rawMarkdown || messageDiv.dataset.rawContent || '';
+    let markdownContent = messageDiv.dataset.rawMarkdown || getMessageRawContent(messageDiv) || '';
 
     if (!markdownContent) {
       const markdownBody = messageDiv.querySelector('.markdown-body');
@@ -1036,7 +1037,7 @@ export function exportAssistantMessageToPdf(messageDiv, exportBtn, exportDropdow
       return;
     }
 
-    let markdownContent = messageDiv.dataset.rawMarkdown || messageDiv.dataset.rawContent || '';
+    let markdownContent = messageDiv.dataset.rawMarkdown || getMessageRawContent(messageDiv) || '';
 
     if (!markdownContent) {
       const markdownBody = messageDiv.querySelector('.markdown-body');
@@ -1157,7 +1158,7 @@ export function exportAssistantMessageToMarkdown(messageDiv, exportBtn, exportDr
   requestAnimationFrame(() => {
     requestAnimationFrame(() => {
   try {
-    let markdownContent = messageDiv.dataset.rawMarkdown || messageDiv.dataset.rawContent || '';
+    let markdownContent = messageDiv.dataset.rawMarkdown || getMessageRawContent(messageDiv) || '';
 
     if (!markdownContent) {
       const contentEl = messageDiv.querySelector('.assistant-message-content, .message-content');
@@ -1215,7 +1216,7 @@ export function exportAssistantMessageToImage(messageDiv, exportBtn, exportDropd
           return;
         }
 
-        let markdownContent = messageDiv.dataset.rawMarkdown || messageDiv.dataset.rawContent || '';
+        let markdownContent = messageDiv.dataset.rawMarkdown || getMessageRawContent(messageDiv) || '';
 
         if (!markdownContent) {
           const markdownBody = messageDiv.querySelector('.markdown-body');

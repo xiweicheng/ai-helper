@@ -21,6 +21,7 @@ import { initSessionSwitcher } from './session-switcher.js';
 import { stopSpeech } from './message-speech.js';
 import { isInSelectionScope } from './selection-scope.js';
 import { initSearchPanel } from './search-panel.js';
+import { initSessionFind } from './session-find.js';
 import { initSchedulePanel } from './schedule-panel.js';
 import { initWorkspacePanel, updateWorkspacePanelVisibility, resetAndRefreshWorkspace, attachFilesForQuestion } from './workspace-panel.js';
 import { initTerminalPanel, updateTerminalPanelVisibility, resetTerminalContext } from './terminal-panel.js';
@@ -2304,17 +2305,36 @@ async function initAgentDropdown() {
 
 // 会话 DOM 缓存：切会话时缓存静态 DOM，避免全量重建
 // key: sessionId, value: innerHTML 字符串
-// LRU 上限：单个会话 innerHTML 可达数百 KB，无上限会导致内存长期驻留；
+// 除 LRU 条数外还用总字符数 / 单条字符数 / 节点数三重护栏：
+// 重会话（几十轮 + 大量工具日志）的 innerHTML 可达数 MB，缓存多份 + 切换时重建
+// DOM 会让扩展渲染进程内存峰值过高，被 Chrome 判定崩溃（图标消失需重新加载）。
 // 淘汰只影响性能（未命中走全量重建，该路径本就存在），不影响正确性
 const sessionDOMCache = new Map();
 const SESSION_DOM_CACHE_MAX = 8;
+const SESSION_DOM_CACHE_MAX_TOTAL_CHARS = 8 * 1024 * 1024;
+const SESSION_DOM_CACHE_MAX_ENTRY_CHARS = 3 * 1024 * 1024;
+const SESSION_DOM_CACHE_MAX_NODES = 12000;
+let sessionDOMCacheChars = 0;
 
-/** 写入缓存（已存在视为最新；超限淘汰最旧） */
+/** 写入缓存（已存在视为最新；超大条目不缓存；超限淘汰最旧） */
 function cacheSessionDOM(sessionId, html) {
-  if (sessionDOMCache.has(sessionId)) sessionDOMCache.delete(sessionId);
+  const prev = sessionDOMCache.get(sessionId);
+  if (prev !== undefined) {
+    sessionDOMCacheChars -= prev.length;
+    sessionDOMCache.delete(sessionId);
+  }
+  if (typeof html !== 'string' || html.length > SESSION_DOM_CACHE_MAX_ENTRY_CHARS) return;
   sessionDOMCache.set(sessionId, html);
-  while (sessionDOMCache.size > SESSION_DOM_CACHE_MAX) {
-    sessionDOMCache.delete(sessionDOMCache.keys().next().value);
+  sessionDOMCacheChars += html.length;
+  while (
+    sessionDOMCache.size > SESSION_DOM_CACHE_MAX ||
+    sessionDOMCacheChars > SESSION_DOM_CACHE_MAX_TOTAL_CHARS
+  ) {
+    const oldestKey = sessionDOMCache.keys().next().value;
+    const oldestHtml = sessionDOMCache.get(oldestKey);
+    sessionDOMCache.delete(oldestKey);
+    sessionDOMCacheChars -= oldestHtml.length;
+    if (sessionDOMCache.size === 0) break;
   }
 }
 
@@ -2329,7 +2349,18 @@ function getCachedSessionDOM(sessionId) {
 
 /** 失效缓存（后台任务写入新消息后必须删除，避免命中旧内容） */
 function invalidateSessionDOM(sessionId) {
-  sessionDOMCache.delete(sessionId);
+  const html = sessionDOMCache.get(sessionId);
+  if (html !== undefined) {
+    sessionDOMCacheChars -= html.length;
+    sessionDOMCache.delete(sessionId);
+  }
+}
+
+/** 重会话直接跳过快照：innerHTML 序列化本身会瞬间分配一份与 DOM 等量的字符串 */
+function takeSessionDOMSnapshot(container) {
+  if (!container) return null;
+  if (container.getElementsByTagName('*').length > SESSION_DOM_CACHE_MAX_NODES) return null;
+  return getSessionDOMSnapshot(container);
 }
 
 document.addEventListener('DOMContentLoaded', async () => {
@@ -3043,7 +3074,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     // 如果当前会话有 resumable 消息（恢复卡片），不缓存（避免缓存中包含不完整的恢复卡片）
     const hasResumable = previousSessionId && state.messageHistory?.some(msg => msg.resumable);
     if (previousSessionId && !state.pendingCallApiSessionIds.has(previousSessionId) && !hasResumable) {
-      const _prevDomSnap = getSessionDOMSnapshot(chatContainerEl);
+      const _prevDomSnap = takeSessionDOMSnapshot(chatContainerEl);
       if (_prevDomSnap) cacheSessionDOM(previousSessionId, _prevDomSnap);
     }
 
@@ -3124,7 +3155,7 @@ document.addEventListener('DOMContentLoaded', async () => {
       // 初次构建后缓存当前会话 DOM
       const isStreamingSession = state.pendingCallApiSessionIds.has(sessionId);
       if (!isStreamingSession) {
-        const _curDomSnap = getSessionDOMSnapshot(chatContainerEl);
+        const _curDomSnap = takeSessionDOMSnapshot(chatContainerEl);
         if (_curDomSnap) cacheSessionDOM(sessionId, _curDomSnap);
       }
 
@@ -5122,6 +5153,7 @@ document.addEventListener('DOMContentLoaded', async () => {
   await loadTodos();
   initTodoPanel();
   initSearchPanel();
+  initSessionFind();
   // 划词浮层解答：注册流式消息监听（浮层 UI 按需惰性创建）
   initSelectionAnswerPopup();
   initSchedulePanel();

@@ -444,6 +444,7 @@ export default {
     switchSession: 'Switch session (hold Alt and press repeatedly to cycle, release to confirm)',
     editLastMessage: 'Edit last user message',
     messageFullscreen: 'View answer fullscreen / exit',
+    findInSession: 'Find in current session',
     todoToggle: 'Toggle todo panel',
     todoAdd: 'Focus the todo input',
     todoSelect: 'Move between todo items (inside panel)',

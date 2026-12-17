@@ -3,6 +3,7 @@
 
 import state from './state.js';
 import { restoreChatScroll } from './scroll-memory.js';
+import { openSessionFind } from './session-find.js';
 import { BUILTIN_TOOLS } from './constants.js';
 import { renderAgentSelector } from './agent-manager.js';
 import { getAgent } from './agent-store.js';
@@ -102,6 +103,7 @@ registerTranslations('zh', {
     sortModeTitle: '会话排序',
     sortManual: '手动排序（拖拽调整，与标签栏一致）',
     sortRecent: '最近更新优先（按时间倒序，带时间分组）',
+    findInSessionTitle: '在当前会话中查找 (Alt+Shift+F)',
   },
 });
 registerTranslations('en', {
@@ -170,6 +172,7 @@ registerTranslations('en', {
     sortModeTitle: 'Session order',
     sortManual: 'Manual order (drag to arrange, same as tabs)',
     sortRecent: 'Most recent first (time order with day groups)',
+    findInSessionTitle: 'Find in current session (Alt+Shift+F)',
   },
 });
 
@@ -267,9 +270,15 @@ export async function renderSessionTabs(prefetchedData = null) {
   const actionsContainer = document.getElementById('sessionTabsActions');
   if (!tabsContainer || !scrollContainer || !actionsContainer) return;
 
+  // 标签即将重建，悬停浮层锚点已失效，先收起
+  hideTabHoverCard();
+  // 横向滚动后浮层位置不再跟随标签，滚动即收起（同函数引用重复绑定无副作用）
+  scrollContainer.addEventListener('scroll', hideTabHoverCard, { passive: true });
+
   // 先隐藏容器（清除上次的内联 opacity，让 CSS opacity:0 生效），避免重渲染时用户看到中间态
   scrollContainer.style.opacity = '';
   scrollContainer.innerHTML = '';
+  syncChatSessionBar();
 
   sessionsData.list.forEach(session => {
     const tab = document.createElement('div');
@@ -280,7 +289,10 @@ export async function renderSessionTabs(prefetchedData = null) {
       tab.classList.add('active');
     }
 
-    tab.title = session.title;
+    // 完整标题交给自定义悬停浮层展示，不再用原生 title 提示（避免双提示）
+    tab.addEventListener('mouseenter', () => scheduleTabHoverShow(tab, session));
+    tab.addEventListener('mouseleave', scheduleTabHoverHide);
+    tab.addEventListener('mousedown', hideTabHoverCard);
 
     const titleSpan = document.createElement('span');
     titleSpan.className = 'session-tab-title';
@@ -350,6 +362,7 @@ export async function renderSessionTabs(prefetchedData = null) {
 
     tab.addEventListener('contextmenu', (e) => {
       e.preventDefault();
+      hideTabHoverCard();
       showTabContextMenu(e, session);
     });
 
@@ -366,7 +379,10 @@ export async function renderSessionTabs(prefetchedData = null) {
 
     // 拖拽排序支持
     tab.draggable = true;
-    tab.addEventListener('dragstart', (e) => handleTabDragStart(e, session.id));
+    tab.addEventListener('dragstart', (e) => {
+      hideTabHoverCard();
+      handleTabDragStart(e, session.id);
+    });
     tab.addEventListener('dragover', (e) => handleTabDragOver(e));
     tab.addEventListener('dragleave', (e) => handleTabDragLeave(e));
     tab.addEventListener('drop', (e) => handleTabDrop(e, session.id));
@@ -1231,15 +1247,30 @@ function applySidebarState() {
 
   // 两种会话列表不并存：左栏展开时整条横向标签栏让位；收起/窄屏回退时恢复。
   // 标签栏曾以 display:none 渲染，宽度为 0，重见天日时偏移量全失效 —— 重新把激活标签滚回可视区。
+  // 同一条件下用「当前会话标题栏」顶替标签栏的位置：对话区顶部始终只有一根横条。
+  const hideTabs = !sidebarState.narrow && sidebarState.expanded;
+  if (hideTabs) hideTabHoverCard();
   const tabsEl = document.getElementById('sessionTabs');
   if (tabsEl) {
-    const hideTabs = !sidebarState.narrow && sidebarState.expanded;
     tabsEl.classList.toggle('tabs-hidden', hideTabs);
     if (!hideTabs) {
       const scrollContainer = document.getElementById('sessionTabsScroll');
       if (scrollContainer) scrollToActiveTab(scrollContainer);
     }
   }
+  const barEl = document.getElementById('chatSessionBar');
+  if (barEl) barEl.classList.toggle('show', hideTabs);
+  syncChatSessionBar();
+}
+
+/** 同步当前会话标题栏的标题（仅左栏展开时可见；标签栏模式隐藏但保持一致） */
+function syncChatSessionBar() {
+  const titleEl = document.getElementById('chatSessionBarTitle');
+  if (!titleEl) return;
+  const active = (state.sessions || []).find(s => s.id === state.activeSessionId);
+  const title = active?.title || t('session.newSession');
+  titleEl.textContent = title;
+  titleEl.title = title;
 }
 
 /** 执行中会话停靠条（.session-dock 固定在视口左缘）为左栏让位：收起/隐藏 0 / 展开面板宽度 */
@@ -1496,6 +1527,8 @@ async function initSessionSidebar() {
 
   // 标签栏左端切换图标
   document.getElementById('sessionSidebarToggle')?.addEventListener('click', () => toggleSidebarOrOverlay());
+  // 当前会话标题栏右侧的会话内搜索入口
+  document.getElementById('chatSessionBarSearch')?.addEventListener('click', () => { openSessionFind(); });
 
   // 展开面板
   document.getElementById('sessionSidebarAdd')?.addEventListener('click', () => { void newSession(); });
@@ -1532,6 +1565,133 @@ async function initSessionSidebar() {
   setupSidebarResizeObserver();
   // rail / 面板底部的归档计数徽标与下拉入口同源
   void refreshArchiveEntryCount();
+}
+
+// ==================== 标签悬停浮层（完整标题 + 会话内搜索入口） ====================
+// 标签栏模式下会话标题受 max-width 截断，悬停展示完整标题并在右侧给出搜索入口；
+// 侧边栏展开模式下由常驻的 #chatSessionBar 承担同样职责，两者互斥不叠加。
+const TAB_HOVER_SHOW_MS = 260;
+const TAB_HOVER_HIDE_MS = 180;
+const SEARCH_ICON_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>';
+
+let tabHoverEl = null;
+let tabHoverSessionId = '';
+let tabHoverTimer = null;
+let tabHoverHideTimer = null;
+let tabHoverDocBound = false;
+
+function ensureTabHoverDocBinding() {
+  if (tabHoverDocBound) return;
+  tabHoverDocBound = true;
+  window.addEventListener('resize', hideTabHoverCard);
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') hideTabHoverCard();
+  });
+}
+
+function ensureTabHoverCard() {
+  if (tabHoverEl || typeof document === 'undefined') return tabHoverEl;
+  tabHoverEl = document.createElement('div');
+  tabHoverEl.className = 'session-tab-hover-card';
+
+  const titleEl = document.createElement('span');
+  titleEl.className = 'session-tab-hover-title';
+
+  const searchBtn = document.createElement('button');
+  searchBtn.type = 'button';
+  searchBtn.className = 'session-tab-hover-search';
+  searchBtn.title = t('session.findInSessionTitle');
+  searchBtn.setAttribute('aria-label', t('session.findInSessionTitle'));
+  searchBtn.innerHTML = SEARCH_ICON_SVG;
+  searchBtn.addEventListener('click', (e) => {
+    e.stopPropagation();
+    const sid = tabHoverSessionId;
+    hideTabHoverCard();
+    if (sid) void searchInSession(sid);
+  });
+
+  tabHoverEl.appendChild(titleEl);
+  tabHoverEl.appendChild(searchBtn);
+  tabHoverEl.addEventListener('mouseenter', cancelTabHoverHide);
+  tabHoverEl.addEventListener('mouseleave', scheduleTabHoverHide);
+  document.body.appendChild(tabHoverEl);
+  ensureTabHoverDocBinding();
+  return tabHoverEl;
+}
+
+function cancelTabHoverHide() {
+  if (tabHoverHideTimer) {
+    clearTimeout(tabHoverHideTimer);
+    tabHoverHideTimer = null;
+  }
+}
+
+function cancelTabHoverTimers() {
+  cancelTabHoverHide();
+  if (tabHoverTimer) {
+    clearTimeout(tabHoverTimer);
+    tabHoverTimer = null;
+  }
+}
+
+function scheduleTabHoverShow(tab, session) {
+  if (!ensureTabHoverCard()) return;
+  cancelTabHoverTimers();
+  // 悬停意图延迟：快速划过标签不弹出
+  tabHoverTimer = setTimeout(() => {
+    tabHoverTimer = null;
+    showTabHoverCard(tab, session);
+  }, TAB_HOVER_SHOW_MS);
+}
+
+function scheduleTabHoverHide() {
+  if (tabHoverHideTimer) return;
+  // 留出鼠标从标签移到浮层（去点搜索按钮）的过渡时间
+  tabHoverHideTimer = setTimeout(() => {
+    tabHoverHideTimer = null;
+    hideTabHoverCard();
+  }, TAB_HOVER_HIDE_MS);
+}
+
+function showTabHoverCard(tab, session) {
+  if (!tabHoverEl || !tab || !session || !tab.isConnected) return;
+  tabHoverSessionId = session.id;
+  const titleEl = tabHoverEl.querySelector('.session-tab-hover-title');
+  if (titleEl) titleEl.textContent = session.title || t('session.newSession');
+  tabHoverEl.classList.add('show');
+  const rect = tab.getBoundingClientRect();
+  const cardRect = tabHoverEl.getBoundingClientRect();
+  const margin = 8;
+  const maxLeft = window.innerWidth - cardRect.width - margin;
+  const left = Math.max(margin, Math.min(rect.left, maxLeft));
+  let top = rect.bottom + 4;
+  if (top + cardRect.height > window.innerHeight - margin) {
+    top = Math.max(margin, rect.top - cardRect.height - 4);
+  }
+  tabHoverEl.style.left = `${Math.round(left)}px`;
+  tabHoverEl.style.top = `${Math.round(top)}px`;
+}
+
+function hideTabHoverCard() {
+  cancelTabHoverTimers();
+  if (tabHoverEl) tabHoverEl.classList.remove('show');
+  tabHoverSessionId = '';
+}
+
+/** 从指定会话的悬停浮层触发会话内查找：非当前会话先切换再打开 */
+async function searchInSession(sessionId) {
+  if (!sessionId) return;
+  if (sessionId !== state.activeSessionId) {
+    if (isSwitching) return;
+    isSwitching = true;
+    try {
+      await handleSessionSwitch(sessionId);
+    } finally {
+      isSwitching = false;
+    }
+    if (state.activeSessionId !== sessionId) return;
+  }
+  openSessionFind();
 }
 
 // ==================== 自定义确认弹窗 ====================

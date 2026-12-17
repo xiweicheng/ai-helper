@@ -444,6 +444,7 @@ export default {
     switchSession: '切换会话（按住 Alt 连续按循环，松开确认）',
     editLastMessage: '编辑最近一条用户消息',
     messageFullscreen: '全屏查看 / 退出查看回答',
+    findInSession: '会话内查找',
     todoToggle: '开关待办面板',
     todoAdd: '聚焦待办添加框',
     todoSelect: '在待办条目间移动（面板内）',

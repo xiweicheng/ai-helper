@@ -16,6 +16,7 @@ import logger from '../shared/logger.js';
 import { t } from '../shared/i18n.js';
 import { generateMessageId } from '../shared/utils.js';
 import state from './state.js';
+import { capturePersistedMessageHtml } from './message-dataset.js';
 import { notifyGenerationEnded, notifyAssistantAnswerCompleted } from './generation-lifecycle.js';
 import {
   addStreamingMessage,
@@ -392,7 +393,7 @@ async function _persistFinal(payload, sessionId, el) {
     resumable: payload.budgetEnded ? 'budget' : false,
   };
   if (!isError && el) {
-    entry.htmlContent = el.dataset.htmlContent || el.outerHTML;
+    entry.htmlContent = capturePersistedMessageHtml(el);
   }
   // 错误消息也必须带 messageId：缺 id 的消息成为压缩点时，压缩记录会永久失效
   entry.messageId = (el && el.dataset.messageId) || generateMessageId();
