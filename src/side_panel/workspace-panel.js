@@ -6436,6 +6436,10 @@ export async function locateFileInWorkspace(filePath) {
   const container = document.getElementById('workspacePanelContainer');
   if (!panel || !container) return;
 
+  // 工作目录可能停留在 Git 视图：先切回文件视图，否则文件列表不渲染，
+  // navigateToPath 后找不到目标项会误报「目录已定位，但未找到文件」
+  await switchPanelView('files');
+
   // 展开面板
   panel.classList.add('expanded');
   clampPanelToViewport(panel);

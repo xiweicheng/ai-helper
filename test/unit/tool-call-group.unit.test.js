@@ -131,6 +131,10 @@ describe('连续工具调用折叠分组', () => {
     expect(groups[0].querySelector('.tool-call-group-title').textContent).toContain('2');
     expect(groups[0].querySelector('.tool-call-group-status.running')).toBeTruthy();
     expect(groups[0].querySelector('.tool-call-group-spinner')).toBeTruthy();
+    expect(groups[0].querySelector('.tool-call-group-running-label').textContent).toContain('正在执行');
+    const runningCommand = groups[0].querySelector('.tool-call-group-running-command');
+    expect(runningCommand.textContent).toBe('ls -la');
+    expect(runningCommand.title).toBe('ls -la');
 
     appendToolResult({ toolCallId: 'tc-1', success: true, content: 'ok', duration: 5 }, el);
     appendToolResult({ toolCallId: 'tc-2', success: true, content: 'ok', duration: 5 }, el);

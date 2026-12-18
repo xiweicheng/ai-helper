@@ -267,6 +267,7 @@ export default {
     switcherTitle: 'Switch Session',
     switcherCurrent: 'Current Session',
     switcherHint: 'Hold Alt + W to cycle · Release Alt or click to confirm · Esc to cancel',
+    switcherEmpty: 'No sessions — click New in the top right',
     newSessionTitle: 'New Session (Alt+N)',
     searchPlaceholder: 'Search sessions...',
     closeAll: 'Delete All',

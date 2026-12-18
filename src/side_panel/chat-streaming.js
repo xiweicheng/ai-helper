@@ -90,6 +90,7 @@ registerTranslations('zh', {
     toolGroupCommands: '执行了 {count} 条命令',
     toolGroupActions: '执行了 {count} 个操作',
     toolGroupRunning: '正在执行...',
+    toolGroupRunningPrefix: '正在执行：',
     toolGroupDuration: '总耗时 {duration}',
   },
 });
@@ -163,6 +164,7 @@ registerTranslations('en', {
     toolGroupCommands: 'Executed {count} commands',
     toolGroupActions: 'Executed {count} actions',
     toolGroupRunning: 'Executing...',
+    toolGroupRunningPrefix: 'Running: ',
     toolGroupDuration: 'Total {duration}',
   },
 });
@@ -1596,6 +1598,15 @@ function _toolGroupBody(group) {
   return group ? group.querySelector('.tool-call-group-body') : null;
 }
 
+/** 取工具卡片用于分组运行态展示的当前命令/操作摘要 */
+function _toolCardRunningSummary(card) {
+  if (!card) return '';
+  const summary = card.querySelector('.tool-call-summary');
+  const raw = (summary?.getAttribute('title') || summary?.textContent || '').trim();
+  if (raw) return raw.replace(/^\$\s*/, '').replace(/\s+/g, ' ');
+  return (card.querySelector('.tool-call-name')?.textContent || '').trim();
+}
+
 /** 取单张工具卡片的耗时（优先 data-duration，兼容旧快照里的格式化文本） */
 function toolCardDurationMs(card) {
   if (!card) return 0;
@@ -1670,14 +1681,24 @@ function updateToolGroupHeader(group) {
 
   const status = group.querySelector('.tool-call-group-status');
   if (status) {
-    const executing = cards.some(card => {
+    const executingCards = cards.filter(card => {
       const badge = card.querySelector('.tool-call-executing');
       return !!badge && !badge.classList.contains('tool-call-cancelled');
     });
+    const executing = executingCards.length > 0;
     const cancelled = !executing && cards.some(card => !!card.querySelector('.tool-call-executing.tool-call-cancelled'));
     if (executing) {
       status.className = 'tool-call-group-status running';
-      status.innerHTML = `<span class="tool-call-group-spinner"></span><span>${t('chatStream.toolGroupRunning')}</span>`;
+      // 正在执行时显示当前命令摘要，空间不足时由 CSS 截断并显示省略号
+      const runningCommand = _toolCardRunningSummary(executingCards[executingCards.length - 1]);
+      if (runningCommand) {
+        status.innerHTML = `<span class="tool-call-group-spinner"></span><span class="tool-call-group-running-label">${escapeHtml(t('chatStream.toolGroupRunningPrefix'))}</span><span class="tool-call-group-running-command"></span>`;
+        const commandEl = status.querySelector('.tool-call-group-running-command');
+        commandEl.textContent = runningCommand;
+        commandEl.title = runningCommand;
+      } else {
+        status.innerHTML = `<span class="tool-call-group-spinner"></span><span>${t('chatStream.toolGroupRunning')}</span>`;
+      }
     } else if (group._roundActivity) {
       status.className = 'tool-call-group-status thinking';
       status.innerHTML = `<span class="tool-call-group-spinner"></span><span>${_roundActivityText(group._roundActivity)}</span>`;

@@ -267,6 +267,7 @@ export default {
     switcherTitle: '切换会话',
     switcherCurrent: '当前会话',
     switcherHint: '按住 Alt 连按 W 循环 · 松开 Alt 或单击确认 · Esc 取消',
+    switcherEmpty: '暂无会话，点击右上角新建',
     newSessionTitle: '新建会话 (Alt+N)',
     searchPlaceholder: '搜索会话...',
     closeAll: '删除全部',

@@ -6,9 +6,11 @@
 import { describe, test, expect, beforeAll, beforeEach, vi } from 'vitest';
 
 const switchCalls = vi.hoisted(() => []);
+const newSessionCalls = vi.hoisted(() => []);
 const storageWrites = vi.hoisted(() => []);
 vi.mock('../../src/side_panel/session-manager-ui.js', () => ({
   handleSessionSwitch: vi.fn(async (id) => { switchCalls.push(id); }),
+  newSession: vi.fn(async () => { newSessionCalls.push(true); }),
 }));
 
 // 模拟 chrome.storage.local：持久化 MRU 会写到 sessionSwitcherMru
@@ -52,6 +54,7 @@ beforeAll(async () => {
 
 beforeEach(() => {
   switchCalls.length = 0;
+  newSessionCalls.length = 0;
   storageWrites.length = 0;
   sessionStorage.clear();
 });
@@ -125,13 +128,6 @@ describe('session-switcher', () => {
     expect(switchCalls).toEqual([]);
   });
 
-  test('只有当前会话时不拦截按键', () => {
-    state.sessions = [{ id: 'a4', title: 'A' }];
-    state.activeSessionId = 'a4';
-    const down = pressSwitch();
-    expect(down.defaultPrevented).toBe(false);
-  });
-
   test('未进 MRU 的会话按 updatedAt 倒序兜底，并清理失效 MRU 记录', () => {
     state.sessions = [
       { id: 'a6', title: 'A', updatedAt: '2026-01-01T00:00:00.000Z' },
@@ -154,6 +150,26 @@ describe('session-switcher', () => {
     const persisted = [...storageWrites].reverse()
       .find(w => Array.isArray(w['aiHelper.sessionSwitcherMru']));
     expect(persisted['aiHelper.sessionSwitcherMru']).not.toContain('ghost');
+  });
+
+  test('仅一个会话也能打开浮层，点击顶部“新建会话”创建并关闭浮层', async () => {
+    state.sessions = [{ id: 'only1', title: '唯一会话' }];
+    state.activeSessionId = 'only1';
+
+    const down = pressSwitch();
+    expect(down.defaultPrevented).toBe(true);
+    const overlay = document.querySelector('.session-switcher-overlay');
+    expect(overlay.classList.contains('show')).toBe(true);
+    expect(overlay.querySelector('.session-switcher-counter').textContent).toBe('1 / 1');
+
+    const newBtn = overlay.querySelector('.session-switcher-new');
+    expect(newBtn).toBeTruthy();
+    newBtn.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
+    await Promise.resolve();
+    expect(newSessionCalls).toEqual([true]);
+    expect(overlay.classList.contains('show')).toBe(false);
+    // 新建后不应触发会话切换
+    expect(switchCalls).toEqual([]);
   });
 
   test('鼠标悬停不改变键盘选中起点，单击直接切换到所点项', async () => {

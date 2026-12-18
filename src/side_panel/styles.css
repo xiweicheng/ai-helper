@@ -4962,6 +4962,18 @@ body {
   border-color: rgba(var(--brand-violet-rgb), 0.3);
   border-top-color: var(--brand-violet-500);
 }
+.tool-call-group-status.running {
+  flex: 0 1 auto;
+}
+.tool-call-group-running-label {
+  flex-shrink: 0;
+}
+.tool-call-group-running-command {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 .tool-call-group-status.cancelled {
   color: var(--text-tertiary);
 }
@@ -23924,6 +23936,11 @@ body.has-session-dock .chat-container {
   word-break: break-word;
 }
 
+.session-tab-hover-badge {
+  top: -3px;
+  right: -5px;
+}
+
 /* ---- 会话内查找条（类似浏览器 Ctrl+F：原地高亮 + 计数 + 上/下一个） ---- */
 .session-find-bar {
   position: fixed;
@@ -23944,6 +23961,7 @@ body.has-session-dock .chat-container {
 
 .session-find-input {
   width: 160px;
+  flex-shrink: 0;
   border: none;
   outline: none;
   background: transparent;
@@ -23957,12 +23975,16 @@ body.has-session-dock .chat-container {
 }
 
 .session-find-count {
-  min-width: 34px;
+  /* 固定宽度 + 输入框/清空按钮固定占位，避免计数文案变化时输入框位置/宽度跳动 */
+  width: 88px;
+  flex-shrink: 0;
   text-align: center;
   font-size: 11px;
   color: var(--text-tertiary);
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .session-find-count.is-empty {
@@ -23993,6 +24015,40 @@ body.has-session-dock .chat-container {
 .session-find-btn svg {
   width: 13px;
   height: 13px;
+}
+
+/* 输入框一键清空小图标（会话内查找条 / 会话文件产物筛选框） */
+.session-find-clear,
+.session-artifacts-filter-clear {
+  width: 18px;
+  height: 18px;
+  border: none;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--text-tertiary);
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  flex-shrink: 0;
+  transition: background 0.15s ease, color 0.15s ease;
+}
+
+.session-find-clear:hover,
+.session-artifacts-filter-clear:hover {
+  background: var(--border-subtle);
+  color: var(--text-primary);
+}
+
+.session-find-clear svg {
+  width: 11px;
+  height: 11px;
+}
+
+.session-artifacts-filter-clear svg {
+  width: 12px;
+  height: 12px;
 }
 
 mark.session-find-match {
@@ -24122,6 +24178,83 @@ mark.session-find-match.is-current {
   height: 14px;
 }
 
+/* 文件产物排序下拉 */
+.session-artifacts-sort-wrap {
+  position: relative;
+  display: flex;
+  flex-shrink: 0;
+}
+
+.session-artifacts-sort-btn.active {
+  background: var(--border-subtle);
+  color: var(--brand-500);
+}
+
+.session-artifacts-sort-menu {
+  display: none;
+  position: absolute;
+  top: calc(100% + 4px);
+  right: 0;
+  min-width: 132px;
+  padding: 4px;
+  border-radius: 8px;
+  border: 1px solid var(--border-subtle);
+  background: var(--elev-surface);
+  box-shadow: var(--elev-pop);
+  z-index: 2;
+}
+
+.session-artifacts-sort-menu.open {
+  display: block;
+}
+
+.session-artifacts-sort-item {
+  display: block;
+  width: 100%;
+  border: none;
+  border-radius: 5px;
+  background: transparent;
+  padding: 6px 8px;
+  text-align: left;
+  font-size: 12px;
+  color: var(--text-primary);
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.session-artifacts-sort-item:hover {
+  background: var(--border-subtle);
+}
+
+.session-artifacts-sort-item.active {
+  color: var(--brand-500);
+  font-weight: 500;
+}
+
+.session-artifacts-sort-item.active::before {
+  content: '✓';
+  margin-right: 4px;
+}
+
+/* 手动刷新反馈：刷新图标旋转 + 按钮短暂禁用，避免校验很快时无感知 */
+.session-artifacts-icon-btn:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+
+.session-artifacts-drawer.is-refreshing .session-artifacts-refresh {
+  color: var(--brand-500);
+}
+
+.session-artifacts-drawer.is-refreshing .session-artifacts-refresh svg {
+  animation: sessionArtifactsSpin 0.75s linear infinite;
+}
+
+@keyframes sessionArtifactsSpin {
+  from { transform: rotate(0deg); }
+  to { transform: rotate(360deg); }
+}
+
 .session-artifacts-filter {
   display: flex;
   align-items: center;
@@ -24141,6 +24274,13 @@ mark.session-find-match.is-current {
 .session-artifacts-filter-icon svg {
   width: 13px;
   height: 13px;
+}
+
+.session-artifacts-filter-clear {
+  width: 18px;
+  height: 18px;
+  /* 占位固定，仅切换可见性，避免清空图标显隐导致筛选输入框宽度跳动 */
+  visibility: hidden;
 }
 
 .session-artifacts-filter-input {
@@ -24188,6 +24328,7 @@ mark.session-find-match.is-current {
 }
 
 .session-artifact-row {
+  position: relative;
   display: flex;
   align-items: center;
   gap: 8px;
@@ -24282,9 +24423,33 @@ mark.session-find-match.is-current {
 }
 
 .session-artifact-actions {
+  /* 绝对定位浮在条目右侧：平时不占位，把空间全部让给文件名等文字信息；悬停/聚焦时再出现 */
+  position: absolute;
+  top: 50%;
+  right: 6px;
+  transform: translateY(-50%);
   display: flex;
   align-items: center;
-  flex-shrink: 0;
+  gap: 2px;
+  padding: 1px;
+  border-radius: 6px;
+  background: var(--border-subtle);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.12s ease;
+}
+
+.session-artifact-row:hover .session-artifact-actions,
+.session-artifact-row:focus-within .session-artifact-actions {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+@media (hover: none) {
+  .session-artifact-actions {
+    opacity: 1;
+    pointer-events: auto;
+  }
 }
 
 .session-artifact-action-btn {
@@ -25740,6 +25905,13 @@ mark.session-find-match.is-current {
   letter-spacing: 0.02em;
 }
 
+.session-switcher-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
 .session-switcher-counter {
   flex-shrink: 0;
   padding: 2px 8px;
@@ -25748,6 +25920,39 @@ mark.session-find-match.is-current {
   color: var(--text-tertiary);
   font-size: 11px;
   font-variant-numeric: tabular-nums;
+}
+
+.session-switcher-new {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 9px;
+  border-radius: 8px;
+  border: 1px solid rgba(var(--brand-rgb), 0.28);
+  background: rgba(var(--brand-rgb), 0.08);
+  color: var(--brand-500);
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 1.4;
+  cursor: pointer;
+  transition: background 0.12s ease, border-color 0.12s ease;
+}
+
+.session-switcher-new:hover {
+  background: rgba(var(--brand-rgb), 0.16);
+  border-color: rgba(var(--brand-rgb), 0.45);
+}
+
+.session-switcher-new:focus-visible {
+  outline: 2px solid rgba(var(--brand-rgb), 0.45);
+  outline-offset: 1px;
+}
+
+.session-switcher-empty {
+  padding: 18px 10px;
+  text-align: center;
+  font-size: 12px;
+  color: var(--text-tertiary);
 }
 
 .session-switcher-list {

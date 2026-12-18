@@ -24,6 +24,8 @@ import { prepareWorkspacePanelForArtifacts } from './workspace-panel.js';
 import { bindFullscreenButton, createFullscreenButton, exitPanelFullscreen, isPanelFullscreen } from './panel-fullscreen.js';
 import { showToast, focusMessageInView } from './utils.js';
 import { closeSessionFind } from './session-find.js';
+import { resolveHistoryNav } from './input-history-nav.js';
+import { getSession } from '../storage/db.js';
 import logger from '../shared/logger.js';
 
 registerTranslations('zh', {
@@ -32,8 +34,17 @@ registerTranslations('zh', {
     entryTitle: '会话文件产物',
     entryTitleCount: '会话文件产物 ({count})',
     filterPlaceholder: '筛选文件名...',
+    clearFilter: '清空筛选',
+    sort: '排序',
+    sortTitle: '排序：{mode}',
+    sortUpdatedDesc: '最近更新',
+    sortUpdatedAsc: '最早更新',
+    sortNameAsc: '文件名 A→Z',
+    sortNameDesc: '文件名 Z→A',
+    sortCountDesc: '操作次数最多',
     refresh: '刷新',
     close: '关闭',
+    loading: '加载中...',
     empty: '当前会话暂无文件产物',
     emptyHint: 'AI 生成或修改文件后会显示在这里',
     noMatch: '没有匹配的文件',
@@ -56,8 +67,17 @@ registerTranslations('en', {
     entryTitle: 'Session files',
     entryTitleCount: 'Session files ({count})',
     filterPlaceholder: 'Filter by file name...',
+    clearFilter: 'Clear filter',
+    sort: 'Sort',
+    sortTitle: 'Sort: {mode}',
+    sortUpdatedDesc: 'Recently updated',
+    sortUpdatedAsc: 'Oldest updated',
+    sortNameAsc: 'File name A→Z',
+    sortNameDesc: 'File name Z→A',
+    sortCountDesc: 'Most operations',
     refresh: 'Refresh',
     close: 'Close',
+    loading: 'Loading...',
     empty: 'No file artifacts in this session',
     emptyHint: 'Files generated or modified by AI will appear here',
     noMatch: 'No matching files',
@@ -74,7 +94,8 @@ registerTranslations('en', {
   },
 });
 
-const ICON_FOLDER = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg>';
+// 与 AI 回复底部工具条「文件产物」按钮同款图标（带加号的文件），避免与工作目录的文件夹图标混淆
+const ICON_ARTIFACTS = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="12" y1="18" x2="12" y2="12"/><line x1="9" y1="15" x2="15" y2="15"/></svg>';
 const ICON_SEARCH = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>';
 const ICON_REFRESH = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="23 4 23 10 17 10"/><polyline points="1 20 1 14 7 14"/><path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"/></svg>';
 const ICON_CLOSE = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>';
@@ -83,16 +104,47 @@ const ICON_DOWNLOAD = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor
 const ICON_LOCATE = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0z"/><circle cx="12" cy="10" r="3"/></svg>';
 const ICON_COPY = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>';
 const ICON_JUMP = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 14 4 9 9 4"/><path d="M20 20v-7a4 4 0 0 0-4-4H4"/></svg>';
+const ICON_CLEAR = '<svg viewBox="0 0 16 16" fill="currentColor"><path d="M4.646 4.646a.5.5 0 0 1 .708 0L8 7.293l2.646-2.647a.5.5 0 0 1 .708.708L8.707 8l2.647 2.646a.5.5 0 0 1-.708.708L8 8.707l-2.646 2.647a.5.5 0 0 1-.708-.708L7.293 8 4.646 5.354a.5.5 0 0 1 0-.708z"/></svg>';
+const ICON_SORT = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="4" y1="6" x2="13" y2="6"/><line x1="4" y1="12" x2="10" y2="12"/><line x1="4" y1="18" x2="7" y2="18"/><polyline points="15 14 18 17 21 14"/><line x1="18" y1="7" x2="18" y2="17"/></svg>';
+
+const FILTER_HISTORY_KEY = 'sessionArtifactsFilterHistory';
+const FILTER_HISTORY_MAX = 20;
+const SORT_STORAGE_KEY = 'sessionArtifactsSortMode';
+const SORT_MODES = ['updatedDesc', 'updatedAsc', 'nameAsc', 'nameDesc', 'countDesc'];
+const SORT_LABEL_KEYS = {
+  updatedDesc: 'sortUpdatedDesc',
+  updatedAsc: 'sortUpdatedAsc',
+  nameAsc: 'sortNameAsc',
+  nameDesc: 'sortNameDesc',
+  countDesc: 'sortCountDesc',
+};
 
 /** 流式/生成状态事件触发的徽标刷新去抖 */
 const REFRESH_DEBOUNCE_MS = 250;
+/** 手动刷新至少展示旋转反馈的时长，避免校验很快时用户完全感知不到点击生效 */
+const REFRESH_FEEDBACK_MS = 350;
+/** 文件名筛选输入防抖：避免每敲一个字符就重绘整份列表 */
+const FILTER_RENDER_DEBOUNCE_MS = 140;
 
 let drawerEl = null;
 let titleEl = null;
 let countEl = null;
 let filterInputEl = null;
+let filterClearEl = null;
 let deletedToggleEl = null;
+let refreshBtnEl = null;
+let sortWrapEl = null;
+let sortBtnEl = null;
+let sortMenuEl = null;
+let sortMode = 'updatedDesc';
 let listEl = null;
+let renderedKey = '';
+let filterRenderTimer = null;
+let filterHistory = [];
+let filterHistoryIndex = -1;
+let filterHistoryLoaded = false;
+// 非当前会话的产物数量缓存（悬停浮层展示用），key 为 sessionId
+const inactiveCountCache = new Map();
 let resizeObserver = null;
 let workspacePanelObserver = null;
 let syncFullscreenBtn = () => {};
@@ -233,6 +285,40 @@ function updateBadgeDom(entries) {
     btnEl.title = title;
     btnEl.setAttribute('aria-label', title);
   }
+  // 通知标签悬停浮层同步同一份已校验计数
+  if (typeof document !== 'undefined') {
+    document.dispatchEvent(new CustomEvent('session-artifacts-badge-updated', {
+      detail: { sessionId: state.activeSessionId || '', count },
+    }));
+  }
+}
+
+/** 当前会话已校验的有效产物数量；尚未校验时返回 null（用于悬停浮层保持一致，不暴露未校验数字） */
+export function getActiveSessionArtifactsCount() {
+  const key = cacheKey();
+  if (cache.key !== key || !cache.validated || cache.sessionId !== (state.activeSessionId || '')) return null;
+  return cache.entries.filter(e => !isHiddenArtifact(e)).length;
+}
+
+/**
+ * 查询任意会话的有效产物数量（标签悬停浮层用）：
+ * 当前会话直接复用已校验缓存；非当前会话按需读取完整会话记录聚合（带缓存）。
+ */
+export async function fetchSessionArtifactsCount(sessionId, cacheStamp = '') {
+  if (!sessionId) return null;
+  if (sessionId === (state.activeSessionId || '')) return getActiveSessionArtifactsCount();
+  const cached = inactiveCountCache.get(sessionId);
+  if (cached && cached.stamp === cacheStamp) return cached.count;
+  try {
+    const record = await getSession(sessionId);
+    if (!record) return null;
+    const entries = collectSessionArtifacts(Array.isArray(record.messageHistory) ? record.messageHistory : []);
+    const count = entries.filter(e => !isHiddenArtifact(e)).length;
+    inactiveCountCache.set(sessionId, { stamp: cacheStamp, count });
+    return count;
+  } catch {
+    return null;
+  }
 }
 
 /**
@@ -264,15 +350,22 @@ function ensureDrawer() {
   drawerEl.setAttribute('inert', '');
   drawerEl.innerHTML = `
     <div class="session-artifacts-header">
-      <span class="session-artifacts-title-icon">${ICON_FOLDER}</span>
+      <span class="session-artifacts-title-icon">${ICON_ARTIFACTS}</span>
       <span class="session-artifacts-title"></span>
       <span class="session-artifacts-count"></span>
+      <span class="session-artifacts-sort-wrap">
+        <button class="session-artifacts-icon-btn session-artifacts-sort-btn" type="button" title="${t('sessionArtifacts.sort')}" aria-label="${t('sessionArtifacts.sort')}" aria-haspopup="true" aria-expanded="false">${ICON_SORT}</button>
+        <div class="session-artifacts-sort-menu" role="menu">
+          ${SORT_MODES.map(mode => `<button class="session-artifacts-sort-item" type="button" role="menuitemradio" aria-checked="false" data-sort="${mode}">${t(`sessionArtifacts.${SORT_LABEL_KEYS[mode]}`)}</button>`).join('')}
+        </div>
+      </span>
       <button class="session-artifacts-icon-btn session-artifacts-refresh" type="button" title="${t('sessionArtifacts.refresh')}" aria-label="${t('sessionArtifacts.refresh')}">${ICON_REFRESH}</button>
       <button class="session-artifacts-icon-btn session-artifacts-close" type="button" title="${t('sessionArtifacts.close')}" aria-label="${t('sessionArtifacts.close')}">${ICON_CLOSE}</button>
     </div>
     <div class="session-artifacts-filter">
       <span class="session-artifacts-filter-icon">${ICON_SEARCH}</span>
       <input class="session-artifacts-filter-input" type="text" placeholder="${t('sessionArtifacts.filterPlaceholder')}" aria-label="${t('sessionArtifacts.filterPlaceholder')}" autocomplete="off" />
+      <button class="session-artifacts-filter-clear" type="button" title="${t('sessionArtifacts.clearFilter')}" aria-label="${t('sessionArtifacts.clearFilter')}" style="visibility:hidden">${ICON_CLEAR}</button>
       <button class="session-artifacts-deleted-toggle" type="button" aria-pressed="false"></button>
     </div>
     <div class="session-artifacts-list"></div>
@@ -280,11 +373,19 @@ function ensureDrawer() {
   titleEl = drawerEl.querySelector('.session-artifacts-title');
   countEl = drawerEl.querySelector('.session-artifacts-count');
   filterInputEl = drawerEl.querySelector('.session-artifacts-filter-input');
+  filterClearEl = drawerEl.querySelector('.session-artifacts-filter-clear');
   deletedToggleEl = drawerEl.querySelector('.session-artifacts-deleted-toggle');
+  sortWrapEl = drawerEl.querySelector('.session-artifacts-sort-wrap');
+  sortBtnEl = drawerEl.querySelector('.session-artifacts-sort-btn');
+  sortMenuEl = drawerEl.querySelector('.session-artifacts-sort-menu');
   listEl = drawerEl.querySelector('.session-artifacts-list');
+  loadFilterHistory();
+  loadSortMode();
+  syncSortUi();
 
   drawerEl.querySelector('.session-artifacts-close').addEventListener('click', () => closeSessionArtifactsPanel());
   const refreshBtn = drawerEl.querySelector('.session-artifacts-refresh');
+  refreshBtnEl = refreshBtn;
   // 全屏按钮复用侧栏浮层的统一实现：同图标、同文案、同 .panel-fullscreen 全屏样式
   const fsBtn = createFullscreenButton('session-artifacts-icon-btn');
   refreshBtn.before(fsBtn);
@@ -307,7 +408,30 @@ function ensureDrawer() {
   refreshBtn.addEventListener('click', () => {
     void refreshPanel({ force: true, validate: true });
   });
-  filterInputEl.addEventListener('input', () => renderRows());
+  sortBtnEl.addEventListener('click', (e) => {
+    e.stopPropagation();
+    toggleSortMenu();
+  });
+  sortMenuEl.addEventListener('click', (e) => {
+    const item = e.target.closest('.session-artifacts-sort-item');
+    if (!item) return;
+    e.stopPropagation();
+    setSortMode(item.dataset.sort);
+  });
+  filterInputEl.addEventListener('input', () => {
+    filterHistoryIndex = -1;
+    updateFilterClearVisibility();
+    scheduleFilterRender();
+  });
+  filterInputEl.addEventListener('keydown', onFilterInputKeydown);
+  filterClearEl.addEventListener('click', () => {
+    cancelFilterRender();
+    filterInputEl.value = '';
+    filterHistoryIndex = -1;
+    updateFilterClearVisibility();
+    renderRows();
+    filterInputEl.focus();
+  });
   deletedToggleEl.addEventListener('click', () => {
     showDeleted = !showDeleted;
     deletedToggleEl.classList.toggle('active', showDeleted);
@@ -544,7 +668,7 @@ function renderEmptyState(text, hint = '') {
   wrap.className = 'session-artifacts-empty';
   const icon = document.createElement('div');
   icon.className = 'session-artifacts-empty-icon';
-  icon.innerHTML = ICON_FOLDER;
+  icon.innerHTML = ICON_ARTIFACTS;
   wrap.appendChild(icon);
   const textEl = document.createElement('div');
   textEl.className = 'session-artifacts-empty-text';
@@ -559,6 +683,162 @@ function renderEmptyState(text, hint = '') {
   listEl.appendChild(wrap);
 }
 
+function loadFilterHistory() {
+  if (filterHistoryLoaded) return;
+  filterHistoryLoaded = true;
+  try {
+    if (typeof chrome !== 'undefined' && chrome.storage?.local) {
+      chrome.storage.local.get([FILTER_HISTORY_KEY], (result) => {
+        if (Array.isArray(result?.[FILTER_HISTORY_KEY])) filterHistory = result[FILTER_HISTORY_KEY];
+      });
+    }
+  } catch {
+    // 非扩展上下文，忽略
+  }
+}
+
+function addToFilterHistory(text) {
+  if (!filterInputEl) return;
+  const trimmed = String(text || '').trim();
+  if (!trimmed) return;
+  const idx = filterHistory.indexOf(trimmed);
+  if (idx !== -1) filterHistory.splice(idx, 1);
+  filterHistory.push(trimmed);
+  if (filterHistory.length > FILTER_HISTORY_MAX) filterHistory.shift();
+  filterHistoryIndex = -1;
+  try {
+    if (typeof chrome !== 'undefined' && chrome.storage?.local) {
+      chrome.storage.local.set({ [FILTER_HISTORY_KEY]: filterHistory });
+    }
+  } catch {
+    // 非扩展上下文，忽略
+  }
+}
+
+function cancelFilterRender() {
+  if (filterRenderTimer) {
+    clearTimeout(filterRenderTimer);
+    filterRenderTimer = null;
+  }
+}
+
+function scheduleFilterRender() {
+  cancelFilterRender();
+  filterRenderTimer = setTimeout(() => {
+    filterRenderTimer = null;
+    renderRows();
+  }, FILTER_RENDER_DEBOUNCE_MS);
+}
+
+function updateFilterClearVisibility() {
+  if (filterClearEl) filterClearEl.style.visibility = filterInputEl && filterInputEl.value ? 'visible' : 'hidden';
+}
+
+function loadSortMode() {
+  try {
+    if (typeof chrome !== 'undefined' && chrome.storage?.local) {
+      chrome.storage.local.get([SORT_STORAGE_KEY], (result) => {
+        const mode = result?.[SORT_STORAGE_KEY];
+        if (SORT_MODES.includes(mode)) {
+          sortMode = mode;
+          syncSortUi();
+          if (isOpen) renderRows();
+        }
+      });
+    }
+  } catch {
+    // 非扩展上下文，忽略
+  }
+}
+
+function saveSortMode() {
+  try {
+    if (typeof chrome !== 'undefined' && chrome.storage?.local) {
+      chrome.storage.local.set({ [SORT_STORAGE_KEY]: sortMode });
+    }
+  } catch {
+    // 非扩展上下文，忽略
+  }
+}
+
+function syncSortUi() {
+  if (sortBtnEl) {
+    const title = t('sessionArtifacts.sortTitle', { mode: t(`sessionArtifacts.${SORT_LABEL_KEYS[sortMode]}`) });
+    sortBtnEl.title = title;
+    sortBtnEl.setAttribute('aria-label', title);
+  }
+  if (sortMenuEl) {
+    sortMenuEl.querySelectorAll('.session-artifacts-sort-item').forEach((item) => {
+      const active = item.dataset.sort === sortMode;
+      item.classList.toggle('active', active);
+      item.setAttribute('aria-checked', active ? 'true' : 'false');
+    });
+  }
+}
+
+function closeSortMenu() {
+  if (sortMenuEl) sortMenuEl.classList.remove('open');
+  if (sortBtnEl) {
+    sortBtnEl.classList.remove('active');
+    sortBtnEl.setAttribute('aria-expanded', 'false');
+  }
+}
+
+function toggleSortMenu() {
+  if (!sortMenuEl) return;
+  const open = !sortMenuEl.classList.contains('open');
+  if (open) {
+    sortMenuEl.classList.add('open');
+    sortBtnEl?.classList.add('active');
+    sortBtnEl?.setAttribute('aria-expanded', 'true');
+  } else {
+    closeSortMenu();
+  }
+}
+
+function setSortMode(mode) {
+  if (!SORT_MODES.includes(mode)) return;
+  sortMode = mode;
+  saveSortMode();
+  syncSortUi();
+  closeSortMenu();
+  renderRows();
+}
+
+function onFilterInputKeydown(e) {
+  if (e.isComposing) return;
+  if (e.key === 'Enter') {
+    e.preventDefault();
+    e.stopPropagation();
+    addToFilterHistory(filterInputEl.value);
+    return;
+  }
+  const res = resolveHistoryNav({
+    key: e.key,
+    value: filterInputEl.value,
+    caret: filterInputEl.value.length,
+    history: filterHistory,
+    index: filterHistoryIndex,
+  });
+  if (!res.handled) return;
+  e.preventDefault();
+  e.stopPropagation();
+  filterHistoryIndex = res.index;
+  filterInputEl.value = res.value || '';
+  filterInputEl.selectionStart = filterInputEl.selectionEnd = filterInputEl.value.length;
+  updateFilterClearVisibility();
+  cancelFilterRender();
+  renderRows();
+}
+
+function renderLoadingState() {
+  if (!listEl) return;
+  listEl.innerHTML = '';
+  if (countEl) countEl.textContent = '';
+  if (deletedToggleEl) deletedToggleEl.style.display = 'none';
+  renderEmptyState(t('sessionArtifacts.loading'));
+}
+
 function renderRows() {
   if (!listEl) return;
   const entries = Array.isArray(currentEntries) ? currentEntries : [];
@@ -567,6 +847,8 @@ function renderRows() {
 
   if (titleEl) titleEl.textContent = t('sessionArtifacts.title');
   if (countEl) countEl.textContent = `(${active.length})`;
+  // 校验前的刷新保留上一份已校验列表；首次打开/切会话时列表区显示加载态，计数暂空
+  if (countEl && active.length === 0 && currentEntries.length === 0) countEl.textContent = '';
   if (deletedToggleEl) {
     if (deleted.length > 0) {
       deletedToggleEl.style.display = '';
@@ -597,7 +879,19 @@ function renderRows() {
     const aHidden = isHiddenArtifact(a);
     const bHidden = isHiddenArtifact(b);
     if (aHidden !== bHidden) return aHidden ? 1 : -1;
-    return (b.timestamp || 0) - (a.timestamp || 0);
+    switch (sortMode) {
+      case 'updatedAsc':
+        return (a.timestamp || 0) - (b.timestamp || 0);
+      case 'nameAsc':
+        return String(a.fileName || '').localeCompare(String(b.fileName || ''), undefined, { numeric: true, sensitivity: 'base' });
+      case 'nameDesc':
+        return String(b.fileName || '').localeCompare(String(a.fileName || ''), undefined, { numeric: true, sensitivity: 'base' });
+      case 'countDesc':
+        return (b.count || 0) - (a.count || 0) || (b.timestamp || 0) - (a.timestamp || 0);
+      case 'updatedDesc':
+      default:
+        return (b.timestamp || 0) - (a.timestamp || 0);
+    }
   });
   if (visible.length === 0) {
     renderEmptyState(t('sessionArtifacts.noMatch'));
@@ -645,6 +939,14 @@ async function validateEntries(entries, key) {
   return out;
 }
 
+function setRefreshing(on) {
+  if (drawerEl) drawerEl.classList.toggle('is-refreshing', Boolean(on));
+  if (refreshBtnEl) {
+    refreshBtnEl.disabled = Boolean(on);
+    refreshBtnEl.setAttribute('aria-busy', on ? 'true' : 'false');
+  }
+}
+
 /**
  * 刷新面板：先用缓存/最新聚合立即渲染，再异步校验文件真实存在性（不存在的降级为已删除行）。
  * 徽标等存在性校验完成后再更新，避免未校验时把不存在的文件也计入导致计数先大后小跳变
@@ -655,27 +957,50 @@ async function refreshPanel({ force = false, validate = true } = {}) {
     clearTimeout(refreshTimer);
     refreshTimer = null;
   }
-  let entries = [];
+  const startedAt = Date.now();
+  if (force) setRefreshing(true);
   try {
-    entries = getSessionArtifacts({ force });
-  } catch (err) {
-    logger.warn('[SessionArtifacts] collect failed:', err?.message || err);
-    showToast(t('sessionArtifacts.loadFailed'), 'error');
-    return;
-  }
-  const key = cache.key;
-  currentEntries = entries;
-  renderRows();
-
-  if (!validate || entries.length === 0) {
-    if (cache.key === key) cache.validated = true;
+    let entries = [];
+    try {
+      entries = getSessionArtifacts({ force });
+    } catch (err) {
+      logger.warn('[SessionArtifacts] collect failed:', err?.message || err);
+      showToast(t('sessionArtifacts.loadFailed'), 'error');
+      return;
+    }
+    const key = cache.key;
+    const needsValidation = validate && entries.length > 0 && !cache.validated;
+    if (!needsValidation) {
+      if (cache.key === key) cache.validated = true;
+      currentEntries = entries;
+      renderedKey = key;
+      renderRows();
+      updateBadgeDom(entries);
+      return;
+    }
+    // 存在未校验的新聚合结果：先等待校验完成再一次性渲染列表与计数。
+    // 同会话刷新（如点刷新按钮）保留当前已校验列表，避免先变大后变小的跳动；
+    // 首次打开/切换会话没有可保留内容时先显示加载态。
+    if (renderedKey !== key) {
+      currentEntries = [];
+      renderedKey = '';
+      renderLoadingState();
+    }
+    const { applied } = await validateEntries(entries, key);
+    if (!applied || token !== renderToken || !isOpen) return;
+    currentEntries = entries;
+    renderedKey = key;
+    renderRows();
     updateBadgeDom(entries);
-    return;
+  } finally {
+    if (force) {
+      // 校验耗时可能很短，保证旋转反馈至少可见一小段时间；只由最新一次刷新收起
+      const remain = Math.max(0, REFRESH_FEEDBACK_MS - (Date.now() - startedAt));
+      setTimeout(() => {
+        if (token === renderToken || !isOpen) setRefreshing(false);
+      }, remain);
+    }
   }
-  const { applied, changed } = await validateEntries(entries, key);
-  if (!applied || token !== renderToken || !isOpen) return;
-  if (changed) renderRows();
-  updateBadgeDom(entries);
 }
 
 // ==================== 打开 / 关闭 ====================
@@ -702,15 +1027,22 @@ export function openSessionArtifactsPanel() {
   syncEntryButtonState();
   positionDrawer();
   syncDrawerUnderWorkspace();
+  cancelFilterRender();
   filterInputEl.value = '';
+  filterHistoryIndex = -1;
+  updateFilterClearVisibility();
   filterInputEl.focus();
   void refreshPanel({ force: false, validate: true });
 }
 
 export function closeSessionArtifactsPanel() {
   if (!drawerEl) return;
+  if (isOpen && filterInputEl) addToFilterHistory(filterInputEl.value);
   isOpen = false;
   renderToken++;
+  cancelFilterRender();
+  closeSortMenu();
+  setRefreshing(false);
   if (isPanelFullscreen(drawerEl)) {
     exitPanelFullscreen(drawerEl);
     syncFullscreenBtn();
@@ -783,22 +1115,39 @@ export function initSessionArtifactsPanel() {
     syncSessionFilesBadge();
     if (isOpen) {
       showDeleted = false;
+      cancelFilterRender();
       if (filterInputEl) filterInputEl.value = '';
+      filterHistoryIndex = -1;
+      updateFilterClearVisibility();
       void refreshPanel({ force: false, validate: true });
     }
   });
   document.addEventListener('generation-ended', scheduleRefresh);
   document.addEventListener('generating-state-changed', scheduleRefresh);
   document.addEventListener('session-archived', scheduleRefresh);
-  document.addEventListener('session-deleted', scheduleRefresh);
+  document.addEventListener('session-deleted', (e) => {
+    const id = e?.detail?.sessionId || e?.detail?.id;
+    if (id) inactiveCountCache.delete(id);
+    else inactiveCountCache.clear();
+    scheduleRefresh();
+  });
   // 查找条打开时让位（与 openSessionArtifactsPanel 里收起查找条对称）
   document.addEventListener('session-find-opened', () => {
     if (isOpen) closeSessionArtifactsPanel();
   });
 
+  document.addEventListener('click', (e) => {
+    if (sortWrapEl && !sortWrapEl.contains(e.target)) closeSortMenu();
+  });
+
   document.addEventListener('keydown', (e) => {
     // 尊重更高优先级快捷键（如录音中 Esc 取消录音）已消费的 Esc
     if (e.key === 'Escape' && isOpen && !e.defaultPrevented) {
+      if (sortMenuEl && sortMenuEl.classList.contains('open')) {
+        e.preventDefault();
+        closeSortMenu();
+        return;
+      }
       e.preventDefault();
       // 全屏态下 Esc 先退出全屏，保留抽屉；普通态下再关闭抽屉
       if (drawerEl && isPanelFullscreen(drawerEl)) exitDrawerFullscreen();

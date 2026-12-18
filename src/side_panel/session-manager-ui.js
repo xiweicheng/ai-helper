@@ -9,6 +9,8 @@ import {
   closeSessionArtifactsPanel,
   isSessionArtifactsPanelOpen,
   syncSessionFilesBadge,
+  getActiveSessionArtifactsCount,
+  fetchSessionArtifactsCount,
 } from './session-artifacts-panel.js';
 import { BUILTIN_TOOLS } from './constants.js';
 import { renderAgentSelector } from './agent-manager.js';
@@ -1587,7 +1589,7 @@ async function initSessionSidebar() {
 const TAB_HOVER_SHOW_MS = 260;
 const TAB_HOVER_HIDE_MS = 180;
 const SEARCH_ICON_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>';
-const FILES_ICON_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg>';
+const FILES_ICON_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="12" y1="18" x2="12" y2="12"/><line x1="9" y1="15" x2="15" y2="15"/></svg>';
 
 let tabHoverEl = null;
 let tabHoverSessionId = '';
@@ -1601,6 +1603,46 @@ function ensureTabHoverDocBinding() {
   window.addEventListener('resize', hideTabHoverCard);
   document.addEventListener('keydown', (e) => {
     if (e.key === 'Escape') hideTabHoverCard();
+  });
+  // 当前会话文件产物徽标完成校验后，同步悬停浮层里的计数
+  document.addEventListener('session-artifacts-badge-updated', (e) => {
+    if (!tabHoverEl || !tabHoverEl.classList.contains('show')) return;
+    if (tabHoverSessionId && e.detail?.sessionId === tabHoverSessionId) {
+      setTabHoverFilesCount(e.detail.count);
+    }
+  });
+}
+
+function setTabHoverFilesCount(count) {
+  if (!tabHoverEl) return;
+  const filesBtn = tabHoverEl.querySelector('.session-tab-hover-files');
+  const badgeEl = tabHoverEl.querySelector('.session-tab-hover-badge');
+  const hasCount = Number.isFinite(count) && count > 0;
+  if (badgeEl) {
+    badgeEl.textContent = hasCount ? (count > 99 ? '99+' : String(count)) : '';
+    badgeEl.style.display = hasCount ? '' : 'none';
+  }
+  if (filesBtn) {
+    const title = hasCount ? t('sessionArtifacts.entryTitleCount', { count }) : t('session.sessionFilesTitle');
+    filesBtn.title = title;
+    filesBtn.setAttribute('aria-label', title);
+  }
+}
+
+function refreshTabHoverFilesCount(session) {
+  const sid = session?.id;
+  if (!sid) return;
+  setTabHoverFilesCount(null);
+  if (sid === (state.activeSessionId || '')) {
+    // 当前会话使用与标题栏徽标同一份已校验计数；未校验时先隐藏，校验完成事件会再同步
+    const count = getActiveSessionArtifactsCount();
+    if (count != null) setTabHoverFilesCount(count);
+    return;
+  }
+  const stamp = `${session.messageCount ?? ''}:${session.updatedAt || ''}`;
+  void fetchSessionArtifactsCount(sid, stamp).then((count) => {
+    if (!tabHoverEl || !tabHoverEl.classList.contains('show') || tabHoverSessionId !== sid) return;
+    setTabHoverFilesCount(count);
   });
 }
 
@@ -1630,7 +1672,7 @@ function ensureTabHoverCard() {
   filesBtn.className = 'session-tab-hover-files';
   filesBtn.title = t('session.sessionFilesTitle');
   filesBtn.setAttribute('aria-label', t('session.sessionFilesTitle'));
-  filesBtn.innerHTML = FILES_ICON_SVG;
+  filesBtn.innerHTML = `${FILES_ICON_SVG}<span class="chat-session-bar-badge session-tab-hover-badge" style="display:none;"></span>`;
   filesBtn.addEventListener('click', (e) => {
     e.stopPropagation();
     const sid = tabHoverSessionId;
@@ -1687,6 +1729,8 @@ function showTabHoverCard(tab, session) {
   tabHoverSessionId = session.id;
   const titleEl = tabHoverEl.querySelector('.session-tab-hover-title');
   if (titleEl) titleEl.textContent = session.title || t('session.newSession');
+  if (session.id === state.activeSessionId) syncSessionFilesBadge();
+  refreshTabHoverFilesCount(session);
   tabHoverEl.classList.add('show');
   const rect = tab.getBoundingClientRect();
   const cardRect = tabHoverEl.getBoundingClientRect();

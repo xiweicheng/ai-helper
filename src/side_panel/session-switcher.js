@@ -5,7 +5,7 @@
 import state from './state.js';
 import logger from '../shared/logger.js';
 import { t } from '../shared/i18n.js';
-import { handleSessionSwitch } from './session-manager-ui.js';
+import { handleSessionSwitch, newSession } from './session-manager-ui.js';
 
 const OVERLAY_CLASS = 'session-switcher-overlay';
 const MRU_STORAGE_KEY = 'aiHelper.sessionSwitcherMru';
@@ -18,6 +18,7 @@ let overlayEl = null;
 let listEl = null;
 let headingEl = null;
 let counterEl = null;
+let newBtnEl = null;
 let hintEl = null;
 let committing = false;
 let initialized = false;
@@ -122,7 +123,29 @@ function ensureOverlay() {
   headingEl.className = 'session-switcher-heading';
   counterEl = document.createElement('span');
   counterEl.className = 'session-switcher-counter';
-  header.append(headingEl, counterEl);
+
+  // 顶部“新建会话”入口：切换时没有合适目标可直接新建
+  newBtnEl = document.createElement('button');
+  newBtnEl.type = 'button';
+  newBtnEl.className = 'session-switcher-new';
+  newBtnEl.innerHTML = '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14M5 12h14"/></svg>';
+  const newLabel = document.createElement('span');
+  newLabel.className = 'session-switcher-new-label';
+  newBtnEl.appendChild(newLabel);
+  newBtnEl.addEventListener('click', (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    if (!isOpen) return;
+    closeOverlay();
+    Promise.resolve(newSession()).catch((err) => {
+      logger.warn('[SessionSwitcher] create session failed:', err?.message || err);
+    });
+  });
+
+  const actions = document.createElement('div');
+  actions.className = 'session-switcher-actions';
+  actions.append(counterEl, newBtnEl);
+  header.append(headingEl, actions);
 
   listEl = document.createElement('div');
   listEl.className = 'session-switcher-list';
@@ -147,14 +170,24 @@ function updateSelection() {
     items[i].classList.toggle('selected', selected);
     if (selected) items[i].scrollIntoView?.({ block: 'nearest' });
   }
-  counterEl.textContent = `${selectedIndex + 1} / ${ordered.length}`;
+  counterEl.textContent = ordered.length ? `${selectedIndex + 1} / ${ordered.length}` : '0 / 0';
 }
 
 function renderOverlay() {
   if (!listEl) return;
   headingEl.textContent = t('session.switcherTitle');
   hintEl.textContent = t('session.switcherHint');
+  newBtnEl.querySelector('.session-switcher-new-label').textContent = t('session.newSession');
   listEl.innerHTML = '';
+
+  if (ordered.length === 0) {
+    const empty = document.createElement('div');
+    empty.className = 'session-switcher-empty';
+    empty.textContent = t('session.switcherEmpty');
+    listEl.appendChild(empty);
+    updateSelection();
+    return;
+  }
 
   ordered.forEach((session, index) => {
     const item = document.createElement('div');
@@ -218,7 +251,7 @@ function renderOverlay() {
 
 function openOverlay(direction) {
   ordered = buildOrderedSessions();
-  if (ordered.length < 2) return false;
+  // 即使只有当前会话（或暂无会话）也允许打开：方便直接点顶部“新建会话”
   ensureOverlay();
   const currentIndex = ordered.findIndex(s => s.id === state.activeSessionId);
   if (currentIndex === -1) {
