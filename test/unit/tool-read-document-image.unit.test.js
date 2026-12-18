@@ -4,7 +4,7 @@ import { describe, it, expect, beforeEach, vi } from 'vitest';
 
 const noop = () => {};
 
-// 快照数据：agent 来源（path）/ local 有效（dataUrl）/ local 失效（两者皆无）
+// 快照数据：agent 来源（path）/ local 有效（dataUrl）/ local 失效（两者皆无）/ 已清理（evictedIndexes）
 const snapshots = {
   s1: {
     updatedAt: 1,
@@ -12,10 +12,13 @@ const snapshots = {
       { name: 'a.docx', imageSource: 'agent', images: [{ index: 1, page: null, path: '/ws/_attachments/a/img-1.png' }] },
       { name: 'b.pdf', imageSource: 'local', images: [{ index: 1, page: 2, dataUrl: 'data:image/png;base64,AAA' }] },
       { name: 'c.pdf', imageSource: 'local', images: [{ index: 1, page: 2 }] },
+      { name: 'e.pdf', imageSource: 'local', images: [{ index: 2, page: 1 }], evictedIndexes: [2] },
       { name: 'chat-images', imageSource: 'local', images: [{ index: 1, dataUrl: 'data:image/png;base64,CHAT' }, { index: 2 }] },
     ],
   },
 };
+// 按会话独立 key 的快照（模拟新存储格式）
+const sessionSnaps = {};
 
 // 视觉配置可切换：有 apiBase / 完全未配置
 let visionCfg = { apiBase: 'https://v.example/v1', apiKey: 'KEY', modelName: 'vision-m' };
@@ -26,7 +29,7 @@ globalThis.chrome = {
   storage: {
     local: {
       get: (keys, cb) => {
-        const result = { _docImageSnapshot: snapshots, ...visionCfg };
+        const result = { _docImageSnapshot: snapshots, ...sessionSnaps, ...visionCfg };
         if (typeof cb === 'function') { cb(result); return; }
         return Promise.resolve(result);
       },
@@ -164,6 +167,32 @@ describe('read_image — 文档附件来源', () => {
     const r = await call({ file: 'c.pdf', image: 1 });
     expect(r.success).toBe(false);
     expect(r.content).toContain('重新附加');
+  });
+
+  it('快照图已被预算清理（evictedIndexes）→ 明确提示被清理并引导重新发送', async () => {
+    const r = await call({ file: 'e.pdf', image: 2 });
+    expect(r.success).toBe(false);
+    expect(r.content).toContain('清理');
+    expect(r.content).toContain('重新发送');
+    expect(visionCall()).toBeUndefined();
+  });
+
+  it('越界报错带真实可用序号区间（裁剪后序号不连续时不再误导）', async () => {
+    const r = await call({ file: 'e.pdf', image: 9 });
+    expect(r.success).toBe(false);
+    expect(r.content).toContain('可用序号');
+    expect(r.content).toContain('2');
+  });
+
+  it('按会话独立 key 读取快照，文件名支持大小写/路径前缀容错', async () => {
+    sessionSnaps['_docImageSnapshot:s1'] = {
+      updatedAt: 1,
+      files: [{ name: 'Report.PDF', imageSource: 'local', images: [{ index: 1, page: 1, dataUrl: 'data:image/png;base64,QUE' }] }],
+    };
+    const r = await call({ file: './report.pdf', image: 1 });
+    delete sessionSnaps['_docImageSnapshot:s1'];
+    expect(r.success).toBe(true);
+    expect(visionReqBody().messages[0].content[1].image_url.url).toBe('data:image/png;base64,QUE');
   });
 
   it('视觉 API 未配置 → 明确错误且不调 fetch', async () => {
@@ -308,5 +337,42 @@ describe('read_image — 代理端任意路径来源', () => {
     const r2 = await call({ file: 'b.pdf', image: '9' });
     expect(r2.success).toBe(false);
     expect(r2.content).toMatch(/共 1 张/);
+  });
+});
+
+describe('read_image — 视觉结果缓存与瞬态错误重试', () => {
+  it('同一图片 + 同一问题重复读取命中缓存，不重复调用视觉模型', async () => {
+    const dl = await import('../../src/background/local-agent-client.js');
+    dl.downloadFile.mockResolvedValue({ success: true, content: PNG_B64, mimeType: 'image/png' });
+    const visionCount = () => fetchMock.mock.calls.filter(([u]) => String(u).includes('/chat/completions')).length;
+    const r1 = await call({ path: 'shot.png', question: '缓存验证问题' });
+    const n1 = visionCount();
+    const r2 = await call({ path: 'shot.png', question: '缓存验证问题' });
+    expect(r1.success).toBe(true);
+    expect(r2.success).toBe(true);
+    expect(r2.content).toBe(r1.content);
+    expect(visionCount()).toBe(n1);
+  });
+
+  it('视觉接口 5xx 瞬态错误重试一次后成功', async () => {
+    const dl = await import('../../src/background/local-agent-client.js');
+    dl.downloadFile.mockResolvedValue({ success: true, content: PNG_B64, mimeType: 'image/png' });
+    const prevImpl = fetchMock.getMockImplementation();
+    let visionAttempts = 0;
+    fetchMock.mockImplementation(async (url) => {
+      if (String(url).includes('/chat/completions')) {
+        visionAttempts += 1;
+        if (visionAttempts === 1) return { ok: false, status: 503, text: async () => 'busy' };
+        return { ok: true, json: async () => ({ choices: [{ message: { content: VISION_TEXT } }] }) };
+      }
+      throw new Error('no bitmap');
+    });
+    try {
+      const r = await call({ path: 'shot.png', question: '瞬态重试验证' });
+      expect(r.success).toBe(true);
+      expect(visionAttempts).toBe(2);
+    } finally {
+      fetchMock.mockImplementation(prevImpl);
+    }
   });
 });

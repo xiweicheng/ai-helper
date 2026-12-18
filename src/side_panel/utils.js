@@ -1173,12 +1173,20 @@ export async function getSelectedTextFromPage() {
  * 靠近顶/底边缘时靠此夹取避免出屏。
  * @param {HTMLElement} panel - 浮层面板元素
  */
-export function clampPanelToViewport(panel) {
+export function clampPanelToViewport(panel, { immediate = false } = {}) {
   if (!panel) return;
-  panel.style.removeProperty('--clamp-y');
-  requestAnimationFrame(() => {
+  const apply = () => {
+    if (immediate) {
+      // 同步重新夹取（如面板内容撑高触发 ResizeObserver）：临时禁用过渡，
+      // 否则读取到的 rect 是过渡中的旧值，且移除偏移本身也会被动画延迟
+      panel.classList.add('panel-clamp-no-anim');
+    }
+    panel.style.removeProperty('--clamp-y');
     const rect = panel.getBoundingClientRect();
-    if (!rect.height) return;
+    if (!rect.height) {
+      if (immediate) panel.classList.remove('panel-clamp-no-anim');
+      return;
+    }
     const margin = 8;
     let dy = 0;
     if (rect.bottom > window.innerHeight - margin) {
@@ -1188,7 +1196,12 @@ export function clampPanelToViewport(panel) {
       dy = margin - rect.top;
     }
     if (dy) panel.style.setProperty('--clamp-y', `${Math.round(dy)}px`);
-  });
+    if (immediate) {
+      requestAnimationFrame(() => panel.classList.remove('panel-clamp-no-anim'));
+    }
+  };
+  if (immediate) apply();
+  else requestAnimationFrame(apply);
 }
 
 /**

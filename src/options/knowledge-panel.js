@@ -10,6 +10,7 @@ import { t } from '../shared/i18n.js';
 import logger from '../shared/logger.js';
 // Markdown 渲染与对话面板共用同一套实现（代码块复制、表格复制/下载/导出图片、Mermaid 图表）
 import { formatMarkdown, renderMermaidCharts, addCodeCopyButtons, addTableToolbarEvents } from '../side_panel/markdown-render.js';
+import { bindHeaderDblClick } from '../side_panel/panel-fullscreen.js';
 
 // 单文件大小上限（agent 端 body 上限 200MB，base64 膨胀 33%，前端限 50MB 已足够覆盖文档场景）
 const MAX_FILE_SIZE = 50 * 1024 * 1024;
@@ -1887,6 +1888,8 @@ function createModal({ title, bodyHtml, confirmText, cancelText, onConfirm, wide
       syncFsIcon(content.classList.toggle('kb-doc-fs'));
     };
     fsBtn.addEventListener('click', toggleFs);
+    // 双击标题栏切换全屏（按钮等交互控件上的双击不处理）
+    bindHeaderDblClick(overlay.querySelector('.modal-header'), toggleFs);
     const onKey = (e) => {
       if (e.key === 'Escape' && content.classList.contains('kb-doc-fs')) {
         e.preventDefault();

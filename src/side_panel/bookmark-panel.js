@@ -121,6 +121,7 @@ export function initBookmarkPanel() {
   const fsBtn = createFullscreenButton('bookmark-panel-close-btn');
   closeBtn.before(fsBtn);
   bindFullscreenButton(fsBtn, panel, {
+    headerEl: panel.querySelector('.bookmark-panel-header'),
     onToggle: (on) => {
       if (!on) clampPanelToViewport(panel);
     },

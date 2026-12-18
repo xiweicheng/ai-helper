@@ -71,14 +71,58 @@ export function createFullscreenButton(className = '') {
   return btn;
 }
 
+// 标题栏里的按钮/输入框等交互控件：它们上的双击交给控件本身处理，不触发全屏切换
+const HEADER_DBLCLICK_IGNORE = 'button, a, input, textarea, select, option, label, [contenteditable], [role="button"], [role="menuitem"], [data-no-fullscreen-dblclick]';
+
+function isFullscreenHeaderDblClickTarget(target) {
+  return !!target?.closest?.(HEADER_DBLCLICK_IGNORE);
+}
+
+/**
+ * 绑定标题栏双击：同时在第二次按下时阻止浏览器选中文案（否则双击会先选中标题文字）
+ * @param {HTMLElement} headerEl
+ * @param {(e: MouseEvent) => void} handler
+ */
+export function bindHeaderDblClick(headerEl, handler) {
+  if (!headerEl) return;
+  headerEl.addEventListener('mousedown', (e) => {
+    if (e.button !== 0 || e.detail < 2 || isFullscreenHeaderDblClickTarget(e.target)) return;
+    e.preventDefault();
+  });
+  headerEl.addEventListener('dblclick', (e) => {
+    if (e.button !== 0 || isFullscreenHeaderDblClickTarget(e.target)) return;
+    e.preventDefault();
+    e.stopPropagation();
+    window.getSelection?.()?.removeAllRanges?.();
+    handler?.(e);
+  });
+}
+
+/**
+ * 双击标题栏切换全屏（类似 Windows 双击窗口标题栏最大化/还原）
+ * @param {HTMLElement} headerEl
+ * @param {HTMLElement} panelEl
+ * @param {{ btn?: HTMLElement, onToggle?: (on: boolean) => void }} [options]
+ */
+export function bindHeaderFullscreenToggle(headerEl, panelEl, { btn, onToggle } = {}) {
+  if (!headerEl || !panelEl) return;
+  bindHeaderDblClick(headerEl, () => {
+    const next = !isPanelFullscreen(panelEl);
+    setPanelFullscreen(panelEl, next);
+    if (btn) syncFullscreenButton(btn, next);
+    if (onToggle) onToggle(next);
+  });
+}
+
 /**
  * 绑定全屏切换：只负责面板形态，退出时机由各面板的打开/关闭函数自己保证
  * @param {HTMLButtonElement} btn
  * @param {HTMLElement} panelEl
- * @param {{ onToggle?: (on: boolean) => void }} [options]
+ * @param {{ onToggle?: (on: boolean) => void, headerEl?: HTMLElement }} [options]
+ *        headerEl 传入后面板标题栏双击也可切换全屏
  * @returns {() => void} 重新同步按钮状态（语言切换时调用）
  */
-export function bindFullscreenButton(btn, panelEl, { onToggle } = {}) {
+export function bindFullscreenButton(btn, panelEl, { onToggle, headerEl } = {}) {
   if (!btn || !panelEl) return () => {};
   const sync = () => syncFullscreenButton(btn, isPanelFullscreen(panelEl));
   btn.addEventListener('click', (e) => {
@@ -89,6 +133,7 @@ export function bindFullscreenButton(btn, panelEl, { onToggle } = {}) {
     sync();
     if (onToggle) onToggle(next);
   });
+  if (headerEl) bindHeaderFullscreenToggle(headerEl, panelEl, { btn, onToggle });
   sync();
   return sync;
 }

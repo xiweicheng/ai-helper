@@ -4,6 +4,7 @@
 // 视图复用工作目录面板的容器与预览浮层，进入/退出由 workspace-panel.js 切换 class 控制。
 import { t, registerTranslations } from '../shared/i18n.js';
 import { showToast, escapeHtml, storageGetLocal } from './utils.js';
+import { bindHeaderDblClick } from './panel-fullscreen.js';
 import { formatFileSize, readFileContent, writeFileContent, looksLikeBinaryText } from './workspace-manager.js';
 import { resolveHistoryNav } from './input-history-nav.js';
 import {
@@ -5391,15 +5392,21 @@ function setupDialogFullscreen(overlay, close) {
   btn.title = t('gitView.fullscreen');
   btn.setAttribute('aria-label', t('gitView.fullscreen'));
   btn.innerHTML = expandSvg;
-  btn.addEventListener('click', (event) => {
-    event.stopPropagation();
+  const toggleFullscreen = () => {
     const isFull = container.classList.toggle('fullscreen');
     btn.innerHTML = isFull ? collapseSvg : expandSvg;
     const label = isFull ? t('gitView.exitFullscreen') : t('gitView.fullscreen');
     btn.title = label;
     btn.setAttribute('aria-label', label);
+  };
+  btn.addEventListener('click', (event) => {
+    event.stopPropagation();
+    toggleFullscreen();
   });
   container.appendChild(btn);
+
+  // 双击标题栏切换全屏（与全屏按钮同一套行为）
+  bindHeaderDblClick(container.querySelector('.modal-title'), toggleFullscreen);
 
   overlay.tabIndex = -1;
   overlay.style.outline = 'none';

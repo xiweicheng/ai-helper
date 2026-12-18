@@ -4,7 +4,7 @@ import state from './state.js';
 import { switchToSession } from './session-manager.js';
 import { escapeHtml, showToast, clampPanelToViewport, releasePanelClamp, focusMessageInView } from './utils.js';
 import { getSideRailSlot } from './side-rail.js';
-import { bindFullscreenButton, createFullscreenButton, exitPanelFullscreen } from './panel-fullscreen.js';
+import { bindFullscreenButton, createFullscreenButton, exitPanelFullscreen, isPanelFullscreen } from './panel-fullscreen.js';
 import { getAllSessions, getSession, deleteMessageFromSession } from '../storage/db.js';
 import logger from '../shared/logger.js';
 import { t, registerTranslations } from '../shared/i18n.js';
@@ -170,10 +170,20 @@ function bindSearchPanelEvents() {
   const fsBtn = createFullscreenButton('search-panel-close-btn');
   searchClose.before(fsBtn);
   bindFullscreenButton(fsBtn, panel, {
+    headerEl: panel.querySelector('.search-panel-header'),
     onToggle: (on) => {
       if (!on) clampPanelToViewport(panel);
     },
   });
+
+  // 搜索结果会把面板高度撑大，居中锚点会让顶部上移出视口（Header 被裁）；
+  // 面板尺寸变化时同步重新夹取，并避免移除偏移造成的一帧跳动
+  if (typeof ResizeObserver !== 'undefined') {
+    new ResizeObserver(() => {
+      if (!panel.classList.contains('expanded') || isPanelFullscreen(panel)) return;
+      clampPanelToViewport(panel, { immediate: true });
+    }).observe(panel);
+  }
 
   // 清除按钮
   searchClear.addEventListener('click', () => {
@@ -301,7 +311,9 @@ function openPanel() {
   const panel = document.getElementById('searchPanel');
   const searchInput = document.getElementById('searchPanelInput');
   panel.classList.add('expanded');
-  clampPanelToViewport(panel);
+  // 面板带展开过渡，rAF 时测量到的是过渡中的位置；已有搜索结果时重开会直接复用
+  // 旧结果撑起的高度，偏移量会算小导致顶部被裁，这里同步夹取确保落位准确
+  clampPanelToViewport(panel, { immediate: true });
   // 如果已有搜索词且结果为空，重新搜索
   if (searchInput.value.trim() && searchResults.length === 0) {
     performSearch(searchInput.value.trim());

@@ -19,7 +19,7 @@ import { showInputDialog } from './input-dialog.js';
 import logger from '../shared/logger.js';
 import { showToast, copyToClipboard, clampPanelToViewport, releasePanelClamp, storageGetLocal } from './utils.js';
 import { getSideRailSlot } from './side-rail.js';
-import { bindFullscreenButton, createFullscreenButton, exitPanelFullscreen } from './panel-fullscreen.js';
+import { bindFullscreenButton, createFullscreenButton, exitPanelFullscreen, bindHeaderDblClick } from './panel-fullscreen.js';
 import state from './state.js';
 import { isWorkdirSwitchBlocked } from './workdir-switch-lock.js';
 import { renderFilePreviews } from './file-extract.js';
@@ -1174,6 +1174,7 @@ function bindEvents() {
   const fsBtn = createFullscreenButton('workspace-panel-mode-btn');
   document.getElementById('workspacePanelClose').before(fsBtn);
   bindFullscreenButton(fsBtn, panel, {
+    headerEl: panel.querySelector('.workspace-panel-title-row'),
     onToggle: (on) => {
       if (!on && !embedMode) clampPanelToViewport(panel);
     },
@@ -1354,6 +1355,12 @@ function bindEvents() {
   document.getElementById('workspacePreviewDownloadBtn').addEventListener('click', downloadPreviewFile);
   document.getElementById('workspacePreviewOpenBrowserBtn').addEventListener('click', openPreviewInBrowser);
   document.getElementById('workspacePreviewFullscreenBtn').addEventListener('click', togglePreviewFullscreen);
+  // 双击预览标题栏切换全屏（仅支持全屏预览的文件类型生效）
+  bindHeaderDblClick(document.querySelector('.workspace-preview-header'), () => {
+    const btn = document.getElementById('workspacePreviewFullscreenBtn');
+    if (!btn || btn.style.display === 'none') return;
+    togglePreviewFullscreen();
+  });
   document.getElementById('workspacePreviewMdToggleBtn').addEventListener('click', toggleMarkdownPreview);
   document.getElementById('workspacePreviewEditBtn').addEventListener('click', enterEditMode);
   document.getElementById('workspacePreviewSaveBtn').addEventListener('click', saveEditedFile);

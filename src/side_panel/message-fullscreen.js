@@ -12,6 +12,7 @@ import { addBookmark, removeBookmark, isBookmarked } from './bookmark-manager.js
 import { updateBookmarkBtnState } from './bookmark-panel.js';
 import { createSpeakButton } from './message-speech.js';
 import { captureContainerHtml, getMessageTextContent } from './message-dataset.js';
+import { bindHeaderDblClick } from './panel-fullscreen.js';
 
 registerTranslations('zh', {
   msgFullscreen: {
@@ -494,6 +495,10 @@ export function initMessageFullscreen() {
   document.addEventListener('dblclick', onDocDblClick, true);
   window.addEventListener('resize', adaptFullscreenHeader);
   const headerEl = document.querySelector('.message-fullscreen-header');
+  // 双击头栏空白/标题区域退出全屏（按钮等交互控件上的双击不处理）
+  bindHeaderDblClick(headerEl, () => {
+    if (currentEl) closeMessageFullscreen();
+  });
   if (headerEl && typeof ResizeObserver !== 'undefined') {
     new ResizeObserver(() => adaptFullscreenHeader()).observe(headerEl);
   }

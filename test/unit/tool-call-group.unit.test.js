@@ -60,6 +60,7 @@ let restoreMessageFromHtml;
 let beginThinkingRound;
 let updateStreamingMessage;
 let finalizeStreamingMessage;
+let compactCdCommandForDisplay;
 
 beforeAll(async () => {
   ({
@@ -74,6 +75,7 @@ beforeAll(async () => {
     beginThinkingRound,
     updateStreamingMessage,
     finalizeStreamingMessage,
+    compactCdCommandForDisplay,
   } = await import('../../src/side_panel/chat-streaming.js'));
   ({ restoreMessageFromHtml } = await import('../../src/side_panel/chat-manager.js'));
 });
@@ -281,6 +283,47 @@ describe('连续工具调用折叠分组', () => {
     expect(group.style.display).toBe('none');
     stats[2].dispatchEvent(new MouseEvent('click', { bubbles: true }));
     expect(group.style.display).toBe('');
+  });
+});
+
+describe('执行命令开头 cd 前缀精简展示', () => {
+  test('连续 cd 与长路径只保留最后一个目录，真正命令前置可见', () => {
+    expect(compactCdCommandForDisplay('cd /Users/xiweicheng/Documents/project && npm test'))
+      .toBe('cd …/project && npm test');
+    expect(compactCdCommandForDisplay('cd /Users/xiweicheng && cd Documents && cd project && pnpm build'))
+      .toBe('cd …/project && pnpm build');
+    expect(compactCdCommandForDisplay('cd "/Users/a b/my app" && ls -la'))
+      .toBe('cd …/my app && ls -la');
+    expect(compactCdCommandForDisplay('cd sub && npm test'))
+      .toBe('cd sub && npm test');
+    // 单条 cd 的目标只有一个目录或路径很短时保持原样，避免 /tmp 变成 …/tmp
+    expect(compactCdCommandForDisplay('cd /tmp && pwd && ls | head -3'))
+      .toBe('cd /tmp && pwd && ls | head -3');
+    expect(compactCdCommandForDisplay('cd /app/src && npm test'))
+      .toBe('cd /app/src && npm test');
+    expect(compactCdCommandForDisplay('cd "/tmp" && ls'))
+      .toBe('cd "/tmp" && ls');
+    expect(compactCdCommandForDisplay('npm test && cd /a/b/vendor'))
+      .toBe('npm test && cd /a/b/vendor');
+    // 单个短路径 cd 不裁剪，|| 后的 fallback cd 也保持原样
+    expect(compactCdCommandForDisplay('cd /a || cd /b && npm test'))
+      .toBe('cd /a || cd /b && npm test');
+  });
+
+  test('工具卡片摘要使用精简命令，title 与分组执行中状态也保持精简可见', () => {
+    const el = buildStreamingEl();
+    const cmd1 = 'cd /Users/xiweicheng/Documents/trae_projects/ai-helper && npm run build';
+    const cmd2 = 'cd /Users/xiweicheng/Documents/trae_projects/ai-helper && pnpm test';
+    appendRoundWithoutThinking(el, [toolCall('tc-1', cmd1)]);
+    const contentDiv = el.querySelector('.stream-content');
+    const card1 = contentDiv.querySelector('.tool-call-item[data-tool-call-id="tc-1"]');
+    expect(card1.querySelector('.tool-call-cmd').textContent).toBe('$ cd …/ai-helper && npm run build');
+    expect(card1.querySelector('.tool-call-summary').title).toBe(cmd1);
+
+    appendRoundWithoutThinking(el, [toolCall('tc-2', cmd2)]);
+    const group = contentDiv.querySelector('.tool-call-group');
+    expect(group.querySelector('.tool-call-group-running-command').textContent)
+      .toBe('cd …/ai-helper && pnpm test');
   });
 });
 

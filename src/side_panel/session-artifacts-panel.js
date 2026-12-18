@@ -390,6 +390,7 @@ function ensureDrawer() {
   const fsBtn = createFullscreenButton('session-artifacts-icon-btn');
   refreshBtn.before(fsBtn);
   syncFullscreenBtn = bindFullscreenButton(fsBtn, drawerEl, {
+    headerEl: drawerEl.querySelector('.session-artifacts-header'),
     onToggle: (on) => {
       if (on) {
         clearDrawerInlinePosition();

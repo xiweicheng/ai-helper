@@ -263,6 +263,23 @@ async function agentPostToActive(jsonPath, body) {
   return await resp.json();
 }
 
+/**
+ * 为快照另存一份更小的副本：视觉转述图保留 200KB 保证 OCR 质量，
+ * 快照副本压到 96KB 以内，避免单文档 20 张图直接打爆 4MB 快照预算。
+ */
+async function attachSnapshotCopy(im) {
+  if (!im || !im.dataUrl) return;
+  const maxBytes = VISION_CONSTANTS.SNAPSHOT_IMAGE_MAX_BYTES;
+  if (!maxBytes) return; // 单测桩未提供该常量时跳过
+  if (Math.floor((im.dataUrl.length * 3) / 4) <= maxBytes) return;
+  const small = await compressForVision(im.dataUrl, {
+    maxBytes,
+    maxDim: VISION_CONSTANTS.SNAPSHOT_IMAGE_MAX_DIM || 900,
+    quality: VISION_CONSTANTS.SNAPSHOT_IMAGE_QUALITY || 0.55,
+  });
+  if (small) im.snapshotDataUrl = small;
+}
+
 /** Agent 模式 docx：服务端抽图落盘 + 清单；前 DESCRIBE_LIMIT 张经 /api/fs/download 现拉供转述 */
 async function runAgentDocxImages(fileEntry) {
   const manifest = await agentPostToActive('/api/documents/extract-images', { path: fileEntry.agentPath });
@@ -282,7 +299,7 @@ async function runAgentDocxImages(fileEntry) {
       }).then(r => r.json());
       if (dl.success && dl.content) {
         const c = await compressForVision(`data:${dl.mimeType};base64,${dl.content}`);
-        if (c === null) im.overLimit = true; else im.dataUrl = c;
+        if (c === null) im.overLimit = true; else { im.dataUrl = c; await attachSnapshotCopy(im); }
       }
     } catch { /* 单图下载失败：保留清单条目，转述跳过该图 */ }
   }
@@ -297,7 +314,7 @@ async function runLocalImages(fileEntry, file, category) {
       : await extractPdfImagesFromFile(file);
   for (const im of images) {
     const c = await compressForVision(im.dataUrl);
-    if (c === null) { im.overLimit = true; delete im.dataUrl; } else { im.dataUrl = c; }
+    if (c === null) { im.overLimit = true; delete im.dataUrl; } else { im.dataUrl = c; await attachSnapshotCopy(im); }
   }
   fileEntry.images = images;
   fileEntry.truncated = truncated;
@@ -549,23 +566,26 @@ export function renderFilePreviews() {
  * @param {Array} [files] 附件列表；跨会话接力时传队列条目快照，缺省读当前输入区
  * @returns {string} 文件内容文本
  */
-export function buildFileContentText(files) {
+export function buildFileContentText(files, opts = {}) {
   const doneFiles = (files || state.attachedFiles || []).filter(f => f.status === 'done');
   if (doneFiles.length === 0) return '';
 
+  // 同名文档重传时快照会给新条目分配别名（name#2…）：清单块必须写别名，read_image 才能取到本轮这份
+  const aliases = opts && opts.aliases ? opts.aliases : null;
+  const manifestName = (file) => (aliases && aliases[file.name]) || file.name;
   const parts = [];
   const agentFiles = doneFiles.filter(f => f.agentPath);
   const browserFiles = doneFiles.filter(f => !f.agentPath && f.text);
 
   // Agent 上传的文件：提供文件路径供大模型工具操作；有图时清单块紧跟标记之后
   for (const file of agentFiles) {
-    parts.push(t('fileExtract.workspaceFileMarker', { path: file.agentPath, name: file.name }) + buildImageBlock(file, file.name));
+    parts.push(t('fileExtract.workspaceFileMarker', { path: file.agentPath, name: file.name }) + buildImageBlock(file, manifestName(file)));
   }
 
   // 浏览器提取的文件：直接附带文本内容；有图时清单块紧跟正文之后
   for (const file of browserFiles) {
     const text = file.text.length > 50000 ? file.text.substring(0, 50000) + '\n' + t('fileExtract.truncated') : file.text;
-    parts.push(t('fileExtract.fileContentMarker', { name: file.name }) + '\n' + text + buildImageBlock(file, file.name));
+    parts.push(t('fileExtract.fileContentMarker', { name: file.name }) + '\n' + text + buildImageBlock(file, manifestName(file)));
   }
 
   return '\n\n' + parts.join('\n\n---\n\n');

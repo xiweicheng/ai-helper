@@ -21211,6 +21211,11 @@ body.voice-recording-active .input-container {
   transition: none !important;
 }
 
+/* 面板内容撑高时同步重算视口夹取偏移，避免过渡中测量到旧位置 */
+.panel-clamp-no-anim {
+  transition: none !important;
+}
+
 .search-panel.panel-fullscreen,
 .bookmark-panel.panel-fullscreen,
 .message-toc-panel.panel-fullscreen,

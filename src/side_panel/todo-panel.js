@@ -11,6 +11,7 @@
 
 import { t, registerTranslations, subscribe, applyI18n, initI18n } from '../shared/i18n.js';
 import { getSideRailSlot } from './side-rail.js';
+import { bindHeaderDblClick } from './panel-fullscreen.js';
 import {
   escapeHtml,
   escapeAttr,
@@ -513,6 +514,10 @@ export function initTodoPanel() {
   countEl.textContent = t('todo.progressLabel', { done: 0, total: 0 });
 
   toggleEl.addEventListener('click', togglePanel);
+  // 双击标题栏切换全屏（与全屏按钮同一套行为）
+  bindHeaderDblClick(containerEl.querySelector('.todo-panel-header'), () => {
+    setFullscreen(!isFullscreen);
+  });
   containerEl.addEventListener('click', handleClick);
   containerEl.addEventListener('change', handleChange);
   containerEl.addEventListener('keydown', handleKeydown);

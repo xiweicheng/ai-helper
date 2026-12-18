@@ -608,6 +608,8 @@ export async function sendPromptByCode(code) {
   // 上下文快照：必须在第一个 await 之前取。
   // 后面要等自动压缩、知识库检索、图片快照写入——等完再读 state，
   // 就会把用户这段时间新挂的上下文当成"本条消息的"一起发走并消费掉。
+  // 会话标识同理入口固化：等待期间切换会话不能把快照/消息写到别的会话。
+  const sessionIdAtEntry = state.activeSessionId;
   const ctxSnapshot = {
     quotedContextText: state.quotedContextText || '',
     selectedContextText: state.selectedContextText || '',
@@ -759,8 +761,15 @@ export async function sendPromptByCode(code) {
   // 注入文件内容（发送给模型，但不显示在用户消息气泡中），与主发送链路保持对齐
   const attachedFilesSnapshot = ctxSnapshot.attachedFiles;
   const attachedImagesSnapshot = (ctxSnapshot.attachedImages || []).slice();
+  // 贴图重取：与主发送链路对齐——先落快照拿到真实序号/同名别名，再拼清单与线索；
+  // 否则第 2 轮请求起图片被剥离后既不能重读，也说不清该读第几张。
+  let chatRange = null;
+  if (attachedFilesSnapshot.length > 0 || attachedImagesSnapshot.length > 0) {
+    try { chatRange = await saveDocImageSnapshot(sessionIdAtEntry, attachedFilesSnapshot, attachedImagesSnapshot); }
+    catch (e) { logger.warn('[Prompt] save doc image snapshot failed:', e.message); }
+  }
   if (attachedFilesSnapshot.length > 0) {
-    const fileContent = buildFileContentText(attachedFilesSnapshot);
+    const fileContent = buildFileContentText(attachedFilesSnapshot, chatRange?.aliases ? { aliases: chatRange.aliases } : undefined);
     if (fileContent) {
       userMessage += fileContent;
     }
@@ -770,14 +779,6 @@ export async function sendPromptByCode(code) {
         contextBubbles.push({ type: 'file', name: f.name, size: f.size, fileType: f.type });
       }
     });
-  }
-
-  // 贴图重取：与主发送链路对齐——先落快照拿到真实序号，再拼线索；
-  // 否则第 2 轮请求起图片被剥离后既不能重读，也说不清该读第几张。
-  let chatRange = null;
-  if (attachedFilesSnapshot.length > 0 || attachedImagesSnapshot.length > 0) {
-    try { chatRange = await saveDocImageSnapshot(state.activeSessionId, attachedFilesSnapshot, attachedImagesSnapshot); }
-    catch (e) { logger.warn('[Prompt] save doc image snapshot failed:', e.message); }
   }
   const chatImageHint = buildChatImageHint(chatRange?.chatStart, chatRange?.chatCount);
   if (chatImageHint) userMessage += chatImageHint;
@@ -809,7 +810,7 @@ export async function sendPromptByCode(code) {
 
   // 添加加载消息
   const loadingId = addLoadingMessage();
-  const mySessionId = state.activeSessionId;
+  const mySessionId = sessionIdAtEntry;
 
   const model = state.enableImageInput && attachedImagesSnapshot.length > 0
     ? (state.imageModelName || state.currentModel)

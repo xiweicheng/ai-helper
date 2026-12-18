@@ -46,8 +46,8 @@ describe('M2 · 提示词直发：上下文快照在入口取，全链路读快�
     // 这两处不可能出现在入口快照里：出现就是跨 await 读了现场
     expect(body).not.toContain('state.knowledgeRefs.length > 0');
     expect(body).not.toContain('if (state.selectedPage)');
-    // 文件正文也必须按快照拼：state 里可能有发送期间新加的文件
-    expect(body).toContain('buildFileContentText(attachedFilesSnapshot)');
+    // 文件正文也必须按快照拼：state 里可能有发送期间新加的文件（可选第二参透传同名文档别名）
+    expect(body).toMatch(/buildFileContentText\(attachedFilesSnapshot(?:,\s*[^)]*)?\)/);
   });
 });
 

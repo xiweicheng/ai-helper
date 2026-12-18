@@ -148,4 +148,14 @@ describe('buildFileContentText 图片块追加', () => {
     state.attachedFiles = [{ name: 'c.txt', status: 'done', text: 'PLAIN' }];
     expect(buildFileContentText()).toBe('\n\n[文件内容: c.txt]\nPLAIN');
   });
+
+  it('同名重传别名透传到图片清单块（read_image 指向本轮快照条目）', async () => {
+    const { buildImageBlock } = await import('../../src/side_panel/doc-images.js');
+    buildImageBlock.mockImplementationOnce((f, fileName) => `[BLOCK:${fileName}]`);
+    const out = buildFileContentText(
+      [{ name: 'r.pdf', status: 'done', text: 'T', images: [{ index: 1 }] }],
+      { aliases: { 'r.pdf': 'r.pdf#2' } },
+    );
+    expect(out).toContain('[BLOCK:r.pdf#2]');
+  });
 });

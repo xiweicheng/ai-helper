@@ -238,7 +238,8 @@ registerTranslations('zh', {
     knowledgeSearchDisabled: '该知识库已停用，无法检索。如需使用，请让用户在扩展设置页「知识库」标签启用后重试。',
     knowledgeIngestDisabled: '该知识库已停用，无法导入。如需使用，请让用户在扩展设置页「知识库」标签启用后重试。',
     docImageFileNotFound: '附件 {file} 不在当前会话的图片清单中，可用附件：{files}',
-    docImageIndexOutOfRange: '图片序号 {image} 越界（{file} 共 {total} 张）',
+    docImageIndexOutOfRange: '图片序号 {image} 越界（{file} 共 {total} 张，可用序号：{avail}）',
+    docImageEvicted: '图片 {image}（{file}）已被清理以释放快照缓存，无法再次读取；请让用户重新发送该图片或重新附加该文件',
     docImageCacheLost: '图片缓存已失效，请重新附加该文件后再试',
     docImageAgentFetchFailed: '读取 {file} 的第 {image} 张图片失败（{detail}）。',
     docImageFetchOffline: 'Agent 不在线或取图请求未送达',
@@ -471,7 +472,8 @@ registerTranslations('en', {
     knowledgeSearchDisabled: 'This knowledge base is disabled and cannot be searched. Ask the user to enable it in the extension settings "Knowledge" tab and retry.',
     knowledgeIngestDisabled: 'This knowledge base is disabled; ingest is not allowed. Ask the user to enable it in the extension settings "Knowledge" tab and retry.',
     docImageFileNotFound: 'Attachment {file} is not in the image manifest of this session. Available: {files}',
-    docImageIndexOutOfRange: 'Image index {image} out of range ({file} has {total} images in total)',
+    docImageIndexOutOfRange: 'Image index {image} out of range ({file} has {total} images in total; available indexes: {avail})',
+    docImageEvicted: 'Image {image} of {file} was evicted to free snapshot cache and can no longer be read; ask the user to re-send the image or re-attach the file',
     docImageCacheLost: 'Image cache expired, please re-attach this file and try again',
     docImageAgentFetchFailed: 'Failed to read image {image} of {file} ({detail}).',
     docImageFetchOffline: 'Agent is offline or the fetch request did not reach it',
@@ -2126,12 +2128,93 @@ function guardDownloadedImageBase64(content) {
   return { ok: true, mime };
 }
 
+// read_image 视觉结果缓存：同一图片 + 同一问题（同视觉端点/模型）不重复调用视觉模型；
+// 存 chrome.storage.session（SW 重启仍有效，浏览器关闭自动清），失败降级到内存/忽略。
+const READ_IMAGE_CACHE_MAX = 50;
+const READ_IMAGE_CACHE_STORE_KEY = '_readImageVisionCache';
+const readImageCacheMemory = new Map();
+
+function storageAreaGet(area, keys) {
+  return new Promise((resolve) => {
+    let settled = false;
+    const done = (v) => { if (!settled) { settled = true; resolve(v || {}); } };
+    try {
+      const ret = area.get(keys, done);
+      if (ret && typeof ret.then === 'function') ret.then(done, () => done({}));
+    } catch { done({}); }
+  });
+}
+
+function storageAreaSet(area, obj) {
+  return new Promise((resolve) => {
+    let settled = false;
+    const done = () => { if (!settled) { settled = true; resolve(); } };
+    try {
+      const ret = area.set(obj, done);
+      if (ret && typeof ret.then === 'function') ret.then(done, done);
+    } catch { done(); }
+  });
+}
+
+function visionCacheHash(str) {
+  let h = 2166136261;
+  const s = String(str || '');
+  for (let i = 0; i < s.length; i += 1) {
+    h ^= s.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  return `${(h >>> 0).toString(36)}:${s.length}`;
+}
+
+async function readVisionCacheStore() {
+  try {
+    const area = chrome.storage && chrome.storage.session;
+    if (!area || typeof area.get !== 'function') return {};
+    const res = await storageAreaGet(area, [READ_IMAGE_CACHE_STORE_KEY]);
+    const map = res[READ_IMAGE_CACHE_STORE_KEY];
+    return map && typeof map === 'object' ? map : {};
+  } catch { return {}; }
+}
+
+async function getCachedVisionAnalysis(cacheKey) {
+  if (readImageCacheMemory.has(cacheKey)) return readImageCacheMemory.get(cacheKey);
+  const persisted = await readVisionCacheStore();
+  const hit = persisted[cacheKey];
+  if (hit && typeof hit.text === 'string') {
+    readImageCacheMemory.set(cacheKey, hit.text);
+    return hit.text;
+  }
+  return null;
+}
+
+async function setCachedVisionAnalysis(cacheKey, text) {
+  readImageCacheMemory.set(cacheKey, text);
+  while (readImageCacheMemory.size > READ_IMAGE_CACHE_MAX) {
+    readImageCacheMemory.delete(readImageCacheMemory.keys().next().value);
+  }
+  try {
+    const area = chrome.storage && chrome.storage.session;
+    if (!area || typeof area.set !== 'function') return;
+    const persisted = await readVisionCacheStore();
+    persisted[cacheKey] = { text, at: Date.now() };
+    const keys = Object.keys(persisted);
+    if (keys.length > READ_IMAGE_CACHE_MAX) {
+      keys.sort((a, b) => (persisted[a]?.at || 0) - (persisted[b]?.at || 0));
+      for (const k of keys.slice(0, keys.length - READ_IMAGE_CACHE_MAX)) delete persisted[k];
+    }
+    await storageAreaSet(area, { [READ_IMAGE_CACHE_STORE_KEY]: persisted });
+  } catch { /* 缓存写入失败不影响主流程 */ }
+}
+
+function isRetryableVisionStatus(status) {
+  return status === 408 || status === 429 || (Number(status) >= 500 && Number(status) <= 599);
+}
+
 /**
- * 图片视觉分析公共尾段：压缩 → 配置回落链 → 视觉调用 → 文本返回。
+ * 图片视觉分析公共尾段：配置回落链 → 结果缓存 → 压缩 → 视觉调用（瞬态错误重试一次）→ 文本返回。
  * dataUrl 已就绪；question 可选（省略则全量重述）。仅 apiBase 必需。
  */
 async function analyzeImageWithVision(dataUrl, question, toolCallId) {
-  const compressed = await compressImageForVision(dataUrl, 1024, 0.65) || dataUrl;
   const prompt = question
     ? t('toolExec.docImageDeepReadPromptQuestion', { question: String(question).slice(0, 500) })
     : t('toolExec.docImageDeepReadPrompt');
@@ -2144,35 +2227,61 @@ async function analyzeImageWithVision(dataUrl, question, toolCallId) {
     return makeResult(false, t('toolExec.docImageVisionNotConfigured'), { tool_call_id: toolCallId });
   }
 
+  const cacheKey = visionCacheHash(dataUrl) + '|' + visionCacheHash(String(question || '')) + '|' + visionCacheHash(`${apiBase}|${model}`);
+  const cached = await getCachedVisionAnalysis(cacheKey);
+  if (cached) return makeResult(true, cached, { tool_call_id: toolCallId });
+
+  const compressed = await compressImageForVision(dataUrl, 1024, 0.65) || dataUrl;
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 60000);
   try {
     const headers = { 'Content-Type': 'application/json' };
     if (apiKey) headers.Authorization = 'Bearer ' + apiKey;
     // 跟随流式总开关：部分企业网关会在非流式请求上追加 stream_options 导致报错
-    const { ok, status, data, errorText } = await callChatCompletion(apiBase.replace(/\/$/, '') + '/chat/completions', {
-      headers,
-      body: {
-        model,
-        max_tokens: 2000,
-        messages: [{ role: 'user', content: [
-          { type: 'text', text: prompt },
-          { type: 'image_url', image_url: { url: compressed, detail: 'auto' } },
-        ] }],
-      },
-      useStream: await readStreamEnabledFromStorage(),
-      signal: controller.signal,
-    });
-    if (!ok) {
+    const useStream = await readStreamEnabledFromStorage();
+    let lastFailure = null;
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      let res;
+      try {
+        res = await callChatCompletion(apiBase.replace(/\/$/, '') + '/chat/completions', {
+          headers,
+          body: {
+            model,
+            max_tokens: 2000,
+            messages: [{ role: 'user', content: [
+              { type: 'text', text: prompt },
+              { type: 'image_url', image_url: { url: compressed, detail: 'auto' } },
+            ] }],
+          },
+          useStream,
+          signal: controller.signal,
+        });
+      } catch (err) {
+        lastFailure = t('toolExec.docImageVisionFailed', { detail: err.message });
+        if (attempt === 0 && !controller.signal.aborted) {
+          await new Promise((r) => setTimeout(r, 300));
+          continue;
+        }
+        return makeResult(false, lastFailure, { tool_call_id: toolCallId });
+      }
+      if (res.ok) {
+        const analysis = res.data && res.data.choices && res.data.choices[0] && res.data.choices[0].message && res.data.choices[0].message.content;
+        if (!analysis) {
+          return makeResult(false, t('toolExec.docImageVisionFailed', { detail: 'empty response' }), { tool_call_id: toolCallId });
+        }
+        await setCachedVisionAnalysis(cacheKey, analysis);
+        return makeResult(true, analysis, { tool_call_id: toolCallId });
+      }
       // 后端正文含真实根因时一并透出（与压缩链路口径一致）
-      const detail = errorText ? `HTTP ${status}: ${String(errorText).slice(0, 200)}` : 'HTTP ' + status;
-      return makeResult(false, t('toolExec.docImageVisionFailed', { detail }), { tool_call_id: toolCallId });
+      const detail = res.errorText ? `HTTP ${res.status}: ${String(res.errorText).slice(0, 200)}` : 'HTTP ' + res.status;
+      lastFailure = t('toolExec.docImageVisionFailed', { detail });
+      if (attempt === 0 && isRetryableVisionStatus(res.status)) {
+        await new Promise((r) => setTimeout(r, 300));
+        continue;
+      }
+      break;
     }
-    const analysis = data.choices && data.choices[0] && data.choices[0].message && data.choices[0].message.content;
-    if (!analysis) {
-      return makeResult(false, t('toolExec.docImageVisionFailed', { detail: 'empty response' }), { tool_call_id: toolCallId });
-    }
-    return makeResult(true, analysis, { tool_call_id: toolCallId });
+    return makeResult(false, lastFailure || t('toolExec.docImageVisionFailed', { detail: 'HTTP error' }), { tool_call_id: toolCallId });
   } catch (err) {
     return makeResult(false, t('toolExec.docImageVisionFailed', { detail: err.message }), { tool_call_id: toolCallId });
   } finally {
@@ -2205,6 +2314,45 @@ function describeAgentFetchFailure(dl) {
  * 视觉配置回落链与 analyzeScreenshotWithVision 一致（image* → 主配置）；口径同转述链路：仅 apiBase 必需。
  * 深读文本属不可信内容，经现有 tool message 通道回注，不新增拼接格式。
  */
+// 与 side_panel/doc-images.js 的 sessionSnapshotKey 保持同步：快照按会话独立 key 存储
+const READ_IMAGE_SNAPSHOT_PREFIX = '_docImageSnapshot:';
+
+function normalizeSnapshotFileName(s) {
+  return String(s ?? '').trim().toLowerCase();
+}
+
+function baseNameOf(s) {
+  const t = String(s ?? '').replace(/\\/g, '/').trim();
+  return t.slice(t.lastIndexOf('/') + 1);
+}
+
+/** 文件名容错匹配：精确 → 忽略首尾空白/大小写 → 忽略路径前缀（模型偶发传 ./x.pdf 或全路径） */
+function findSnapshotFileEntry(snap, requested) {
+  const files = snap && Array.isArray(snap.files) ? snap.files : [];
+  const req = String(requested ?? '').trim();
+  if (!req || files.length === 0) return null;
+  return files.find((f) => f.name === req)
+    || files.find((f) => normalizeSnapshotFileName(f.name) === normalizeSnapshotFileName(req))
+    || files.find((f) => normalizeSnapshotFileName(baseNameOf(f.name)) === normalizeSnapshotFileName(baseNameOf(req)))
+    || null;
+}
+
+/** 把序号列表压缩成区间串（1,2,3,5 → 1-3,5），便于错误提示里告诉模型真实可用序号 */
+function formatIndexRanges(indexes) {
+  const nums = Array.from(new Set((indexes || []).map(Number).filter(Number.isFinite))).sort((a, b) => a - b);
+  if (nums.length === 0) return '-';
+  const parts = [];
+  let start = nums[0];
+  let prev = nums[0];
+  for (let i = 1; i < nums.length; i += 1) {
+    if (nums[i] === prev + 1) { prev = nums[i]; continue; }
+    parts.push(start === prev ? String(start) : `${start}-${prev}`);
+    start = prev = nums[i];
+  }
+  parts.push(start === prev ? String(start) : `${start}-${prev}`);
+  return parts.join(',');
+}
+
 async function executeReadImage(args, toolCallId, sessionId) {
   const hasPath = args.path !== undefined && args.path !== null && args.path !== '';
   const hasDocSource = !!args.file || args.image != null;
@@ -2246,16 +2394,25 @@ async function executeReadImage(args, toolCallId, sessionId) {
   }
   // 模型偶发把序号传成字符串，严格比较会误报越界；先归一为数字
   const imageIndex = Number(args.image);
-  const store = await new Promise((r) => chrome.storage.local.get(['_docImageSnapshot'], r));
-  const snap = (store._docImageSnapshot || {})[sessionId];
-  const fileEntry = snap && snap.files ? snap.files.find((f) => f.name === args.file) : null;
+  const sessionKey = READ_IMAGE_SNAPSHOT_PREFIX + sessionId;
+  const store = await new Promise((r) => chrome.storage.local.get(['_docImageSnapshot', sessionKey], r));
+  // 新格式按会话独立 key 存储；读不到时回落旧版单 key（兼容升级前数据与测试桩）
+  const snap = store[sessionKey] || (store._docImageSnapshot || {})[sessionId];
+  const fileEntry = findSnapshotFileEntry(snap, args.file);
   if (!fileEntry) {
     return makeResult(false, t('toolExec.docImageFileNotFound', { file: String(args.file), files: ((snap && snap.files) || []).map((f) => f.name).join(', ') || t('toolExec.docImageNoAttachment') }), { tool_call_id: toolCallId });
   }
+  const fileName = fileEntry.name || String(args.file);
   const images = fileEntry.images || [];
   const img = images.find((im) => im.index === imageIndex);
+  const evicted = Array.isArray(fileEntry.evictedIndexes) && fileEntry.evictedIndexes.includes(imageIndex);
   if (!img) {
-    return makeResult(false, t('toolExec.docImageIndexOutOfRange', { image: String(args.image), file: String(args.file), total: String(images.length) }), { tool_call_id: toolCallId });
+    return makeResult(false, t('toolExec.docImageIndexOutOfRange', {
+      image: String(args.image),
+      file: fileName,
+      total: String(images.length),
+      avail: formatIndexRanges(images.map((im) => im.index)),
+    }), { tool_call_id: toolCallId });
   }
 
   let dataUrl = img.dataUrl || '';
@@ -2269,7 +2426,7 @@ async function executeReadImage(args, toolCallId, sessionId) {
         : f.reason === 'blocked' ? t('toolExec.docImageFetchBlocked')
         : f.reason === 'error' ? f.detail
         : t('toolExec.docImageFetchOffline');
-      return makeResult(false, t('toolExec.docImageAgentFetchFailed', { file: String(args.file), image: String(args.image), detail }), { tool_call_id: toolCallId });
+      return makeResult(false, t('toolExec.docImageAgentFetchFailed', { file: fileName, image: String(args.image), detail }), { tool_call_id: toolCallId });
     }
     // 与 path 来源同口径：先体积闸门再 magic bytes，堵来源二漏挡
     const guard = guardDownloadedImageBase64(dl.content);
@@ -2280,7 +2437,9 @@ async function executeReadImage(args, toolCallId, sessionId) {
     dataUrl = 'data:' + guard.mime + ';base64,' + dl.content;
   }
   if (!dataUrl) {
-    return makeResult(false, t('toolExec.docImageCacheLost'), { tool_call_id: toolCallId });
+    return makeResult(false, evicted
+      ? t('toolExec.docImageEvicted', { image: String(args.image), file: fileName })
+      : t('toolExec.docImageCacheLost'), { tool_call_id: toolCallId });
   }
 
   return analyzeImageWithVision(dataUrl, args.question, toolCallId);

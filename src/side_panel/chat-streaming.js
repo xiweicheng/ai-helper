@@ -1598,12 +1598,104 @@ function _toolGroupBody(group) {
   return group ? group.querySelector('.tool-call-group-body') : null;
 }
 
+/**
+ * 解析 shell 命令的顶层片段，保留分隔符信息并尊重引号/转义
+ * @param {string} command
+ * @returns {Array<{text:string,start:number,end:number,sepBefore:string}>}
+ */
+function _splitShellSegments(command) {
+  const segments = [];
+  let start = 0;
+  let sepBefore = '';
+  let quote = null;
+  let escaped = false;
+  for (let i = 0; i < command.length; i++) {
+    const ch = command[i];
+    if (escaped) { escaped = false; continue; }
+    if (quote) {
+      if (ch === quote) quote = null;
+      else if (ch === '\\' && quote === '"') escaped = true;
+      continue;
+    }
+    if (ch === '"' || ch === "'") { quote = ch; continue; }
+    if (ch === '\\') { escaped = true; continue; }
+    let sep = '';
+    if (ch === '&' && command[i + 1] === '&') sep = '&&';
+    else if (ch === '|' && command[i + 1] === '|') sep = '||';
+    else if (ch === ';') sep = ';';
+    else if (ch === '\n') sep = '\n';
+    if (!sep) continue;
+    segments.push({ text: command.slice(start, i), start, end: i, sepBefore });
+    sepBefore = sep;
+    start = i + sep.length;
+    i += sep.length - 1;
+  }
+  segments.push({ text: command.slice(start), start, end: command.length, sepBefore });
+  return segments;
+}
+
+// 单条 cd 至少需要省出这么多字符才值得裁剪，避免把 /tmp 这类短路径也变成 …/tmp
+const CD_COMPACT_MIN_SAVED_CHARS = 8;
+
+function _compactCdTarget(target, hadMultipleCds) {
+  let raw = target.trim();
+  if ((raw.startsWith('"') && raw.endsWith('"')) || (raw.startsWith("'") && raw.endsWith("'"))) {
+    raw = raw.slice(1, -1).trim();
+  }
+  if (!raw) return '';
+  const normalized = raw.replace(/\\/g, '/').replace(/\/+$/, '');
+  const parts = normalized.split('/').filter(Boolean);
+  if (!parts.length) return normalized.startsWith('/') ? '/' : raw;
+  const base = parts[parts.length - 1];
+  // 连续 cd 链必须保留省略号以表示前面还有被折叠的 cd 段
+  if (hadMultipleCds) return `…/${base}`;
+  // 单条 cd：目标只有一个目录层级（如 /tmp、~、..、sub）时不做裁剪；
+  // 多级路径也仅在裁剪后能明显节省宽度时才处理
+  if (parts.length <= 1) return null;
+  const compacted = `…/${base}`;
+  return raw.length - compacted.length >= CD_COMPACT_MIN_SAVED_CHARS ? compacted : null;
+}
+
+/**
+ * 精简执行命令开头的 cd 前缀：连续 cd 或很长的 cd 路径压缩为 `cd …/最后一级目录`，
+ * 让真正要执行的命令在前面可见。仅影响展示文本，不修改实际命令。
+ * @param {string} command
+ * @returns {string}
+ */
+export function compactCdCommandForDisplay(command) {
+  if (typeof command !== 'string') return command == null ? '' : String(command);
+  const trimmed = command.trim();
+  if (!/^cd(?:\s|$)/.test(trimmed)) return command;
+  const segments = _splitShellSegments(command);
+  const cds = [];
+  for (let i = 0; i < segments.length; i++) {
+    const seg = segments[i];
+    if (i > 0 && seg.sepBefore === '||') break;
+    if (!/^cd(?:\s|$)/.test(seg.text.trim())) break;
+    cds.push(seg);
+  }
+  if (!cds.length) return command;
+  const lastCd = cds[cds.length - 1];
+  const match = lastCd.text.trim().match(/^cd\s+([\s\S]*)$/);
+  if (!match) return command;
+  let target = match[1].trim();
+  if (/^--\s+/.test(target)) target = target.replace(/^--\s+/, '');
+  const compactTarget = _compactCdTarget(target, cds.length > 1);
+  // 单条且路径很短/仅一级目录时保持原命令展示
+  if (!compactTarget) return command;
+  const remainder = command.slice(lastCd.end).replace(/^\s+/, '');
+  return remainder ? `cd ${compactTarget} ${remainder}` : `cd ${compactTarget}`;
+}
+
 /** 取工具卡片用于分组运行态展示的当前命令/操作摘要 */
 function _toolCardRunningSummary(card) {
   if (!card) return '';
   const summary = card.querySelector('.tool-call-summary');
   const raw = (summary?.getAttribute('title') || summary?.textContent || '').trim();
-  if (raw) return raw.replace(/^\$\s*/, '').replace(/\s+/g, ' ');
+  if (raw) {
+    const normalized = raw.replace(/^\$\s*/, '').replace(/\s+/g, ' ');
+    return compactCdCommandForDisplay(normalized);
+  }
   return (card.querySelector('.tool-call-name')?.textContent || '').trim();
 }
 
@@ -1921,7 +2013,8 @@ export function appendToolCallItems(element, toolCalls) {
     if (meta.metaType === 'exec') {
       const cmd = args.command || args.cmd || JSON.stringify(args);
       summaryTitle = cmd;
-      summaryHtml = `<code class="tool-call-cmd">$ ${escapeHtml(cmd)}</code>`;
+      const displayCmd = compactCdCommandForDisplay(cmd);
+      summaryHtml = `<code class="tool-call-cmd">$ ${escapeHtml(displayCmd)}</code>`;
     } else if (meta.metaType === 'file') {
       const path = args.file_path || args.filePath || args.path || args.filename || args.fileName || args.url || '';
       const icon = meta.action === t('chatStream.toolActionRead') ? '📖' : meta.action === t('chatStream.toolActionWrite') ? '📝' : meta.action === t('chatStream.toolActionUpload') ? '📤' : '📥';

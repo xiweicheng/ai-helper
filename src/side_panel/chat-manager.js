@@ -1408,8 +1408,19 @@ export async function sendMessage(opts = {}) {
   let delivered = false;
 
   const attachedFilesSnapshot = (inputCtx.attachedFiles || []).slice();
+  // 贴图重取：图片只随本条消息发出，之后每轮请求前都会被 stripImagesFromContent 剥掉。
+  // 快照（存图）+ 一行线索（告诉模型能重读第几张）缺一不可，否则第 2 轮起就彻底失忆。
+  const attachedImagesSnapshot = (inputCtx.attachedImages || []).slice();
+  // 图片快照中转：供 background 的 read_image 工具取图（失败不影响发送）。
+  // 必须先落快照再拼文件清单与线索：序号/别名由快照当前状态决定，
+  // 同名重传的新别名要写进清单块，模型才能 read_image 到正确的一份。
+  let chatRange = null;
+  if (attachedFilesSnapshot.length > 0 || attachedImagesSnapshot.length > 0) {
+    try { chatRange = await saveDocImageSnapshot(mySessionId, attachedFilesSnapshot, attachedImagesSnapshot); }
+    catch (e) { logger.warn('[Chat] save doc image snapshot failed:', e.message); }
+  }
   if (attachedFilesSnapshot.length > 0) {
-    const fileContent = buildFileContentText(attachedFilesSnapshot);
+    const fileContent = buildFileContentText(attachedFilesSnapshot, chatRange?.aliases ? { aliases: chatRange.aliases } : undefined);
     if (fileContent) {
       finalText += fileContent;
     }
@@ -1419,17 +1430,6 @@ export async function sendMessage(opts = {}) {
         contextBubbles.push({ type: 'file', name: f.name, size: f.size, fileType: f.type });
       }
     });
-  }
-
-  // 贴图重取：图片只随本条消息发出，之后每轮请求前都会被 stripImagesFromContent 剥掉。
-  // 快照（存图）+ 一行线索（告诉模型能重读第几张）缺一不可，否则第 2 轮起就彻底失忆。
-  const attachedImagesSnapshot = (inputCtx.attachedImages || []).slice();
-  // 图片快照中转：供 background 的 read_image 工具取图（失败不影响发送）。
-  // 必须先落快照再拼线索：序号由快照当前的累计位置决定（第二条消息里的图可能从 3 开始）。
-  let chatRange = null;
-  if (attachedFilesSnapshot.length > 0 || attachedImagesSnapshot.length > 0) {
-    try { chatRange = await saveDocImageSnapshot(mySessionId, attachedFilesSnapshot, attachedImagesSnapshot); }
-    catch (e) { logger.warn('[Chat] save doc image snapshot failed:', e.message); }
   }
   const chatImageHint = buildChatImageHint(chatRange?.chatStart, chatRange?.chatCount);
   if (chatImageHint) finalText += chatImageHint;

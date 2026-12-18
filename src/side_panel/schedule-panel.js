@@ -424,6 +424,7 @@ export function initSchedulePanel() {
   const fsBtn = createFullscreenButton('close-btn');
   closeBtn.before(fsBtn);
   bindFullscreenButton(fsBtn, panel, {
+    headerEl: panel.querySelector('.schedule-panel-header'),
     onToggle: (on) => {
       if (!on) clampPanelToViewport(panel);
     },

@@ -49,7 +49,10 @@ export const VISION_CONSTANTS = {
   MAX_IMAGES: 20, // 单文档抠图上限
   MAX_RAW_BYTES: 5 * 1024 * 1024, // 单图原始字节上限
   SNAPSHOT_BUDGET: 4 * 1024 * 1024, // session 快照中转预算
-  MAX_CHAT_IMAGE_SNAPSHOT: 8, // 对话贴图落快照上限（按消息内顺序取前 N 张）
+  SNAPSHOT_IMAGE_MAX_BYTES: 96 * 1024, // 快照副本单图上限（小于视觉转述图，避免单文档打爆快照预算）
+  SNAPSHOT_IMAGE_MAX_DIM: 900, // 快照副本压缩边长
+  SNAPSHOT_IMAGE_QUALITY: 0.55, // 快照副本压缩质量
+  MAX_CHAT_IMAGE_SNAPSHOT: 24, // 对话贴图落快照上限（按字节预算动态淘汰，超上限丢最旧但不重排）
   MAX_SESSION_DOC_FILES: 6, // 会话内跨消息留存的文档图条目上限（超了丢最旧）
   SCANNED_PAGE_TEXT_THRESHOLD: 50, // 页文本层低于此字符数视为扫描件候选
 };
@@ -426,13 +429,14 @@ async function defaultToJpeg(dataUrl, maxDim, quality) {
  */
 export async function compressForVision(dataUrl, deps = {}) {
   const toJpeg = deps.toJpeg || defaultToJpeg;
-  let maxDim = 1024;
-  let quality = 0.65;
+  const maxBytes = deps.maxBytes || VISION_CONSTANTS.MAX_IMAGE_BYTES;
+  let maxDim = deps.maxDim || 1024;
+  let quality = deps.quality || 0.65;
   for (let i = 0; i < 5; i++) {
     let out;
     try { out = await toJpeg(dataUrl, maxDim, quality); } catch { return null; }
     if (!out || !out.dataUrl) return null;
-    if (dataUrlBytes(out.dataUrl) <= VISION_CONSTANTS.MAX_IMAGE_BYTES) return out.dataUrl;
+    if (dataUrlBytes(out.dataUrl) <= maxBytes) return out.dataUrl;
     if (quality > 0.3) quality = Math.round((quality - 0.15) * 100) / 100;
     else maxDim = Math.floor(maxDim * 0.75);
   }
@@ -564,14 +568,185 @@ export function buildPreviewCompactText(fileEntry) {
   return text;
 }
 
-// —— 快照中转（background 侧 read_document_image 取图；storage key: _docImageSnapshot）——
-// 结构 { [sessionId]: { updatedAt, files: [{ name, imageSource, images: [{ index, page, path?, dataUrl? }] }] } }
-const SNAPSHOT_KEY = '_docImageSnapshot';
+// —— 快照中转（background 侧 read_image 取图）——
+// 存储拆分：每会话独立 key（_docImageSnapshot:<sessionId>）承载大体积图片数据，
+// 索引 key 只记录各会话 updatedAt/bytes 供预算淘汰；旧版单 key 仅作读兜底，写入时迁移。
+// 会话条目结构 { updatedAt, files: [{ name, imageSource, updatedAt?, contentSig?, evictedIndexes?, images: [{ index, page, path?, dataUrl? }] }] }
+const SNAPSHOT_KEY = '_docImageSnapshot'; // 旧版单 key（读兜底 + 迁移源）
+const SNAPSHOT_INDEX_KEY = '_docImageSnapshotIndex';
+const SNAPSHOT_SESSION_PREFIX = '_docImageSnapshot:';
+
+export function sessionSnapshotKey(sessionId) {
+  return SNAPSHOT_SESSION_PREFIX + sessionId;
+}
+
+function storageGetLocal(keys) {
+  return new Promise((resolve) => {
+    let settled = false;
+    const done = (v) => { if (!settled) { settled = true; resolve(v || {}); } };
+    try {
+      const ret = chrome.storage.local.get(keys, done);
+      if (ret && typeof ret.then === 'function') ret.then(done, () => done({}));
+    } catch { done({}); }
+  });
+}
+
+function storageSetLocal(obj) {
+  return new Promise((resolve) => {
+    let settled = false;
+    const done = () => { if (!settled) { settled = true; resolve(); } };
+    try {
+      const ret = chrome.storage.local.set(obj, done);
+      if (ret && typeof ret.then === 'function') ret.then(done, done);
+    } catch { done(); }
+  });
+}
+
+function storageRemoveLocal(keys) {
+  return new Promise((resolve) => {
+    let settled = false;
+    const done = () => { if (!settled) { settled = true; resolve(); } };
+    try {
+      const ret = typeof chrome.storage.local.remove === 'function' ? chrome.storage.local.remove(keys, done) : null;
+      if (ret && typeof ret.then === 'function') ret.then(done, done);
+      else if (!chrome.storage.local.remove) {
+        // 测试桩未提供 remove 时退回写 undefined 语义（真实环境 full API 始终有 remove）
+        const patch = {};
+        for (const k of [].concat(keys)) patch[k] = undefined;
+        chrome.storage.local.set(patch, done);
+      }
+    } catch { done(); }
+  });
+}
+
+// 写入串行队列：避免多会话并发发送时 read-modify-write 互相覆盖快照
+let snapshotWriteChain = Promise.resolve();
+function enqueueSnapshotWrite(task) {
+  const run = snapshotWriteChain.then(task, task);
+  snapshotWriteChain = run.catch(() => {});
+  return run;
+}
 
 function snapshotEntryBytes(e) {
-  return e.files.reduce((s, f) => s + (f.imageSource === 'local'
-    ? f.images.reduce((is, im) => is + (im.dataUrl ? dataUrlBytes(im.dataUrl) : 0), 0)
-    : 0), 0);
+  return (e?.files || []).reduce((s, f) => s + ((f.images || []).reduce(
+    (is, im) => is + (im && im.dataUrl ? dataUrlBytes(im.dataUrl) : 0), 0,
+  )), 0);
+}
+
+function hashString(str) {
+  let h = 2166136261;
+  const s = String(str || '');
+  for (let i = 0; i < s.length; i += 1) {
+    h ^= s.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  return `${(h >>> 0).toString(36)}:${s.length}`;
+}
+
+/** 文档内容指纹：同内容重贴复用旧条目与序号，不同内容分配新别名避免旧线索错位 */
+function fileContentSig(images) {
+  const parts = (Array.isArray(images) ? images : []).map((im) => (
+    [im?.index, im?.page ?? '', im?.path || '', hashString(im?.dataUrl || '')].join('/')
+  ));
+  return hashString(parts.join('|'));
+}
+
+function legacyImagesMatch(prevImages, freshImages) {
+  if (!Array.isArray(prevImages) || prevImages.length !== freshImages.length) return false;
+  for (let i = 0; i < prevImages.length; i += 1) {
+    const a = prevImages[i];
+    const b = freshImages[i];
+    if (!a || !b) return false;
+    if (a.index !== b.index || (a.page ?? null) !== (b.page ?? null)) return false;
+    if ((a.path || '') !== (b.path || '')) return false;
+    if (a.dataUrl && b.dataUrl && a.dataUrl !== b.dataUrl) return false;
+  }
+  return true;
+}
+
+function toSnapshotImages(images) {
+  return (Array.isArray(images) ? images : []).map((im) => {
+    const c = { index: im.index, page: im.page ?? null };
+    if (im.path) c.path = im.path;
+    // 快照存较小副本，避免单文档多图撞 4MB 预算；旧数据没有 snapshotDataUrl 时回落 dataUrl
+    const dataUrl = im.snapshotDataUrl || im.dataUrl;
+    if (dataUrl) c.dataUrl = dataUrl;
+    return c;
+  });
+}
+
+function refreshEntryImages(entry, freshImages) {
+  const byIndex = new Map(freshImages.map((im) => [im.index, im]));
+  const evicted = new Set(Array.isArray(entry.evictedIndexes) ? entry.evictedIndexes : []);
+  entry.images = (entry.images || []).map((old) => {
+    const fresh = byIndex.get(old.index);
+    if (!fresh) return old;
+    if (fresh.dataUrl) {
+      old.dataUrl = fresh.dataUrl;
+      evicted.delete(old.index);
+    }
+    if (fresh.path) old.path = fresh.path;
+    if (fresh.page != null) old.page = fresh.page;
+    return old;
+  });
+  if (evicted.size > 0) entry.evictedIndexes = Array.from(evicted);
+  else delete entry.evictedIndexes;
+}
+
+function markEvicted(fileEntry, index) {
+  if (index == null) return;
+  const list = Array.isArray(fileEntry.evictedIndexes) ? fileEntry.evictedIndexes : (fileEntry.evictedIndexes = []);
+  if (!list.includes(index)) list.push(index);
+}
+
+/** 当前会话超预算时逐张淘汰最旧图片（只删 dataUrl 保留占位与序号），优先保住最近一轮的图 */
+function trimSessionEntryToBudget(entry, budget) {
+  let total = snapshotEntryBytes(entry);
+  if (total <= budget) return total;
+  const candidates = [];
+  (entry.files || []).forEach((f, filePos) => {
+    const age = Number.isFinite(f?.updatedAt) ? f.updatedAt : filePos;
+    (f?.images || []).forEach((im, imgPos) => {
+      if (im && im.dataUrl) candidates.push({ f, im, age, filePos, imgPos });
+    });
+  });
+  candidates.sort((a, b) => (a.age - b.age) || (a.filePos - b.filePos) || (a.imgPos - b.imgPos));
+  for (const c of candidates) {
+    if (total <= budget) break;
+    total -= dataUrlBytes(c.im.dataUrl);
+    delete c.im.dataUrl;
+    markEvicted(c.f, c.im.index);
+  }
+  return Math.max(0, total);
+}
+
+async function migrateLegacySnapshots() {
+  const got = await storageGetLocal([SNAPSHOT_KEY, SNAPSHOT_INDEX_KEY]);
+  const legacy = got[SNAPSHOT_KEY];
+  const index = { ...(got[SNAPSHOT_INDEX_KEY] || {}) };
+  if (!legacy || typeof legacy !== 'object') return { index, migrated: {} };
+  const ids = Object.keys(legacy);
+  const keys = ids.map((sid) => sessionSnapshotKey(sid));
+  const existingGot = keys.length ? await storageGetLocal(keys) : {};
+  const toSet = {};
+  const migrated = {};
+  const now = Date.now();
+  for (const sid of ids) {
+    const raw = legacy[sid];
+    if (!raw || typeof raw !== 'object') continue;
+    const key = sessionSnapshotKey(sid);
+    if (existingGot[key]) {
+      if (!index[sid]) index[sid] = { updatedAt: raw.updatedAt || 0, bytes: snapshotEntryBytes(existingGot[key]) };
+      continue;
+    }
+    const entry = { updatedAt: raw.updatedAt || now, files: Array.isArray(raw.files) ? raw.files : [] };
+    toSet[key] = entry;
+    migrated[sid] = entry;
+    index[sid] = { updatedAt: entry.updatedAt, bytes: snapshotEntryBytes(entry) };
+  }
+  if (Object.keys(toSet).length) await storageSetLocal(toSet);
+  await storageRemoveLocal([SNAPSHOT_KEY]);
+  return { index, migrated };
 }
 
 /** 对话贴图在中转快照里的伪文件名：read_image(file="chat-images", image=N) 取第 N 张。 */
@@ -617,81 +792,139 @@ export function stripChatImageHint(text) {
 }
 
 /**
- * 发送前写入 session 级图片快照；超预算从最旧 session 起淘汰，
- * 仅剩当前 session 仍超时剥除 dataUrl 保留清单。
- * @returns {Promise<{chatStart:number, chatCount:number}>} 本条消息贴图的真实序号区间（供线索使用）
+ * 发送前写入 session 级图片快照。
+ * 超预算先淘汰最旧的其他会话；仅剩当前会话仍超时逐张淘汰最旧图片（保留占位与序号，
+ * 供 read_image 区分「已清理」而非误报越界），最近一轮的图优先保留。
+ * 同名文档不同内容会给新条目分配唯一别名（name#2…），避免旧消息里的 image=N 指到新文件。
+ * @returns {Promise<{chatStart:number, chatCount:number, aliases?:Record<string,string>}>}
+ *   本条消息贴图的真实序号区间，以及被改名文档的原名→快照别名映射（仅存在冲突时返回）
  */
-export async function saveDocImageSnapshot(sessionId, attachedFiles, attachedImages = []) {
-  const store0 = await new Promise((r) => chrome.storage.local.get([SNAPSHOT_KEY], r));
-  const snap = store0[SNAPSHOT_KEY] || {};
+async function saveDocImageSnapshotUnlocked(sessionId, attachedFiles, attachedImages = []) {
+  const curKey = sessionSnapshotKey(sessionId);
+  const got = await storageGetLocal([SNAPSHOT_KEY, SNAPSHOT_INDEX_KEY, curKey]);
+  let index = got[SNAPSHOT_INDEX_KEY] || {};
+  let sessionEntry = got[curKey] || null;
+  if (got[SNAPSHOT_KEY]) {
+    const mig = await migrateLegacySnapshots();
+    index = mig.index;
+    if (!sessionEntry && mig.migrated[sessionId]) sessionEntry = mig.migrated[sessionId];
+  }
+  const now = Date.now();
   const withImages = (attachedFiles || []).filter((f) => f.status === 'done' && (f.images || []).length > 0);
   // 对话贴图复用同一份中转快照：read_image 来源二按文件名查表，贴图挂一条伪文件即可，
   // 不给工具加第三个参数（file + image 既有契约原样生效）。
   // 序号必须跨消息单调递增：历史里每条消息的线索（[对话图片 3-4 / chat-images]）是永久的，
   // 若每次发送都从 1 重排并整份替换，旧线索就会指向新图 —— 模型「重看第 1 张」拿到的是别的图。
-  const prevFiles = Array.isArray(snap[sessionId]?.files) ? snap[sessionId].files : [];
+  const prevFiles = Array.isArray(sessionEntry?.files) ? sessionEntry.files : [];
   const prevChat = prevFiles.find((f) => f.name === CHAT_IMAGE_FILE);
   const prevChatImages = Array.isArray(prevChat?.images) ? prevChat.images : [];
+  const prevChatEvicted = Array.isArray(prevChat?.evictedIndexes) ? prevChat.evictedIndexes.slice() : [];
   const nextIndex = prevChatImages.reduce((m, im) => Math.max(m, Number(im.index) || 0), 0) + 1;
   const chatImages = normalizeChatImageSnapshot(attachedImages, nextIndex);
-  // 超上限丢最旧，但不重排留下的序号：重排等于篡改历史线索。
+  // 超上限丢最旧，但不重排留下的序号：重排等于篡改历史线索；被丢弃的序号记账供精确报错。
   const mergedChat = [...prevChatImages, ...chatImages];
   const chatCap = VISION_CONSTANTS.MAX_CHAT_IMAGE_SNAPSHOT;
+  const droppedByCap = mergedChat.length > chatCap ? mergedChat.slice(0, mergedChat.length - chatCap) : [];
   const keptChat = mergedChat.length > chatCap ? mergedChat.slice(mergedChat.length - chatCap) : mergedChat;
+  const chatEvicted = Array.from(new Set([...prevChatEvicted, ...droppedByCap.map((im) => im.index)])).slice(-200);
   const chatRange = chatImages.length > 0
     ? { chatStart: chatImages[0].index, chatCount: chatImages.length }
     : { chatStart: 0, chatCount: 0 };
+
   // 文档图同样跨消息累加：一条纯文本的追问不能把上一条消息里 [文档图片 …] 的线索指向空表。
-  // 同名文件以本轮为准（用户重新上传了同一份），超过上限丢最旧的几份。
-  const roundNames = new Set(withImages.map((f) => f.name));
-  const keptDocs = prevFiles.filter((f) => (
-    f && f.name !== CHAT_IMAGE_FILE && Array.isArray(f.images) && !roundNames.has(f.name)
-  ));
-  const docFiles = [...keptDocs, ...withImages].slice(-VISION_CONSTANTS.MAX_SESSION_DOC_FILES);
-  if (docFiles.length === 0 && keptChat.length === 0) {
-    delete snap[sessionId];
-  } else {
-    const snapshotFiles = docFiles.map((f) => ({
-      name: f.name,
+  // 同名同内容（重贴同一份）复用条目与序号；同名不同内容保留旧条目，新条目用唯一别名，避免错位。
+  const prevDocs = prevFiles.filter((f) => f && f.name !== CHAT_IMAGE_FILE && Array.isArray(f.images));
+  const takenNames = new Set(prevDocs.map((f) => f.name));
+  const aliases = {};
+  const roundDocs = [];
+  for (const f of withImages) {
+    const images = toSnapshotImages(f.images);
+    const sig = fileContentSig(images);
+    const same = [...prevDocs, ...roundDocs].find((d) => (
+      d.name === f.name && (d.contentSig ? d.contentSig === sig : legacyImagesMatch(d.images, images))
+    ));
+    if (same) {
+      refreshEntryImages(same, images);
+      same.updatedAt = now;
+      continue;
+    }
+    let name = f.name;
+    if (takenNames.has(name)) {
+      let n = 2;
+      while (takenNames.has(`${f.name}#${n}`)) n += 1;
+      name = `${f.name}#${n}`;
+      aliases[f.name] = name;
+    }
+    takenNames.add(name);
+    roundDocs.push({
+      name,
       imageSource: f.imageSource,
-      images: f.images.map((im) => {
-        const c = { index: im.index, page: im.page ?? null };
-        if (im.path) c.path = im.path;
-        if (im.dataUrl) c.dataUrl = im.dataUrl;
-        return c;
-      }),
-    }));
+      updatedAt: now,
+      contentSig: sig,
+      images,
+    });
+  }
+  const docFiles = [...prevDocs, ...roundDocs].slice(-VISION_CONSTANTS.MAX_SESSION_DOC_FILES);
+
+  let newEntry = null;
+  if (docFiles.length > 0 || keptChat.length > 0) {
+    const snapshotFiles = docFiles;
     // 本轮没有新贴图也要留住之前的：否则上一条消息的线索会指向空表（重读直接失败）
     if (keptChat.length > 0) {
-      snapshotFiles.push({ name: CHAT_IMAGE_FILE, imageSource: 'local', images: keptChat });
+      const chatEntry = { name: CHAT_IMAGE_FILE, imageSource: 'local', updatedAt: now, images: keptChat };
+      if (chatEvicted.length > 0) chatEntry.evictedIndexes = chatEvicted;
+      snapshotFiles.push(chatEntry);
     }
-    snap[sessionId] = {
-      updatedAt: Date.now(),
-      files: snapshotFiles,
-    };
-    const total = () => Object.values(snap).reduce((s, e) => s + snapshotEntryBytes(e), 0);
-    while (total() > VISION_CONSTANTS.SNAPSHOT_BUDGET && Object.keys(snap).length > 1) {
-      const oldest = Object.entries(snap)
-        .filter(([k]) => k !== sessionId)
-        .sort((a, b) => a[1].updatedAt - b[1].updatedAt)[0];
-      if (!oldest) break;
-      delete snap[oldest[0]];
-    }
-    if (total() > VISION_CONSTANTS.SNAPSHOT_BUDGET && snap[sessionId]) {
-      snap[sessionId].files.forEach((f) => {
-        if (f.imageSource === 'local') f.images.forEach((im) => { delete im.dataUrl; });
-      });
-    }
+    newEntry = { updatedAt: now, files: snapshotFiles };
   }
-  await new Promise((r) => chrome.storage.local.set({ [SNAPSHOT_KEY]: snap }, r));
-  return chatRange;
+
+  const others = Object.entries(index)
+    .filter(([sid]) => sid !== sessionId)
+    .map(([sid, meta]) => ({ sid, updatedAt: Number(meta?.updatedAt) || 0, bytes: Number(meta?.bytes) || 0 }));
+  let selfBytes = newEntry ? snapshotEntryBytes(newEntry) : 0;
+  const sumOthers = () => others.reduce((s, o) => s + o.bytes, 0);
+  while (newEntry && selfBytes + sumOthers() > VISION_CONSTANTS.SNAPSHOT_BUDGET && others.length > 0) {
+    others.sort((a, b) => a.updatedAt - b.updatedAt);
+    const oldest = others.shift();
+    await storageRemoveLocal([sessionSnapshotKey(oldest.sid)]);
+    delete index[oldest.sid];
+  }
+  if (newEntry && selfBytes > VISION_CONSTANTS.SNAPSHOT_BUDGET) {
+    selfBytes = trimSessionEntryToBudget(newEntry, VISION_CONSTANTS.SNAPSHOT_BUDGET);
+  }
+
+  if (!newEntry) {
+    delete index[sessionId];
+    await storageRemoveLocal([curKey]);
+    await storageSetLocal({ [SNAPSHOT_INDEX_KEY]: index });
+  } else {
+    index[sessionId] = { updatedAt: now, bytes: selfBytes };
+    await storageSetLocal({ [curKey]: newEntry, [SNAPSHOT_INDEX_KEY]: index });
+  }
+  return Object.keys(aliases).length > 0 ? { ...chatRange, aliases } : chatRange;
 }
 
-export async function removeDocImageSnapshot(sessionId) {
-  const store0 = await new Promise((r) => chrome.storage.local.get([SNAPSHOT_KEY], r));
-  const snap = store0[SNAPSHOT_KEY] || {};
-  if (snap[sessionId]) {
-    delete snap[sessionId];
-    await new Promise((r) => chrome.storage.local.set({ [SNAPSHOT_KEY]: snap }, r));
-  }
+export function saveDocImageSnapshot(sessionId, attachedFiles, attachedImages = []) {
+  return enqueueSnapshotWrite(() => saveDocImageSnapshotUnlocked(sessionId, attachedFiles, attachedImages));
+}
+
+export function removeDocImageSnapshot(sessionId) {
+  return enqueueSnapshotWrite(async () => {
+    const curKey = sessionSnapshotKey(sessionId);
+    const got = await storageGetLocal([SNAPSHOT_KEY, SNAPSHOT_INDEX_KEY, curKey]);
+    const index = { ...(got[SNAPSHOT_INDEX_KEY] || {}) };
+    const touchedIndex = !!index[sessionId] || !!got[curKey];
+    if (index[sessionId]) delete index[sessionId];
+    if (touchedIndex) {
+      await storageRemoveLocal([curKey]);
+      await storageSetLocal({ [SNAPSHOT_INDEX_KEY]: index });
+    }
+    const legacy = got[SNAPSHOT_KEY];
+    if (legacy && typeof legacy === 'object' && legacy[sessionId]) {
+      const nextLegacy = { ...legacy };
+      delete nextLegacy[sessionId];
+      if (Object.keys(nextLegacy).length === 0) await storageRemoveLocal([SNAPSHOT_KEY]);
+      else await storageSetLocal({ [SNAPSHOT_KEY]: nextLegacy });
+    }
+  });
 }

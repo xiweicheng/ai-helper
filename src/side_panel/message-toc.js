@@ -475,6 +475,7 @@ export function showMessageToc(messageDiv, headings) {
   const fsBtn = createFullscreenButton('message-toc-lock');
   lockBtn.before(fsBtn);
   const syncFsBtn = bindFullscreenButton(fsBtn, panel, {
+    headerEl: panel.querySelector('.message-toc-header'),
     onToggle: (on) => {
       if (on) {
         tocFullscreenMsg = messageDiv;

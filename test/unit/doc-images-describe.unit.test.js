@@ -7,14 +7,16 @@ globalThis.chrome = {
     local: {
       get: vi.fn((keys, cb) => { const out = {}; for (const k of [].concat(keys)) { if (store[k] !== undefined) out[k] = store[k]; } cb(out); }),
       set: vi.fn((obj, cb) => { Object.assign(store, obj); if (cb) cb(); return Promise.resolve(); }),
+      remove: vi.fn((keys, cb) => { for (const k of [].concat(keys)) delete store[k]; if (cb) cb(); return Promise.resolve(); }),
     },
   },
   runtime: { getURL: (p) => p },
 };
 globalThis.fetch = vi.fn();
 
-const { describeImages, buildImageBlock, buildPreviewStatusText, buildPreviewCompactText, saveDocImageSnapshot, removeDocImageSnapshot, compressForVision, VISION_CONSTANTS, CHAT_IMAGE_FILE, normalizeChatImageSnapshot, buildChatImageHint, stripChatImageHint } = await import('../../src/side_panel/doc-images.js');
+const { describeImages, buildImageBlock, buildPreviewStatusText, buildPreviewCompactText, saveDocImageSnapshot, removeDocImageSnapshot, compressForVision, VISION_CONSTANTS, CHAT_IMAGE_FILE, normalizeChatImageSnapshot, buildChatImageHint, stripChatImageHint, sessionSnapshotKey } = await import('../../src/side_panel/doc-images.js');
 const { setLanguage } = await import('../../src/shared/i18n.js');
+const snapOf = (sessionId) => store[sessionSnapshotKey(sessionId)];
 
 beforeEach(() => {
   setLanguage('zh', false);
@@ -138,21 +140,36 @@ describe('buildImageBlock', () => {
 });
 
 describe('saveDocImageSnapshot / removeDocImageSnapshot', () => {
-  it('agent 来源只存清单，local 来源存 dataUrl', async () => {
+  it('agent 来源只存清单，local 来源存 dataUrl；按会话独立 key + 索引 key 落盘', async () => {
     await saveDocImageSnapshot('s1', [
       { status: 'done', name: 'a.docx', imageSource: 'agent', images: [{ index: 1, page: null, path: '/ws/_attachments/a/img-1.png' }] },
       { status: 'done', name: 'b.pdf', imageSource: 'local', images: [{ index: 1, page: 2, dataUrl: 'data:image/png;base64,AAAA' }] },
     ]);
-    const snap = store._docImageSnapshot.s1;
+    const snap = snapOf('s1');
     expect(snap.files[0].images[0].dataUrl).toBeUndefined();
     expect(snap.files[0].images[0].path).toBe('/ws/_attachments/a/img-1.png');
     expect(snap.files[1].images[0].dataUrl).toContain('base64');
+    expect(store._docImageSnapshotIndex.s1).toBeDefined();
+    expect(store._docImageSnapshot).toBeUndefined();
   });
 
-  it('本次无图 → 清除该 session 旧快照', async () => {
+  it('历史贴图副本优先用 snapshotDataUrl（更小），缺失时回落 dataUrl', async () => {
+    await saveDocImageSnapshot('s1b', [
+      { status: 'done', name: 'a.pdf', imageSource: 'local', images: [
+        { index: 1, page: 1, dataUrl: 'data:image/png;base64,BIG', snapshotDataUrl: 'data:image/jpeg;base64,SMALL' },
+        { index: 2, page: 2, dataUrl: 'data:image/png;base64,RAW' },
+      ] },
+    ]);
+    const imgs = snapOf('s1b').files[0].images;
+    expect(imgs[0].dataUrl).toBe('data:image/jpeg;base64,SMALL');
+    expect(imgs[1].dataUrl).toBe('data:image/png;base64,RAW');
+  });
+
+  it('本次无图 → 清除该 session 旧快照（含旧版单 key 迁移）', async () => {
     store._docImageSnapshot = { s2: { updatedAt: 1, files: [] } };
     await saveDocImageSnapshot('s2', []);
-    expect(store._docImageSnapshot.s2).toBeUndefined();
+    expect(snapOf('s2')).toBeUndefined();
+    expect(store._docImageSnapshot).toBeUndefined();
   });
 
   it('超 SNAPSHOT_BUDGET 从最旧 session 起淘汰，当前 session 保留', async () => {
@@ -160,18 +177,57 @@ describe('saveDocImageSnapshot / removeDocImageSnapshot', () => {
     const big = 'data:image/png;base64,' + 'A'.repeat(3200000);
     store._docImageSnapshot = { old: { updatedAt: 1, files: [{ name: 'o.pdf', imageSource: 'local', images: [{ index: 1, dataUrl: big }] }] } };
     await saveDocImageSnapshot('new1', [{ status: 'done', name: 'n.docx', imageSource: 'local', images: [{ index: 1, dataUrl: big }] }]);
-    expect(store._docImageSnapshot.old).toBeUndefined();
-    expect(store._docImageSnapshot.new1).toBeDefined();
-    expect(store._docImageSnapshot.new1.files[0].images[0].dataUrl).toBeDefined();
+    expect(snapOf('old')).toBeUndefined();
+    expect(store._docImageSnapshotIndex.old).toBeUndefined();
+    expect(snapOf('new1')).toBeDefined();
+    expect(snapOf('new1').files[0].images[0].dataUrl).toBeDefined();
   });
 
-  it('仅剩当前 session 且仍超预算 → 剥除 dataUrl 保留清单', async () => {
+  it('仅剩当前 session 且仍超预算 → 逐张淘汰最旧并记账 evictedIndexes，保留元信息', async () => {
     const huge = 'data:image/png;base64,' + 'A'.repeat(6400000); // ≈4.8MB 单 session 超预算
     await saveDocImageSnapshot('solo', [{ status: 'done', name: 'x.pdf', imageSource: 'local', images: [{ index: 1, page: 1, dataUrl: huge }] }]);
-    const im = store._docImageSnapshot.solo.files[0].images[0];
+    const f = snapOf('solo').files[0];
+    const im = f.images[0];
     expect(im.dataUrl).toBeUndefined();
     expect(im.index).toBe(1);
     expect(im.page).toBe(1);
+    expect(f.evictedIndexes).toContain(1);
+  });
+
+  it('当前会话超预算时逐张淘汰最旧图片，保留最近一轮可读图', async () => {
+    const big = (c) => 'data:image/png;base64,' + c.repeat(2800000); // 单张 ≈2.1MB
+    await saveDocImageSnapshot('trim1', [
+      { status: 'done', name: 'old.pdf', imageSource: 'local', images: [{ index: 1, page: 1, dataUrl: big('A') }] },
+    ]);
+    await saveDocImageSnapshot('trim1', [
+      { status: 'done', name: 'new.pdf', imageSource: 'local', images: [{ index: 1, page: 1, dataUrl: big('B') }] },
+    ]);
+    const files = snapOf('trim1').files;
+    const oldF = files.find((f) => f.name === 'old.pdf');
+    const newF = files.find((f) => f.name === 'new.pdf');
+    expect(oldF.images[0].dataUrl).toBeUndefined();
+    expect(oldF.evictedIndexes).toContain(1);
+    expect(newF.images[0].dataUrl).toBeDefined();
+  });
+
+  it('旧版单 key 快照写入时迁移到按会话 key，并清理旧 key', async () => {
+    store._docImageSnapshot = {
+      legacy: { updatedAt: 1, files: [{ name: 'l.pdf', imageSource: 'local', images: [{ index: 1, page: 1, dataUrl: 'data:image/png;base64,L' }] }] },
+    };
+    await saveDocImageSnapshot('m1', [], []);
+    expect(store._docImageSnapshot).toBeUndefined();
+    expect(snapOf('legacy')).toBeDefined();
+    expect(store._docImageSnapshotIndex.legacy).toBeDefined();
+    expect(snapOf('m1')).toBeUndefined();
+  });
+
+  it('并发保存两个会话串行落盘，不互相覆盖', async () => {
+    await Promise.all([
+      saveDocImageSnapshot('p1', [{ status: 'done', name: 'a.pdf', imageSource: 'local', images: [{ index: 1, dataUrl: 'data:image/png;base64,1' }] }]),
+      saveDocImageSnapshot('p2', [{ status: 'done', name: 'b.pdf', imageSource: 'local', images: [{ index: 1, dataUrl: 'data:image/png;base64,2' }] }]),
+    ]);
+    expect(snapOf('p1').files[0].name).toBe('a.pdf');
+    expect(snapOf('p2').files[0].name).toBe('b.pdf');
   });
 
   it('removeDocImageSnapshot 删除指定 session', async () => {
@@ -179,6 +235,13 @@ describe('saveDocImageSnapshot / removeDocImageSnapshot', () => {
     await removeDocImageSnapshot('s3');
     expect(store._docImageSnapshot.s3).toBeUndefined();
     expect(store._docImageSnapshot.s4).toBeDefined();
+  });
+
+  it('removeDocImageSnapshot 清理按会话 key 与索引', async () => {
+    await saveDocImageSnapshot('rm1', [{ status: 'done', name: 'a.pdf', imageSource: 'local', images: [{ index: 1, dataUrl: 'data:image/png;base64,X' }] }]);
+    await removeDocImageSnapshot('rm1');
+    expect(snapOf('rm1')).toBeUndefined();
+    expect(store._docImageSnapshotIndex.rm1).toBeUndefined();
   });
 });
 
@@ -243,7 +306,7 @@ describe('对话贴图快照（chat-images 伪文件）', () => {
       { originalUrl: 'data:image/png;base64,ORIG1', compressedUrl: 'data:image/jpeg;base64,C1' },
       { originalUrl: 'data:image/png;base64,ORIG2' },
     ]);
-    const files = store._docImageSnapshot.c1.files;
+    const files = snapOf('c1').files;
     expect(files).toHaveLength(1);
     expect(files[0].name).toBe(CHAT_IMAGE_FILE);
     expect(files[0].name).toBe('chat-images');
@@ -256,7 +319,7 @@ describe('对话贴图快照（chat-images 伪文件）', () => {
     await saveDocImageSnapshot('c2',
       [{ status: 'done', name: 'a.docx', imageSource: 'local', images: [{ index: 1, dataUrl: 'data:image/png;base64,D' }] }],
       [{ compressedUrl: 'data:image/jpeg;base64,C1' }]);
-    expect(store._docImageSnapshot.c2.files.map((f) => f.name)).toEqual(['a.docx', 'chat-images']);
+    expect(snapOf('c2').files.map((f) => f.name)).toEqual(['a.docx', 'chat-images']);
   });
 
   it('先过滤后编号：无图源的占位项不占序号（否则线索区间与快照对不上）', async () => {
@@ -268,7 +331,7 @@ describe('对话贴图快照（chat-images 伪文件）', () => {
     await saveDocImageSnapshot('c6', [], [{ compressedUrl: 'data:image/jpeg;base64,A' }]);
     const range = await saveDocImageSnapshot('c6', [], [{ compressedUrl: 'data:image/jpeg;base64,B' }]);
     expect(range).toEqual({ chatStart: 2, chatCount: 1 });
-    const images = store._docImageSnapshot.c6.files.find((f) => f.name === CHAT_IMAGE_FILE).images;
+    const images = snapOf('c6').files.find((f) => f.name === CHAT_IMAGE_FILE).images;
     expect(images).toEqual([
       { index: 1, dataUrl: 'data:image/jpeg;base64,A' },
       { index: 2, dataUrl: 'data:image/jpeg;base64,B' },
@@ -279,7 +342,7 @@ describe('对话贴图快照（chat-images 伪文件）', () => {
     await saveDocImageSnapshot('c7', [], [{ compressedUrl: 'data:image/jpeg;base64,A' }]);
     const range = await saveDocImageSnapshot('c7', [], []);
     expect(range).toEqual({ chatStart: 0, chatCount: 0 });
-    expect(store._docImageSnapshot.c7.files[0].images).toHaveLength(1);
+    expect(snapOf('c7').files[0].images).toHaveLength(1);
   });
 
   it('超上限丢最旧但不重排序号（重排等于篡改历史线索）', async () => {
@@ -288,7 +351,7 @@ describe('对话贴图快照（chat-images 伪文件）', () => {
       await saveDocImageSnapshot('c8', [], [{ compressedUrl: `data:image/jpeg;base64,${i}` }]);
     }
     await saveDocImageSnapshot('c8', [], [{ compressedUrl: 'data:image/jpeg;base64,NEW' }]);
-    const images = store._docImageSnapshot.c8.files[0].images;
+    const images = snapOf('c8').files[0].images;
     expect(images).toHaveLength(cap);
     expect(images[0].index).toBe(2);
     expect(images[images.length - 1]).toEqual({ index: cap + 1, dataUrl: 'data:image/jpeg;base64,NEW' });
@@ -297,7 +360,7 @@ describe('对话贴图快照（chat-images 伪文件）', () => {
   it('超过上限只保留前 N 张，序号连续且与消息顺序一致', async () => {
     const many = Array.from({ length: VISION_CONSTANTS.MAX_CHAT_IMAGE_SNAPSHOT + 3 }, (_, i) => ({ compressedUrl: `data:image/jpeg;base64,C${i}` }));
     await saveDocImageSnapshot('c4', [], many);
-    const images = store._docImageSnapshot.c4.files[0].images;
+    const images = snapOf('c4').files[0].images;
     expect(images).toHaveLength(VISION_CONSTANTS.MAX_CHAT_IMAGE_SNAPSHOT);
     expect(images[images.length - 1].index).toBe(VISION_CONSTANTS.MAX_CHAT_IMAGE_SNAPSHOT);
   });
@@ -305,23 +368,35 @@ describe('对话贴图快照（chat-images 伪文件）', () => {
   it('既无文档图也无贴图 → 清掉该 session（不留下空快照）', async () => {
     store._docImageSnapshot = { c5: { updatedAt: 1, files: [] } };
     await saveDocImageSnapshot('c5', [], []);
-    expect(store._docImageSnapshot.c5).toBeUndefined();
+    expect(snapOf('c5')).toBeUndefined();
   });
 
   it('后续纯文本消息不会清掉上一轮的文档图（旧线索仍能重读）', async () => {
     await saveDocImageSnapshot('d1', [{ status: 'done', name: 'r.pdf', imageSource: 'local', images: [{ index: 1, page: 1, dataUrl: 'data:image/png;base64,A' }] }]);
     await saveDocImageSnapshot('d1', [], []);
-    const files = store._docImageSnapshot.d1.files;
+    const files = snapOf('d1').files;
     expect(files.map((f) => f.name)).toEqual(['r.pdf']);
     expect(files[0].images[0].dataUrl).toBe('data:image/png;base64,A');
   });
 
-  it('同名重新上传以本轮为准，不产生重复条目', async () => {
+  it('同名不同内容：旧条目保留、新条目分配别名并返回映射，避免旧线索错位', async () => {
     await saveDocImageSnapshot('d2', [{ status: 'done', name: 'r.pdf', imageSource: 'local', images: [{ index: 1, page: 1, dataUrl: 'data:image/png;base64,OLD' }] }]);
-    await saveDocImageSnapshot('d2', [{ status: 'done', name: 'r.pdf', imageSource: 'local', images: [{ index: 1, page: 2, dataUrl: 'data:image/png;base64,NEW' }] }]);
-    const files = store._docImageSnapshot.d2.files;
+    const range = await saveDocImageSnapshot('d2', [{ status: 'done', name: 'r.pdf', imageSource: 'local', images: [{ index: 1, page: 2, dataUrl: 'data:image/png;base64,NEW' }] }]);
+    const files = snapOf('d2').files;
+    expect(files.map((f) => f.name)).toEqual(['r.pdf', 'r.pdf#2']);
+    expect(files[0].images[0].dataUrl).toBe('data:image/png;base64,OLD');
+    expect(files[1].images[0].dataUrl).toBe('data:image/png;base64,NEW');
+    expect(range.aliases).toEqual({ 'r.pdf': 'r.pdf#2' });
+  });
+
+  it('同名同内容重贴：复用旧条目与序号，不产生重复条目', async () => {
+    const file = { status: 'done', name: 'r.pdf', imageSource: 'local', images: [{ index: 1, page: 1, dataUrl: 'data:image/png;base64,SAME' }] };
+    await saveDocImageSnapshot('d2s', [file]);
+    const range = await saveDocImageSnapshot('d2s', [file]);
+    const files = snapOf('d2s').files;
     expect(files.map((f) => f.name)).toEqual(['r.pdf']);
-    expect(files[0].images[0].dataUrl).toBe('data:image/png;base64,NEW');
+    expect(files[0].images[0].dataUrl).toBe('data:image/png;base64,SAME');
+    expect(range.aliases).toBeUndefined();
   });
 
   it('会话内文档图条目有上限，超了丢最旧的', async () => {
@@ -330,7 +405,7 @@ describe('对话贴图快照（chat-images 伪文件）', () => {
       await saveDocImageSnapshot('d3', [{ status: 'done', name: `f${i}.pdf`, imageSource: 'agent', images: [{ index: 1, path: `/ws/${i}.png` }] }]);
     }
     await saveDocImageSnapshot('d3', [{ status: 'done', name: 'new.pdf', imageSource: 'agent', images: [{ index: 1, path: '/ws/new.png' }] }]);
-    const names = store._docImageSnapshot.d3.files.map((f) => f.name);
+    const names = snapOf('d3').files.map((f) => f.name);
     expect(names).toHaveLength(cap);
     expect(names[0]).toBe('f2.pdf');
     expect(names[names.length - 1]).toBe('new.pdf');

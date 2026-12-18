@@ -368,6 +368,7 @@ function bindEvents() {
   const fsBtn = createFullscreenButton('terminal-panel-close-btn');
   dom.closeBtn.before(fsBtn);
   bindFullscreenButton(fsBtn, dom.panel, {
+    headerEl: dom.panel.querySelector('.terminal-panel-header'),
     onToggle: (on) => {
       if (!on) {
         clampPanelToViewport(dom.panel);
