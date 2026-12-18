@@ -154,6 +154,7 @@ describe('executeDebugPage 参数与环境校验', () => {
     ['evaluate', { expression: '1+1' }],
     ['input', { inputType: 'click', x: 1, y: 1 }],
     ['network', { networkMode: 'collect' }],
+    ['console', { consoleMode: 'collect' }],
     ['screenshot', {}],
     ['emulate', { emulateTarget: 'reset' }],
   ])('未 attach 直接调 %s 返回 notAttached 引导', async (action, extra) => {
@@ -708,6 +709,178 @@ describe('network 网络录制', () => {
     const res = await run({ action: 'network', networkMode: 'collect' });
     expect(res.success).toBe(true);
     expect(res.content).toContain('没有新的网络请求');
+  });
+});
+
+// ───────────────────────── console ─────────────────────────
+
+describe('console 控制台录制', () => {
+  beforeEach(attachTab);
+
+  function emitConsole(type, ...args) {
+    const listener = boundEventListeners[0];
+    listener({ tabId: 1 }, 'Runtime.consoleAPICalled', {
+      type,
+      args,
+      timestamp: 3000,
+      stackTrace: {
+        callFrames: [{ functionName: 'onClick', url: 'https://example.com/app.js', lineNumber: 14, columnNumber: 2 }],
+      },
+    });
+  }
+
+  function emitException(description) {
+    const listener = boundEventListeners[0];
+    listener({ tabId: 1 }, 'Runtime.exceptionThrown', {
+      timestamp: 4000,
+      exceptionDetails: {
+        text: 'Uncaught',
+        exception: { description },
+        url: 'https://example.com/app.js',
+        lineNumber: 20,
+        columnNumber: 6,
+      },
+    });
+  }
+
+  function parseJsonPayload(content) {
+    return JSON.parse(content.slice(content.indexOf('[')));
+  }
+
+  test('缺 consoleMode 返回失败', async () => {
+    const res = await run({ action: 'console' });
+    expect(res.success).toBe(false);
+    expect(res.content).toContain('consoleMode');
+  });
+
+  test('console 非法 consoleMode 使用专属文案', async () => {
+    const res = await run({ action: 'console', consoleMode: 'restart' });
+    expect(res.success).toBe(false);
+    expect(res.content).toContain('不支持的 consoleMode');
+    expect(res.content).toContain('restart');
+  });
+
+  test('start 后未操作即 collect 返回空缓冲提示', async () => {
+    expect((await run({ action: 'console', consoleMode: 'start' })).success).toBe(true);
+    const res = await run({ action: 'console', consoleMode: 'collect' });
+    expect(res.success).toBe(true);
+    expect(res.content).toContain('没有新的输出');
+  });
+
+  test('录制到 Console 输出后 collect 返回含文本/级别/位置的 JSON，且为 drain 语义', async () => {
+    await run({ action: 'console', consoleMode: 'start' });
+    emitConsole('log', { type: 'string', value: 'hello' }, { type: 'number', value: 42 });
+    const res = await run({ action: 'console', consoleMode: 'collect' });
+    expect(res.success).toBe(true);
+    const parsed = parseJsonPayload(res.content);
+    expect(parsed).toHaveLength(1);
+    expect(parsed[0]).toMatchObject({
+      type: 'log',
+      level: 'log',
+      text: 'hello 42',
+      url: 'https://example.com/app.js',
+      line: 15,
+      column: 3,
+      functionName: 'onClick',
+    });
+    // 第二次 collect 应为空（已 drain）
+    const again = await run({ action: 'console', consoleMode: 'collect' });
+    expect(again.content).toContain('没有新的输出');
+  });
+
+  test('warning / error 输出级别归一并保留原始 type', async () => {
+    await run({ action: 'console', consoleMode: 'start' });
+    emitConsole('warning', { type: 'string', value: 'careful' });
+    emitConsole('error', { type: 'string', value: 'boom' });
+    const res = await run({ action: 'console', consoleMode: 'collect' });
+    const parsed = parseJsonPayload(res.content);
+    expect(parsed[0]).toMatchObject({ type: 'warning', level: 'warn', text: 'careful' });
+    expect(parsed[1]).toMatchObject({ type: 'error', level: 'error', text: 'boom' });
+  });
+
+  test('未捕获异常（exceptionThrown）被录制为 exception 条目', async () => {
+    await run({ action: 'console', consoleMode: 'start' });
+    emitException('TypeError: x is not a function');
+    const res = await run({ action: 'console', consoleMode: 'collect' });
+    const parsed = parseJsonPayload(res.content);
+    expect(parsed).toHaveLength(1);
+    expect(parsed[0]).toMatchObject({
+      type: 'exception',
+      level: 'error',
+      text: 'TypeError: x is not a function',
+      url: 'https://example.com/app.js',
+      line: 21,
+      column: 7,
+    });
+  });
+
+  test('filterText 过滤：大小写不敏感，不匹配的条目不录制', async () => {
+    await run({ action: 'console', consoleMode: 'start', filterText: 'API ERROR' });
+    emitConsole('log', { type: 'string', value: 'api error: 500' });
+    emitConsole('log', { type: 'string', value: 'normal log' });
+    const res = await run({ action: 'console', consoleMode: 'stop' });
+    const parsed = parseJsonPayload(res.content);
+    expect(parsed).toHaveLength(1);
+    expect(parsed[0].text).toContain('500');
+  });
+
+  test('start 带 filterText 时提示包含过滤条件且不留占位符', async () => {
+    const res = await run({ action: 'console', consoleMode: 'start', filterText: 'boom' });
+    expect(res.success).toBe(true);
+    expect(res.content).toContain('过滤: boom');
+    expect(res.content).not.toContain('{filter}');
+  });
+
+  test('stop 返回剩余条目并停止录制，之后事件不再进入缓冲', async () => {
+    await run({ action: 'console', consoleMode: 'start' });
+    emitConsole('log', { type: 'string', value: 'first' });
+    const stopped = await run({ action: 'console', consoleMode: 'stop' });
+    const parsed = parseJsonPayload(stopped.content);
+    expect(parsed).toHaveLength(1);
+    expect(parsed[0].text).toBe('first');
+
+    emitConsole('log', { type: 'string', value: 'after-stop' });
+    const after = await run({ action: 'console', consoleMode: 'collect' });
+    expect(after.content).toContain('没有新的输出');
+  });
+
+  test('stop 空缓冲返回明确提示', async () => {
+    await run({ action: 'console', consoleMode: 'start' });
+    const res = await run({ action: 'console', consoleMode: 'stop' });
+    expect(res.success).toBe(true);
+    expect(res.content).toContain('缓冲区为空');
+  });
+
+  test('重复 start 不会静默丢弃已录制的缓冲', async () => {
+    await run({ action: 'console', consoleMode: 'start' });
+    emitConsole('log', { type: 'string', value: 'before' });
+    await run({ action: 'console', consoleMode: 'start' });
+    emitConsole('log', { type: 'string', value: 'after' });
+    const res = await run({ action: 'console', consoleMode: 'collect' });
+    const parsed = parseJsonPayload(res.content);
+    expect(parsed.map(e => e.text)).toEqual(['before', 'after']);
+  });
+
+  test('超过 200 条上限时淘汰最旧条目', async () => {
+    await run({ action: 'console', consoleMode: 'start' });
+    for (let i = 0; i < 205; i++) {
+      emitConsole('log', { type: 'string', value: `entry-${i}` });
+    }
+    const res = await run({ action: 'console', consoleMode: 'collect' });
+    const parsed = parseJsonPayload(res.content);
+    expect(parsed).toHaveLength(200);
+    expect(parsed[0].text).toBe('entry-5');
+    expect(parsed[199].text).toBe('entry-204');
+  });
+
+  test('未 start 直接 collect 时事件被忽略（返回空缓冲）', async () => {
+    const listener = boundEventListeners[0];
+    listener({ tabId: 1 }, 'Runtime.consoleAPICalled', {
+      type: 'log', args: [{ type: 'string', value: 'ignored' }],
+    });
+    const res = await run({ action: 'console', consoleMode: 'collect' });
+    expect(res.success).toBe(true);
+    expect(res.content).toContain('没有新的输出');
   });
 });
 

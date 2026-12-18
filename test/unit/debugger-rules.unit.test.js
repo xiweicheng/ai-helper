@@ -14,6 +14,12 @@ import {
   shouldFetchBody,
   SKIP_BODY_RESOURCE_TYPES,
   TEXT_BODY_MIME_PREFIXES,
+  MAX_CONSOLE_ARG_CHARS,
+  MAX_CONSOLE_TEXT_LENGTH,
+  formatConsoleArg,
+  consoleLevelOf,
+  buildConsoleEntry,
+  matchesConsoleFilter,
 } from '../../src/background/debugger/debugger-rules.js';
 
 describe('isRestrictedUrl 受限页面判定', () => {
@@ -302,5 +308,160 @@ describe('decodeBase64Utf8', () => {
     const encoded = btoa(unescape(encodeURIComponent(JSON.stringify({ 名称: '测试', ok: true }))));
     const decoded = decodeBase64Utf8(encoded);
     expect(JSON.parse(decoded)).toEqual({ 名称: '测试', ok: true });
+  });
+});
+
+describe('formatConsoleArg RemoteObject 文本化', () => {
+  test('字符串 / 数字 / 布尔 / null / undefined', () => {
+    expect(formatConsoleArg({ type: 'string', value: 'hello' })).toBe('hello');
+    expect(formatConsoleArg({ type: 'number', value: 42 })).toBe('42');
+    expect(formatConsoleArg({ type: 'boolean', value: false })).toBe('false');
+    expect(formatConsoleArg({ type: 'object', value: null })).toBe('null');
+    expect(formatConsoleArg({ type: 'undefined' })).toBe('undefined');
+  });
+
+  test('对象值序列化为 JSON', () => {
+    expect(formatConsoleArg({ type: 'object', value: { a: 1, b: [2, 3] } })).toBe('{"a":1,"b":[2,3]}');
+  });
+
+  test('unserializableValue 优先（NaN / Infinity / -0）', () => {
+    expect(formatConsoleArg({ type: 'number', unserializableValue: 'NaN' })).toBe('NaN');
+    expect(formatConsoleArg({ type: 'number', unserializableValue: 'Infinity' })).toBe('Infinity');
+  });
+
+  test('无 value 时回退 description（数组 / 函数 / Error 等）', () => {
+    expect(formatConsoleArg({ type: 'object', description: 'Array(3)' })).toBe('Array(3)');
+    expect(formatConsoleArg({ type: 'function', description: 'function foo() {}' })).toBe('function foo() {}');
+  });
+
+  test('空值 / 非对象输入不抛异常', () => {
+    expect(formatConsoleArg(null)).toBe('');
+    expect(formatConsoleArg(undefined)).toBe('');
+    expect(formatConsoleArg('raw')).toBe('raw');
+  });
+});
+
+describe('consoleLevelOf 日志级别归一', () => {
+  test.each([
+    ['log', 'log'],
+    ['info', 'info'],
+    ['debug', 'debug'],
+    ['trace', 'debug'],
+    ['warning', 'warn'],
+    ['error', 'error'],
+    ['assert', 'error'],
+    ['table', 'log'],
+  ])('%s → %s', (input, expected) => {
+    expect(consoleLevelOf(input)).toBe(expected);
+  });
+});
+
+describe('buildConsoleEntry Console 事件转换', () => {
+  test('consoleAPICalled：拼接参数文本并提取 1 基源码位置', () => {
+    const entry = buildConsoleEntry('Runtime.consoleAPICalled', {
+      type: 'log',
+      args: [
+        { type: 'string', value: 'user' },
+        { type: 'number', value: 42 },
+        { type: 'object', value: { ok: true } },
+      ],
+      timestamp: 1234.5,
+      stackTrace: {
+        callFrames: [{
+          functionName: 'loadData',
+          url: 'https://example.com/app.js',
+          lineNumber: 9,
+          columnNumber: 4,
+        }],
+      },
+    });
+    expect(entry).toEqual({
+      type: 'log',
+      level: 'log',
+      text: 'user 42 {"ok":true}',
+      timestamp: 1234.5,
+      url: 'https://example.com/app.js',
+      line: 10,
+      column: 5,
+      functionName: 'loadData',
+    });
+  });
+
+  test('warning / error 级别归一', () => {
+    const warn = buildConsoleEntry('Runtime.consoleAPICalled', {
+      type: 'warning', args: [{ type: 'string', value: 'careful' }],
+    });
+    expect(warn.level).toBe('warn');
+    expect(warn.type).toBe('warning');
+
+    const err = buildConsoleEntry('Runtime.consoleAPICalled', {
+      type: 'error', args: [{ type: 'string', value: 'boom' }],
+    });
+    expect(err.level).toBe('error');
+  });
+
+  test('exceptionThrown 转为 exception 条目，优先取 exception.description', () => {
+    const entry = buildConsoleEntry('Runtime.exceptionThrown', {
+      timestamp: 555,
+      exceptionDetails: {
+        text: 'Uncaught',
+        exception: { description: 'TypeError: cannot read x\n    at foo (app.js:1:2)' },
+        url: 'https://example.com/app.js',
+        lineNumber: 0,
+        columnNumber: 15,
+        stackTrace: { callFrames: [{ functionName: 'foo', url: 'https://example.com/app.js', lineNumber: 0, columnNumber: 15 }] },
+      },
+    });
+    expect(entry.type).toBe('exception');
+    expect(entry.level).toBe('error');
+    expect(entry.timestamp).toBe(555);
+    expect(entry.text).toContain('TypeError: cannot read x');
+    expect(entry.url).toBe('https://example.com/app.js');
+    expect(entry.line).toBe(1);
+    expect(entry.column).toBe(16);
+  });
+
+  test('无 stackTrace / 无异常描述时仍返回可读条目', () => {
+    const entry = buildConsoleEntry('Runtime.consoleAPICalled', { type: 'log', args: [] });
+    expect(entry.text).toBe('');
+    expect(entry.url).toBe('');
+    expect(entry.line).toBeNull();
+
+    const exc = buildConsoleEntry('Runtime.exceptionThrown', { exceptionDetails: { text: 'Uncaught Error' } });
+    expect(exc.text).toBe('Uncaught Error');
+    expect(exc.url).toBe('');
+  });
+
+  test('超长参数与超长文本会被截断并附带提示', () => {
+    const longArg = 'x'.repeat(MAX_CONSOLE_ARG_CHARS + 50);
+    const entry = buildConsoleEntry('Runtime.consoleAPICalled', {
+      type: 'log',
+      args: [{ type: 'string', value: longArg }],
+    });
+    expect(entry.text).toContain('truncated');
+    expect(entry.text.length).toBeLessThanOrEqual(MAX_CONSOLE_TEXT_LENGTH + 60);
+
+    const manyArgs = Array.from({ length: 10 }, () => ({ type: 'string', value: 'y'.repeat(900) }));
+    const big = buildConsoleEntry('Runtime.consoleAPICalled', { type: 'log', args: manyArgs });
+    expect(big.text).toContain('truncated');
+    expect(big.text.length).toBeLessThanOrEqual(MAX_CONSOLE_TEXT_LENGTH + 60);
+  });
+
+  test('非 Console 事件返回 null', () => {
+    expect(buildConsoleEntry('Network.requestWillBeSent', {})).toBeNull();
+    expect(buildConsoleEntry('Runtime.executionContextCreated', {})).toBeNull();
+  });
+});
+
+describe('matchesConsoleFilter Console 文本过滤', () => {
+  test('空过滤条件全部保留', () => {
+    expect(matchesConsoleFilter({ text: 'anything' }, '')).toBe(true);
+    expect(matchesConsoleFilter({ text: 'anything' }, undefined)).toBe(true);
+  });
+
+  test('大小写不敏感的子串匹配', () => {
+    expect(matchesConsoleFilter({ text: 'API Error: 500' }, 'api error')).toBe(true);
+    expect(matchesConsoleFilter({ text: 'hello world' }, 'WORLD')).toBe(true);
+    expect(matchesConsoleFilter({ text: 'hello world' }, 'boom')).toBe(false);
   });
 });

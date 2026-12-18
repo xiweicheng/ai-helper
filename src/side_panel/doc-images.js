@@ -797,7 +797,8 @@ export function stripChatImageHint(text) {
  * 供 read_image 区分「已清理」而非误报越界），最近一轮的图优先保留。
  * 同名文档不同内容会给新条目分配唯一别名（name#2…），避免旧消息里的 image=N 指到新文件。
  * @returns {Promise<{chatStart:number, chatCount:number, aliases?:Record<string,string>, fileAliases?:Map<object,string>}>}
- *   本条消息贴图的真实序号区间，以及被改名文档的原名→快照别名映射与按文件对象映射的精确条目名（仅存在冲突/复用时返回）
+ *   本条消息贴图的真实序号区间、被改名文档的原名→快照别名映射（仅存在冲突时返回），
+ *   以及按文件对象映射的精确条目名（覆盖本轮所有带图文档，含未改名文件）
  */
 async function saveDocImageSnapshotUnlocked(sessionId, attachedFiles, attachedImages = []) {
   const curKey = sessionSnapshotKey(sessionId);
@@ -849,10 +850,9 @@ async function saveDocImageSnapshotUnlocked(sessionId, attachedFiles, attachedIm
       refreshEntryImages(same, images);
       same.updatedAt = now;
       if (!same.sourceName) same.sourceName = f.name;
-      if (same.name !== f.name) {
-        fileAliases.set(f, same.name);
-        if (!aliases[f.name]) aliases[f.name] = same.name;
-      }
+      // 每个文件都写入精确映射（含复用原名条目），清单不再回退到可能被同轮别名覆盖的 aliases[原名]
+      fileAliases.set(f, same.name);
+      if (same.name !== f.name && !aliases[f.name]) aliases[f.name] = same.name;
       continue;
     }
     let name = f.name;
@@ -862,7 +862,7 @@ async function saveDocImageSnapshotUnlocked(sessionId, attachedFiles, attachedIm
       name = `${f.name}#${n}`;
       aliases[f.name] = name;
     }
-    if (name !== f.name) fileAliases.set(f, name);
+    fileAliases.set(f, name);
     takenNames.add(name);
     roundDocs.push({
       name,
@@ -910,7 +910,10 @@ async function saveDocImageSnapshotUnlocked(sessionId, attachedFiles, attachedIm
     index[sessionId] = { updatedAt: now, bytes: selfBytes };
     await storageSetLocal({ [curKey]: newEntry, [SNAPSHOT_INDEX_KEY]: index });
   }
-  return fileAliases.size > 0 ? { ...chatRange, aliases, fileAliases } : chatRange;
+  if (fileAliases.size === 0) return chatRange;
+  return Object.keys(aliases).length > 0
+    ? { ...chatRange, aliases, fileAliases }
+    : { ...chatRange, fileAliases };
 }
 
 export function saveDocImageSnapshot(sessionId, attachedFiles, attachedImages = []) {

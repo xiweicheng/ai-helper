@@ -53,7 +53,7 @@ export const KNOWN_SAFE_TOOLS = new Set([
   // 待办/定时任务（本地库操作状态 + 用户自己录入的标题，不含外部页面原文）
   'manage_todo', 'manage_schedule',
   // Agent 管理（操作状态）
-  'agent_trash', 'agent_skill', 'manage_agent',
+  'agent_skill', 'manage_agent',
   // RAG 管理（操作状态/用户域元数据）
   'knowledge_ingest', 'knowledge_list',
 ]);

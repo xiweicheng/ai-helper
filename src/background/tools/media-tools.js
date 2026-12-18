@@ -52,18 +52,29 @@ export const MEDIA_TOOLS = [
     category: 'media_output',
     execution: 'background',
     parallelizable: false,
-    requiresConfirmation: true,
+    requiresConfirmation: false,
+    confirmationActions: ['start'],
     type: 'function',
     function: {
       name: 'download_file',
-      description: 'Download file',
+      description: 'Manage browser downloads. start: start a new download (requires url; optional filename, saveAs); list: list recent downloads (optional state, query, limit); status: inspect one download by downloadId; cancel: cancel an in-progress download by downloadId.',
       parameters: {
         type: 'object',
         properties: {
-          url: { type: 'string' },
-          filename: { type: 'string' }
+          action: {
+            type: 'string',
+            enum: ['start', 'list', 'status', 'cancel'],
+            description: 'start: start a new download; list: list recent downloads; status: get one download by downloadId; cancel: cancel an in-progress download by downloadId'
+          },
+          url: { type: 'string', description: 'Required for start: URL to download (http/https or data URL)' },
+          filename: { type: 'string', description: 'Optional for start: suggested file name; omit to derive from the URL' },
+          saveAs: { type: 'boolean', description: 'For start: show the Save As dialog (default true). Set false to download directly to the default Downloads folder.' },
+          downloadId: { type: 'integer', description: 'Required for status/cancel: download id returned by start or list' },
+          state: { type: 'string', enum: ['in_progress', 'complete', 'interrupted'], description: 'For list: filter by download state' },
+          query: { type: 'string', description: 'For list: only include downloads whose filename or URL contains this substring (case-insensitive)' },
+          limit: { type: 'integer', minimum: 1, maximum: 100, description: 'For list: max entries to return (default 20)' }
         },
-        required: ['url']
+        required: ['action']
       }
     }
   },

@@ -8,6 +8,7 @@ import { triggerScreenshotDownload } from './tool-screenshot.js';
 import {
   attach as dbgAttach, detach as dbgDetach, cdp, isAttached, getAttachedTabIds,
   startNetworkCapture, collectNetwork, stopNetworkCapture,
+  startConsoleCapture, collectConsole, stopConsoleCapture,
   DebuggerNotAttachedError, RestrictedPageError,
 } from './debugger/debugger-session.js';
 import { parseKeySpec } from './debugger/debugger-rules.js';
@@ -46,6 +47,14 @@ registerTranslations('zh', {
     networkCollected: '录制到 {count} 条网络请求（JSON）：\n{json}',
     networkStopped: '网络录制已停止，剩余 {count} 条请求（JSON）：\n{json}',
     networkStoppedEmpty: '网络录制已停止，缓冲区为空。',
+    consoleMissingMode: 'action=console 需要 consoleMode 参数（start/collect/stop）',
+    consoleStarted: '已开始录制 Console 输出{filter}。操作页面后调用 consoleMode=collect 取回结果（最多 200 条，单条最多 4KB）。',
+    consoleFilterSuffix: '（过滤: {filter}）',
+    consoleEmpty: 'Console 缓冲区中没有新的输出。可先执行页面操作，再调用 collect。',
+    consoleCollected: '录制到 {count} 条 Console 输出（JSON）：\n{json}',
+    consoleStopped: 'Console 录制已停止，剩余 {count} 条输出（JSON）：\n{json}',
+    consoleStoppedEmpty: 'Console 录制已停止，缓冲区为空。',
+    unknownConsoleMode: '不支持的 consoleMode: {mode}（合法值：start/collect/stop）',
     screenshotDone: '截图完成（{mode}，{size}，{format}，约 {sizeKB} KB），已下载到浏览器默认下载目录。',
     screenshotAnalyzed: '截图分析完成（{mode}，{size}，{format}，约 {sizeKB} KB，未保存本地文件）：\n\n{result}',
     screenshotClamped: '（页面过长，高度已截断至 {max}px 以适配 Chrome 纹理上限）',
@@ -98,6 +107,14 @@ registerTranslations('en', {
     networkCollected: 'Recorded {count} network requests (JSON):\n{json}',
     networkStopped: 'Network recording stopped; {count} remaining requests (JSON):\n{json}',
     networkStoppedEmpty: 'Network recording stopped; buffer was empty.',
+    consoleMissingMode: 'action=console requires consoleMode (start/collect/stop)',
+    consoleStarted: 'Console recording started{filter}. Interact with the page, then call consoleMode=collect to fetch results (up to 200 entries, 4KB each).',
+    consoleFilterSuffix: ' (filter: {filter})',
+    consoleEmpty: 'No new console output buffered. Perform some page actions and call collect again.',
+    consoleCollected: 'Recorded {count} console entries (JSON):\n{json}',
+    consoleStopped: 'Console recording stopped; {count} remaining entries (JSON):\n{json}',
+    consoleStoppedEmpty: 'Console recording stopped; buffer was empty.',
+    unknownConsoleMode: 'Unsupported consoleMode: {mode} (expected start/collect/stop)',
     screenshotDone: 'Screenshot captured ({mode}, {size}, {format}, ~{sizeKB} KB) and downloaded to the browser default download directory.',
     screenshotAnalyzed: 'Screenshot analyzed ({mode}, {size}, {format}, ~{sizeKB} KB, no local file saved):\n\n{result}',
     screenshotClamped: ' (page too tall; height clamped to {max}px to fit Chrome texture limit)',
@@ -123,7 +140,7 @@ const EVAL_RESULT_LIMIT = 30000;
 const SCREENSHOT_MAX_EDGE = 16000;
 
 // action 合法性集合（提到模块作用域，避免每次调用重新构造 Set）
-const VALID_ACTIONS = new Set(['attach', 'detach', 'evaluate', 'input', 'network', 'screenshot', 'emulate']);
+const VALID_ACTIONS = new Set(['attach', 'detach', 'evaluate', 'input', 'network', 'console', 'screenshot', 'emulate']);
 
 // CDP 键盘修饰符位掩码（与 debugger-rules.js#KEY_MODIFIERS 保持一致）
 const MOD_SHIFT = 8;
@@ -388,6 +405,37 @@ async function handleNetwork(args, tabId) {
   }
 }
 
+async function handleConsole(args, tabId) {
+  const toolCallId = args.__toolCallId;
+  const mode = args.consoleMode;
+  if (!mode) return makeResult(false, t('toolDebugger.consoleMissingMode'), { tool_call_id: toolCallId });
+  try {
+    if (mode === 'start') {
+      startConsoleCapture(tabId, args.filterText || '');
+      const filter = args.filterText
+        ? t('toolDebugger.consoleFilterSuffix', { filter: args.filterText })
+        : '';
+      return makeResult(true, t('toolDebugger.consoleStarted', { filter }), { tool_call_id: toolCallId });
+    }
+    if (mode === 'collect') {
+      const entries = collectConsole(tabId);
+      if (entries.length === 0) return makeResult(true, t('toolDebugger.consoleEmpty'), { tool_call_id: toolCallId });
+      return makeResult(true, t('toolDebugger.consoleCollected', { count: entries.length, json: JSON.stringify(entries, null, 2) }), { tool_call_id: toolCallId });
+    }
+    if (mode === 'stop') {
+      const entries = stopConsoleCapture(tabId);
+      if (entries.length === 0) return makeResult(true, t('toolDebugger.consoleStoppedEmpty'), { tool_call_id: toolCallId });
+      return makeResult(true, t('toolDebugger.consoleStopped', { count: entries.length, json: JSON.stringify(entries, null, 2) }), { tool_call_id: toolCallId });
+    }
+    return makeResult(false, t('toolDebugger.unknownConsoleMode', { mode }), { tool_call_id: toolCallId });
+  } catch (e) {
+    if (e instanceof DebuggerNotAttachedError) {
+      return makeResult(false, t('toolDebugger.notAttached'), { tool_call_id: toolCallId });
+    }
+    return makeResult(false, t('toolDebugger.commandFailed', { method: 'Runtime', error: e.message }), { tool_call_id: toolCallId });
+  }
+}
+
 async function handleScreenshot(args, tabId, sessionId = null) {
   const toolCallId = args.__toolCallId;
   const format = args.imageFormat === 'jpeg' ? 'jpeg' : 'png';
@@ -604,6 +652,7 @@ export async function executeDebugPage(args, toolCallId, sessionId = null) {
     case 'evaluate': return handleEvaluate(callArgs, tabId);
     case 'input': return handleInput(callArgs, tabId);
     case 'network': return handleNetwork(callArgs, tabId);
+    case 'console': return handleConsole(callArgs, tabId);
     case 'screenshot': return handleScreenshot(callArgs, tabId, sessionId);
     case 'emulate': return handleEmulate(callArgs, tabId);
     default:

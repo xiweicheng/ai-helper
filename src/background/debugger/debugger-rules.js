@@ -4,6 +4,7 @@
 // - 受限页面判定
 // - 键盘按键规格解析
 // - 字符串截断 / 网络条目序列化 / base64 解码
+// - Console 事件格式化与过滤
 
 // ───────────────────────── 受限页面 ─────────────────────────
 
@@ -178,4 +179,117 @@ export function decodeBase64Utf8(base64) {
   const binary = atob(base64);
   const bytes = Uint8Array.from(binary, c => c.charCodeAt(0));
   return new TextDecoder('utf-8').decode(bytes);
+}
+
+// ───────────────────────── Console 录制 ─────────────────────────
+
+export const MAX_CONSOLE_ARG_CHARS = 1000;     // 单个参数值最多保留字符数
+export const MAX_CONSOLE_TEXT_LENGTH = 4096;   // 单条 Console 文本最多保留字符数
+
+const CONSOLE_ERROR_TYPES = new Set(['error', 'assert']);
+const CONSOLE_WARN_TYPES = new Set(['warning']);
+const CONSOLE_DEBUG_TYPES = new Set(['debug', 'trace']);
+
+/**
+ * CDP Runtime.RemoteObject → 可读文本
+ * 只取文本值/描述，不保留 objectId，避免模型拿到不可用的内部句柄
+ * @param {object} arg
+ * @returns {string}
+ */
+export function formatConsoleArg(arg) {
+  if (arg == null) return '';
+  if (typeof arg !== 'object') return String(arg);
+  if (arg.unserializableValue != null) return String(arg.unserializableValue);
+  if ('value' in arg) {
+    const v = arg.value;
+    if (v == null) return String(v);
+    if (typeof v === 'object') {
+      try { return JSON.stringify(v); } catch { return String(v); }
+    }
+    return String(v);
+  }
+  if (arg.description != null) return String(arg.description);
+  if (arg.type === 'undefined') return 'undefined';
+  return arg.type || '[unknown]';
+}
+
+/**
+ * CDP console 类型 → 归一化日志级别
+ * @param {string} type
+ * @returns {'error'|'warn'|'debug'|'info'|'log'}
+ */
+export function consoleLevelOf(type) {
+  const t = String(type || '');
+  if (CONSOLE_ERROR_TYPES.has(t)) return 'error';
+  if (CONSOLE_WARN_TYPES.has(t)) return 'warn';
+  if (CONSOLE_DEBUG_TYPES.has(t)) return 'debug';
+  if (t === 'info') return 'info';
+  return 'log';
+}
+
+/**
+ * 将 CDP Console 事件转换为统一条目；非 Console 事件返回 null。
+ * 行号/列号从 CDP 的 0 基转换为 1 基，与 DevTools 显示一致。
+ * @param {string} method - Runtime.consoleAPICalled | Runtime.exceptionThrown
+ * @param {object} params
+ * @returns {object|null}
+ */
+export function buildConsoleEntry(method, params = {}) {
+  if (method === 'Runtime.consoleAPICalled') {
+    const rawType = String(params.type || 'log');
+    const safeArgs = Array.isArray(params.args) ? params.args : [];
+    const text = truncate(
+      safeArgs.map(a => truncate(formatConsoleArg(a), MAX_CONSOLE_ARG_CHARS)).join(' '),
+      MAX_CONSOLE_TEXT_LENGTH
+    );
+    const frame = params.stackTrace?.callFrames?.[0] || null;
+    return {
+      type: rawType,
+      level: consoleLevelOf(rawType),
+      text,
+      timestamp: params.timestamp ?? null,
+      url: frame?.url || '',
+      line: Number.isFinite(frame?.lineNumber) ? frame.lineNumber + 1 : null,
+      column: Number.isFinite(frame?.columnNumber) ? frame.columnNumber + 1 : null,
+      functionName: frame?.functionName || '',
+    };
+  }
+
+  if (method === 'Runtime.exceptionThrown') {
+    const d = params.exceptionDetails || {};
+    const exc = d.exception || {};
+    const frame = d.stackTrace?.callFrames?.[0] || null;
+    const text = truncate(
+      String(exc.description || d.text || 'Uncaught exception'),
+      MAX_CONSOLE_TEXT_LENGTH
+    );
+    return {
+      type: 'exception',
+      level: 'error',
+      text,
+      timestamp: params.timestamp ?? d.timestamp ?? null,
+      url: d.url || frame?.url || '',
+      line: Number.isFinite(d.lineNumber)
+        ? d.lineNumber + 1
+        : (Number.isFinite(frame?.lineNumber) ? frame.lineNumber + 1 : null),
+      column: Number.isFinite(d.columnNumber)
+        ? d.columnNumber + 1
+        : (Number.isFinite(frame?.columnNumber) ? frame.columnNumber + 1 : null),
+      functionName: frame?.functionName || '',
+    };
+  }
+
+  return null;
+}
+
+/**
+ * Console 文本过滤（大小写不敏感）；空过滤条件表示全部保留
+ * @param {{text?: string}} entry
+ * @param {string} filter
+ * @returns {boolean}
+ */
+export function matchesConsoleFilter(entry, filter) {
+  const needle = String(filter || '').toLowerCase();
+  if (!needle) return true;
+  return String(entry?.text || '').toLowerCase().includes(needle);
 }

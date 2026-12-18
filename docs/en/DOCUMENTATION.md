@@ -658,8 +658,8 @@ Agent-side file deletion defaults to soft delete, moving to trash rather than ph
 
 - **Soft Delete Protection**: Deleted files auto-moved to `~/.ai-helper-agent/.trash/` directory, original path and time recorded
 - **7-day Retention**: Expired files auto-cleaned (opportunistic cleanup before each operation + periodic cleanup every 6 hours)
-- **One-click Restore**: `agent_trash` tool can restore files to original path
-- **Trash List**: View all trash entries via `agent_trash`
+- **One-click Restore**: `agent_file(action=trash_restore)` can restore files to original path
+- **Trash List**: View all trash entries via `agent_file(action=trash_list)`
 - **API Integration**: `/api/fs/delete` defaults to trash, `/api/trash/restore` and `/api/trash/list` provide restore and list endpoints
 
 ### 28. Agent Restart & Auto-update
@@ -938,11 +938,10 @@ Deleting a session is no longer permanent — it is a soft delete into a recycle
 | `exec_log` | Extract historical execution logs, analyze success paths and failure lessons |
 | `take_note` | Keep a short working note (decision / finding / constraint / blocker) that survives compaction via an anchor message |
 
-### Agent (5) — Requires Agent Service
+### Agent (4) — Requires Agent Service
 | Tool | Description |
 |------|-------------|
-| `agent_file` | File operations (read/write/list/delete/download, path sandbox) |
-| `agent_trash` | Trash management (list/restore deleted files) |
+| `agent_file` | File operations (read/write/list/delete/download/trash_list/trash_restore, path sandbox) |
 | `agent_exec` | Execute terminal commands (black/gray/white-list three-tier security, force/timeout) |
 | `agent_search` | Search files (by filename or content, fd/ripgrep accelerated) |
 | `agent_skill` | Skill loading and execution (load/run actions) |

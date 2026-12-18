@@ -653,7 +653,7 @@ def build_pdf():
         ["媒体与输出", "7", "capture_page, clipboard, qrcode, download_file, notify, inject_css, browser_info"],
         ["调试与开发", "2", "debug_page, highlight_text"],
         ["AI 协作", "6", "clarify_question, plan_task, preview_ui, search_chats, dispatch_task, exec_log"],
-        ["Agent 服务", "6", "agent_file, agent_trash, agent_exec, agent_search, agent_skill, manage_agent"],
+        ["Agent 服务", "5", "agent_file, agent_exec, agent_search, agent_skill, manage_agent"],
         ["长期记忆", "1", "agent_memory (store/recall/manage)"],
         ["知识库检索", "3", "knowledge_search, knowledge_ingest, knowledge_list"],
     ]

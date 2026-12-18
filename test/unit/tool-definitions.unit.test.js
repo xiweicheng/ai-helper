@@ -121,15 +121,24 @@ describe('debug_page 调试工具约定', () => {
 
   test('action 枚举覆盖全部调试能力', () => {
     const actions = debugTool.function.parameters.properties.action.enum;
-    expect(actions).toEqual(['attach', 'detach', 'evaluate', 'input', 'network', 'screenshot', 'emulate']);
+    expect(actions).toEqual(['attach', 'detach', 'evaluate', 'input', 'network', 'console', 'screenshot', 'emulate']);
   });
 
   test('每个 action 相关参数均在 properties 中声明', () => {
     const props = debugTool.function.parameters.properties;
-    ['expression', 'inputType', 'networkMode', 'fullPage', 'emulateTarget',
-     'selector', 'x', 'y', 'text', 'key', 'filterUrl', 'userAgent',
+    ['expression', 'inputType', 'networkMode', 'filterUrl', 'consoleMode', 'filterText',
+     'fullPage', 'emulateTarget',
+     'selector', 'x', 'y', 'text', 'key', 'userAgent',
      'viewportWidth', 'viewportHeight', 'latitude', 'longitude', 'timezoneId', 'colorScheme']
       .forEach(field => expect(props[field], `缺少参数 ${field}`).toBeDefined());
+  });
+
+  test('consoleMode 枚举与说明覆盖 start/collect/stop，filterText 有说明', () => {
+    const props = debugTool.function.parameters.properties;
+    expect(props.consoleMode.enum).toEqual(['start', 'collect', 'stop']);
+    expect(props.consoleMode.description).toContain('start');
+    expect(props.filterText.description).toContain('case-insensitive');
+    expect(debugTool.function.description).toContain('console');
   });
 });
 
@@ -163,6 +172,25 @@ describe('query_elements 分页与叠加层 schema', () => {
   test('描述覆盖 [frame #N] 区块与全局编号', () => {
     expect(qe.function.description).toContain('[frame #N]');
     expect(qe.function.description).toContain('globally');
+  });
+});
+
+describe('agent_file 回收站动作合并', () => {
+  const fileTool = AGENT_TOOLS.find(t => t.id === 'agent_file');
+
+  test('agent_trash 已合并移除，不再作为独立工具下发', () => {
+    expect(AGENT_TOOLS.find(t => t.id === 'agent_trash')).toBeUndefined();
+    expect(RAW_TOOLS.find(t => t.id === 'agent_trash')).toBeUndefined();
+  });
+
+  test('agent_file 暴露 trash_list / trash_restore 动作与回收站参数', () => {
+    expect(fileTool).toBeDefined();
+    const props = fileTool.function.parameters.properties;
+    expect(props.action.enum).toEqual(['read', 'write', 'list', 'delete', 'download', 'trash_list', 'trash_restore']);
+    expect(props.trashId.description).toContain('trash_restore');
+    expect(props.hours.type).toBe('integer');
+    expect(props.type.enum).toEqual(['file', 'directory']);
+    expect(fileTool.confirmationActions).toEqual(['delete']);
   });
 });
 

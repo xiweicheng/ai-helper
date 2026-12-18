@@ -751,8 +751,7 @@ export default {
 
   // Tool descriptions (for users; model-facing English descriptions in background/tools/*.js)
   tool: {
-    agent_file: 'File operations on agent machine (read/write/list/delete/download)',
-    agent_trash: 'Manage agent trash bin (list/restore deleted items)',
+    agent_file: 'File operations on agent machine (read/write/list/delete/download/trash)',
     agent_exec: 'Execute shell commands on agent machine',
     agent_search: 'Search files or content on agent machine',
     agent_skill: 'Load or run a Skill',
@@ -784,7 +783,7 @@ export default {
     read_image: 'Read image content (attachments, pasted images, local files)',
     notify: 'Show browser notification',
     clipboard: 'Clipboard operations (copy/paste/get selection)',
-    download_file: 'Download file to local',
+    download_file: 'Download files and manage downloads',
     qrcode: 'Generate QR code',
     capture_page: 'Capture page screenshot (default analyze; optional download/both)',
     inject_css: 'Inject styles or highlight text',
@@ -795,7 +794,7 @@ export default {
     manage_tab: 'Manage tabs (open/switch/close/reload)',
     list_tabs: 'Get list of open tabs',
     search_browser_data: 'Search browser bookmarks or history',
-    debug_page: 'Advanced CDP debugging (input, network, JS, screenshot analyze/download, emulation)',
+    debug_page: 'Advanced CDP debugging (input, network, console, JS, screenshot analyze/download, emulation)',
     knowledge_search: 'Search knowledge bases for relevant content (read-only)',
     knowledge_ingest: 'Import text/local file/web page into a knowledge base (write operation)',
     knowledge_list: 'List available knowledge bases and document counts',

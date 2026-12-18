@@ -649,8 +649,8 @@ AI Helper 具备长期记忆能力，可以跨会话存储和检索用户信息�
 
 - **软删除保护**：删除文件自动移至 `~/.ai-helper-agent/.trash/` 目录，记录原路径和时间
 - **7 天保留期**：过期文件自动清理（每次操作前投机式清理 + 每 6 小时定期清理）
-- **一键恢复**：通过 `agent_trash` 工具可将文件恢复到原路径
-- **回收站列表**：通过 `agent_trash` 查看所有回收站条目
+- **一键恢复**：通过 `agent_file(action=trash_restore)` 可将文件恢复到原路径
+- **回收站列表**：通过 `agent_file(action=trash_list)` 查看所有回收站条目
 - **API 集成**：`/api/fs/delete` 默认走回收站，`/api/trash/restore` 和 `/api/trash/list` 提供恢复和列表接口
 
 ### 28. Agent 重启与自动更新
@@ -929,11 +929,10 @@ AI Helper 具备长期记忆能力，可以跨会话存储和检索用户信息�
 | `exec_log` | 提取历史执行日志，分析成功路径与失败教训 |
 | `take_note` | 给自己记一条短期工作笔记（决定 / 发现 / 约束 / 阻塞），上下文压缩后仍会以锚点形式回灌 |
 
-### Agent（5 个）—— 需安装代理服务
+### Agent（4 个）—— 需安装代理服务
 | 工具 | 说明 |
 |------|------|
-| `agent_file` | 文件操作（read/write/list/delete/download，路径沙箱） |
-| `agent_trash` | 回收站管理（列出/恢复已删除文件） |
+| `agent_file` | 文件操作（read/write/list/delete/download/trash_list/trash_restore，路径沙箱） |
 | `agent_exec` | 执行终端命令（黑/灰/白名单三级安全，支持 force/timeout） |
 | `agent_search` | 搜索文件（按文件名或内容，fd/ripgrep 加速） |
 | `agent_skill` | Skill 加载与执行（load/run 两种 action） |

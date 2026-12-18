@@ -410,6 +410,16 @@ describe('对话贴图快照（chat-images 伪文件）', () => {
     expect(range.fileAliases.get(f2)).toBe('r.pdf#3');
   });
 
+  it('同一消息内首个同名文件未冲突时也写入精确映射，不被后续别名覆盖', async () => {
+    const f1 = { status: 'done', name: 'r.pdf', imageSource: 'local', images: [{ index: 1, page: 1, dataUrl: 'data:image/png;base64,AAA' }] };
+    const f2 = { status: 'done', name: 'r.pdf', imageSource: 'local', images: [{ index: 1, page: 2, dataUrl: 'data:image/png;base64,BBB' }] };
+    const range = await saveDocImageSnapshot('d2first', [f1, f2]);
+    expect(snapOf('d2first').files.map((f) => f.name)).toEqual(['r.pdf', 'r.pdf#2']);
+    expect(range.fileAliases.get(f1)).toBe('r.pdf');
+    expect(range.fileAliases.get(f2)).toBe('r.pdf#2');
+    expect(range.aliases).toEqual({ 'r.pdf': 'r.pdf#2' });
+  });
+
   it('别名条目同内容重贴：复用该别名条目并返回别名，不再递增新副本', async () => {
     const old = { status: 'done', name: 'r.pdf', imageSource: 'local', images: [{ index: 1, page: 1, dataUrl: 'data:image/png;base64,OLD' }] };
     await saveDocImageSnapshot('d2a', [old]);

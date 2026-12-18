@@ -11,35 +11,16 @@ export const AGENT_TOOLS = [
     type: 'function',
     function: {
       name: 'agent_file',
-      description: 'File operations on the agent local filesystem. read: get file content; write: create/overwrite file (requires content); list: list directory; delete: move to trash; download: download file to browser',
+      description: 'File operations on the agent local filesystem. read: get file content; write: create/overwrite file (requires content); list: list directory; delete: move to trash; download: download file to browser; trash_list: list deleted items; trash_restore: restore a deleted item (requires trashId)',
       parameters: {
         type: 'object',
         properties: {
-          action: { type: 'string', enum: ['read', 'write', 'list', 'delete', 'download'], description: 'read: get content; write: create/overwrite; list: directory listing; delete: trash; download: save to browser' },
+          action: { type: 'string', enum: ['read', 'write', 'list', 'delete', 'download', 'trash_list', 'trash_restore'], description: 'read: get content; write: create/overwrite; list: directory listing; delete: move to trash; download: save to browser; trash_list: list trash items; trash_restore: restore trash item by trashId' },
           path: { type: 'string', description: 'File/directory path; optional for list (defaults to workdir)' },
-          content: { type: 'string', description: 'Required for write: file content' }
-        },
-        required: ['action']
-      }
-    }
-  },
-  {
-    id: 'agent_trash',
-    category: 'local_agent',
-    execution: 'background',
-    parallelizable: false,
-    requiresConfirmation: false,
-    type: 'function',
-    function: {
-      name: 'agent_trash',
-      description: 'Manage agent trash bin. list: view deleted items; restore: recover from trash (requires trashId)',
-      parameters: {
-        type: 'object',
-        properties: {
-          action: { type: 'string', enum: ['list', 'restore'], description: 'list: view trash; restore: recover item (requires trashId)' },
-          trashId: { type: 'string', description: 'Required for restore' },
-          hours: { type: 'integer' },
-          type: { type: 'string', enum: ['file', 'directory'] }
+          content: { type: 'string', description: 'Required for write: file content' },
+          trashId: { type: 'string', description: 'Required for trash_restore: trash item id from trash_list' },
+          hours: { type: 'integer', minimum: 1, description: 'trash_list only: only include items deleted within the last N hours' },
+          type: { type: 'string', enum: ['file', 'directory'], description: 'trash_list only: filter items by type; omit for all' }
         },
         required: ['action']
       }

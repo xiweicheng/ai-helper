@@ -83,7 +83,6 @@ registerTranslations('zh', {
     screenshotFailed: '截图失败: {error}',
     unknownManageTabAction: '未知的 manage_tab action: {action}',
     unknownSearchBrowserDataAction: '未知的 search_browser_data action: {action}',
-    unknownAgentTrashAction: '未知的 agent_trash action: {action}',
     unknownManageAgentAction: '未知的 manage_agent action: {action}',
     unknownAgentFileAction: '未知的 agent_file action: {action}',
     unknownAgentSearchType: '未知的 agent_search searchType: {type}',
@@ -111,7 +110,7 @@ registerTranslations('zh', {
     domReady: '页面 DOM 已就绪',
     networkIdle: '网络空闲，页面加载完成',
     missingContent: '缺少 content 参数',
-    missingTrashId: '缺少 trashId 参数，请先调用 agent_trash(action=list) 获取要恢复条目的 id',
+    missingTrashId: '缺少 trashId 参数，请先调用 agent_file(action=trash_list) 获取要恢复条目的 id',
     missingCommand: '缺少 command 参数',
     userCancelled: '用户取消',
     commandCancelled: '命令已取消',
@@ -141,6 +140,19 @@ registerTranslations('zh', {
     requestTimeout: '请求超时 ({timeout}ms)，目标服务器响应过慢。如需获取数据，可尝试：\n1. 适当增大 timeout 参数重新请求\n2. 检查该 URL 在浏览器中是否能快速访问\n3. 如果是 API 接口，尝试缩小请求范围',
     requestFailed: '无法访问目标 URL，可能原因：\n1. 目标服务器不可达\n2. URL 不存在或已失效\n3. 目标服务器拒绝连接\n4. 网络连接问题',
     downloadStarted: '文件下载已开始',
+    missingDownloadAction: '缺少 action 参数（start/list/status/cancel）',
+    unknownDownloadAction: '未知的 download_file action: {action}（可选：start/list/status/cancel）',
+    missingDownloadId: '缺少 downloadId 参数，请先通过 download_file(action=list) 获取下载 ID',
+    invalidDownloadId: '无效的 downloadId: {id}',
+    unsupportedDownloadState: '不支持的 state: {state}，可选: in_progress, complete, interrupted',
+    noDownloads: '没有匹配的下载记录。',
+    downloadsListed: '找到 {count} 条下载记录：\n{json}',
+    downloadNotFound: '未找到下载记录（downloadId={id}）',
+    downloadStatus: '下载 {id} 当前状态：\n{json}',
+    downloadNotCancellable: '下载 {id} 当前状态为 {state}，无法取消（仅 in_progress 状态可取消）',
+    downloadCancelled: '已取消下载 {id}（{filename}）',
+    downloadCancelFailed: '取消下载失败: {error}',
+    downloadSearchFailed: '查询下载记录失败: {error}',
     tabOpened: '已打开标签页 tabId={tabId}。{hint}',
     tabOpenTimeout: '标签页已打开但加载超时（{timeout}ms），页面可能较慢或无法访问。{hint}',
     tabLoaded: '已打开并加载完成: {url}。{hint}',
@@ -318,7 +330,6 @@ registerTranslations('en', {
     screenshotFailed: 'Screenshot failed: {error}',
     unknownManageTabAction: 'Unknown manage_tab action: {action}',
     unknownSearchBrowserDataAction: 'Unknown search_browser_data action: {action}',
-    unknownAgentTrashAction: 'Unknown agent_trash action: {action}',
     unknownManageAgentAction: 'Unknown manage_agent action: {action}',
     unknownAgentFileAction: 'Unknown agent_file action: {action}',
     unknownAgentSearchType: 'Unknown agent_search searchType: {type}',
@@ -346,7 +357,7 @@ registerTranslations('en', {
     domReady: 'Page DOM ready',
     networkIdle: 'Network idle, page loaded',
     missingContent: 'Missing content parameter',
-    missingTrashId: 'Missing trashId parameter, please call agent_trash(action=list) first to get the item id to restore',
+    missingTrashId: 'Missing trashId parameter, please call agent_file(action=trash_list) first to get the item id to restore',
     missingCommand: 'Missing command parameter',
     userCancelled: 'User cancelled',
     commandCancelled: 'Command cancelled',
@@ -376,6 +387,19 @@ registerTranslations('en', {
     requestTimeout: 'Request timed out ({timeout}ms), target server is slow. To get data, try:\n1. Increase timeout parameter and retry\n2. Check if the URL is accessible quickly in browser\n3. If it is an API, try narrowing the request scope',
     requestFailed: 'Cannot access target URL, possible reasons:\n1. Target server is unreachable\n2. URL does not exist or has expired\n3. Target server refused connection\n4. Network connection issue',
     downloadStarted: 'File download started',
+    missingDownloadAction: 'Missing action parameter (start/list/status/cancel)',
+    unknownDownloadAction: 'Unknown download_file action: {action} (options: start/list/status/cancel)',
+    missingDownloadId: 'Missing downloadId parameter; call download_file(action=list) to get download IDs first',
+    invalidDownloadId: 'Invalid downloadId: {id}',
+    unsupportedDownloadState: 'Unsupported state: {state}; options: in_progress, complete, interrupted',
+    noDownloads: 'No matching downloads.',
+    downloadsListed: 'Found {count} download(s):\n{json}',
+    downloadNotFound: 'Download not found (downloadId={id})',
+    downloadStatus: 'Download {id} status:\n{json}',
+    downloadNotCancellable: 'Download {id} is in state {state} and cannot be cancelled (only in_progress downloads can be cancelled)',
+    downloadCancelled: 'Cancelled download {id} ({filename})',
+    downloadCancelFailed: 'Failed to cancel download: {error}',
+    downloadSearchFailed: 'Failed to query downloads: {error}',
     tabOpened: 'Opened tab tabId={tabId}. {hint}',
     tabOpenTimeout: 'Tab opened but loading timed out ({timeout}ms), page may be slow or inaccessible. {hint}',
     tabLoaded: 'Opened and loaded: {url}. {hint}',
@@ -1194,7 +1218,7 @@ export async function getTools(agentToolIds = null, agentId = null, agentSkillId
         open_tab: 'manage_tab', switch_tab: 'manage_tab', close_tab: 'manage_tab',
         reload_tab: 'manage_tab', navigate_back_forward: 'manage_tab',
         search_bookmarks: 'search_browser_data', search_history: 'search_browser_data',
-        agent_list_trash: 'agent_trash', agent_restore_trash: 'agent_trash',
+        agent_trash: 'agent_file', agent_list_trash: 'agent_file', agent_restore_trash: 'agent_file',
         ai_agent_list: 'manage_agent', ai_agent_switch: 'manage_agent',
         manage_ai_agent: 'manage_agent',
         dispatch_sub_agent: 'dispatch_task',
@@ -1227,8 +1251,11 @@ export async function getTools(agentToolIds = null, agentId = null, agentSkillId
       enabledTools = [...new Set(enabledTools)];
       if (migrated) console.log('[Background] detected old tool name,migrated to merged new tool name');
 
-      // 如果 Agent 指定了工具列表，与全局启用列表取交集
-      const finalToolIds = agentToolIds ? enabledTools.filter(id => agentToolIds.includes(id)) : enabledTools;
+      // 如果 Agent 指定了工具列表，先迁移旧工具名再与全局启用列表取交集
+      const migratedAgentToolIds = Array.isArray(agentToolIds)
+        ? [...new Set(agentToolIds.map(id => TOOL_NAME_MIGRATION[id] || id))]
+        : agentToolIds;
+      const finalToolIds = migratedAgentToolIds ? enabledTools.filter(id => migratedAgentToolIds.includes(id)) : enabledTools;
       if (agentToolIds) {
         console.log(`[Background] tool filter: ${enabledTools.length} global → ${finalToolIds.length} final`);
       }
@@ -1930,15 +1957,6 @@ async function executeSearchBrowserData(args, toolCallId) {
   }
 }
 
-async function executeAgentTrash(args, toolCallId) {
-  const { action } = args;
-  switch (action) {
-    case 'list': return executeAgentListTrash(args, toolCallId);
-    case 'restore': return executeAgentRestoreTrash(args, toolCallId);
-    default: return makeResult(false, t('toolExec.unknownAgentTrashAction', { action }), { tool_call_id: toolCallId });
-  }
-}
-
 async function executeManageAiAgent(args, toolCallId) {
   const { action } = args;
   switch (action) {
@@ -1957,6 +1975,8 @@ async function executeAgentFile(args, toolCallId, sessionId = null) {
     case 'list': return executeAgentListDir(args, toolCallId, sessionId);
     case 'delete': return executeAgentDeleteFile(args, toolCallId, sessionId);
     case 'download': return executeAgentDownloadFile(args, toolCallId, sessionId);
+    case 'trash_list': return executeAgentListTrash(args, toolCallId);
+    case 'trash_restore': return executeAgentRestoreTrash(args, toolCallId);
     default: return makeResult(false, t('toolExec.unknownAgentFileAction', { action }), { tool_call_id: toolCallId });
   }
 }
@@ -2513,7 +2533,6 @@ const TOOL_HANDLERS = {
   clipboard: executeClipboard,
   manage_tab: executeManageTab,
   search_browser_data: executeSearchBrowserData,
-  agent_trash: executeAgentTrash,
   manage_agent: executeManageAiAgent,
   exec_log: executeExtractExecutionLog,
   query_elements: executeSnapshotQuery,
@@ -3712,40 +3731,217 @@ export async function executeHandleDialog(args, toolCallId, sessionId) {
 }
 
 /**
- * 下载文件
+ * 下载文件与管理下载任务（start / list / status / cancel）
  */
-export function executeDownloadFile(args, toolCallId) {
-  const { url, filename } = args;
-  
-  console.log('[Background] download file:', 'url=', url, 'filename=', filename);
-  
-  return new Promise((resolve) => {
-    // 提取文件名
-    let downloadFilename = filename;
-    if (!downloadFilename) {
-      const urlParts = url.split('/');
-      downloadFilename = urlParts[urlParts.length - 1].split('?')[0] || 'download';
-    }
-    
-    chrome.downloads.download({
-      url: url,
-      filename: 'Downloads/' + downloadFilename,
-      saveAs: true
-    }, (downloadId) => {
+const DOWNLOAD_STATES = ['in_progress', 'complete', 'interrupted'];
+const DEFAULT_DOWNLOAD_LIST_LIMIT = 20;
+const MAX_DOWNLOAD_LIST_LIMIT = 100;
+const MAX_DOWNLOAD_SCAN = 500;
+
+function summarizeDownloadUrl(url) {
+  const s = String(url || '');
+  if (s.startsWith('data:')) {
+    return s.length > 64 ? `${s.slice(0, 64)}…[data URL truncated, ${s.length} chars]` : s;
+  }
+  return s.length > 2048 ? `${s.slice(0, 2048)}…` : s;
+}
+
+function serializeDownloadItem(item) {
+  const totalBytes = Number.isFinite(item.totalBytes) && item.totalBytes > 0 ? item.totalBytes : null;
+  const bytesReceived = Number.isFinite(item.bytesReceived) ? item.bytesReceived : 0;
+  const out = {
+    downloadId: item.id,
+    filename: item.filename || '',
+    url: summarizeDownloadUrl(item.url || item.finalUrl || ''),
+    state: item.state || 'unknown',
+    paused: !!item.paused,
+    bytesReceived,
+    totalBytes,
+  };
+  if (totalBytes) out.percent = Math.min(100, Math.round((bytesReceived / totalBytes) * 100));
+  if (typeof item.exists === 'boolean') out.exists = item.exists;
+  if (item.mime) out.mime = item.mime;
+  if (item.error) out.error = item.error;
+  if (item.canResume != null) out.canResume = !!item.canResume;
+  if (item.startTime) out.startTime = item.startTime;
+  if (item.endTime) out.endTime = item.endTime;
+  return out;
+}
+
+function deriveDownloadFilename(url) {
+  const s = String(url || '').trim();
+  if (s.startsWith('data:')) {
+    const header = s.slice(5, s.indexOf(',') > -1 ? s.indexOf(',') : 64);
+    const mime = header.split(';')[0] || 'application/octet-stream';
+    const ext = mime.includes('/') ? mime.split('/')[1].split('+')[0] : '';
+    return `download${ext && ext !== 'octet-stream' ? `.${ext}` : ''}`;
+  }
+  const withoutHash = s.split('#')[0].split('?')[0];
+  const last = withoutHash.split('/').filter(Boolean).pop();
+  if (last) {
+    try { return decodeURIComponent(last) || 'download'; } catch { return last; }
+  }
+  return 'download';
+}
+
+function searchDownloads(query) {
+  return new Promise((resolve, reject) => {
+    chrome.downloads.search(query, (items) => {
       if (chrome.runtime.lastError) {
-        console.error('[Background] download failed:', chrome.runtime.lastError.message);
-        resolve({ success: false, error: chrome.runtime.lastError.message });
+        reject(new Error(chrome.runtime.lastError.message || String(chrome.runtime.lastError)));
       } else {
-        console.log('[Background] download created,ID:', downloadId);
-        resolve({ 
-          success: true, 
-          message: t('toolExec.downloadStarted'),
-          downloadId: downloadId,
-          filename: downloadFilename
-        });
+        resolve(Array.isArray(items) ? items : []);
       }
     });
   });
+}
+
+function parseDownloadId(args, toolCallId) {
+  const raw = args.downloadId;
+  if (raw === undefined || raw === null || raw === '') {
+    return { error: makeResult(false, t('toolExec.missingDownloadId'), { tool_call_id: toolCallId }) };
+  }
+  const id = Number(raw);
+  if (!Number.isInteger(id) || id <= 0) {
+    return { error: makeResult(false, t('toolExec.invalidDownloadId', { id: raw }), { tool_call_id: toolCallId }) };
+  }
+  return { downloadId: id };
+}
+
+function startDownload(args, toolCallId) {
+  const { url } = args;
+  if (!url) return Promise.resolve(makeResult(false, t('toolExec.missingUrlParam'), { tool_call_id: toolCallId }));
+
+  const saveAs = !(args.saveAs === false || args.saveAs === 'false');
+  const rawFilename = typeof args.filename === 'string' ? args.filename.trim() : '';
+  const downloadFilename = rawFilename || deriveDownloadFilename(url);
+
+  return new Promise((resolve) => {
+    chrome.downloads.download({
+      url,
+      filename: downloadFilename,
+      saveAs,
+    }, (downloadId) => {
+      if (chrome.runtime.lastError) {
+        const err = chrome.runtime.lastError.message || String(chrome.runtime.lastError);
+        resolve(makeResult(false, t('toolExec.downloadTriggerFailed', { error: err }), { tool_call_id: toolCallId }));
+      } else {
+        resolve(makeResult(true, t('toolExec.downloadStarted'), {
+          downloadId,
+          filename: downloadFilename,
+          tool_call_id: toolCallId,
+        }));
+      }
+    });
+  });
+}
+
+async function listDownloads(args, toolCallId) {
+  const rawLimit = Number(args.limit);
+  const limit = Number.isFinite(rawLimit)
+    ? Math.min(MAX_DOWNLOAD_LIST_LIMIT, Math.max(1, Math.floor(rawLimit)))
+    : DEFAULT_DOWNLOAD_LIST_LIMIT;
+  const state = args.state ? String(args.state).toLowerCase() : '';
+  if (state && !DOWNLOAD_STATES.includes(state)) {
+    return makeResult(false, t('toolExec.unsupportedDownloadState', { state }), { tool_call_id: toolCallId });
+  }
+  const query = String(args.query || '').trim().toLowerCase();
+
+  let items;
+  try {
+    items = await searchDownloads({ orderBy: ['-startTime'], limit: MAX_DOWNLOAD_SCAN });
+  } catch (e) {
+    return makeResult(false, t('toolExec.downloadSearchFailed', { error: e.message }), { tool_call_id: toolCallId });
+  }
+
+  let filtered = items;
+  if (state) filtered = filtered.filter(item => item.state === state);
+  if (query) {
+    filtered = filtered.filter(item =>
+      `${item.filename || ''}\n${item.url || ''}\n${item.finalUrl || ''}`.toLowerCase().includes(query)
+    );
+  }
+  const downloads = filtered.slice(0, limit).map(serializeDownloadItem);
+  if (downloads.length === 0) {
+    return makeResult(true, t('toolExec.noDownloads'), { downloads: [], tool_call_id: toolCallId });
+  }
+  return makeResult(true, t('toolExec.downloadsListed', {
+    count: downloads.length,
+    json: JSON.stringify(downloads, null, 2),
+  }), { downloads, tool_call_id: toolCallId });
+}
+
+async function getDownloadStatus(args, toolCallId) {
+  const { downloadId, error } = parseDownloadId(args, toolCallId);
+  if (error) return error;
+
+  let items;
+  try {
+    items = await searchDownloads({ id: downloadId });
+  } catch (e) {
+    return makeResult(false, t('toolExec.downloadSearchFailed', { error: e.message }), { tool_call_id: toolCallId });
+  }
+  const item = items[0];
+  if (!item) return makeResult(false, t('toolExec.downloadNotFound', { id: downloadId }), { tool_call_id: toolCallId });
+
+  const download = serializeDownloadItem(item);
+  return makeResult(true, t('toolExec.downloadStatus', {
+    id: downloadId,
+    json: JSON.stringify(download, null, 2),
+  }), { download, tool_call_id: toolCallId });
+}
+
+async function cancelDownload(args, toolCallId) {
+  const { downloadId, error } = parseDownloadId(args, toolCallId);
+  if (error) return error;
+
+  let items;
+  try {
+    items = await searchDownloads({ id: downloadId });
+  } catch (e) {
+    return makeResult(false, t('toolExec.downloadSearchFailed', { error: e.message }), { tool_call_id: toolCallId });
+  }
+  const item = items[0];
+  if (!item) return makeResult(false, t('toolExec.downloadNotFound', { id: downloadId }), { tool_call_id: toolCallId });
+  if (item.state !== 'in_progress') {
+    return makeResult(false, t('toolExec.downloadNotCancellable', { id: downloadId, state: item.state || 'unknown' }), { tool_call_id: toolCallId });
+  }
+
+  try {
+    await new Promise((resolve, reject) => {
+      chrome.downloads.cancel(downloadId, () => {
+        if (chrome.runtime.lastError) {
+          reject(new Error(chrome.runtime.lastError.message || String(chrome.runtime.lastError)));
+        } else {
+          resolve();
+        }
+      });
+    });
+  } catch (e) {
+    return makeResult(false, t('toolExec.downloadCancelFailed', { error: e.message }), { tool_call_id: toolCallId });
+  }
+
+  let after = null;
+  try {
+    after = (await searchDownloads({ id: downloadId }))[0] || null;
+  } catch { /* 取消已成功，状态回读失败不影响结果 */ }
+  const download = serializeDownloadItem(after || item);
+  return makeResult(true, t('toolExec.downloadCancelled', {
+    id: downloadId,
+    filename: download.filename,
+  }), { download, tool_call_id: toolCallId });
+}
+
+export async function executeDownloadFile(args, toolCallId) {
+  const action = String(args.action || '').toLowerCase();
+  if (!action) {
+    return makeResult(false, t('toolExec.missingDownloadAction'), { tool_call_id: toolCallId });
+  }
+  if (action === 'start') return startDownload(args, toolCallId);
+  if (action === 'list') return listDownloads(args, toolCallId);
+  if (action === 'status') return getDownloadStatus(args, toolCallId);
+  if (action === 'cancel') return cancelDownload(args, toolCallId);
+  return makeResult(false, t('toolExec.unknownDownloadAction', { action: args.action }), { tool_call_id: toolCallId });
 }
 
 /**

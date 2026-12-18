@@ -11,7 +11,7 @@
 import { logger } from '../../shared/logger.js';
 import {
   isRestrictedUrl, truncate, serializeNetworkEntry as serializeEntry, decodeBase64Utf8,
-  shouldFetchBody,
+  shouldFetchBody, buildConsoleEntry, matchesConsoleFilter,
 } from './debugger-rules.js';
 
 const DEBUGGER_VERSION = '1.3';
@@ -19,6 +19,15 @@ const IDLE_DETACH_MS = 120000;        // 空闲 120s 自动脱离
 const KEEPALIVE_ALARM = 'debugger-keepalive';
 const MAX_NET_ENTRIES = 100;          // 每个会话最多缓存的网络条目
 const MAX_BODY_LENGTH = 20 * 1024;    // 单个响应体最多保留 20KB
+const MAX_CONSOLE_ENTRIES = 200;      // 每个会话最多缓存的 Console 条目
+
+function createNetworkState() {
+  return { recording: false, filter: '', entries: [], reqMap: new Map() };
+}
+
+function createConsoleState() {
+  return { recording: false, filter: '', entries: [] };
+}
 
 // tabId -> SessionRecord
 // {
@@ -29,6 +38,11 @@ const MAX_BODY_LENGTH = 20 * 1024;    // 单个响应体最多保留 20KB
 //     filter: string,
 //     entries: Array,          // 有序数组（保留时序 / 方便 drain）
 //     reqMap: Map<requestId, entry>, // O(1) 索引，与 entries 保持同步
+//   },
+//   console: {
+//     recording: boolean,
+//     filter: string,
+//     entries: Array,
 //   },
 // }
 const sessions = new Map();
@@ -111,12 +125,27 @@ function refreshKeepaliveAlarm() {
 }
 
 /**
- * 网络事件处理（绑定一次）
+ * 网络 / Console 事件处理（绑定一次）
  */
 function onDebuggerEvent(source, method, params) {
   const tabId = source.tabId;
   const session = getSession(tabId);
-  if (!session || !session.network.recording) return;
+  if (!session) return;
+
+  // Console 录制：Runtime 域已在 attach 时启用，无需额外 domain enable
+  if (method === 'Runtime.consoleAPICalled' || method === 'Runtime.exceptionThrown') {
+    if (!session.console.recording) return;
+    const entry = buildConsoleEntry(method, params);
+    if (!entry) return;
+    if (!matchesConsoleFilter(entry, session.console.filter)) return;
+    session.console.entries.push(entry);
+    if (session.console.entries.length > MAX_CONSOLE_ENTRIES) {
+      session.console.entries.shift();
+    }
+    return;
+  }
+
+  if (!session.network.recording) return;
 
   const net = session.network;
 
@@ -190,6 +219,7 @@ function onDebuggerDetach(source, reason) {
     clearIdleTimer(session);
     session.attached = false;
     session.network.recording = false;
+    session.console.recording = false;
     sessions.delete(tabId);
   }
   refreshKeepaliveAlarm();
@@ -273,7 +303,8 @@ export async function attach(tabId) {
   sessions.set(tabId, {
     attached: true,
     idleTimer: null,
-    network: { recording: false, filter: '', entries: [], reqMap: new Map() },
+    network: createNetworkState(),
+    console: createConsoleState(),
   });
 
   // 启用基础域（任一失败则回滚 attach）
@@ -305,6 +336,7 @@ export async function detach(tabId, reason = 'manual') {
     clearIdleTimer(session);
     session.attached = false;
     session.network.recording = false;
+    session.console.recording = false;
     sessions.delete(tabId);
   }
   // 仅在确实附着过时才下发还原命令，否则未附着 detach 会白发 6 条必然失败的 CDP
@@ -400,7 +432,39 @@ export function stopNetworkCapture(tabId) {
   const session = getSession(tabId);
   if (!session?.attached) throw new DebuggerNotAttachedError();
   const entries = session.network.entries.map(serializeEntry);
-  session.network = { recording: false, filter: '', entries: [], reqMap: new Map() };
+  session.network = createNetworkState();
+  bumpIdleTimer(tabId);
+  return entries;
+}
+
+// ───────────────────────── Console 录制 ─────────────────────────
+
+export function startConsoleCapture(tabId, filter = '') {
+  const session = getSession(tabId);
+  if (!session?.attached) throw new DebuggerNotAttachedError();
+  // 与网络录制一致：重复 start 保留已有缓冲，仅更新过滤条件
+  session.console.recording = true;
+  session.console.filter = filter || '';
+  bumpIdleTimer(tabId);
+}
+
+/**
+ * 取回并清空已录制的 Console 条目（drain 语义）
+ */
+export function collectConsole(tabId) {
+  const session = getSession(tabId);
+  if (!session?.attached) throw new DebuggerNotAttachedError();
+  const entries = session.console.entries.map(e => ({ ...e }));
+  session.console.entries = [];
+  bumpIdleTimer(tabId);
+  return entries;
+}
+
+export function stopConsoleCapture(tabId) {
+  const session = getSession(tabId);
+  if (!session?.attached) throw new DebuggerNotAttachedError();
+  const entries = session.console.entries.map(e => ({ ...e }));
+  session.console = createConsoleState();
   bumpIdleTimer(tabId);
   return entries;
 }

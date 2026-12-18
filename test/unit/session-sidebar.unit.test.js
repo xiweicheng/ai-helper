@@ -352,6 +352,15 @@ describe('左栏排序规则（手动 / 最近更新）', () => {
     const body = sliceFrom('async function initSessionSidebar', 1800);
     expect(body).toMatch(/applySidebarState\(\);[\s\S]*?refreshSidebarView\(\);/);
   });
+
+  it('搜索态忽略折叠时，分组标题同步显示展开态且不绑定折叠切换', () => {
+    const header = sliceFrom('function createGroupHeader', 1400);
+    expect(header).toContain('{ ignoreCollapsed = false } = {}');
+    expect(header).toContain('const collapsed = !ignoreCollapsed && collapsedGroups.has(groupKey);');
+    expect(header).toContain('if (!ignoreCollapsed) header.onclick');
+    const view = sliceFrom('function renderSessionListView', 2600);
+    expect(view).toContain('createGroupHeader(group, groupLabels[group] || group, groupCounts[group] || 0, { ignoreCollapsed })');
+  });
 });
 
 describe('左栏样式与文案（源码守卫）', () => {

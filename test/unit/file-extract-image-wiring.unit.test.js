@@ -172,4 +172,18 @@ describe('buildFileContentText 图片块追加', () => {
     expect(out).toContain('[BLOCK:A:r.pdf#2]');
     expect(out).toContain('[BLOCK:B:r.pdf#3]');
   });
+
+  it('首个同名文件映射到原名时优先级高于被覆盖的 aliases[原名]', async () => {
+    const { buildImageBlock } = await import('../../src/side_panel/doc-images.js');
+    buildImageBlock.mockImplementationOnce((f, fileName) => `[BLOCK:${f.text}:${fileName}]`);
+    buildImageBlock.mockImplementationOnce((f, fileName) => `[BLOCK:${f.text}:${fileName}]`);
+    const a = { name: 'r.pdf', status: 'done', text: 'A', images: [{ index: 1 }] };
+    const b = { name: 'r.pdf', status: 'done', text: 'B', images: [{ index: 1 }] };
+    const out = buildFileContentText([a, b], {
+      aliases: { 'r.pdf': 'r.pdf#2' },
+      fileAliases: new Map([[a, 'r.pdf'], [b, 'r.pdf#2']]),
+    });
+    expect(out).toContain('[BLOCK:A:r.pdf]');
+    expect(out).toContain('[BLOCK:B:r.pdf#2]');
+  });
 });

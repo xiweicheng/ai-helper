@@ -751,8 +751,7 @@ export default {
 
   // 工具描述（给用户看；给模型的英文描述见 background/tools/*.js）
   tool: {
-    agent_file: '代理本地文件操作（读取/写入/列表/删除/下载）',
-    agent_trash: '管理代理回收站（查看/恢复已删除项）',
+    agent_file: '代理本地文件操作（读取/写入/列表/删除/下载/回收站）',
     agent_exec: '在代理机器上执行 Shell 命令',
     agent_search: '在代理机器上搜索文件或文件内容',
     agent_skill: '加载或运行 Skill',
@@ -784,7 +783,7 @@ export default {
     read_image: '读取图片内容（附件/贴图/本地文件）',
     notify: '显示浏览器通知',
     clipboard: '剪贴板操作（复制/粘贴/获取选中文本）',
-    download_file: '下载文件到本地',
+    download_file: '下载文件与下载管理',
     qrcode: '生成二维码',
     capture_page: '截取页面截图（默认分析，可下载/两者）',
     inject_css: '注入样式或高亮文本',
@@ -795,7 +794,7 @@ export default {
     manage_tab: '管理标签页（打开/切换/关闭/刷新）',
     list_tabs: '获取已打开的标签页列表',
     search_browser_data: '搜索浏览器书签或访问历史',
-    debug_page: 'CDP 高级调试（输入、抓包、JS、截图分析/下载、模拟）',
+    debug_page: 'CDP 高级调试（输入、抓包、Console、JS、截图分析/下载、模拟）',
     knowledge_search: '检索知识库获取相关内容（只读）',
     knowledge_ingest: '将文本/本地文件/网页导入知识库（写入操作）',
     knowledge_list: '列出可用知识库及其文档数量',

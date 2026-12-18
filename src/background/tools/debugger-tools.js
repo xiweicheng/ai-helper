@@ -1,7 +1,7 @@
 // debugger-tools - 基于 Chrome DevTools Protocol 的高级页面调试工具
 //
 // 单工具 + action 枚举设计：
-//   attach/detach/evaluate/input/network/screenshot/emulate
+//   attach/detach/evaluate/input/network/console/screenshot/emulate
 // 普通点击/输入/内容提取应优先使用 interact_element、page_content 等常规工具，
 // 本工具仅覆盖 content script 无法实现的场景（原生输入、网络抓包、最早时机执行 JS 等）。
 
@@ -22,7 +22,7 @@ export const DEBUGGER_TOOLS = [
       description: [
         'Advanced page debugging via Chrome DevTools Protocol (stronger than content scripts).',
         'Usage flow: MUST call action=attach first (user confirmation required; a yellow debugger infobar shows on the tab until detach), then call other actions, and finally call action=detach.',
-        'Only use this when normal tools are insufficient: native-level mouse/keyboard events (canvas, file inputs, widgets that ignore synthetic events), capturing XHR/fetch request and response bodies, evaluating JS at page context, full-page screenshots beyond the viewport, or device/UA emulation.',
+        'Only use this when normal tools are insufficient: native-level mouse/keyboard events (canvas, file inputs, widgets that ignore synthetic events), capturing XHR/fetch request and response bodies, capturing console output / uncaught errors, evaluating JS at page context, full-page screenshots beyond the viewport, or device/UA emulation.',
         'For ordinary clicking, typing, scrolling and content extraction, prefer interact_element / page_content (no debugger bar).',
         'Actions:',
         'attach: open a debugger session on the target tab (requires user confirmation).',
@@ -30,6 +30,7 @@ export const DEBUGGER_TOOLS = [
         'evaluate: execute JavaScript in the page main world and get its return value (async/await supported).',
         'input: dispatch native input events — click (by selector or x/y), type text into a focused element, press a key (Enter/Tab/Escape/arrows...), mouse-wheel scroll.',
         'network: passive network recording — start (optionally filterUrl), collect (drain recorded requests incl. response bodies), stop.',
+        'console: passive console recording — start (optionally filterText), collect (drain recorded console output incl. log/info/warn/error and uncaught exceptions, with source location), stop.',
         DEBUG_SCREENSHOT_DESC_ANALYZE,
         'emulate: override userAgent, viewport/device metrics, geolocation, timezone, or prefers-color-scheme; use target=reset to clear all overrides.',
       ].join(' '),
@@ -38,7 +39,7 @@ export const DEBUGGER_TOOLS = [
         properties: {
           action: {
             type: 'string',
-            enum: ['attach', 'detach', 'evaluate', 'input', 'network', 'screenshot', 'emulate'],
+            enum: ['attach', 'detach', 'evaluate', 'input', 'network', 'console', 'screenshot', 'emulate'],
             description: 'Debugger action to perform. attach is required before any other action.',
           },
           tabId: { type: 'integer', description: 'Target tab ID. Omit to use the active tab.' },
@@ -76,6 +77,14 @@ export const DEBUGGER_TOOLS = [
             description: 'action=network: start=begin recording; collect=return and clear buffered entries; stop=stop recording and return remaining entries.',
           },
           filterUrl: { type: 'string', description: 'action=network start: only record requests whose URL contains this substring (e.g. "/api/"). Omit to record all.' },
+
+          // ── console ──
+          consoleMode: {
+            type: 'string',
+            enum: ['start', 'collect', 'stop'],
+            description: 'action=console: start=begin recording console output and uncaught exceptions; collect=return and clear buffered entries; stop=stop recording and return remaining entries.',
+          },
+          filterText: { type: 'string', description: 'action=console start: only record entries whose text contains this substring (case-insensitive). Omit to record all.' },
 
           // ── screenshot ──
           screenshotMode: {

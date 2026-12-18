@@ -749,10 +749,11 @@ function renderDropdownList() {
 }
 
 /** 时间分组标题：折叠开关 + 分组名与数量 + 分组批量关闭 */
-function createGroupHeader(groupKey, groupLabel, count) {
+function createGroupHeader(groupKey, groupLabel, count, { ignoreCollapsed = false } = {}) {
   const header = document.createElement('div');
   header.className = 'session-dropdown-group-header';
-  const collapsed = collapsedGroups.has(groupKey);
+  // 搜索态忽略折叠并直接展示匹配项，标题必须同步显示为展开态，避免状态与可见列表冲突
+  const collapsed = !ignoreCollapsed && collapsedGroups.has(groupKey);
   if (collapsed) header.classList.add('collapsed');
 
   const toggleBtn = document.createElement('button');
@@ -761,8 +762,8 @@ function createGroupHeader(groupKey, groupLabel, count) {
   toggleBtn.innerHTML = '<svg class="session-dropdown-group-chevron" width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"/></svg><span></span>';
   toggleBtn.querySelector('span').textContent = `${groupLabel} (${count})`;
   header.appendChild(toggleBtn);
-  // 整行均可点击折叠，标题行上的关闭按钮自行阻止冒泡
-  header.onclick = () => toggleGroupCollapsed(groupKey);
+  // 整行均可点击折叠，标题行上的关闭按钮自行阻止冒泡；搜索态列表不受折叠影响，不绑定折叠切换
+  if (!ignoreCollapsed) header.onclick = () => toggleGroupCollapsed(groupKey);
 
   if (count > 0) {
     const closeBtn = document.createElement('button');
@@ -822,7 +823,7 @@ function renderSessionListView({ listEl, filteredSessions, highlightIndex, onSel
       const group = getTimeGroupKey(session.updatedAt);
       if (group !== lastGroup) {
         lastGroup = group;
-        listEl.appendChild(createGroupHeader(group, groupLabels[group] || group, groupCounts[group] || 0));
+        listEl.appendChild(createGroupHeader(group, groupLabels[group] || group, groupCounts[group] || 0, { ignoreCollapsed }));
       }
       if (!ignoreCollapsed && collapsedGroups.has(group)) return;
     }
