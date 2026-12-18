@@ -4431,6 +4431,39 @@ body {
 .thinking-indicator.hidden {
   display: none;
 }
+/* 首次流式「思考中」行按折叠工具分组的盒子尺寸渲染：
+   同宽、同边框/内边距/高度，切换成工具卡片或折叠分组时不会横向/纵向跳动 */
+.message-wrapper.streaming .message-content > .thinking-indicator {
+  margin: 4px 0;
+  padding: 7px 10px;
+  gap: 7px;
+  border: 1px solid rgba(var(--brand-violet-rgb), 0.2);
+  border-radius: 8px;
+  background: rgba(var(--brand-violet-rgb), 0.04);
+  box-sizing: border-box;
+  min-height: 32px;
+}
+.message-wrapper.streaming .message-content > .thinking-indicator .thinking-icon {
+  width: 16px;
+  height: 16px;
+}
+.message-wrapper.streaming .message-content > .thinking-indicator .thinking-dots span {
+  width: 6px;
+  height: 6px;
+}
+.message-wrapper.streaming .message-content > .thinking-indicator .thinking-label {
+  line-height: 1.2;
+  font-weight: 600;
+}
+.message-wrapper.streaming .message-content > .thinking-indicator .streaming-stop-btn {
+  width: 16px;
+  height: 16px;
+  padding: 0;
+}
+.message-wrapper.streaming .message-content > .thinking-indicator .streaming-stop-btn svg {
+  width: 12px;
+  height: 12px;
+}
 .thinking-icon {
   width: 22px;
   height: 22px;

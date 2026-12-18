@@ -264,7 +264,7 @@
         <div id="webSearchCustomGroup" style="display:none;margin-top:10px;">
           <label style="font-weight:500;" data-i18n="webSearch.customTitle">自定义接口参数</label>
           <span class="hint" style="display:block;margin:4px 0 8px;font-size:12px;color:var(--text-secondary);line-height:1.5;" data-i18n="webSearch.customHint">自定义接口会按 GET/POST 发送查询词，并自动从常见响应结构（results / data.webPages.value / organic_results / items 等）提取 title/url/snippet；非标准响应请填写「结果数组路径」。</span>
-          <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;">
+          <div class="web-search-custom-grid">
             <div>
               <label for="webSearchMethodInput" data-i18n="webSearch.methodLabel">请求方式</label>
               <div class="model-selector">

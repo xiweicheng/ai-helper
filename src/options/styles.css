@@ -4874,3 +4874,15 @@ textarea {
   outline: 2px solid rgba(var(--brand-rgb), 0.45);
   outline-offset: 2px;
 }
+
+.web-search-custom-grid {
+  display: grid;
+  grid-template-columns: minmax(150px, 0.68fr) minmax(0, 1.32fr);
+  gap: 10px;
+}
+
+@media (max-width: 640px) {
+  .web-search-custom-grid {
+    grid-template-columns: 1fr;
+  }
+}
