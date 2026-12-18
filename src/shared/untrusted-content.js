@@ -29,7 +29,7 @@ export const UNTRUSTED_CONTENT_TOOLS = new Set([
   // 存储/Cookie（含 get 读取，值可被页面写入）
   'manage_storage', 'manage_cookies',
   // 网络/媒体/剪贴板
-  'fetch_url', 'clipboard', 'capture_page',
+  'fetch_url', 'web_search', 'clipboard', 'capture_page',
   // 本地文件系统
   'agent_file', 'agent_search', 'agent_exec',
   // 历史/日志/记忆（可含页面内容片段；exec_log 的 observation 为页面原文）

@@ -3,6 +3,7 @@
 import { DEFAULT_API_BASE, DEFAULT_MODEL, DEFAULT_REACT_CONFIG, DEFAULT_CHAT_CONFIG, DEFAULT_REFLECTION_CONFIG, DEFAULT_STREAM_CONFIG, DEFAULT_COMPLETION_VERIFICATION_CONFIG, DEFAULT_GOAL_CONFIG } from './constants.js';
 import { normalizeCustomModels } from '../shared/token-counter.js';
 import { decodeSecret } from '../shared/secret.js';
+import { normalizeWebSearchConfig } from '../shared/web-search-config.js';
 
 // 「整体循环超时」硬边界：与 options/loop-timeout-slider.js 档位上下限、面板看门狗换算口径一致。
 // 必须在读取侧钳制（而非只靠设置页保存校验）才能同时挡住「旧备份导入」与「历史残留值」两条
@@ -26,7 +27,8 @@ export function getStoredConfig() {
       'reflectionConfig',
       'completionVerificationConfig',
       'goalConfig',
-      'streamEnabled', 'streamChunkDelay', 'agentStreamEnabled'
+      'streamEnabled', 'streamChunkDelay', 'agentStreamEnabled',
+      'webSearchConfig'
     ], (result) => {
       resolve({
         apiBase: result.apiBase || DEFAULT_API_BASE,
@@ -73,7 +75,12 @@ export function getStoredConfig() {
           streamEnabled: result.streamEnabled !== undefined ? result.streamEnabled : DEFAULT_STREAM_CONFIG.streamEnabled,
           streamChunkDelay: result.streamChunkDelay !== undefined ? result.streamChunkDelay : DEFAULT_STREAM_CONFIG.streamChunkDelay,
           agentStreamEnabled: result.agentStreamEnabled !== undefined ? result.agentStreamEnabled : DEFAULT_STREAM_CONFIG.agentStreamEnabled
-        }
+        },
+        // 联网搜索配置（apiKey 在存储中为 enc: 密文，读取侧解码为明文）
+        webSearchConfig: (() => {
+          const ws = normalizeWebSearchConfig(result.webSearchConfig);
+          return { ...ws, apiKey: decodeSecret(ws.apiKey) || '' };
+        })()
       });
     });
   });

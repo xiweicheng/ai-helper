@@ -17,6 +17,8 @@ import { clampTimeoutMs, TOOL_TIMEOUT_BOUNDS } from '../shared/tool-timeout.js';
 import { getEffectiveWorkdir, getAgentDefaultWorkdir, resolveScopeCwd } from '../shared/workdir-scope.js';
 import { executeAgentMemory } from './tool-memory.js';
 import { executeDebugPage } from './tool-debugger.js';
+import { executeWebSearch } from './tool-web-search.js';
+import { normalizeWebSearchConfig, isWebSearchConfigured } from '../shared/web-search-config.js';
 import { DEBUG_SCREENSHOT_DESC_ANALYZE, DEBUG_SCREENSHOT_DESC_DOWNLOAD } from './tools/debugger-tools.js';
 import { setLastOperatedTab, getLastOperatedTab, getKeepalivePort } from './state.js';
 import { logger } from '../shared/logger.js';
@@ -1201,7 +1203,7 @@ export async function getTools(agentToolIds = null, agentId = null, agentSkillId
   return new Promise((resolve) => {
     const agentToolsKey = `agentEnabledTools_${agentId || 'default'}`;
     const agentMcpClosedKey = `agentMcpClosedServers_${agentId || 'default'}`;
-    chrome.storage.local.get([agentToolsKey, 'enabledTools', 'enableImageInput', 'pairedAgents', 'enableToolPreselect', 'completionVerificationConfig', agentMcpClosedKey], async (result) => {
+    chrome.storage.local.get([agentToolsKey, 'enabledTools', 'enableImageInput', 'pairedAgents', 'enableToolPreselect', 'completionVerificationConfig', agentMcpClosedKey, 'webSearchConfig'], async (result) => {
       // 优先读取 agent-specific key，降级到旧的全局 enabledTools
       let enabledTools = result[agentToolsKey];
       if (!Array.isArray(enabledTools)) enabledTools = result.enabledTools;
@@ -1209,8 +1211,9 @@ export async function getTools(agentToolIds = null, agentId = null, agentSkillId
       // 配置缺失（从未保存过）或数据非法时，使用默认值（全部启用）；
       // 空数组是用户显式保存的「全部禁用」，必须尊重，不能回落为全启用
       if (!Array.isArray(enabledTools)) {
-        enabledTools = BUILTIN_TOOLS.map(t => t.id);
-        console.log('[Background] tool configuration not found, using default value (all enabled)');
+        // web_search 为功能开关 + 工具配置勾选的可选工具，不随默认全量启用自动打开
+        enabledTools = BUILTIN_TOOLS.filter(t => t.id !== 'web_search').map(t => t.id);
+        console.log('[Background] tool configuration not found, using default value (all enabled except opt-in tools)');
       }
 
       // 旧工具名迁移：合并前的工具名映射到合并后的新工具名
@@ -1284,6 +1287,15 @@ export async function getTools(agentToolIds = null, agentId = null, agentSkillId
       // 读取图片识别开关状态
       const visionEnabled = result.enableImageInput === true;
 
+      // 联网搜索：需同时满足「配置页总开关开启」+「搜索供应商配置完整」+「工具配置中勾选」才下发
+      const webSearchCfg = normalizeWebSearchConfig(result.webSearchConfig);
+      const webSearchEnabled = webSearchCfg.enabled === true;
+      const webSearchConfigured = isWebSearchConfigured({
+        ...webSearchCfg,
+        apiKey: decodeSecret(webSearchCfg.apiKey) || '',
+      });
+      const webSearchAvailable = webSearchEnabled && webSearchConfigured;
+
       // 读取子任务工具筛选（复用 enableToolPreselect 开关）
       const enableToolPreselect = result.enableToolPreselect === true;
       console.log('[Background] getTools - enableToolPreselect:', enableToolPreselect);
@@ -1320,6 +1332,8 @@ export async function getTools(agentToolIds = null, agentId = null, agentSkillId
           if (tool.id.startsWith('agent_') && !agentConnected) return false;
           // 图片识别总开关关闭时，不下发图片深读工具（无源可读，按需传递省 token）
           if (tool.id === 'read_image' && !visionEnabled) return false;
+          // 联网搜索总开关关闭或供应商未配置完成时不下发
+          if (tool.id === 'web_search' && !webSearchAvailable) return false;
           // 配对代理不足 2 个时，隐藏代理管理工具
           if (tool.id === 'manage_agent' && pairedCount < 2) return false;
           // Skill 全局开关关闭时，过滤掉 Skill 工具
@@ -2511,6 +2525,7 @@ const TOOL_HANDLERS = {
   clarify_question: executeClarifyQuestion,
   notify: executeShowNotification,
   fetch_url: executeFetchUrl,
+  web_search: executeWebSearch,
   list_tabs: executeGetTabs,
   download_file: executeDownloadFile,
   manage_cookies: executeManageCookies,

@@ -43,6 +43,8 @@ const EXPORT_KEYS = [
   'sideRailEntries',
   // 输入框上方使用技巧轮播条开关
   'usageTipsEnabled',
+  // 联网搜索（WebSearch）配置（apiKey 在对象内单独处理加解密/剥离）
+  'webSearchConfig',
   // 新增：助手、工具、LLM参数、UI开关等配置
   'customAgents', 'activeAgentId', 'activeAssistantId',
   'temperature', 'topP', 'selectedTempIndex',
@@ -88,6 +90,20 @@ function _encodeConfigSecrets(config) {
       a.token ? { ...a, token: encodeSecret(decodeSecret(a.token)) } : a
     );
   }
+  if (config.webSearchConfig && typeof config.webSearchConfig === 'object') {
+    const ws = { ...config.webSearchConfig };
+    if (ws.apiKey) ws.apiKey = encodeSecret(decodeSecret(ws.apiKey));
+    if (ws.providerKeys && typeof ws.providerKeys === 'object' && !Array.isArray(ws.providerKeys)) {
+      const normalizedKeys = {};
+      for (const [id, value] of Object.entries(ws.providerKeys)) {
+        if (typeof value !== 'string' || !value) continue;
+        const decoded = decodeSecret(value);
+        if (decoded) normalizedKeys[id] = encodeSecret(decoded);
+      }
+      ws.providerKeys = normalizedKeys;
+    }
+    config.webSearchConfig = ws;
+  }
 }
 
 /**
@@ -131,6 +147,10 @@ async function collectConfig(includeSecrets) {
       // 不包含密钥时，逐厂商配置剥离 apiKey
       if (!includeSecrets && Array.isArray(config.modelProfiles)) {
         config.modelProfiles = stripProfileSecrets(config.modelProfiles);
+      }
+      // 不包含密钥时，剥离联网搜索配置中的 apiKey
+      if (!includeSecrets && config.webSearchConfig && typeof config.webSearchConfig === 'object') {
+        config.webSearchConfig = { ...config.webSearchConfig, apiKey: '', providerKeys: {} };
       }
       // 剥离已下线的工具级反思配置，避免导出文件携带死字段
       stripRetiredReflectionKeys(config);

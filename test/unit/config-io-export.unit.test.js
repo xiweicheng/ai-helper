@@ -15,6 +15,7 @@ vi.mock('../../src/options/toolbar-config.js', () => ({
 }));
 
 import { exportConfig } from '../../src/options/config-io.js';
+import { encodeSecret } from '../../src/shared/secret.js';
 
 // ===== chrome.storage.local 内存 mock =====
 let store = {};
@@ -147,5 +148,30 @@ describe('exportConfig（补齐遗漏的用户配置）', () => {
 
     expect('networkAccessEnabled' in captured.config).toBe(false);
     expect('allowedNetworkHosts' in captured.config).toBe(false);
+  });
+
+  test('WebSearch 多供应商 Key：未勾选密钥全部剥离，勾选后保留各家 Key', async () => {
+    const tavilyKey = encodeSecret('tavily-key');
+    const braveKey = encodeSecret('brave-key');
+    mockStorage({
+      ...FULL_STORE,
+      webSearchConfig: {
+        enabled: true,
+        provider: 'tavily',
+        apiKey: tavilyKey,
+        providerKeys: { tavily: tavilyKey, brave: braveKey },
+      },
+    });
+
+    setupDom(false);
+    await exportConfig();
+    expect(captured.config.webSearchConfig.apiKey).toBe('');
+    expect(captured.config.webSearchConfig.providerKeys).toEqual({});
+
+    setupDom(true);
+    await exportConfig();
+    expect(captured.config.webSearchConfig.apiKey).toBeTruthy();
+    expect(captured.config.webSearchConfig.providerKeys.tavily).toBeTruthy();
+    expect(captured.config.webSearchConfig.providerKeys.brave).toBeTruthy();
   });
 });

@@ -4,6 +4,7 @@ import { showToast, escapeHtml, escapeAttr } from './utils.js';
 import { saveCurrentSession } from './session-manager.js';
 import logger from '../shared/logger.js';
 import { t, registerTranslations } from '../shared/i18n.js';
+import { isWebSearchEnabled } from '../shared/web-search-config.js';
 
 registerTranslations('zh', {
   toolPanel: {
@@ -175,6 +176,11 @@ chrome.storage.onChanged.addListener((changes, area) => {
     logger.debug('[SidePanel] 图片识别全局开关变更:', globalVisionEnabled);
     needsRefresh = true;
   }
+  if (changes.webSearchConfig) {
+    globalWebSearchEnabled = isWebSearchEnabled(changes.webSearchConfig.newValue);
+    logger.debug('[SidePanel] WebSearch 配置变更, enabled:', globalWebSearchEnabled);
+    needsRefresh = true;
+  }
 
   // 两个开关状态变化（弹窗切换/保存、options 页修改均会触发）→ 刷新按钮状态点与悬停提示
   let flagsChanged = false;
@@ -210,12 +216,14 @@ loadRagToolsFromStorage().then(() => updateToolsToggleState());
 let globalMcpEnabled = false;
 let globalSkillsEnabled = true;
 let globalVisionEnabled = false;
+let globalWebSearchEnabled = false;
 
 // 加载全局开关初始状态
-chrome.storage.local.get(['mcpEnabled', 'skillsEnabled', 'enableImageInput'], (result) => {
+chrome.storage.local.get(['mcpEnabled', 'skillsEnabled', 'enableImageInput', 'webSearchConfig'], (result) => {
   globalMcpEnabled = result.mcpEnabled === true;
   globalSkillsEnabled = result.skillsEnabled !== false;
   globalVisionEnabled = result.enableImageInput === true;
+  globalWebSearchEnabled = isWebSearchEnabled(result.webSearchConfig);
   updateToolsToggleState();
 });
 
@@ -246,6 +254,10 @@ function getAgentFilteredTools() {
   // 图片识别总开关关闭时，隐藏图片深读工具（与 background 下发门控同口径）
   if (!globalVisionEnabled) {
     filtered = filtered.filter(t => t.id !== 'read_image');
+  }
+  // WebSearch 总开关关闭时，从工具列表/工具配置中隐藏（同时 background 也不下发）
+  if (!globalWebSearchEnabled) {
+    filtered = filtered.filter(t => t.id !== 'web_search');
   }
   return filtered;
 }
@@ -731,10 +743,10 @@ function updateCategoryCount(category) {
       if (checkbox ? checkbox.checked : !isMcpServiceClosed(svc.serverId)) enabledCount++;
     });
   } else {
-    // 知识库分类需要额外统计动态工具缓存中的工具
+    // 知识库分类需要额外统计动态工具缓存中的工具；其余分类按当前可见工具统计（避免隐藏工具影响总数）
     const categoryTools = category === 'knowledge'
       ? ragToolsCache
-      : BUILTIN_TOOLS.filter(t => t.category === category);
+      : getAgentFilteredTools().filter(t => t.category === category);
     totalCount = categoryTools.length;
     categoryTools.forEach(tool => {
       const checkbox = document.getElementById('tool_' + tool.id);

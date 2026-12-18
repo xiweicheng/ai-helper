@@ -10,19 +10,23 @@ import state from './state.js';
 import { BUILTIN_TOOLS } from './constants.js';
 import { getToolDesc } from './tool-panel.js';
 import { getEnabledSkills } from './skill-selector.js';
+import { isWebSearchEnabled } from '../shared/web-search-config.js';
 
 /**
  * 按编辑器同样的可见性规则构建常规工具列表
- * @param {{ builtinTools?: Array, ragTools?: Array, agentConnected?: boolean, skillsEnabled?: boolean }} opts
+ * @param {{ builtinTools?: Array, ragTools?: Array, agentConnected?: boolean, skillsEnabled?: boolean, webSearchEnabled?: boolean }} opts
  * @returns {Array}
  */
-export function buildToolCatalog({ builtinTools = [], ragTools = [], agentConnected = false, skillsEnabled = true } = {}) {
+export function buildToolCatalog({ builtinTools = [], ragTools = [], agentConnected = false, skillsEnabled = true, webSearchEnabled = false } = {}) {
   let tools = [...builtinTools, ...(ragTools || [])];
   if (!agentConnected) {
     tools = tools.filter(t => !t.id.startsWith('agent_') && !t.id.startsWith('knowledge_'));
   }
   if (skillsEnabled === false) {
     tools = tools.filter(t => t.id !== 'agent_skill');
+  }
+  if (!webSearchEnabled) {
+    tools = tools.filter(t => t.id !== 'web_search');
   }
   return tools;
 }
@@ -63,15 +67,17 @@ export async function loadAgentCatalog() {
   let mcpEnabled = false;
   let skillsEnabled = true;
   let ragTools = [];
+  let webSearchEnabled = false;
   try {
-    const result = await chrome.storage.local.get(['mcpEnabled', 'skillsEnabled', 'ragTools']);
+    const result = await chrome.storage.local.get(['mcpEnabled', 'skillsEnabled', 'ragTools', 'webSearchConfig']);
     mcpEnabled = result.mcpEnabled === true;
     skillsEnabled = result.skillsEnabled !== false;
     ragTools = result.ragTools || [];
+    webSearchEnabled = isWebSearchEnabled(result.webSearchConfig);
   } catch { /* ignore */ }
 
   const agentConnected = state.agentPlatform?.connected === true;
-  const tools = buildToolCatalog({ builtinTools: BUILTIN_TOOLS, ragTools, agentConnected, skillsEnabled });
+  const tools = buildToolCatalog({ builtinTools: BUILTIN_TOOLS, ragTools, agentConnected, skillsEnabled, webSearchEnabled });
 
   // 全局技能开关关闭时，向导不应再推荐技能：绑定后运行期也不会生效
   let skills = [];

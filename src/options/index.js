@@ -29,6 +29,7 @@ import {
   removeNetworkHost,
   setNetworkAllowlistVisible
 } from './network-access-config.js';
+import { initWebSearchConfig, saveWebSearchConfig } from './web-search-config.js';
 import { initProfileManager } from './profile-manager.js';
 import { ensureProfilesMigrated } from '../shared/model-profiles.js';
 import { SIDE_RAIL_STORAGE_KEY, normalizeSideRailEntries } from '../shared/side-rail-entries.js';
@@ -61,6 +62,7 @@ function getActiveTabName() {
 // 全局保存：先走原有的扩展设置保存，再触发当前 Tab 已注册的代理端保存。
 // 两者解耦——即使 saveConfig 因扩展必填项校验失败提前返回，代理端那份仍按连接态独立处理。
 async function onGlobalSave() {
+  saveWebSearchConfig();
   saveConfig();
   const saver = tabAgentSavers[getActiveTabName()];
   if (saver) {
@@ -299,6 +301,7 @@ document.addEventListener('DOMContentLoaded', async function() {
   await ensureProfilesMigrated();
   loadConfig();
   initProfileManager();
+  initWebSearchConfig();
   
   // 加载工具栏配置
   currentTools = await loadToolbarTools();

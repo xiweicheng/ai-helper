@@ -4628,7 +4628,7 @@ document.addEventListener('DOMContentLoaded', async () => {
       // 降级：迁移旧的全局 enabledTools 到当前智能体（保留自动添加新 builtin 工具的行为）
       const validToolIds = getValidToolIdUniverse(ragTools);
       const savedTools = fallbackTools.filter(id => validToolIds.has(id));
-      const newBuiltinTools = BUILTIN_TOOLS.filter(t => t.enabled && !savedTools.includes(t.id)).map(t => t.id);
+      const newBuiltinTools = BUILTIN_TOOLS.filter(t => t.enabled && t.id !== 'web_search' && !savedTools.includes(t.id)).map(t => t.id);
       state.enabledTools = [...savedTools, ...newBuiltinTools];
       // RAG 知识库工具一次性引入（首次默认启用，之后完全跟随用户勾选）
       const ragIntro = applyRagToolIntroduction(state.enabledTools, ragTools, result.ragToolsIntroduced);
@@ -4638,7 +4638,8 @@ document.addEventListener('DOMContentLoaded', async () => {
         ...(ragIntro.migrated ? { ragToolsIntroduced: true } : {})
       });
     } else {
-      state.enabledTools = BUILTIN_TOOLS.filter(t => t.enabled).map(t => t.id);
+      // web_search 为可选的联网搜索工具，需用户在工具配置中显式勾选
+      state.enabledTools = BUILTIN_TOOLS.filter(t => t.enabled && t.id !== 'web_search').map(t => t.id);
       // RAG 知识库工具（若已注册且未引入）：默认并入并固化配置，避免引入标记与启用列表漂移
       const ragIntro = applyRagToolIntroduction(state.enabledTools, ragTools, result.ragToolsIntroduced);
       state.enabledTools = ragIntro.tools;

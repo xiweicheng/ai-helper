@@ -2525,7 +2525,7 @@ export async function handleSessionSwitch(sessionId, { focusMessageId = null } =
     if (isAgentSpecific) {
       state.enabledTools = existing;
     } else {
-      const added = BUILTIN_TOOLS.filter(t => t.enabled && !existing.includes(t.id)).map(t => t.id);
+      const added = BUILTIN_TOOLS.filter(t => t.enabled && t.id !== 'web_search' && !existing.includes(t.id)).map(t => t.id);
       state.enabledTools = [...existing, ...added];
     }
     // RAG 知识库工具一次性引入（首次默认启用，之后完全跟随用户勾选）
@@ -2538,7 +2538,7 @@ export async function handleSessionSwitch(sessionId, { focusMessageId = null } =
       });
     }
   } else {
-    state.enabledTools = BUILTIN_TOOLS.filter(t => t.enabled).map(t => t.id);
+    state.enabledTools = BUILTIN_TOOLS.filter(t => t.enabled && t.id !== 'web_search').map(t => t.id);
     // RAG 知识库工具（若已注册且未引入）：默认并入并固化配置
     const ragIntro = applyRagToolIntroduction(state.enabledTools, ragTools, mcpToolsResult.ragToolsIntroduced);
     state.enabledTools = ragIntro.tools;

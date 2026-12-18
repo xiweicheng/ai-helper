@@ -376,7 +376,7 @@ export async function switchAgent(agentId) {
       state.enabledTools = existing;
     } else {
       // 全局降级：保留自动添加新 builtin 工具的行为
-      const newBuiltin = BUILTIN_TOOLS.filter(t => t.enabled && !existing.includes(t.id)).map(t => t.id);
+      const newBuiltin = BUILTIN_TOOLS.filter(t => t.enabled && t.id !== 'web_search' && !existing.includes(t.id)).map(t => t.id);
       state.enabledTools = [...existing, ...newBuiltin];
     }
     // RAG 知识库工具一次性引入（首次默认启用，之后完全跟随用户勾选）
@@ -389,7 +389,8 @@ export async function switchAgent(agentId) {
       });
     }
   } else {
-    state.enabledTools = BUILTIN_TOOLS.filter(t => t.enabled).map(t => t.id);
+    // web_search 为可选的联网搜索工具，需用户在工具配置中显式勾选
+    state.enabledTools = BUILTIN_TOOLS.filter(t => t.enabled && t.id !== 'web_search').map(t => t.id);
     // RAG 知识库工具（若已注册且未引入）：默认并入并固化配置
     const ragIntro = applyRagToolIntroduction(state.enabledTools, ragTools, mcpToolsResult.ragToolsIntroduced);
     state.enabledTools = ragIntro.tools;
