@@ -249,6 +249,7 @@ export default {
     prototypeLibrary: '原型页面库',
     tokenStats: 'Token 统计',
     auditLog: '命令执行审计',
+    toolStats: '工具使用统计',
     shortcuts: '查看快捷键',
     versionInfo: '版本信息',
     detachTitle: '脱离为独立窗口',
@@ -322,7 +323,7 @@ export default {
 
   // 工具使用统计
   toolStats: {
-    title: '📊 工具使用统计',
+    title: '工具使用统计',
     subtitle: '各工具调用频率、成功率、平均耗时',
     usedTools: '已使用工具',
     calls: '调用',
@@ -785,7 +786,7 @@ export default {
     clipboard: '剪贴板操作（复制/粘贴/获取选中文本）',
     download_file: '下载文件到本地',
     qrcode: '生成二维码',
-    capture_page: '截取页面截图（下载/分析/两者）',
+    capture_page: '截取页面截图（默认分析，可下载/两者）',
     inject_css: '注入样式或高亮文本',
     agent_memory: '长期记忆管理（存储/回忆/维护）',
     manage_storage: '读写 localStorage / sessionStorage',
@@ -794,7 +795,7 @@ export default {
     manage_tab: '管理标签页（打开/切换/关闭/刷新）',
     list_tabs: '获取已打开的标签页列表',
     search_browser_data: '搜索浏览器书签或访问历史',
-    debug_page: 'CDP 高级调试（输入、抓包、JS、截图、模拟）',
+    debug_page: 'CDP 高级调试（输入、抓包、JS、截图分析/下载、模拟）',
     knowledge_search: '检索知识库获取相关内容（只读）',
     knowledge_ingest: '将文本/本地文件/网页导入知识库（写入操作）',
     knowledge_list: '列出可用知识库及其文档数量',

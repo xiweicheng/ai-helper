@@ -620,6 +620,13 @@ export async function sendPromptByCode(code) {
     attachedImages: state.attachedImages.slice(),
     attachedFiles: state.attachedFiles.slice(),
   };
+  // 直发链路仍以当前会话的 DOM/内存历史落消息与发起生成：等待期间切换会话会导致
+  // 快照写旧会话、消息/请求落新会话，因此在关键 await 后校验会话未变，变了就放弃本次发送
+  const abortDirectSendIfSessionChanged = (stage) => {
+    if (state.activeSessionId === sessionIdAtEntry) return false;
+    logger.warn(`[Prompt] active session changed during ${stage}, abort direct prompt send`);
+    return true;
+  };
 
   // 阈值驱动的半自动压缩：占用达到阈值则先静默压缩一次；任何失败都放行本次发送
   await runAutoCompactionBeforeSend({
@@ -627,6 +634,10 @@ export async function sendPromptByCode(code) {
     getRatio: () => computeCurrentUsage().usage?.ratio ?? 0,
     compact: runCompaction,
   });
+  if (abortDirectSendIfSessionChanged('auto compaction')) {
+    hidePromptSelector();
+    return;
+  }
 
   // 隐藏提示词选择器
   hidePromptSelector();
@@ -670,6 +681,7 @@ export async function sendPromptByCode(code) {
   // 注入技能上下文（如果已选中技能，支持多技能），与主发送链路保持对齐
   const skillsSnapshot = ctxSnapshot.selectedSkills;
   const skillContext = await getSkillContextText(skillsSnapshot);
+  if (abortDirectSendIfSessionChanged('skill context')) return;
   if (skillContext) {
     userMessage = skillContext + userMessage;
     for (const skill of skillsSnapshot) {
@@ -722,6 +734,7 @@ export async function sendPromptByCode(code) {
       logger.warn('[SidePanel] knowledge search failed:', err);
     }
     if (searchingBubble && searchingBubble.parentNode) searchingBubble.remove();
+    if (abortDirectSendIfSessionChanged('knowledge context')) return;
     if (kbPayload) {
       userMessage = kbPayload.text + userMessage;
       renderKnowledgeContextBubbles(kbPayload.refs, kbPayload.failed === true);
@@ -768,8 +781,11 @@ export async function sendPromptByCode(code) {
     try { chatRange = await saveDocImageSnapshot(sessionIdAtEntry, attachedFilesSnapshot, attachedImagesSnapshot); }
     catch (e) { logger.warn('[Prompt] save doc image snapshot failed:', e.message); }
   }
+  if (abortDirectSendIfSessionChanged('image snapshot')) return;
   if (attachedFilesSnapshot.length > 0) {
-    const fileContent = buildFileContentText(attachedFilesSnapshot, chatRange?.aliases ? { aliases: chatRange.aliases } : undefined);
+    const fileContent = buildFileContentText(attachedFilesSnapshot, chatRange && (chatRange.aliases || chatRange.fileAliases)
+      ? { aliases: chatRange.aliases, fileAliases: chatRange.fileAliases }
+      : undefined);
     if (fileContent) {
       userMessage += fileContent;
     }
@@ -899,7 +915,7 @@ export async function sendPromptByCode(code) {
     let streamingConnected = true, streamingMsgId = null;
 
     try {
-      const result = await callApi(messages, model, state.useTools, apiParams, { forcedMcpServerIds });
+      const result = await callApi(messages, model, state.useTools, apiParams, { forcedMcpServerIds, sessionId: mySessionId });
       content = result.content;
       executionLog = result.executionLog || [];
       wasStreamed = result.wasStreamed || false;

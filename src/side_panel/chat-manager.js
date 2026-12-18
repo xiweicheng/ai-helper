@@ -1420,7 +1420,9 @@ export async function sendMessage(opts = {}) {
     catch (e) { logger.warn('[Chat] save doc image snapshot failed:', e.message); }
   }
   if (attachedFilesSnapshot.length > 0) {
-    const fileContent = buildFileContentText(attachedFilesSnapshot, chatRange?.aliases ? { aliases: chatRange.aliases } : undefined);
+    const fileContent = buildFileContentText(attachedFilesSnapshot, chatRange && (chatRange.aliases || chatRange.fileAliases)
+      ? { aliases: chatRange.aliases, fileAliases: chatRange.fileAliases }
+      : undefined);
     if (fileContent) {
       finalText += fileContent;
     }

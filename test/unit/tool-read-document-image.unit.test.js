@@ -13,6 +13,7 @@ const snapshots = {
       { name: 'b.pdf', imageSource: 'local', images: [{ index: 1, page: 2, dataUrl: 'data:image/png;base64,AAA' }] },
       { name: 'c.pdf', imageSource: 'local', images: [{ index: 1, page: 2 }] },
       { name: 'e.pdf', imageSource: 'local', images: [{ index: 2, page: 1 }], evictedIndexes: [2] },
+      { name: 'g.pdf', imageSource: 'local', images: [], evictedIndexes: [3] },
       { name: 'chat-images', imageSource: 'local', images: [{ index: 1, dataUrl: 'data:image/png;base64,CHAT' }, { index: 2 }] },
     ],
   },
@@ -177,11 +178,26 @@ describe('read_image — 文档附件来源', () => {
     expect(visionCall()).toBeUndefined();
   });
 
-  it('越界报错带真实可用序号区间（裁剪后序号不连续时不再误导）', async () => {
+  it('上限淘汰移除图片但记录在 evictedIndexes 的序号 → 明确提示被清理而非越界', async () => {
+    const r = await call({ file: 'g.pdf', image: 3 });
+    expect(r.success).toBe(false);
+    expect(r.content).toContain('清理');
+    expect(r.content).toContain('重新发送');
+    expect(r.content).not.toContain('越界');
+    expect(visionCall()).toBeUndefined();
+  });
+
+  it('越界报错列出真正可读的可用序号', async () => {
+    const r = await call({ file: 'b.pdf', image: 9 });
+    expect(r.success).toBe(false);
+    expect(r.content).toContain('可用序号：1');
+  });
+
+  it('越界报错不把已清理占位序号列为可用', async () => {
     const r = await call({ file: 'e.pdf', image: 9 });
     expect(r.success).toBe(false);
-    expect(r.content).toContain('可用序号');
-    expect(r.content).toContain('2');
+    expect(r.content).toContain('可用序号：-');
+    expect(r.content).not.toContain('可用序号：2');
   });
 
   it('按会话独立 key 读取快照，文件名支持大小写/路径前缀容错', async () => {

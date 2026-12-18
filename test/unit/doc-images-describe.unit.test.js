@@ -399,6 +399,28 @@ describe('对话贴图快照（chat-images 伪文件）', () => {
     expect(range.aliases).toBeUndefined();
   });
 
+  it('同一消息内同名不同内容附件：按文件对象分别映射快照条目，互不覆盖', async () => {
+    const prev = { status: 'done', name: 'r.pdf', imageSource: 'local', images: [{ index: 1, page: 1, dataUrl: 'data:image/png;base64,OLD' }] };
+    await saveDocImageSnapshot('d2m', [prev]);
+    const f1 = { status: 'done', name: 'r.pdf', imageSource: 'local', images: [{ index: 1, page: 2, dataUrl: 'data:image/png;base64,AAA' }] };
+    const f2 = { status: 'done', name: 'r.pdf', imageSource: 'local', images: [{ index: 1, page: 3, dataUrl: 'data:image/png;base64,BBB' }] };
+    const range = await saveDocImageSnapshot('d2m', [f1, f2]);
+    expect(snapOf('d2m').files.map((f) => f.name)).toEqual(['r.pdf', 'r.pdf#2', 'r.pdf#3']);
+    expect(range.fileAliases.get(f1)).toBe('r.pdf#2');
+    expect(range.fileAliases.get(f2)).toBe('r.pdf#3');
+  });
+
+  it('别名条目同内容重贴：复用该别名条目并返回别名，不再递增新副本', async () => {
+    const old = { status: 'done', name: 'r.pdf', imageSource: 'local', images: [{ index: 1, page: 1, dataUrl: 'data:image/png;base64,OLD' }] };
+    await saveDocImageSnapshot('d2a', [old]);
+    const b1 = { status: 'done', name: 'r.pdf', imageSource: 'local', images: [{ index: 1, page: 2, dataUrl: 'data:image/png;base64,NEW' }] };
+    await saveDocImageSnapshot('d2a', [b1]);
+    const b2 = { status: 'done', name: 'r.pdf', imageSource: 'local', images: [{ index: 1, page: 2, dataUrl: 'data:image/png;base64,NEW' }] };
+    const range = await saveDocImageSnapshot('d2a', [b2]);
+    expect(snapOf('d2a').files.map((f) => f.name)).toEqual(['r.pdf', 'r.pdf#2']);
+    expect(range.fileAliases.get(b2)).toBe('r.pdf#2');
+  });
+
   it('会话内文档图条目有上限，超了丢最旧的', async () => {
     const cap = VISION_CONSTANTS.MAX_SESSION_DOC_FILES;
     for (let i = 1; i <= cap; i += 1) {

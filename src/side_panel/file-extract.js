@@ -570,9 +570,13 @@ export function buildFileContentText(files, opts = {}) {
   const doneFiles = (files || state.attachedFiles || []).filter(f => f.status === 'done');
   if (doneFiles.length === 0) return '';
 
-  // 同名文档重传时快照会给新条目分配别名（name#2…）：清单块必须写别名，read_image 才能取到本轮这份
+  // 同名文档重传时快照会给新条目分配别名（name#2…）：清单块必须写别名，read_image 才能取到本轮这份。
+  // fileAliases 按文件对象精确映射，避免同一消息内同名但内容不同的多个附件互相覆盖。
   const aliases = opts && opts.aliases ? opts.aliases : null;
-  const manifestName = (file) => (aliases && aliases[file.name]) || file.name;
+  const fileAliases = opts && opts.fileAliases instanceof Map ? opts.fileAliases : null;
+  const manifestName = (file) => (
+    (fileAliases && fileAliases.get(file)) || (aliases && aliases[file.name]) || file.name
+  );
   const parts = [];
   const agentFiles = doneFiles.filter(f => f.agentPath);
   const browserFiles = doneFiles.filter(f => !f.agentPath && f.text);

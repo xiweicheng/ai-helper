@@ -137,6 +137,25 @@ describe('x2 · 跨会话派发：助手配置与会话身份同源', () => {
   });
 });
 
+describe('M3 · 提示词直发等待期间切换会话：放弃发送避免跨会话错位', () => {
+  test('关键 await 后校验会话未变，callApi 绑定入口会话', () => {
+    const body = promptByCodeBody();
+    expect(body).toContain('abortDirectSendIfSessionChanged');
+    expect(body).toContain("abortDirectSendIfSessionChanged('auto compaction')");
+    expect(body).toContain("abortDirectSendIfSessionChanged('skill context')");
+    expect(body).toContain("abortDirectSendIfSessionChanged('knowledge context')");
+    expect(body).toContain("abortDirectSendIfSessionChanged('image snapshot')");
+    expect(body).toContain('sessionId: mySessionId');
+    // 快照写入之后、消息落库之前必须再校验一次
+    const snapIdx = body.indexOf('saveDocImageSnapshot(sessionIdAtEntry');
+    const guardIdx = body.indexOf("abortDirectSendIfSessionChanged('image snapshot')");
+    const addMsgIdx = body.indexOf("addMessage('user'");
+    expect(snapIdx).toBeGreaterThan(-1);
+    expect(guardIdx).toBeGreaterThan(snapIdx);
+    expect(addMsgIdx).toBeGreaterThan(guardIdx);
+  });
+});
+
 describe('S5 · 提示词直发不抹掉等待期间的新草稿', () => {
   test('入口记草稿快照，收尾只清"发送前就存在的那份"', () => {
     const body = promptByCodeBody();

@@ -97,11 +97,11 @@ export const MEDIA_TOOLS = [
     type: 'function',
     function: {
       name: 'capture_page',
-      description: 'Capture page screenshot. download: save image locally; analyze: send to vision model for analysis (requires vision API configured); both: download + analyze',
+      description: 'Capture page screenshot. analyze (default, recommended): send the screenshot directly to the vision model for analysis without saving a file; download: save image locally (use only when the user explicitly asks to save the image); both: download + analyze',
       parameters: {
         type: 'object',
         properties: {
-          action: { type: 'string', enum: ['download', 'analyze', 'both'], description: 'download: save locally; analyze: vision model analysis; both: download + analyze' },
+          action: { type: 'string', enum: ['analyze', 'download', 'both'], default: 'analyze', description: 'analyze (default): send to vision model for analysis without saving a file; download: save locally; both: download + analyze' },
           tabId: { type: 'integer', description: 'Required for analyze/both' },
           format: { type: 'string', enum: ['jpeg', 'png'] },
           quality: { type: 'integer' },

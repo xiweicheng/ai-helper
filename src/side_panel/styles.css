@@ -3822,6 +3822,39 @@ body {
   display: flex;
   align-items: center;
   justify-content: space-between;
+  cursor: pointer;
+}
+
+.session-dropdown-group-header:hover {
+  color: var(--text-secondary);
+}
+
+/* 分组折叠开关（标题 + 数量） */
+.session-dropdown-group-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  min-width: 0;
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+  transition: color 0.15s ease;
+}
+
+.session-dropdown-group-toggle:hover {
+  color: var(--text-secondary);
+}
+
+.session-dropdown-group-chevron {
+  flex-shrink: 0;
+  transition: transform 0.15s ease;
+}
+
+.session-dropdown-group-header.collapsed .session-dropdown-group-chevron {
+  transform: rotate(-90deg);
 }
 
 /* 分组关闭全部按钮 */

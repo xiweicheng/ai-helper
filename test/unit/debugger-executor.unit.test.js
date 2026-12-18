@@ -717,7 +717,7 @@ describe('screenshot 截图', () => {
   beforeEach(attachTab);
 
   test('视口截图：调用 captureScreenshot 并触发下载', async () => {
-    const res = await run({ action: 'screenshot' });
+    const res = await run({ action: 'screenshot', screenshotMode: 'download' });
     expect(res.success).toBe(true);
     expect(harness.findCmd('Page.captureScreenshot')).toBeDefined();
     expect(harness.downloads).toHaveLength(1);
@@ -726,7 +726,7 @@ describe('screenshot 截图', () => {
   });
 
   test('jpeg 格式与 quality 透传', async () => {
-    await run({ action: 'screenshot', imageFormat: 'jpeg', quality: 50 });
+    await run({ action: 'screenshot', screenshotMode: 'download', imageFormat: 'jpeg', quality: 50 });
     const cmd = harness.findCmd('Page.captureScreenshot');
     expect(cmd.params.format).toBe('jpeg');
     expect(cmd.params.quality).toBe(50);
@@ -734,12 +734,12 @@ describe('screenshot 截图', () => {
   });
 
   test('quality 越界时收敛到 1-100', async () => {
-    await run({ action: 'screenshot', imageFormat: 'jpeg', quality: 999 });
+    await run({ action: 'screenshot', screenshotMode: 'download', imageFormat: 'jpeg', quality: 999 });
     expect(harness.findCmd('Page.captureScreenshot').params.quality).toBe(100);
   });
 
   test('fullPage 使用 contentSize 裁剪并允许超出视口捕获', async () => {
-    const res = await run({ action: 'screenshot', fullPage: true });
+    const res = await run({ action: 'screenshot', screenshotMode: 'download', fullPage: true });
     expect(res.success).toBe(true);
     const params = harness.findCmd('Page.captureScreenshot').params;
     expect(params.clip).toMatchObject({ width: 2000, height: 4000, scale: 1 });
@@ -755,7 +755,7 @@ describe('screenshot 截图', () => {
       }
       return originalSend(target, method, params, cb);
     });
-    const res = await run({ action: 'screenshot', fullPage: true });
+    const res = await run({ action: 'screenshot', screenshotMode: 'download', fullPage: true });
     expect(res.success).toBe(true);
     const clip = harness.findCmd('Page.captureScreenshot').params.clip;
     expect(clip.height).toBe(16000);
@@ -765,7 +765,7 @@ describe('screenshot 截图', () => {
   });
 
   test('selector 截图使用元素绝对坐标（含 scroll 偏移）', async () => {
-    await run({ action: 'screenshot', selector: '.card' });
+    await run({ action: 'screenshot', screenshotMode: 'download', selector: '.card' });
     const params = harness.findCmd('Page.captureScreenshot').params;
     // mock rect: x10 y20 w100 h40，表达式加 window.scrollX/Y（mock 中未含 scroll 字段，值为 undefined → NaN 风险）
     // 这里验证 clip 宽高正确即可

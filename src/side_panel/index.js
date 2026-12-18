@@ -4373,6 +4373,16 @@ document.addEventListener('DOMContentLoaded', async () => {
     });
   }
 
+  // 工具使用统计按钮（header 下拉菜单）
+  const toolStatsHeaderBtn = document.getElementById('toolStatsHeaderBtn');
+  if (toolStatsHeaderBtn) {
+    toolStatsHeaderBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      closeAllMenus();
+      openToolStats();
+    });
+  }
+
   // ==================== 命令执行审计 ====================
   const auditLogBtn = document.getElementById('auditLogBtn');
   const auditLogOverlay = document.getElementById('auditLogOverlay');

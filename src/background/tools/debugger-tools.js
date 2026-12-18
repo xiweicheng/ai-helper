@@ -5,6 +5,9 @@
 // 普通点击/输入/内容提取应优先使用 interact_element、page_content 等常规工具，
 // 本工具仅覆盖 content script 无法实现的场景（原生输入、网络抓包、最早时机执行 JS 等）。
 
+export const DEBUG_SCREENSHOT_DESC_ANALYZE = 'screenshot: capture viewport, full page, or a single element (by selector); screenshotMode defaults to analyze (the screenshot is sent directly to the vision model and its analysis is returned without saving a file); use download only when the user explicitly asks to save the image file, or both to save and analyze.';
+export const DEBUG_SCREENSHOT_DESC_DOWNLOAD = 'screenshot: capture viewport, full page, or a single element (by selector); the image is downloaded locally.';
+
 export const DEBUGGER_TOOLS = [
   {
     id: 'debug_page',
@@ -27,7 +30,7 @@ export const DEBUGGER_TOOLS = [
         'evaluate: execute JavaScript in the page main world and get its return value (async/await supported).',
         'input: dispatch native input events — click (by selector or x/y), type text into a focused element, press a key (Enter/Tab/Escape/arrows...), mouse-wheel scroll.',
         'network: passive network recording — start (optionally filterUrl), collect (drain recorded requests incl. response bodies), stop.',
-        'screenshot: capture viewport, full page, or a single element (by selector); the image is downloaded locally.',
+        DEBUG_SCREENSHOT_DESC_ANALYZE,
         'emulate: override userAgent, viewport/device metrics, geolocation, timezone, or prefers-color-scheme; use target=reset to clear all overrides.',
       ].join(' '),
       parameters: {
@@ -75,6 +78,12 @@ export const DEBUGGER_TOOLS = [
           filterUrl: { type: 'string', description: 'action=network start: only record requests whose URL contains this substring (e.g. "/api/"). Omit to record all.' },
 
           // ── screenshot ──
+          screenshotMode: {
+            type: 'string',
+            enum: ['analyze', 'download', 'both'],
+            default: 'analyze',
+            description: 'action=screenshot: analyze (default)=send the screenshot directly to the vision model and return its analysis without saving a file; download=save locally (only when the user explicitly asks to save the image); both=download + analyze. analyze/both require the image recognition API to be configured.',
+          },
           fullPage: { type: 'boolean', description: 'action=screenshot: capture the full scrollable page, not only the viewport. Ignored when selector is provided.' },
           imageFormat: { type: 'string', enum: ['png', 'jpeg'], description: 'action=screenshot: image format (default png).' },
           quality: { type: 'integer', description: 'action=screenshot: JPEG quality 1-100 (jpeg only).' },

@@ -174,7 +174,7 @@ describe('左栏列表复用与联动（源码守卫）', () => {
     expect(dropdown).toContain('renderSessionListView({');
     const sidebar = sliceFrom('function renderSidebarList', 400);
     expect(sidebar).toContain('renderSessionListView({');
-    expect(src).toContain('function createSessionListItem(session, { index, highlightIndex, onSelect })');
+    expect(src).toContain('function createSessionListItem(session, { index, highlightIndex, onSelect, grouped = false })');
   });
 
   it('左栏点选会话不收起（常驻管理器），全屏列表点选仍关闭自身', () => {

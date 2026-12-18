@@ -17,6 +17,7 @@ import { clampTimeoutMs, TOOL_TIMEOUT_BOUNDS } from '../shared/tool-timeout.js';
 import { getEffectiveWorkdir, getAgentDefaultWorkdir, resolveScopeCwd } from '../shared/workdir-scope.js';
 import { executeAgentMemory } from './tool-memory.js';
 import { executeDebugPage } from './tool-debugger.js';
+import { DEBUG_SCREENSHOT_DESC_ANALYZE, DEBUG_SCREENSHOT_DESC_DOWNLOAD } from './tools/debugger-tools.js';
 import { setLastOperatedTab, getLastOperatedTab, getKeepalivePort } from './state.js';
 import { logger } from '../shared/logger.js';
 import { t, registerTranslations, getLanguage } from '../shared/i18n.js';
@@ -207,6 +208,7 @@ registerTranslations('zh', {
     additionalParamsDesc: '其他 {count} 个参数已省略: {names}',
     captureDownloadAction: '操作模式：download=下载截图',
     captureDownloadDesc: '页面截图并下载到本地',
+    debugCaptureDownloadAction: 'action=screenshot 操作模式：download=下载截图到本地（图片识别未开启）',
     planTaskDesc: '任务规划与拆解，将复杂任务分解为子任务。重要：必须为每个子任务的 requiredTools 字段指定所需工具ID列表，子任务仅继承此处指定的工具。调用 plan_task 时必须单独调用，同一轮不要同时调用其他工具；其他想执行的动作请编入子任务描述。',
     requiredToolsDesc: '该子任务所需的工具ID列表（必填）。可用工具: {tools}。根据子任务描述选择所需工具，填 [] 表示继承全部工具。',
     screenshotBasicInfo: '页面截图已获取。\n\n- 页面标题: {title}\n- 页面地址: {url}\n\n请根据页面 URL 和标题信息进行分析。如需启用图片识别分析，请在设置页面配置图片识别 API。',
@@ -441,6 +443,7 @@ registerTranslations('en', {
     additionalParamsDesc: '{count} additional parameters omitted: {names}',
     captureDownloadAction: 'Action mode: download=download screenshot',
     captureDownloadDesc: 'Take a page screenshot and download it locally',
+    debugCaptureDownloadAction: 'action=screenshot mode: download=save the screenshot locally (image recognition is disabled)',
     planTaskDesc: 'Plan and decompose complex tasks into subtasks. Important: you MUST specify the tool ID list for the requiredTools field of every subtask; subtasks only inherit the tools specified here. Call plan_task alone: do not combine it with other tool calls in the same turn; put other intended actions into the subtask descriptions.',
     requiredToolsDesc: 'Tool ID list required for this subtask (required). Available tools: {tools}. Select tools based on the subtask description, use [] to inherit all tools.',
     screenshotBasicInfo: 'Page screenshot captured.\n\n- Page title: {title}\n- Page URL: {url}\n\nPlease analyze based on the page URL and title. To enable image recognition analysis, configure the image recognition API in the settings page.',
@@ -1330,6 +1333,20 @@ export async function getTools(agentToolIds = null, agentId = null, agentSkillId
             }
           }
 
+          // debug_page 工具：关闭图片识别时，screenshotMode 仅保留 download
+          if (tool.id === 'debug_page') {
+            const modeProp = cloned.function.parameters.properties.screenshotMode;
+            if (!visionEnabled) {
+              modeProp.enum = ['download'];
+              modeProp.description = t('toolExec.debugCaptureDownloadAction');
+              modeProp.default = 'download';
+              cloned.function.description = cloned.function.description.replace(
+                DEBUG_SCREENSHOT_DESC_ANALYZE,
+                DEBUG_SCREENSHOT_DESC_DOWNLOAD
+              );
+            }
+          }
+
           // plan_task 工具：工具预筛选开关开启 且 工具数超过阈值时，动态添加 requiredTools 参数
           if (tool.id === 'plan_task') {
             // 预筛选阈值为固定常量（非配置项），统一引用 PRESELECT_MIN_TOOL_COUNT
@@ -1410,18 +1427,30 @@ chrome.storage?.onChanged?.addListener?.((changes) => {
 
 /**
  * 执行页面截图工具
- * 支持三种模式：download（下载）、analyze（视觉分析）、both（下载+分析）
+ * 支持三种模式：analyze（视觉分析，默认）、download（下载）、both（下载+分析）
  * action 参数的可用选项会根据 enableImageInput 开关动态变化
  */
 export async function executeCapturePage(args, toolCallId, sessionId = null) {
   const {
-    action = 'both',
+    action: requestedAction,
     tabId,
     format = 'jpeg',
     quality = 60,
     visionMaxDim = 1024,
     visionQuality = 65
   } = args;
+
+  // 图片识别开关兜底控制：开启→默认 analyze；关闭→强制 download（即使模型显式传入 analyze/both）
+  let action = requestedAction;
+  if (action !== 'download') {
+    const { enableImageInput } = await chrome.storage.local.get(['enableImageInput']);
+    const visionEnabled = enableImageInput === true;
+    if (!visionEnabled) {
+      action = 'download';
+    } else if (!action) {
+      action = 'analyze';
+    }
+  }
 
   try {
     let targetTabId;
@@ -1514,7 +1543,7 @@ export async function executeCapturePage(args, toolCallId, sessionId = null) {
  * @param {number} maxDim - 最大长边像素（大模型可动态指定）
  * @param {number} jpegQuality - JPEG 质量 0-1（大模型可动态指定）
  */
-async function compressImageForVision(dataUrl, maxDim = 1024, jpegQuality = 0.65) {
+export async function compressImageForVision(dataUrl, maxDim = 1024, jpegQuality = 0.65) {
   try {
     const response = await fetch(dataUrl);
     const blob = await response.blob();
@@ -1554,7 +1583,7 @@ async function compressImageForVision(dataUrl, maxDim = 1024, jpegQuality = 0.65
  * 调用图片识别 API 对截图进行视觉分析
  * 返回文本描述结果
  */
-async function analyzeScreenshotWithVision(dataUrl, pageUrl, pageTitle, sessionId = null) {
+export async function analyzeScreenshotWithVision(dataUrl, pageUrl, pageTitle, sessionId = null) {
   // 读取图片识别配置（独立 API 端点、Key、模型）+ 流式开关
   const visionConfig = await new Promise((resolve) => {
     chrome.storage.local.get(['imageApiBase', 'imageApiKey', 'imageModelName', 'apiBase', 'apiKey', 'modelName', 'streamEnabled'], resolve);
@@ -2405,13 +2434,23 @@ async function executeReadImage(args, toolCallId, sessionId) {
   const fileName = fileEntry.name || String(args.file);
   const images = fileEntry.images || [];
   const img = images.find((im) => im.index === imageIndex);
-  const evicted = Array.isArray(fileEntry.evictedIndexes) && fileEntry.evictedIndexes.includes(imageIndex);
+  const evictedIndexes = new Set(Array.isArray(fileEntry.evictedIndexes) ? fileEntry.evictedIndexes : []);
+  const evicted = evictedIndexes.has(imageIndex);
   if (!img) {
+    if (evicted) {
+      return makeResult(false, t('toolExec.docImageEvicted', {
+        image: String(args.image),
+        file: fileName,
+      }), { tool_call_id: toolCallId });
+    }
+    const available = images
+      .filter((im) => im && !evictedIndexes.has(im.index) && (im.dataUrl || im.path))
+      .map((im) => im.index);
     return makeResult(false, t('toolExec.docImageIndexOutOfRange', {
       image: String(args.image),
       file: fileName,
       total: String(images.length),
-      avail: formatIndexRanges(images.map((im) => im.index)),
+      avail: formatIndexRanges(available),
     }), { tool_call_id: toolCallId });
   }
 

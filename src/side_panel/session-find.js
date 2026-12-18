@@ -259,6 +259,7 @@ const HIDDEN_SELECTOR = [
   '.tool-call-item:not(.expanded) > .tool-call-body',
   '.tool-call-group:not(.expanded) > .tool-call-group-body',
   '.thinking-process.collapsed .thinking-process-body',
+  '.timestamps-hidden .message-time',
   '.hidden',
   '[hidden]',
 ].join(',');

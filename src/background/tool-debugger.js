@@ -47,6 +47,7 @@ registerTranslations('zh', {
     networkStopped: '网络录制已停止，剩余 {count} 条请求（JSON）：\n{json}',
     networkStoppedEmpty: '网络录制已停止，缓冲区为空。',
     screenshotDone: '截图完成（{mode}，{size}，{format}，约 {sizeKB} KB），已下载到浏览器默认下载目录。',
+    screenshotAnalyzed: '截图分析完成（{mode}，{size}，{format}，约 {sizeKB} KB，未保存本地文件）：\n\n{result}',
     screenshotClamped: '（页面过长，高度已截断至 {max}px 以适配 Chrome 纹理上限）',
     modeViewport: '可视区域',
     modeFullPage: '整页',
@@ -98,6 +99,7 @@ registerTranslations('en', {
     networkStopped: 'Network recording stopped; {count} remaining requests (JSON):\n{json}',
     networkStoppedEmpty: 'Network recording stopped; buffer was empty.',
     screenshotDone: 'Screenshot captured ({mode}, {size}, {format}, ~{sizeKB} KB) and downloaded to the browser default download directory.',
+    screenshotAnalyzed: 'Screenshot analyzed ({mode}, {size}, {format}, ~{sizeKB} KB, no local file saved):\n\n{result}',
     screenshotClamped: ' (page too tall; height clamped to {max}px to fit Chrome texture limit)',
     modeViewport: 'viewport',
     modeFullPage: 'full page',
@@ -386,7 +388,7 @@ async function handleNetwork(args, tabId) {
   }
 }
 
-async function handleScreenshot(args, tabId) {
+async function handleScreenshot(args, tabId, sessionId = null) {
   const toolCallId = args.__toolCallId;
   const format = args.imageFormat === 'jpeg' ? 'jpeg' : 'png';
   let clampNote = '';
@@ -436,19 +438,60 @@ async function handleScreenshot(args, tabId) {
     }
     const shot = await cdp(tabId, 'Page.captureScreenshot', params);
     const dataUrl = `data:image/${format};base64,${shot.data}`;
-    triggerScreenshotDownload(dataUrl, format);
+
+    // 图片识别开关兜底控制：开启→默认 analyze；关闭→强制 download（即使模型显式传入 analyze/both）
+    let shotMode = args.screenshotMode;
+    if (shotMode !== 'download') {
+      const { enableImageInput } = await chrome.storage.local.get(['enableImageInput']);
+      const visionEnabled = enableImageInput === true;
+      if (!visionEnabled) {
+        shotMode = 'download';
+      } else if (!shotMode) {
+        shotMode = 'analyze';
+      }
+    }
+
+    const needDownload = shotMode === 'download' || shotMode === 'both';
+    const needAnalyze = shotMode === 'analyze' || shotMode === 'both';
+
+    if (needDownload) {
+      triggerScreenshotDownload(dataUrl, format);
+    }
+
+    let visionResult = '';
+    if (needAnalyze) {
+      // 复用 capture_page 的视觉链路：压缩后直接送视觉模型，不落盘
+      const { compressImageForVision, analyzeScreenshotWithVision } = await import('./tool-executor.js');
+      const compressedDataUrl = await compressImageForVision(dataUrl, 1024, 0.65);
+      let pageUrl = '';
+      let pageTitle = '';
+      try {
+        const tab = await chrome.tabs.get(tabId);
+        pageUrl = tab.url || '';
+        pageTitle = tab.title || '';
+      } catch { /* 页面信息缺失不影响分析 */ }
+      visionResult = await analyzeScreenshotWithVision(compressedDataUrl, pageUrl, pageTitle, sessionId);
+    }
 
     const modeLabel = t(`toolDebugger.mode${mode === 'fullPage' ? 'FullPage' : mode === 'element' ? 'Element' : 'Viewport'}`);
     const sizeText = clip
       ? `${Math.round(clip.width)}×${Math.round(clip.height)}`
       : await evaluateJson(tabId, 'window.innerWidth + "\\u00d7" + window.innerHeight');
+    const sizeKB = (shot.data.length / 1024).toFixed(1);
 
-    return makeResult(true, t('toolDebugger.screenshotDone', {
-      mode: modeLabel,
-      size: sizeText,
-      format,
-      sizeKB: (shot.data.length / 1024).toFixed(1),
-    }) + clampNote, { tool_call_id: toolCallId });
+    if (needAnalyze && !needDownload) {
+      return makeResult(true, t('toolDebugger.screenshotAnalyzed', {
+        mode: modeLabel, size: sizeText, format, sizeKB, result: visionResult,
+      }) + clampNote, { tool_call_id: toolCallId });
+    }
+
+    const doneText = t('toolDebugger.screenshotDone', {
+      mode: modeLabel, size: sizeText, format, sizeKB,
+    }) + clampNote;
+    if (needAnalyze) {
+      return makeResult(true, `${doneText}\n\n${visionResult}`, { tool_call_id: toolCallId });
+    }
+    return makeResult(true, doneText, { tool_call_id: toolCallId });
   } catch (e) {
     if (e instanceof DebuggerNotAttachedError) {
       return makeResult(false, t('toolDebugger.notAttached'), { tool_call_id: toolCallId });
@@ -531,7 +574,7 @@ async function handleEmulate(args, tabId) {
 /**
  * debug_page 工具统一入口
  */
-export async function executeDebugPage(args, toolCallId) {
+export async function executeDebugPage(args, toolCallId, sessionId = null) {
   const action = args?.action;
   const callArgs = { ...args, __toolCallId: toolCallId };
 
@@ -561,7 +604,7 @@ export async function executeDebugPage(args, toolCallId) {
     case 'evaluate': return handleEvaluate(callArgs, tabId);
     case 'input': return handleInput(callArgs, tabId);
     case 'network': return handleNetwork(callArgs, tabId);
-    case 'screenshot': return handleScreenshot(callArgs, tabId);
+    case 'screenshot': return handleScreenshot(callArgs, tabId, sessionId);
     case 'emulate': return handleEmulate(callArgs, tabId);
     default:
       return makeResult(false, t('toolDebugger.unknownAction', { action }), { tool_call_id: toolCallId });

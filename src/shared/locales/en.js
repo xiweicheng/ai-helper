@@ -249,6 +249,7 @@ export default {
     prototypeLibrary: 'Prototype Library',
     tokenStats: 'Token Stats',
     auditLog: 'Command Audit',
+    toolStats: 'Tool Usage Stats',
     shortcuts: 'Shortcuts',
     versionInfo: 'Version Info',
     detachTitle: 'Detach to standalone window',
@@ -322,7 +323,7 @@ export default {
 
   // Tool usage statistics
   toolStats: {
-    title: '📊 Tool Usage Stats',
+    title: 'Tool Usage Stats',
     subtitle: 'Call frequency, success rate, average duration per tool',
     usedTools: 'Used Tools',
     calls: 'Calls',
@@ -785,7 +786,7 @@ export default {
     clipboard: 'Clipboard operations (copy/paste/get selection)',
     download_file: 'Download file to local',
     qrcode: 'Generate QR code',
-    capture_page: 'Capture page screenshot (download/analyze/both)',
+    capture_page: 'Capture page screenshot (default analyze; optional download/both)',
     inject_css: 'Inject styles or highlight text',
     agent_memory: 'Long-term memory management (store/recall/manage)',
     manage_storage: 'Read/write localStorage or sessionStorage',
@@ -794,7 +795,7 @@ export default {
     manage_tab: 'Manage tabs (open/switch/close/reload)',
     list_tabs: 'Get list of open tabs',
     search_browser_data: 'Search browser bookmarks or history',
-    debug_page: 'Advanced CDP debugging (input, network, JS, screenshots, emulation)',
+    debug_page: 'Advanced CDP debugging (input, network, JS, screenshot analyze/download, emulation)',
     knowledge_search: 'Search knowledge bases for relevant content (read-only)',
     knowledge_ingest: 'Import text/local file/web page into a knowledge base (write operation)',
     knowledge_list: 'List available knowledge bases and document counts',

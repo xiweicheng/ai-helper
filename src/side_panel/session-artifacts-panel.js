@@ -153,6 +153,9 @@ let showDeleted = false;
 let currentEntries = [];
 let renderToken = 0;
 let refreshTimer = null;
+let refreshInFlight = 0;
+let refreshSpinnerUntil = 0;
+let refreshSpinnerTimer = null;
 let inited = false;
 
 /**
@@ -948,6 +951,28 @@ function setRefreshing(on) {
   }
 }
 
+function clearRefreshSpinner() {
+  refreshSpinnerUntil = 0;
+  if (refreshSpinnerTimer) {
+    clearTimeout(refreshSpinnerTimer);
+    refreshSpinnerTimer = null;
+  }
+  setRefreshing(false);
+}
+
+/** 旋转反馈与渲染令牌解耦：等在途刷新全部收尾且满足最短展示时长后再收起 */
+function scheduleRefreshSpinnerClear() {
+  if (!refreshSpinnerUntil) return;
+  if (refreshSpinnerTimer) clearTimeout(refreshSpinnerTimer);
+  const wait = Math.max(0, refreshSpinnerUntil - Date.now());
+  refreshSpinnerTimer = setTimeout(() => {
+    refreshSpinnerTimer = null;
+    if (refreshInFlight > 0) return;
+    refreshSpinnerUntil = 0;
+    setRefreshing(false);
+  }, wait);
+}
+
 /**
  * 刷新面板：先用缓存/最新聚合立即渲染，再异步校验文件真实存在性（不存在的降级为已删除行）。
  * 徽标等存在性校验完成后再更新，避免未校验时把不存在的文件也计入导致计数先大后小跳变
@@ -958,8 +983,11 @@ async function refreshPanel({ force = false, validate = true } = {}) {
     clearTimeout(refreshTimer);
     refreshTimer = null;
   }
-  const startedAt = Date.now();
-  if (force) setRefreshing(true);
+  refreshInFlight++;
+  if (force) {
+    refreshSpinnerUntil = Date.now() + REFRESH_FEEDBACK_MS;
+    setRefreshing(true);
+  }
   try {
     let entries = [];
     try {
@@ -994,13 +1022,8 @@ async function refreshPanel({ force = false, validate = true } = {}) {
     renderRows();
     updateBadgeDom(entries);
   } finally {
-    if (force) {
-      // 校验耗时可能很短，保证旋转反馈至少可见一小段时间；只由最新一次刷新收起
-      const remain = Math.max(0, REFRESH_FEEDBACK_MS - (Date.now() - startedAt));
-      setTimeout(() => {
-        if (token === renderToken || !isOpen) setRefreshing(false);
-      }, remain);
-    }
+    refreshInFlight--;
+    if (refreshSpinnerUntil) scheduleRefreshSpinnerClear();
   }
 }
 
@@ -1043,7 +1066,7 @@ export function closeSessionArtifactsPanel() {
   renderToken++;
   cancelFilterRender();
   closeSortMenu();
-  setRefreshing(false);
+  clearRefreshSpinner();
   if (isPanelFullscreen(drawerEl)) {
     exitPanelFullscreen(drawerEl);
     syncFullscreenBtn();

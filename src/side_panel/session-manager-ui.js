@@ -199,27 +199,67 @@ let dragState = {
   sourceType: null, // 'tab' | 'dropdown'
 };
 
+// ==================== 时间分组折叠状态 ====================
+const STORAGE_GROUP_COLLAPSED = 'sessionGroupCollapsed';
+let collapsedGroups = new Set();
+let collapsedGroupsPromise = null;
+
+function loadCollapsedGroups() {
+  if (!collapsedGroupsPromise) {
+    collapsedGroupsPromise = (async () => {
+      try {
+        const saved = await chrome.storage.local.get([STORAGE_GROUP_COLLAPSED]);
+        const arr = saved[STORAGE_GROUP_COLLAPSED];
+        if (Array.isArray(arr)) collapsedGroups = new Set(arr.filter(v => typeof v === 'string'));
+      } catch { /* 读取失败默认全部展开 */ }
+    })();
+  }
+  return collapsedGroupsPromise;
+}
+
+function persistCollapsedGroups() {
+  try {
+    chrome.storage.local.set({ [STORAGE_GROUP_COLLAPSED]: [...collapsedGroups] }).catch(() => {});
+  } catch { /* 持久化失败不影响本次展示 */ }
+}
+
+function toggleGroupCollapsed(groupKey) {
+  if (collapsedGroups.has(groupKey)) collapsedGroups.delete(groupKey);
+  else collapsedGroups.add(groupKey);
+  persistCollapsedGroups();
+  filterSidebarSessions(document.getElementById('sessionSidebarSearch')?.value || '');
+  if (dropdownState.visible) {
+    filterDropdownSessions(document.getElementById('sessionDropdownSearch')?.value || '');
+  }
+}
+
+/** 列表当前可见会话：折叠分组内的行不渲染，也不参与键盘导航 */
+function getVisibleSessions(sessions, grouped) {
+  if (!grouped || collapsedGroups.size === 0) return sessions;
+  return sessions.filter(s => !collapsedGroups.has(getTimeGroupKey(s.updatedAt)));
+}
+
 /**
  * 将会话 updatedAt 格式化为友好的时间标签
- * 今天 → "HH:mm"（不加「今天」二字，默认就是今天），昨天 → "昨天 HH:mm"，7天内 → "X天前"，更早 → 日期
+ * 今天 → "HH:mm"（不加「今天」二字，默认就是今天），昨天 → "昨天 HH:mm"（分组模式下只显示时间），7天内 → "X天前"，更早 → 日期
  */
-function formatSessionTime(isoString) {
+function formatSessionTime(isoString, { grouped = false } = {}) {
   if (!isoString) return '';
   const date = new Date(isoString);
   const now = new Date();
   const todayStart = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
   const timestamp = date.getTime();
+  const timeText = t('session.todayFormat', {
+    hour: String(date.getHours()).padStart(2, '0'),
+    minute: String(date.getMinutes()).padStart(2, '0'),
+  });
 
-  if (timestamp >= todayStart) {
-    return t('session.todayFormat', {
-      hour: String(date.getHours()).padStart(2, '0'),
-      minute: String(date.getMinutes()).padStart(2, '0'),
-    });
-  }
+  if (timestamp >= todayStart) return timeText;
 
   const yesterdayStart = todayStart - 86400000;
   if (timestamp >= yesterdayStart) {
-    return t('session.yesterdayFormat', {
+    // 分组标题已说明是“昨天”，条目内只保留时间，避免重复
+    return grouped ? timeText : t('session.yesterdayFormat', {
       hour: String(date.getHours()).padStart(2, '0'),
       minute: String(date.getMinutes()).padStart(2, '0'),
     });
@@ -603,6 +643,7 @@ async function openDropdown() {
   if (!moreBtn || !dropdown) return;
 
   // 重新加载最新会话列表
+  await loadCollapsedGroups();
   const sessionsData = await loadSessions();
   state.sessions = sessionsData.list;
   state.activeSessionId = sessionsData.activeSessionId;
@@ -703,16 +744,47 @@ function renderDropdownList() {
     filteredSessions: dropdownState.filteredSessions,
     highlightIndex: dropdownState.highlightIndex,
     onSelect: (sessionId) => handleDropdownSelectSession(sessionId),
+    ignoreCollapsed: !!(document.getElementById('sessionDropdownSearch')?.value || '').trim(),
   });
+}
+
+/** 时间分组标题：折叠开关 + 分组名与数量 + 分组批量关闭 */
+function createGroupHeader(groupKey, groupLabel, count) {
+  const header = document.createElement('div');
+  header.className = 'session-dropdown-group-header';
+  const collapsed = collapsedGroups.has(groupKey);
+  if (collapsed) header.classList.add('collapsed');
+
+  const toggleBtn = document.createElement('button');
+  toggleBtn.className = 'session-dropdown-group-toggle';
+  toggleBtn.setAttribute('aria-expanded', String(!collapsed));
+  toggleBtn.innerHTML = '<svg class="session-dropdown-group-chevron" width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"/></svg><span></span>';
+  toggleBtn.querySelector('span').textContent = `${groupLabel} (${count})`;
+  header.appendChild(toggleBtn);
+  // 整行均可点击折叠，标题行上的关闭按钮自行阻止冒泡
+  header.onclick = () => toggleGroupCollapsed(groupKey);
+
+  if (count > 0) {
+    const closeBtn = document.createElement('button');
+    closeBtn.className = 'session-dropdown-group-close';
+    closeBtn.textContent = t('session.closeGroupAll');
+    closeBtn.onclick = (e) => {
+      e.stopPropagation();
+      handleGroupCloseAll(groupKey, groupLabel);
+    };
+    header.appendChild(closeBtn);
+  }
+  return header;
 }
 
 /**
  * 会话列表通用渲染：全屏覆盖列表（sessionDropdown）与左侧纵向栏（sessionSidebar）共用。
  * 行操作（重命名/复制/归档/关闭）两处完全一致，差异只在点选行为与容器。
- * @param {boolean} [options.grouped=true] - 是否渲染「今天/昨天」时间分组标题（含分组批量关闭）
+ * @param {boolean} [options.grouped=true] - 是否渲染「今天/昨天」时间分组标题（含折叠与分组批量关闭）
  * @param {boolean} [options.draggable=false] - 是否允许拖拽调整顺序（仅左栏的「手动排序」模式）
+ * @param {boolean} [options.ignoreCollapsed=false] - 搜索时忽略折叠态，直接展示匹配项
  */
-function renderSessionListView({ listEl, filteredSessions, highlightIndex, onSelect, grouped = true, draggable = false }) {
+function renderSessionListView({ listEl, filteredSessions, highlightIndex, onSelect, grouped = true, draggable = false, ignoreCollapsed = false }) {
   if (!listEl) return;
 
   listEl.innerHTML = '';
@@ -742,37 +814,21 @@ function renderSessionListView({ listEl, filteredSessions, highlightIndex, onSel
   }
 
   let lastGroup = null;
+  let itemIndex = 0;
 
-  filteredSessions.forEach((session, index) => {
+  filteredSessions.forEach((session) => {
     // 时间分组标题 + 分组关闭按钮（仅分组视图；手动顺序里没有时间边界，不能分组）
     if (grouped) {
       const group = getTimeGroupKey(session.updatedAt);
       if (group !== lastGroup) {
         lastGroup = group;
-        const header = document.createElement('div');
-        header.className = 'session-dropdown-group-header';
-
-        const label = document.createElement('span');
-        label.textContent = groupLabels[group] || group;
-        header.appendChild(label);
-
-        const count = groupCounts[group] || 0;
-        if (count > 0) {
-          const closeBtn = document.createElement('button');
-          closeBtn.className = 'session-dropdown-group-close';
-          closeBtn.textContent = t('session.closeGroupAll');
-          closeBtn.onclick = (e) => {
-            e.stopPropagation();
-            handleGroupCloseAll(group, groupLabels[group] || group);
-          };
-          header.appendChild(closeBtn);
-        }
-
-        listEl.appendChild(header);
+        listEl.appendChild(createGroupHeader(group, groupLabels[group] || group, groupCounts[group] || 0));
       }
+      if (!ignoreCollapsed && collapsedGroups.has(group)) return;
     }
 
-    const item = createSessionListItem(session, { index, highlightIndex, onSelect });
+    const index = itemIndex++;
+    const item = createSessionListItem(session, { index, highlightIndex, onSelect, grouped });
     if (draggable) bindListDrag(item, session.id);
     listEl.appendChild(item);
   });
@@ -846,7 +902,7 @@ async function handleSidebarDrop(draggedId, targetId) {
  * 行操作后的刷新：数据变化最终都会走 renderSessionTabs → refreshSidebarView 同步左栏，
  * 这里顺带刷新全屏列表的过滤态即可（面板隐藏时调用无副作用）。
  */
-function createSessionListItem(session, { index, highlightIndex, onSelect }) {
+function createSessionListItem(session, { index, highlightIndex, onSelect, grouped = false }) {
   const item = document.createElement('div');
   item.className = 'session-dropdown-item';
   item.dataset.sessionId = session.id;
@@ -913,7 +969,7 @@ function createSessionListItem(session, { index, highlightIndex, onSelect }) {
   // 时间标签（绝对定位右侧，hover 时淡出让位给操作按钮）
   const timeSpan = document.createElement('span');
   timeSpan.className = 'session-dropdown-item-time';
-  timeSpan.textContent = formatSessionTime(session.updatedAt);
+  timeSpan.textContent = formatSessionTime(session.updatedAt, { grouped });
   item.appendChild(timeSpan);
 
   // 操作按钮容器（重命名 + 分叉 + 归档 + 关闭）
@@ -1145,7 +1201,8 @@ function bindDropdownEvents() {
 function handleDropdownKeydown(e) {
   if (!dropdownState.visible) return;
 
-  const list = dropdownState.filteredSessions;
+  const searching = !!(document.getElementById('sessionDropdownSearch')?.value || '').trim();
+  const list = getVisibleSessions(dropdownState.filteredSessions, !searching);
   const len = list.length;
   if (len === 0) {
     if (e.key === 'Escape') closeDropdown();
@@ -1168,7 +1225,7 @@ function handleDropdownKeydown(e) {
     case 'Enter':
       e.preventDefault();
       if (dropdownState.highlightIndex >= 0 && dropdownState.highlightIndex < len) {
-        const session = dropdownState.filteredSessions[dropdownState.highlightIndex];
+        const session = list[dropdownState.highlightIndex];
         handleDropdownSelectSession(session.id);
       }
       break;
@@ -1337,6 +1394,7 @@ function renderSidebarList() {
     onSelect: (sessionId) => handleSidebarSelectSession(sessionId),
     grouped: isRecent,
     draggable: !isRecent && !hasSearch,
+    ignoreCollapsed: hasSearch,
   });
   // 激活会话联动：激活项变化时滚动进可视区（block:'nearest'，已在可视区则不跳动）；
   // 仅变化时滚一次，用户手动滚动浏览期间不会被标题刷新等重渲染拽回去
@@ -1402,8 +1460,17 @@ async function handleSidebarSelectSession(sessionId) {
 }
 
 /** 左栏搜索框键盘导航：上下键移动高亮，Enter 选中，Escape 收起左栏 */
+/** 左栏键盘导航目标列表：跳过折叠分组内的会话（搜索时忽略折叠态） */
+function sidebarKeyList() {
+  const searching = !!(document.getElementById('sessionSidebarSearch')?.value || '').trim();
+  return getVisibleSessions(
+    sidebarState.filteredSessions,
+    sidebarState.sortMode === SIDEBAR_SORT_RECENT && !searching
+  );
+}
+
 function handleSidebarKeydown(e) {
-  const list = sidebarState.filteredSessions;
+  const list = sidebarKeyList();
   const len = list.length;
   if (len === 0) {
     if (e.key === 'Escape') collapseSidebar();
@@ -1525,6 +1592,7 @@ async function initSessionSidebar() {
       sidebarState.sortMode = saved[STORAGE_SIDEBAR_SORT];
     }
   } catch { /* 读取失败用默认值 */ }
+  await loadCollapsedGroups();
   applySidebarSortButtons();
 
   // 启动即窄屏：挂起展开偏好，等宽度恢复后自动补展开
