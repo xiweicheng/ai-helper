@@ -6,12 +6,24 @@ import logger from '../shared/logger.js';
 import { t, registerTranslations } from '../shared/i18n.js';
 import { estimateTokens } from '../shared/token-counter.js';
 import { formatMessageContent } from './markdown-render.js';
+import { copyAssistantMessage } from './chat-copy.js';
 import { isFullscreenActive, closeMessageFullscreen } from './message-fullscreen.js';
 import { escapeHtml, showToast, getApiParams } from './utils.js';
 import { isEphemeralSessionId } from '../shared/session-id.js';
 import { addToInputHistory } from './input-history.js';
 import { resolveHistoryNav } from './input-history-nav.js';
-import { resolveActiveTrigger, replaceActiveTrigger } from './input-trigger.js';
+import { resolveActiveTrigger, replaceActiveTrigger, stripActiveTrigger } from './input-trigger.js';
+import { compressImageBlob, openImagePreview } from './image-preview.js';
+import { extractFileContent, getFileIcon } from './file-extract.js';
+import {
+  getWorkspaceRoot,
+  listDirectory,
+  searchFilesRemote,
+  readFileContent,
+  downloadFileStream,
+  getMimeType,
+  isImageFile,
+} from './workspace-manager.js';
 import {
   toggleVoiceInput,
   handleVoiceEscape,
@@ -57,9 +69,25 @@ registerTranslations('zh', {
     popupUseTools: '允许使用工具',
     popupUseToolsHint: '开启后由 AI 调用工具完成任务，浮层只显示执行中与最终结果',
     popupExecuting: '执行中...',
+    popupStepThinking: '思考中...',
+    popupStepTool: '正在调用 {name}',
     popupSelectedLabel: '选中内容',
     popupPromptHint: '方向键切换 · Enter发送 · Ctrl+Enter带入文本框',
     popupPromptEmpty: '暂无匹配的指令',
+    popupAttachAdd: '添加图片或文件',
+    popupAttachRemove: '移除',
+    popupAttachExtracting: '解析中...',
+    popupAttachFailed: '解析失败',
+    popupImageNotEnabled: '请先在设置中开启图片识别',
+    popupImageFailed: '图片处理失败',
+    popupFileFailed: '文件解析失败: {error}',
+    popupFileSearchPlaceholder: '搜索工作目录文件...',
+    popupFileSelectorHint: '方向键切换 · Enter添加文件 · Esc取消',
+    popupFileSelectorSearching: '搜索中...',
+    popupFileSelectorEmpty: '没有匹配的文件',
+    popupFileSelectorNoWorkspace: '暂无工作目录，请先连接 Agent',
+    popupFileSelectorLoadFailed: '加载失败: {error}',
+    popupAttachedImagesHint: '已附带 {count} 张图片，请结合图片内容回答。',
   },
 });
 
@@ -87,9 +115,25 @@ registerTranslations('en', {
     popupUseTools: 'Allow tools',
     popupUseToolsHint: 'Let the AI call tools. Only the running state and final result are shown.',
     popupExecuting: 'Running...',
+    popupStepThinking: 'Thinking...',
+    popupStepTool: 'Calling {name}',
     popupSelectedLabel: 'Selected text',
     popupPromptHint: 'Arrow keys to switch · Enter to send · Ctrl+Enter to insert',
     popupPromptEmpty: 'No matching instructions',
+    popupAttachAdd: 'Add image or file',
+    popupAttachRemove: 'Remove',
+    popupAttachExtracting: 'Extracting...',
+    popupAttachFailed: 'Extraction failed',
+    popupImageNotEnabled: 'Enable image recognition in settings first',
+    popupImageFailed: 'Image processing failed',
+    popupFileFailed: 'File extraction failed: {error}',
+    popupFileSearchPlaceholder: 'Search workspace files...',
+    popupFileSelectorHint: '↑↓ navigate · Enter attach · Esc cancel',
+    popupFileSelectorSearching: 'Searching...',
+    popupFileSelectorEmpty: 'No matching files',
+    popupFileSelectorNoWorkspace: 'No workspace directory. Connect an Agent first.',
+    popupFileSelectorLoadFailed: 'Load failed: {error}',
+    popupAttachedImagesHint: '{count} image(s) attached; please use them when answering.',
   },
 });
 
@@ -132,6 +176,29 @@ let voiceBarHome = null;
 let lastRequestWithTools = false;
 // 用户是否已在本次面板生命周期内手动改过工具开关（避免异步偏好加载覆盖用户选择）
 let useToolsPrefDirty = false;
+// 当前正在流式输出的那一轮 DOM / 数据（多轮问答历史流中只更新这一轮的答案区）
+let currentTurnEl = null;
+let currentTurnAnswerEl = null;
+// 界面历史流中的全部轮次（含问题、答案、附件快照、操作按钮）
+let popupTurns = [];
+let currentTurnData = null;
+
+// ==================== 浮层附件与 $ 工作目录文件选择器 ====================
+// 浮层自有图片/文件附件（不复用主输入框 state，避免污染主输入区）
+let popupImages = [];
+let popupFiles = [];
+// 上一轮发送用掉的附件快照：重新生成时需要带上同一批附件
+let lastTurnImages = [];
+let lastTurnFiles = [];
+// 附件代数：清空浮层/关闭时递增，丢弃仍在途的异步解析结果
+let popupAttachmentVersion = 0;
+// $ 工作目录文件选择器状态
+let popupFileResults = [];
+let popupFileIndex = -1;
+let popupFileSearchSeq = 0;
+let popupFileSearchTimer = null;
+const POPUP_FILE_MAX_VISIBLE = 30;
+const POPUP_FILE_MAX_TEXT = 50000;
 
 // ==================== 上下文提取 ====================
 
@@ -216,6 +283,28 @@ export function buildPopupMessages(selectedText, contextText, promptContent, tru
   ];
 }
 
+/**
+ * 把浮层本轮已解析完成的文件内容拼成上下文文本
+ * 工作目录文件额外保留路径标记，便于模型知道来源
+ * @param {Array} files - 文件附件条目
+ * @returns {string} 拼接后的文件内容文本（无文件时返回空串）
+ */
+export function buildPopupFileContent(files) {
+  const done = (files || []).filter((f) => f && f.status === 'done');
+  if (done.length === 0) return '';
+  const parts = done.map((file) => {
+    let text = file.text || '';
+    if (text.length > POPUP_FILE_MAX_TEXT) {
+      text = text.substring(0, POPUP_FILE_MAX_TEXT) + '\n' + t('fileExtract.truncated');
+    }
+    const header = file.path
+      ? `${t('fileExtract.workspaceFileMarker', { path: file.path, name: file.name })}\n`
+      : '';
+    return header + t('fileExtract.fileContentMarker', { name: file.name }) + '\n' + text;
+  });
+  return '\n\n' + parts.join('\n\n---\n\n');
+}
+
 // ==================== 浮层 UI ====================
 
 function ensurePopupEl() {
@@ -240,33 +329,57 @@ function ensurePopupEl() {
       </div>
       <div class="sap-answer"></div>
     </div>
-    <div class="sap-tools-row">
-      <label class="sap-tools">
-        <input type="checkbox" class="sap-tools-checkbox" />
-        <span class="sap-tools-label"></span>
-      </label>
-    </div>
     <div class="sap-input-area">
       <div class="sap-prompt-selector">
         <div class="sap-prompt-header"></div>
         <div class="sap-prompt-list"></div>
       </div>
+      <div class="sap-file-selector">
+        <div class="sap-file-search">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg>
+          <input type="text" class="sap-file-search-input" autocomplete="off" spellcheck="false" />
+        </div>
+        <div class="sap-file-header"></div>
+        <div class="sap-file-list"></div>
+      </div>
+      <div class="sap-attachments" style="display:none;">
+        <div class="sap-attachment-images"></div>
+        <div class="sap-attachment-files"></div>
+      </div>
       <div class="sap-input-box">
         <textarea class="sap-input" rows="1"></textarea>
-        <div class="sap-input-actions">
-          <button class="sap-voice-btn" type="button" style="display:none;" aria-pressed="false">
-            <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><path d="M12 19v3"/></svg>
-          </button>
-          <button class="sap-send" type="button">
-            <svg viewBox="0 0 24 24" width="17" height="17" fill="currentColor"><path d="M12 4l-1.41 1.41L16.17 11H4v2h12.17l-5.58 5.59L12 20l8-8-8-8z"/></svg>
-          </button>
+        <div class="sap-input-toolbar">
+          <div class="sap-input-toolbar-left">
+            <button class="sap-attach-btn" type="button">
+              <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>
+            </button>
+            <label class="sap-tools sap-tools-switch">
+              <input type="checkbox" class="sap-tools-checkbox" />
+              <span class="sap-switch-track"><span class="sap-switch-thumb"></span></span>
+              <span class="sap-tools-label"></span>
+            </label>
+          </div>
+          <div class="sap-input-actions">
+            <button class="sap-voice-btn" type="button" style="display:none;" aria-pressed="false">
+              <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><path d="M12 19v3"/></svg>
+            </button>
+            <button class="sap-send" type="button">
+              <svg viewBox="0 0 24 24" width="17" height="17" fill="currentColor"><path d="M12 4l-1.41 1.41L16.17 11H4v2h12.17l-5.58 5.59L12 20l8-8-8-8z"/></svg>
+            </button>
+          </div>
         </div>
       </div>
+      <input type="file" class="sap-file-input" multiple hidden>
     </div>
-    <div class="sap-actions">
-      <button class="sap-btn sap-copy"></button>
-      <button class="sap-btn sap-transfer"></button>
-      <button class="sap-btn sap-regen"></button>
+    <div class="sap-resize-handle sap-resize-n" data-resize="n"></div>
+    <div class="sap-resize-handle sap-resize-s" data-resize="s"></div>
+    <div class="sap-resize-handle sap-resize-e" data-resize="e"></div>
+    <div class="sap-resize-handle sap-resize-w" data-resize="w"></div>
+    <div class="sap-resize-handle sap-resize-ne" data-resize="ne"></div>
+    <div class="sap-resize-handle sap-resize-nw" data-resize="nw"></div>
+    <div class="sap-resize-handle sap-resize-sw" data-resize="sw"></div>
+    <div class="sap-resize-handle sap-resize-se" data-resize="se">
+      <svg viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true"><path d="M11 5L5 11M11 9L9 11"/></svg>
     </div>
   `;
   document.body.appendChild(popupEl);
@@ -275,31 +388,25 @@ function ensurePopupEl() {
   popupEl.querySelector('.sap-close').addEventListener('click', closePopup);
   // 锁定切换
   popupEl.querySelector('.sap-lock').addEventListener('click', toggleLock);
-  // 复制
-  popupEl.querySelector('.sap-copy').addEventListener('click', handleCopy);
-  // 转入对话
-  popupEl.querySelector('.sap-transfer').addEventListener('click', handleTransferToChat);
+  // 复制 / 转入对话 / 重新生成按钮已按轮次附着在每条回答下方（由 appendPopupTurn 创建并绑定）
   // 自定义提问/连续追问：输入后 Enter 或点发送
   initAskInput();
   // 工具开关：仅自定义模式可见，控制本轮是否带工具执行
   initToolsToggle();
   // 浮层内语音输入（复用主输入框的语音链路，录音期间临时接管目标）
   initPopupVoice();
+  // 图片/文件附件：粘贴截图、上传、拖拽、$ 引用工作目录文件
+  initPopupAttachments();
   // 全屏切换：右上角按钮 + 双击标题栏（与其它侧边浮层同一套语义）
   bindFullscreenButton(
     popupEl.querySelector('.sap-fs-btn'),
     popupEl,
     { headerEl: popupEl.querySelector('.sap-header') }
   );
-  // 重新生成（复用已提取的上下文，因为选区在打开时已被清除）
-  popupEl.querySelector('.sap-regen').addEventListener('click', () => {
-    if (currentQuestion && currentSelectedText) {
-      sendRequest({ regenerate: true });
-    }
-  });
-
   // 拖拽
   initDrag(popupEl.querySelector('.sap-header'));
+  // 拖拽调整窗口大小（边缘/四角）
+  initResize();
 
   return popupEl;
 }
@@ -406,11 +513,11 @@ function applyPopupPrompt(prompt, { send = false } = {}) {
 // 录音条是主输入框的单例节点：浮层发起录音期间临时搬进浮层，结束后原样归位（保留已绑定的取消/完成按钮）
 function moveVoiceBarToPopup() {
   const bar = document.getElementById('voiceRecorderBar');
-  const area = popupEl?.querySelector('.sap-input-area');
-  if (!bar || !area || voiceBarHome) return;
+  const box = popupEl?.querySelector('.sap-input-box');
+  if (!bar || !box || voiceBarHome) return;
   voiceBarHome = { parent: bar.parentElement, nextSibling: bar.nextSibling };
-  // 放进输入区容器内做绝对定位悬浮层，不占文档流、不把输入框往下顶
-  area.insertBefore(bar, area.firstChild);
+  // 放进输入框块内做绝对定位悬浮层：始终浮在输入框上方，不占文档流，也不被上方附件区顶走
+  box.insertBefore(bar, box.firstChild);
 }
 
 function restoreVoiceBar() {
@@ -471,6 +578,496 @@ function initPopupVoice() {
   updatePopupVoiceButton(isVoiceArmed());
 }
 
+// ==================== 附件（图片 / 文件）与 $ 工作目录文件 ====================
+
+function clearPopupAttachments() {
+  popupAttachmentVersion++;
+  popupImages = [];
+  popupFiles = [];
+  renderPopupAttachments();
+}
+
+function renderPopupAttachments() {
+  const bar = popupEl?.querySelector('.sap-attachments');
+  if (!bar) return;
+  const imagesEl = bar.querySelector('.sap-attachment-images');
+  const filesEl = bar.querySelector('.sap-attachment-files');
+  if (popupImages.length === 0 && popupFiles.length === 0) {
+    bar.style.display = 'none';
+    if (imagesEl) imagesEl.innerHTML = '';
+    if (filesEl) filesEl.innerHTML = '';
+    return;
+  }
+  bar.style.display = '';
+  if (imagesEl) {
+    imagesEl.style.display = popupImages.length ? '' : 'none';
+    imagesEl.innerHTML = popupImages.map((img, index) => `
+      <div class="sap-attachment-thumb" data-index="${index}">
+        <img src="${escapeHtml(img.originalUrl || img.compressedUrl || '')}" alt="">
+        <button type="button" class="sap-attachment-remove" data-remove-kind="image" data-index="${index}" title="${escapeHtml(t('sidePanel.popupAttachRemove'))}">×</button>
+      </div>
+    `).join('');
+  }
+  if (filesEl) {
+    filesEl.style.display = popupFiles.length ? '' : 'none';
+    filesEl.innerHTML = popupFiles.map((file, index) => {
+      const statusText = file.status === 'extracting'
+        ? t('sidePanel.popupAttachExtracting')
+        : (file.status === 'error' ? (file.error || t('sidePanel.popupAttachFailed')) : '');
+      return `
+        <span class="sap-attachment-chip ${file.status === 'error' ? 'error' : ''}" title="${escapeHtml(file.path || file.name)}${statusText ? ` · ${escapeHtml(statusText)}` : ''}">
+          <span class="sap-attachment-icon">${getFileIcon(file.name)}</span>
+          <span class="sap-attachment-name">${escapeHtml(file.name)}</span>
+          ${file.status === 'extracting' ? `<span class="sap-attachment-status">${escapeHtml(statusText)}</span>` : ''}
+          ${file.status === 'error' ? `<span class="sap-attachment-status error">${escapeHtml(statusText)}</span>` : ''}
+          <button type="button" class="sap-attachment-remove" data-remove-kind="file" data-index="${index}" title="${escapeHtml(t('sidePanel.popupAttachRemove'))}">×</button>
+        </span>
+      `;
+    }).join('');
+  }
+  bar.querySelectorAll('.sap-attachment-remove').forEach((btn) => {
+    btn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const kind = btn.dataset.removeKind;
+      const index = Number(btn.dataset.index);
+      if (kind === 'image') popupImages.splice(index, 1);
+      else popupFiles.splice(index, 1);
+      renderPopupAttachments();
+      updateSendState();
+    });
+  });
+  imagesEl?.querySelectorAll('.sap-attachment-thumb').forEach((thumb) => {
+    thumb.addEventListener('click', () => {
+      const img = popupImages[Number(thumb.dataset.index)];
+      if (!img) return;
+      openImagePreview(img.originalUrl || img.compressedUrl, thumb.querySelector('img'), {
+        // 编辑完成后回写到浮层自己的附件，避免只更新主输入框 state 导致浮层仍发旧图
+        onEdited: (updated) => {
+          const index = popupImages.indexOf(img);
+          if (index === -1) return;
+          popupImages[index] = updated;
+          renderPopupAttachments();
+          updateSendState();
+        },
+      });
+    });
+  });
+}
+
+async function addPopupImage(blob) {
+  if (!state.enableImageInput) {
+    showToast(t('sidePanel.popupImageNotEnabled'));
+    return;
+  }
+  const version = popupAttachmentVersion;
+  try {
+    const img = await compressImageBlob(blob);
+    if (version !== popupAttachmentVersion) return;
+    if (!popupImages.some((x) => x.compressedUrl === img.compressedUrl)) {
+      popupImages.push(img);
+    }
+    renderPopupAttachments();
+    updateSendState();
+    focusInput();
+  } catch (err) {
+    logger.warn('[SelectionPopup] image compress failed:', err?.message);
+    showToast(t('sidePanel.popupImageFailed'));
+  }
+}
+
+async function processPopupLocalFile(file, entry) {
+  const version = popupAttachmentVersion;
+  try {
+    const text = await extractFileContent(file);
+    if (version !== popupAttachmentVersion || !popupFiles.includes(entry)) return;
+    entry.text = text || '';
+    entry.status = 'done';
+  } catch (err) {
+    if (version !== popupAttachmentVersion || !popupFiles.includes(entry)) return;
+    entry.status = 'error';
+    entry.error = err?.message || t('sidePanel.popupAttachFailed');
+  }
+  renderPopupAttachments();
+  updateSendState();
+}
+
+function addPopupLocalFiles(files) {
+  const list = Array.from(files || []);
+  if (list.length === 0) return;
+  let added = false;
+  for (const file of list) {
+    const isImage = (file.type || '').startsWith('image/') || isImageFile(file.name);
+    if (isImage) {
+      addPopupImage(file);
+      added = true;
+      continue;
+    }
+    if (popupFiles.some((f) => !f.path && f.name === file.name && f.size === file.size)) continue;
+    const entry = {
+      name: file.name,
+      size: file.size || 0,
+      type: file.type || getMimeType(file.name),
+      text: '',
+      status: 'extracting',
+    };
+    popupFiles.push(entry);
+    added = true;
+    processPopupLocalFile(file, entry);
+  }
+  if (added) {
+    renderPopupAttachments();
+    updateSendState();
+  }
+}
+
+async function processPopupWorkspaceFile(path, entry) {
+  const version = popupAttachmentVersion;
+  try {
+    const result = await readFileContent(path);
+    if (version !== popupAttachmentVersion || !popupFiles.includes(entry)) return;
+    if (!result || result.success === false) {
+      throw new Error(result?.error || t('sidePanel.popupAttachFailed'));
+    }
+    entry.text = result.content || '';
+    if (!entry.size && result.size) entry.size = result.size;
+    entry.status = 'done';
+  } catch (err) {
+    if (version !== popupAttachmentVersion || !popupFiles.includes(entry)) return;
+    entry.status = 'error';
+    entry.error = err?.message || t('sidePanel.popupAttachFailed');
+  }
+  renderPopupAttachments();
+  updateSendState();
+}
+
+async function addPopupWorkspaceFiles(items) {
+  for (const item of Array.from(items || [])) {
+    const fullPath = typeof item === 'string' ? item : (item?.fullPath || item?.path);
+    if (!fullPath) continue;
+    const name = (typeof item === 'object' && item?.name) || fullPath.split(/[\\/]/).pop();
+    if (isImageFile(name)) {
+      if (!state.enableImageInput) {
+        showToast(t('sidePanel.popupImageNotEnabled'));
+        continue;
+      }
+      const version = popupAttachmentVersion;
+      try {
+        const res = await downloadFileStream(fullPath);
+        if (version !== popupAttachmentVersion) return;
+        if (!res?.success || !res.blob) throw new Error(res?.error || t('sidePanel.popupAttachFailed'));
+        await addPopupImage(res.blob);
+      } catch (err) {
+        showToast(t('sidePanel.popupFileFailed', { error: err?.message || t('sidePanel.popupAttachFailed') }));
+      }
+      continue;
+    }
+    if (popupFiles.some((f) => f.path === fullPath)) continue;
+    const entry = {
+      name,
+      size: (typeof item === 'object' && item?.size) || 0,
+      type: getMimeType(name),
+      text: '',
+      status: 'extracting',
+      path: fullPath,
+    };
+    popupFiles.push(entry);
+    renderPopupAttachments();
+    processPopupWorkspaceFile(fullPath, entry);
+  }
+  updateSendState();
+}
+
+function insertTextAtCaret(input, text) {
+  if (!input || !text) return;
+  const start = input.selectionStart ?? input.value.length;
+  const end = input.selectionEnd ?? input.value.length;
+  input.value = input.value.slice(0, start) + text + input.value.slice(end);
+  const caret = start + text.length;
+  input.selectionStart = input.selectionEnd = caret;
+  input.dispatchEvent(new Event('input'));
+}
+
+function initPopupAttachments() {
+  const attachBtn = popupEl?.querySelector('.sap-attach-btn');
+  const fileInput = popupEl?.querySelector('.sap-file-input');
+  const inputArea = popupEl?.querySelector('.sap-input-area');
+  const input = popupEl?.querySelector('.sap-input');
+
+  if (attachBtn && fileInput) {
+    attachBtn.addEventListener('click', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      if (isStreaming) return;
+      hidePopupPromptSelector();
+      hidePopupFileSelector();
+      fileInput.click();
+    });
+    fileInput.addEventListener('change', () => {
+      const files = Array.from(fileInput.files || []);
+      fileInput.value = '';
+      if (files.length) addPopupLocalFiles(files);
+    });
+  }
+
+  // 粘贴截图 / 粘贴文件
+  input?.addEventListener('paste', (e) => {
+    const items = e.clipboardData?.items;
+    if (!items || items.length === 0) return;
+    const files = [];
+    let handled = false;
+    for (const item of items) {
+      if (item.kind !== 'file') continue;
+      const file = item.getAsFile();
+      if (!file) continue;
+      if ((item.type || file.type || '').startsWith('image/')) {
+        e.preventDefault();
+        handled = true;
+        addPopupImage(file);
+        break;
+      }
+      e.preventDefault();
+      handled = true;
+      files.push(file);
+    }
+    if (files.length) addPopupLocalFiles(files);
+    if (handled) {
+      autoResizeInput();
+      updateSendState();
+    }
+  });
+
+  // 拖拽上传：本地文件 / 工作目录面板拖入的文件
+  if (inputArea) {
+    let dragDepth = 0;
+    inputArea.addEventListener('dragenter', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      dragDepth++;
+      inputArea.classList.add('drag-over');
+    });
+    inputArea.addEventListener('dragover', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+    });
+    inputArea.addEventListener('dragleave', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      dragDepth = Math.max(0, dragDepth - 1);
+      if (dragDepth === 0) inputArea.classList.remove('drag-over');
+    });
+    inputArea.addEventListener('drop', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      dragDepth = 0;
+      inputArea.classList.remove('drag-over');
+
+      const workspaceData = e.dataTransfer?.getData?.('application/x-workspace-file');
+      if (workspaceData) {
+        try {
+          const data = JSON.parse(workspaceData);
+          const paths = Array.isArray(data.paths) && data.paths.length ? data.paths : (data.path ? [data.path] : []);
+          if (paths.length) {
+            addPopupWorkspaceFiles(paths);
+            return;
+          }
+        } catch (err) {
+          logger.warn('[SelectionPopup] parse workspace drag data failed:', err?.message);
+        }
+      }
+
+      const files = Array.from(e.dataTransfer?.files || []);
+      if (files.length) {
+        addPopupLocalFiles(files);
+        return;
+      }
+      const droppedText = e.dataTransfer?.getData?.('text/plain');
+      if (droppedText) insertTextAtCaret(input, droppedText);
+    });
+  }
+  renderPopupAttachments();
+}
+
+// $ 工作目录文件选择器：悬浮在输入区上方，复用工作目录检索接口
+function hidePopupFileSelector() {
+  popupFileResults = [];
+  popupFileIndex = -1;
+  if (popupFileSearchTimer) {
+    clearTimeout(popupFileSearchTimer);
+    popupFileSearchTimer = null;
+  }
+  popupFileSearchSeq++;
+  if (!popupEl) return;
+  const selector = popupEl.querySelector('.sap-file-selector');
+  const list = popupEl.querySelector('.sap-file-list');
+  const searchInput = popupEl.querySelector('.sap-file-search-input');
+  if (selector) selector.classList.remove('show');
+  if (list) list.innerHTML = '';
+  if (searchInput) searchInput.value = '';
+}
+
+function selectPopupFileIndex(nextIndex) {
+  popupFileIndex = nextIndex;
+  popupEl?.querySelectorAll('.sap-file-list .prompt-item').forEach((item, index) => {
+    const selected = index === popupFileIndex;
+    item.classList.toggle('selected', selected);
+    if (selected) item.scrollIntoView({ block: 'nearest' });
+  });
+}
+
+function sortPopupFileResults(results, query) {
+  const q = query.toLowerCase();
+  return [...results].sort((a, b) => {
+    const an = (a.name || '').toLowerCase();
+    const bn = (b.name || '').toLowerCase();
+    if (q) {
+      const aPrefix = an.startsWith(q) ? 1 : 0;
+      const bPrefix = bn.startsWith(q) ? 1 : 0;
+      if (aPrefix !== bPrefix) return bPrefix - aPrefix;
+    }
+    const am = a.mtime || 0;
+    const bm = b.mtime || 0;
+    if (am !== bm) return bm - am;
+    return an.localeCompare(bn);
+  });
+}
+
+function renderPopupFileList(results, root, query) {
+  const selector = popupEl?.querySelector('.sap-file-selector');
+  const list = popupEl?.querySelector('.sap-file-list');
+  if (!selector || !list) return;
+  const files = sortPopupFileResults((results || []).filter((r) => r && r.type !== 'directory'), query);
+  const items = files.slice(0, POPUP_FILE_MAX_VISIBLE);
+  popupFileResults = items;
+  popupFileIndex = items.length ? 0 : -1;
+
+  if (items.length === 0) {
+    list.innerHTML = `<div class="prompt-empty">${escapeHtml(t('sidePanel.popupFileSelectorEmpty'))}</div>`;
+  } else {
+    const normRoot = (root || '').replace(/\\/g, '/').replace(/\/+$/, '');
+    list.innerHTML = items.map((item, index) => {
+      const fullPath = (item.fullPath || '').replace(/\\/g, '/').replace(/\/+/g, '/');
+      const relPath = normRoot && fullPath.startsWith(normRoot)
+        ? fullPath.substring(normRoot.length).replace(/^\//, '')
+        : fullPath;
+      return `
+        <div class="prompt-item ${index === 0 ? 'selected' : ''}" data-index="${index}" title="${escapeHtml(fullPath)}">
+          <span class="prompt-item-index">${index + 1}</span>
+          <span class="prompt-item-icon">${getFileIcon(item.name)}</span>
+          <span class="prompt-item-content">${escapeHtml(item.name)}</span>
+          <span class="sap-file-path">${escapeHtml(relPath)}</span>
+        </div>
+      `;
+    }).join('');
+    list.querySelectorAll('.prompt-item').forEach((item) => {
+      item.addEventListener('mousedown', (e) => e.preventDefault());
+      item.addEventListener('click', () => {
+        const entry = popupFileResults[Number(item.dataset.index)];
+        if (entry) applyPopupFile(entry);
+      });
+    });
+  }
+  selector.classList.add('show');
+}
+
+function refreshPopupFileSelector(filterText = '') {
+  const selector = popupEl?.querySelector('.sap-file-selector');
+  const list = popupEl?.querySelector('.sap-file-list');
+  const header = popupEl?.querySelector('.sap-file-header');
+  if (!selector || !list) return;
+  const query = (filterText || '').trim();
+  const seq = ++popupFileSearchSeq;
+  if (popupFileSearchTimer) clearTimeout(popupFileSearchTimer);
+  if (header) header.textContent = t('sidePanel.popupFileSelectorHint');
+
+  const run = async () => {
+    if (seq !== popupFileSearchSeq) return;
+    list.innerHTML = `<div class="prompt-empty">${escapeHtml(t('sidePanel.popupFileSelectorSearching'))}</div>`;
+    selector.classList.add('show');
+    try {
+      const root = await getWorkspaceRoot();
+      if (seq !== popupFileSearchSeq) return;
+      if (!root) {
+        popupFileResults = [];
+        popupFileIndex = -1;
+        list.innerHTML = `<div class="prompt-empty">${escapeHtml(t('sidePanel.popupFileSelectorNoWorkspace'))}</div>`;
+        return;
+      }
+      let results;
+      if (query) {
+        results = await searchFilesRemote(root, query, 200);
+      } else {
+        const dirResult = await listDirectory(root);
+        if (!dirResult || dirResult.success === false) {
+          throw new Error(dirResult?.error || 'load failed');
+        }
+        const normRoot = root.replace(/\\/g, '/').replace(/\/+$/, '');
+        results = (dirResult.entries || []).map((e) => ({
+          name: e.name,
+          type: e.type || 'file',
+          size: e.size,
+          mtime: e.mtime,
+          fullPath: `${normRoot}/${e.name}`.replace(/\\/g, '/').replace(/\/+/g, '/'),
+        }));
+      }
+      if (seq !== popupFileSearchSeq) return;
+      renderPopupFileList(results, root, query);
+    } catch (err) {
+      if (seq !== popupFileSearchSeq) return;
+      popupFileResults = [];
+      popupFileIndex = -1;
+      list.innerHTML = `<div class="prompt-empty">${escapeHtml(t('sidePanel.popupFileSelectorLoadFailed', { error: err?.message || '' }))}</div>`;
+    }
+  };
+  popupFileSearchTimer = setTimeout(run, query ? 180 : 0);
+}
+
+function updatePopupFileSelector() {
+  const input = popupEl?.querySelector('.sap-input');
+  if (!input) return;
+  const selector = popupEl.querySelector('.sap-file-selector');
+  const searchInput = popupEl.querySelector('.sap-file-search-input');
+  const trigger = resolveActiveTrigger({ value: input.value, caret: input.selectionStart });
+  if (trigger && trigger.key === 'dollar') {
+    const wasShown = !!selector?.classList.contains('show');
+    // 输入框里的 $关键词 与选择器搜索框保持同步（焦点在搜索框时以搜索框为准）
+    if (searchInput && document.activeElement !== searchInput) {
+      searchInput.value = trigger.filterText || '';
+    }
+    const query = searchInput && document.activeElement === searchInput
+      ? searchInput.value
+      : (trigger.filterText || '');
+    refreshPopupFileSelector(query);
+    // 首次由 $ 打开时把焦点交给搜索框，可直接输入关键词搜索整个工作目录
+    if (!wasShown && searchInput && document.activeElement === input) {
+      requestAnimationFrame(() => {
+        if (!selector?.classList.contains('show')) return;
+        searchInput.focus();
+      });
+    }
+  } else {
+    hidePopupFileSelector();
+  }
+}
+
+// 选中工作目录文件：去掉输入框里的 $xxx 触发文本，并作为附件引用（读取内容）
+function applyPopupFile(item) {
+  const input = popupEl?.querySelector('.sap-input');
+  if (input) {
+    const stripped = stripActiveTrigger(input.value, input.selectionStart ?? input.value.length, 'dollar');
+    if (stripped) {
+      input.value = stripped.value;
+      input.selectionStart = input.selectionEnd = stripped.caret;
+    }
+  }
+  hidePopupFileSelector();
+  addPopupWorkspaceFiles([item]);
+  if (input) {
+    autoResizeInput();
+    updateSendState();
+    input.focus();
+  }
+}
+
 // 输入区：中文输入法组词时按 Enter 选词不能误发送，用 composition 状态兜底
 function initAskInput() {
   const input = popupEl.querySelector('.sap-input');
@@ -489,16 +1086,49 @@ function initAskInput() {
     autoResizeInput();
     updateSendState();
     updatePopupPromptSelector();
+    updatePopupFileSelector();
   });
   input.addEventListener('keydown', (e) => {
     const selector = popupEl?.querySelector('.sap-prompt-selector');
     const selectorOpen = !!selector && selector.classList.contains('show');
+    const fileSelector = popupEl?.querySelector('.sap-file-selector');
+    const fileOpen = !!fileSelector && fileSelector.classList.contains('show');
 
     // Esc：录音中优先取消录音并回滚草稿（与主输入框一致），不误清空输入框
     if (e.key === 'Escape' && handleVoiceEscape()) {
       e.preventDefault();
       e.stopPropagation();
       return;
+    }
+
+    // $ 工作目录文件选择器打开时：上下键切换、Enter 引用文件、Esc 收起
+    if (fileOpen) {
+      const count = popupFileResults.length;
+      if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+        // 空结果（搜索中/无匹配）也要拦住方向键，避免落入历史输入回填把 $ 触发文本冲掉
+        e.preventDefault();
+        if (count > 0) {
+          selectPopupFileIndex(
+            e.key === 'ArrowDown'
+              ? (popupFileIndex + 1) % count
+              : (popupFileIndex <= 0 ? count - 1 : popupFileIndex - 1)
+          );
+        }
+        return;
+      }
+      if (e.key === 'Enter' && !e.shiftKey && !(composing || e.isComposing)) {
+        // 结果为空/加载中时同样拦住 Enter，避免把带 $ 的文本当成问题直接发送
+        e.preventDefault();
+        const entry = popupFileIndex >= 0 ? popupFileResults[popupFileIndex] : null;
+        if (entry) applyPopupFile(entry);
+        return;
+      }
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        e.stopPropagation();
+        hidePopupFileSelector();
+        return;
+      }
     }
 
     // / 指令选择器打开时：上下键切换，Enter 发送，Ctrl/Cmd+Enter 带入文本框，Esc 只关列表
@@ -536,6 +1166,7 @@ function initAskInput() {
         input.value = '';
         inputHistoryIndex = -1;
         hidePopupPromptSelector();
+        hidePopupFileSelector();
         autoResizeInput();
         updateSendState();
       }
@@ -543,7 +1174,7 @@ function initAskInput() {
     }
 
     // 上下键翻输入历史：与主输入框共用 state.inputHistory 及同一套边界判定
-    if (!selectorOpen && (e.key === 'ArrowUp' || e.key === 'ArrowDown')) {
+    if (!selectorOpen && !fileOpen && (e.key === 'ArrowUp' || e.key === 'ArrowDown')) {
       const nav = resolveHistoryNav({
         key: e.key,
         value: input.value,
@@ -559,6 +1190,7 @@ function initAskInput() {
         updateSendState();
         input.setSelectionRange(nav.value.length, nav.value.length);
         updatePopupPromptSelector();
+        updatePopupFileSelector();
         return;
       }
     }
@@ -569,10 +1201,47 @@ function initAskInput() {
     submitQuestion();
   });
   sendBtn.addEventListener('click', submitQuestion);
-  // 点击输入区/选择器以外的地方时收起指令列表
+
+  // 文件选择器内置搜索框：直接输入关键词递归搜索工作目录，方向键/Enter/Esc 与输入框保持一致
+  const fileSearchInput = popupEl.querySelector('.sap-file-search-input');
+  if (fileSearchInput) {
+    fileSearchInput.addEventListener('input', () => {
+      refreshPopupFileSelector(fileSearchInput.value);
+    });
+    fileSearchInput.addEventListener('keydown', (e) => {
+      const fileSelector = popupEl?.querySelector('.sap-file-selector');
+      if (!fileSelector?.classList.contains('show')) return;
+      const count = popupFileResults.length;
+      if (e.key === 'ArrowDown' && count > 0) {
+        e.preventDefault();
+        selectPopupFileIndex((popupFileIndex + 1) % count);
+        return;
+      }
+      if (e.key === 'ArrowUp' && count > 0) {
+        e.preventDefault();
+        selectPopupFileIndex(popupFileIndex <= 0 ? count - 1 : popupFileIndex - 1);
+        return;
+      }
+      if (e.key === 'Enter' && !e.isComposing && popupFileIndex >= 0) {
+        e.preventDefault();
+        const entry = popupFileResults[popupFileIndex];
+        if (entry) applyPopupFile(entry);
+        return;
+      }
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        e.stopPropagation();
+        hidePopupFileSelector();
+        input.focus();
+      }
+    });
+  }
+
+  // 点击输入区/选择器以外的地方时收起指令与文件列表
   popupEl.addEventListener('mousedown', (e) => {
-    if (e.target.closest?.('.sap-input, .sap-prompt-selector')) return;
+    if (e.target.closest?.('.sap-input, .sap-prompt-selector, .sap-file-selector, .sap-attachments')) return;
     hidePopupPromptSelector();
+    hidePopupFileSelector();
   });
 }
 
@@ -629,9 +1298,13 @@ function updateSendState() {
   const input = popupEl.querySelector('.sap-input');
   const sendBtn = popupEl.querySelector('.sap-send');
   const checkbox = popupEl.querySelector('.sap-tools-checkbox');
+  const attachBtn = popupEl.querySelector('.sap-attach-btn');
   if (!input || !sendBtn) return;
-  sendBtn.disabled = isStreaming || !input.value.trim();
+  // 文件仍在解析时不允许发送，避免把半截/空文件内容带进请求
+  const extracting = popupFiles.some((f) => f.status === 'extracting');
+  sendBtn.disabled = isStreaming || !input.value.trim() || extracting;
   if (checkbox) checkbox.disabled = isStreaming;
+  if (attachBtn) attachBtn.disabled = isStreaming;
 }
 
 // 提交输入框里的问题：一次提交即一轮独立问答，沿用同一份选中内容与原文上下文
@@ -646,6 +1319,7 @@ function submitQuestion() {
   addToInputHistory(question);
   inputHistoryIndex = -1;
   hidePopupPromptSelector();
+  hidePopupFileSelector();
   // 录音中直接发送：先收尾浮层语音，避免录音条与输入目标悬挂
   if (popupVoiceOwned && isVoiceRecording()) {
     abortVoiceInput();
@@ -679,18 +1353,32 @@ function focusInput() {
 function applyPopupLabels() {
   if (!popupEl) return;
   popupEl.querySelector('.sap-close').title = t('sidePanel.popupClose');
-  const copyBtn = popupEl.querySelector('.sap-copy');
-  copyBtn.textContent = t('sidePanel.popupCopy');
-  copyBtn.title = t('sidePanel.popupCopy');
-  const transferBtn = popupEl.querySelector('.sap-transfer');
-  transferBtn.textContent = t('sidePanel.popupTransfer');
-  transferBtn.title = t('sidePanel.popupTransfer');
-  const regenBtn = popupEl.querySelector('.sap-regen');
-  regenBtn.textContent = t('sidePanel.popupRegenerate');
-  regenBtn.title = t('sidePanel.popupRegenerate');
+  // 每条回答下方的操作按钮（按轮次动态创建；只刷新文案，保留前置图标）
+  [
+    ['.sap-turn-copy', 'sidePanel.popupCopy'],
+    ['.sap-turn-transfer', 'sidePanel.popupTransfer'],
+    ['.sap-turn-regen', 'sidePanel.popupRegenerate'],
+  ].forEach(([selector, key]) => {
+    popupEl.querySelectorAll(selector).forEach((btn) => {
+      const label = btn.querySelector('.sap-turn-action-label');
+      if (label) label.textContent = t(key);
+      btn.title = t(key);
+      btn.setAttribute('aria-label', t(key));
+    });
+  });
   const sendBtn = popupEl.querySelector('.sap-send');
   sendBtn.title = t('sidePanel.popupSendHint');
   sendBtn.setAttribute('aria-label', t('sidePanel.popupSend'));
+  const attachBtn = popupEl.querySelector('.sap-attach-btn');
+  if (attachBtn) {
+    attachBtn.title = t('sidePanel.popupAttachAdd');
+    attachBtn.setAttribute('aria-label', t('sidePanel.popupAttachAdd'));
+  }
+  const fileSearchInput = popupEl.querySelector('.sap-file-search-input');
+  if (fileSearchInput) {
+    fileSearchInput.placeholder = t('sidePanel.popupFileSearchPlaceholder');
+    fileSearchInput.setAttribute('aria-label', t('sidePanel.popupFileSearchPlaceholder'));
+  }
   const toolsLabel = popupEl.querySelector('.sap-tools-label');
   if (toolsLabel) {
     toolsLabel.textContent = t('sidePanel.popupUseTools');
@@ -746,14 +1434,179 @@ function positionPopup(mouseX, mouseY) {
   el.style.left = left + 'px';
 }
 
-function showPopup(title, loadingText) {
+// 清空浮层问答历史流（选中内容块保留）
+function clearPopupTurns() {
+  currentTurnEl = null;
+  currentTurnAnswerEl = null;
+  currentTurnData = null;
+  popupTurns = [];
+  const answer = popupEl?.querySelector('.sap-answer');
+  if (answer) answer.innerHTML = '';
+}
+
+// 依据界面历史流重建发送给模型的多轮上下文（失败/未完成的轮次不进入历史）
+function rebuildPopupHistory() {
+  const pairs = [];
+  for (const turn of popupTurns) {
+    if (!turn.completed || !turn.answer) continue;
+    pairs.push({ role: 'user', content: turn.userContent });
+    pairs.push({ role: 'assistant', content: turn.answer });
+  }
+  popupHistory = pairs.slice(-POPUP_HISTORY_LIMIT);
+}
+
+// 为某一轮回答创建附着在其下方的操作按钮（复制 / 转入对话 / 重新生成）
+function createTurnActions(turnData) {
+  const actions = document.createElement('div');
+  actions.className = 'sap-turn-actions';
+  actions.style.display = 'none';
+
+  const icons = {
+    copy: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg>',
+    transfer: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h13"/><path d="M13 6l6 6-6 6"/></svg>',
+    regen: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 11a8 8 0 1 0-2.34 6.34"/><path d="M20 4v7h-7"/></svg>',
+  };
+  const defs = [
+    { className: 'sap-turn-action sap-turn-copy', icon: icons.copy, labelKey: 'sidePanel.popupCopy', onClick: (e) => handleCopy(turnData, e) },
+    { className: 'sap-turn-action sap-turn-transfer', icon: icons.transfer, labelKey: 'sidePanel.popupTransfer', onClick: () => handleTransferToChat(turnData) },
+    { className: 'sap-turn-action sap-turn-regen', icon: icons.regen, labelKey: 'sidePanel.popupRegenerate', onClick: () => handleRegenerateTurn(turnData) },
+  ];
+  for (const def of defs) {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = def.className;
+    btn.innerHTML = `<span class="sap-turn-action-icon">${def.icon}</span><span class="sap-turn-action-label"></span>`;
+    const label = btn.querySelector('.sap-turn-action-label');
+    label.textContent = t(def.labelKey);
+    btn.title = t(def.labelKey);
+    btn.setAttribute('aria-label', t(def.labelKey));
+    btn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      def.onClick(e);
+    });
+    actions.appendChild(btn);
+  }
+  return actions;
+}
+
+// 回答完成后刷新各轮操作按钮：仅最新一轮已完成回答显示「重新生成」，历史轮只保留复制/转入对话
+function showTurnActions() {
+  popupTurns.forEach((turn, index) => {
+    if (!turn.actionsEl) return;
+    const isLatest = index === popupTurns.length - 1;
+    turn.actionsEl.style.display = turn.completed ? '' : 'none';
+    const regenBtn = turn.actionsEl.querySelector('.sap-turn-regen');
+    if (regenBtn) regenBtn.style.display = (isLatest && turn.completed) ? '' : 'none';
+  });
+}
+
+// 在历史流末尾追加一轮问答：右侧问题气泡（含图片/文件附件）+ 回答 + 附着在该轮的操作按钮
+function appendPopupTurn(question, { showQuestion = true, loadingText = '', images = [], files = [] } = {}) {
+  const answer = popupEl?.querySelector('.sap-answer');
+  if (!answer) return;
+  const turn = document.createElement('div');
+  turn.className = 'sap-turn';
+
+  const hasAttachments = images.length > 0 || files.length > 0;
+  if (showQuestion || hasAttachments) {
+    const q = document.createElement('div');
+    q.className = 'sap-turn-question';
+    if (showQuestion && question) {
+      const text = document.createElement('div');
+      text.className = 'sap-turn-q-text';
+      text.textContent = question;
+      q.appendChild(text);
+    }
+    if (images.length > 0) {
+      const imagesWrap = document.createElement('div');
+      imagesWrap.className = 'sap-turn-images';
+      for (const img of images) {
+        const src = img?.originalUrl || img?.compressedUrl || '';
+        if (!src) continue;
+        const thumb = document.createElement('button');
+        thumb.type = 'button';
+        thumb.className = 'sap-turn-image';
+        const imgEl = document.createElement('img');
+        imgEl.src = src;
+        imgEl.alt = '';
+        thumb.appendChild(imgEl);
+        thumb.addEventListener('click', (e) => {
+          e.stopPropagation();
+          openImagePreview(src, imgEl);
+        });
+        imagesWrap.appendChild(thumb);
+      }
+      q.appendChild(imagesWrap);
+    }
+    if (files.length > 0) {
+      const filesWrap = document.createElement('div');
+      filesWrap.className = 'sap-turn-files';
+      for (const file of files) {
+        const chip = document.createElement('span');
+        chip.className = `sap-turn-file${file?.status === 'error' ? ' error' : ''}`;
+        chip.title = file?.path || file?.name || '';
+        const icon = document.createElement('span');
+        icon.className = 'sap-turn-file-icon';
+        icon.innerHTML = getFileIcon(file?.name || '');
+        const name = document.createElement('span');
+        name.className = 'sap-turn-file-name';
+        name.textContent = file?.name || '';
+        chip.append(icon, name);
+        filesWrap.appendChild(chip);
+      }
+      q.appendChild(filesWrap);
+    }
+    turn.appendChild(q);
+  }
+
+  const ans = document.createElement('div');
+  ans.className = 'sap-turn-answer';
+  ans.innerHTML = `<div class="sap-loading"><span class="sap-loading-spinner" aria-hidden="true"></span><span class="sap-loading-text">${escapeHtml(loadingText || t('sidePanel.popupLoading'))}</span></div>`;
+  turn.appendChild(ans);
+
+  const turnData = {
+    question: question || '',
+    answer: '',
+    userContent: null,
+    images: images.slice(),
+    files: files.slice(),
+    withTools: false,
+    completed: false,
+    el: turn,
+    answerEl: ans,
+    actionsEl: null,
+  };
+  const actionsEl = createTurnActions(turnData);
+  turnData.actionsEl = actionsEl;
+  turn.appendChild(actionsEl);
+
+  answer.appendChild(turn);
+  popupTurns.push(turnData);
+  // 新轮次开始后，上一轮不再是“最新回答”，隐藏它的重新生成按钮
+  showTurnActions();
+  currentTurnData = turnData;
+  currentTurnEl = turn;
+  currentTurnAnswerEl = ans;
+  const body = popupEl?.querySelector('.sap-body');
+  if (body) body.scrollTop = body.scrollHeight;
+}
+
+function showPopup(title, loadingText, meta = {}) {
   const el = ensurePopupEl();
   applyPopupLabels();
   el.querySelector('.sap-title').textContent = title || t('sidePanel.popupTitle');
-  // 只替换答案区，保留同处滚动流里的选中内容块
-  el.querySelector('.sap-answer').innerHTML = `<div class="sap-loading">${escapeHtml(loadingText || t('sidePanel.popupLoading'))}</div>`;
-  // 新一轮问答：结果区与操作区回到初始态（自定义模式下操作区随结果出现）
-  el.classList.remove('has-result');
+  const answer = el.querySelector('.sap-answer');
+  const hasPreviousTurns = !!(answer && answer.querySelector('.sap-turn'));
+  // 多轮历史流：新一轮追加在已有问答下方，不再清空之前的问答
+  // 预置指令的首次提问不重复展示问题块（标题即问题内容）
+  appendPopupTurn(currentQuestion, {
+    showQuestion: isCustomMode || hasPreviousTurns,
+    loadingText: loadingText || t('sidePanel.popupLoading'),
+    images: meta.images || [],
+    files: meta.files || [],
+  });
+  // 首轮问答：隐藏操作区直到结果出现；追问时保留已有轮次的操作区避免布局跳动
+  if (!hasPreviousTurns) el.classList.remove('has-result');
   el.classList.add('show');
   // 不写内联 display，交给 .show / .panel-fullscreen.show 决定 block 或 flex
   el.style.display = '';
@@ -766,17 +1619,22 @@ function isPopupVisible() {
 
 function updatePopupContent(html, scrollToEnd = true) {
   const body = popupEl?.querySelector('.sap-body');
-  const answer = popupEl?.querySelector('.sap-answer');
-  if (!body || !answer) return;
-  answer.innerHTML = `<div class="sap-content markdown-body">${html}</div>`;
-  if (scrollToEnd) body.scrollTop = body.scrollHeight;
+  if (!body) return;
+  const target = currentTurnAnswerEl || popupEl?.querySelector('.sap-answer');
+  if (!target) return;
+  // 内容更新前判断是否在底部：用户上滚查看旧问答时不强制拉回底部
+  const nearBottom = body.scrollHeight - body.scrollTop - body.clientHeight < 40;
+  target.innerHTML = `<div class="sap-content markdown-body">${html}</div>`;
+  if (scrollToEnd && nearBottom) body.scrollTop = body.scrollHeight;
   popupEl.classList.add('has-result');
 }
 
 function showPopupError(msg) {
-  const answer = popupEl?.querySelector('.sap-answer');
-  if (!answer) return;
-  answer.innerHTML = `<div class="sap-error">${escapeHtml(msg)}</div>`;
+  const target = currentTurnAnswerEl || popupEl?.querySelector('.sap-answer');
+  if (!target) return;
+  target.innerHTML = `<div class="sap-error">${escapeHtml(msg)}</div>`;
+  const body = popupEl?.querySelector('.sap-body');
+  if (body) body.scrollTop = body.scrollHeight;
 }
 
 function closePopup() {
@@ -792,8 +1650,16 @@ function closePopup() {
     }
     exitPanelFullscreen(popupEl);
     syncFullscreenButton(popupEl.querySelector('.sap-fs-btn'), isPanelFullscreen(popupEl));
-    popupEl.classList.remove('show');
+    popupEl.classList.remove('show', 'sap-resized', 'resizing');
     popupEl.style.display = 'none';
+    // 关闭时恢复默认尺寸：下次打开按新选区重新定位，避免沿用上次缩放尺寸溢出视口
+    popupEl.style.width = '';
+    popupEl.style.height = '';
+    popupEl.style.maxWidth = '';
+    popupEl.style.maxHeight = '';
+    popupEl.style.userSelect = '';
+    document.body.style.cursor = '';
+    document.body.style.userSelect = '';
     const input = popupEl.querySelector('.sap-input');
     if (input) {
       input.value = '';
@@ -810,6 +1676,8 @@ function closePopup() {
   isLocked = false;
   inputHistoryIndex = -1;
   hidePopupPromptSelector();
+  hidePopupFileSelector();
+  clearPopupAttachments();
   resetPopupHistory();
 }
 
@@ -876,26 +1744,128 @@ function initDrag(handle) {
   document.addEventListener('mouseup', () => { dragging = false; });
 }
 
-// ==================== 操作按钮 ====================
+// ==================== 窗口缩放 ====================
 
-function handleCopy() {
-  if (!currentResult) return;
-  navigator.clipboard.writeText(currentResult).then(() => {
-    showToast(t('sidePanel.popupCopied'));
-  }).catch(() => {
-    // fallback
-    const ta = document.createElement('textarea');
-    ta.value = currentResult;
-    document.body.appendChild(ta);
-    ta.select();
-    document.execCommand('copy');
-    document.body.removeChild(ta);
-    showToast(t('sidePanel.popupCopied'));
+const POPUP_MIN_WIDTH = 260;
+const POPUP_MIN_HEIGHT = 180;
+const POPUP_VIEWPORT_GAP = 8;
+
+function initResize() {
+  if (!popupEl) return;
+  let resizing = null;
+
+  popupEl.querySelectorAll('.sap-resize-handle').forEach((handle) => {
+    handle.addEventListener('mousedown', (e) => {
+      if (e.button !== 0) return;
+      // 全屏铺满视口时不支持缩放
+      if (isPanelFullscreen(popupEl)) return;
+      e.preventDefault();
+      e.stopPropagation();
+
+      const rect = popupEl.getBoundingClientRect();
+      resizing = {
+        dir: handle.dataset.resize || 'se',
+        startX: e.clientX,
+        startY: e.clientY,
+        startWidth: rect.width,
+        startHeight: rect.height,
+        startLeft: rect.left,
+        startTop: rect.top,
+        right: rect.right,
+        bottom: rect.bottom,
+      };
+      // 进入缩放态：固定当前尺寸，切换为显式宽高（高度可随之撑开内容区）
+      popupEl.classList.add('sap-resized', 'resizing');
+      popupEl.style.position = 'fixed';
+      popupEl.style.width = rect.width + 'px';
+      popupEl.style.height = rect.height + 'px';
+      popupEl.style.top = rect.top + 'px';
+      popupEl.style.left = rect.left + 'px';
+      popupEl.style.maxWidth = 'none';
+      popupEl.style.maxHeight = 'none';
+      const cursor = getComputedStyle(handle).cursor || 'nwse-resize';
+      document.body.style.cursor = cursor;
+      document.body.style.userSelect = 'none';
+      popupEl.style.userSelect = 'none';
+    });
   });
+
+  document.addEventListener('mousemove', (e) => {
+    if (!resizing) return;
+    e.preventDefault();
+    const dx = e.clientX - resizing.startX;
+    const dy = e.clientY - resizing.startY;
+    const { dir } = resizing;
+    const vw = window.innerWidth;
+    const vh = window.innerHeight;
+    const minW = Math.min(POPUP_MIN_WIDTH, Math.max(160, vw - POPUP_VIEWPORT_GAP * 2));
+    const minH = Math.min(POPUP_MIN_HEIGHT, Math.max(120, vh - POPUP_VIEWPORT_GAP * 2));
+    let width = resizing.startWidth;
+    let height = resizing.startHeight;
+    let left = resizing.startLeft;
+    let top = resizing.startTop;
+
+    if (dir.includes('e')) {
+      const maxW = Math.max(minW, vw - POPUP_VIEWPORT_GAP - resizing.startLeft);
+      width = Math.min(Math.max(minW, resizing.startWidth + dx), maxW);
+    } else if (dir.includes('w')) {
+      const maxW = Math.max(minW, resizing.right - POPUP_VIEWPORT_GAP);
+      width = Math.min(Math.max(minW, resizing.startWidth - dx), maxW);
+      left = resizing.right - width;
+      if (left < POPUP_VIEWPORT_GAP) left = POPUP_VIEWPORT_GAP;
+    }
+    if (dir.includes('s')) {
+      const maxH = Math.max(minH, vh - POPUP_VIEWPORT_GAP - resizing.startTop);
+      height = Math.min(Math.max(minH, resizing.startHeight + dy), maxH);
+    } else if (dir.includes('n')) {
+      const maxH = Math.max(minH, resizing.bottom - POPUP_VIEWPORT_GAP);
+      height = Math.min(Math.max(minH, resizing.startHeight - dy), maxH);
+      top = resizing.bottom - height;
+      if (top < POPUP_VIEWPORT_GAP) top = POPUP_VIEWPORT_GAP;
+    }
+
+    popupEl.style.width = width + 'px';
+    popupEl.style.height = height + 'px';
+    popupEl.style.left = left + 'px';
+    popupEl.style.top = top + 'px';
+  });
+
+  const stopResize = () => {
+    if (!resizing) return;
+    resizing = null;
+    popupEl.classList.remove('resizing');
+    popupEl.style.userSelect = '';
+    document.body.style.cursor = '';
+    document.body.style.userSelect = '';
+  };
+  document.addEventListener('mouseup', stopResize);
+  window.addEventListener('blur', stopResize);
 }
 
-function handleTransferToChat() {
-  if (!currentResult || !currentQuestion) return;
+// ==================== 操作按钮 ====================
+
+function handleCopy(turnData, event) {
+  const text = turnData?.answer || currentResult;
+  if (!text) return;
+  // 复用主会话助手消息复制：默认复制 Markdown 原文；按住 Ctrl/Cmd 点击复制富文本
+  // 构造含 rawMarkdown 与渲染后 markdown-body 的临时节点，避免直接搬动浮层 DOM
+  const tempDiv = document.createElement('div');
+  tempDiv.dataset.rawMarkdown = text;
+  const markdownBody = turnData?.answerEl?.querySelector('.markdown-body');
+  if (markdownBody) {
+    const finalAnswer = document.createElement('div');
+    finalAnswer.className = 'final-answer';
+    finalAnswer.appendChild(markdownBody.cloneNode(true));
+    tempDiv.appendChild(finalAnswer);
+  }
+  const btn = event?.currentTarget instanceof HTMLElement ? event.currentTarget : null;
+  copyAssistantMessage(tempDiv, btn, event);
+}
+
+function handleTransferToChat(turnData) {
+  const answerText = turnData?.answer || currentResult;
+  const questionText = turnData?.question || currentQuestion;
+  if (!answerText || !questionText) return;
 
   // 「转入对话」的产物是写进 #chatContainer 的两条消息，而全屏阅读时对话流就在覆盖层
   // 之下（且正在阅读的那条被迁出了容器）——先退出全屏，才能与非全屏模式下一致：
@@ -904,10 +1874,10 @@ function handleTransferToChat() {
     closeMessageFullscreen();
   }
 
-  // 快照当前结果：closePopup() 会同步清空模块级 currentResult/currentQuestion，
+  // 快照当前结果：closePopup() 会同步清空模块级 currentResult/currentQuestion / 轮次数据，
   // 而下面写入对话流走的是异步回调，若直接引用模块变量会读到空值（助手气泡变空白）。
-  const assistantContent = currentResult;
-  const questionContent = currentQuestion;
+  const assistantContent = answerText;
+  const questionContent = questionText;
 
   // 构造与对话流一致的消息格式，写入会话
   const compressedCtx = currentContextText
@@ -969,6 +1939,8 @@ function openCustomAsk(selectedText, range) {
   isStreaming = false;
   inputHistoryIndex = -1;
   hidePopupPromptSelector();
+  hidePopupFileSelector();
+  clearPopupAttachments();
   resetPopupHistory();
 
   const el = ensurePopupEl();
@@ -992,20 +1964,35 @@ function openCustomAsk(selectedText, range) {
   focusInput();
 }
 
-// 去掉上一轮已完成的问答对：重新生成时不能把同一个问题再叠加一遍
-function dropLastPopupTurn() {
-  if (popupHistory.length < 2) return;
-  const last = popupHistory[popupHistory.length - 1];
-  const prev = popupHistory[popupHistory.length - 2];
-  if (last.role === 'assistant' && prev.role === 'user') {
-    popupHistory.splice(-2, 2);
-  }
+// 重新生成：只允许针对最新一轮回答，替换该轮答案并完整保留之前的问答历史
+function handleRegenerateTurn(turnData) {
+  if (isStreaming) return;
+  const index = popupTurns.indexOf(turnData);
+  if (index === -1 || index !== popupTurns.length - 1) return;
+  if (!turnData.completed || !turnData.answer) return;
+  if (!currentSelectedText) return;
+
+  // 仅移除最后一轮；之前的问答流不受影响
+  turnData.el?.remove();
+  popupTurns.pop();
+  currentTurnData = null;
+  currentTurnEl = null;
+  currentTurnAnswerEl = null;
+  rebuildPopupHistory();
+  lastTurnImages = turnData.images.slice();
+  lastTurnFiles = turnData.files.slice();
+  currentQuestion = turnData.question;
+  lastRequestWithTools = turnData.withTools;
+  sendRequest({ regenerate: true });
 }
 
 // 浮层重新打开/关闭时清空多轮上下文，避免把上一次选区的问答带进来
 function resetPopupHistory() {
   popupHistory = [];
   pendingUserContent = '';
+  lastTurnImages = [];
+  lastTurnFiles = [];
+  clearPopupTurns();
 }
 
 // 用已存快照（问题/选中/上下文）发起一次请求；重新生成、追问复用同一份上下文
@@ -1017,21 +2004,63 @@ async function sendRequest({ regenerate = false, forceNoTools = false } = {}) {
   // 答案出来后的追问可以按用户勾选决定是否带工具；重新生成沿用上一轮模式。
   const withTools = regenerate ? lastRequestWithTools : (forceNoTools ? false : useTools);
   lastRequestWithTools = withTools;
+
+  // 本轮附件快照先取出（问题气泡需要展示图片/文件），再清空输入区附件
+  const imagesSnapshot = regenerate ? lastTurnImages.slice() : popupImages.slice();
+  const filesSnapshot = regenerate ? lastTurnFiles.slice() : popupFiles.slice();
+  if (!regenerate) {
+    lastTurnImages = imagesSnapshot.slice();
+    lastTurnFiles = filesSnapshot.slice();
+    popupAttachmentVersion++;
+    popupImages = [];
+    popupFiles = [];
+    renderPopupAttachments();
+  }
+
+  // 重新生成的历史已在 handleRegenerateTurn 中重建，这里统一追加新一轮问答
   showPopup(
     isCustomMode ? t('sidePanel.popupCustomTitle') : currentQuestion,
-    withTools ? t('sidePanel.popupExecuting') : null
+    withTools ? t('sidePanel.popupExecuting') : null,
+    { images: imagesSnapshot, files: filesSnapshot }
   );
-
-  // 重新生成替换上一轮答案，而不是把它当作新的一轮追问
-  if (regenerate) dropLastPopupTurn();
 
   const messages = buildPopupMessages(currentSelectedText, currentContextText, currentQuestion, currentTruncated);
   // 带上本浮层内的历史问答，让“继续追问”能记住上文
   if (popupHistory.length > 0) {
     messages.splice(1, 0, ...popupHistory.map((m) => ({ ...m })));
   }
-  // 记录本轮用户消息，DONE 时与答案成对写入历史
-  pendingUserContent = messages[messages.length - 1].content;
+
+  // 文件内容拼进用户消息；图片走多模态内容数组（仅当前轮/历史快照携带）。
+  // 只要附件里确实有图片就发送，不再依赖发送瞬间的 state 开关，避免图片被静默丢弃
+  const lastMsg = messages[messages.length - 1];
+  const hasImages = imagesSnapshot.length > 0;
+  let userText = (lastMsg?.content || '') + buildPopupFileContent(filesSnapshot);
+  if (hasImages) {
+    userText += `\n\n${t('sidePanel.popupAttachedImagesHint', { count: imagesSnapshot.length })}`;
+  }
+  let userContent = userText;
+  if (hasImages) {
+    userContent = [
+      { type: 'text', text: userText },
+      ...imagesSnapshot.map((img) => ({
+        type: 'image_url',
+        image_url: {
+          // 只发送压缩图；不把原图 base64 写进浮层历史，避免后续追问重复传输大图
+          url: img.compressedUrl || img.dataUrl,
+          width: img.width,
+          height: img.height,
+        },
+      })),
+    ];
+  }
+  if (lastMsg) lastMsg.content = userContent;
+
+  // 记录本轮用户消息与附件，DONE 时写入界面轮次并重建多轮历史
+  pendingUserContent = userContent;
+  if (currentTurnData) {
+    currentTurnData.userContent = userContent;
+    currentTurnData.withTools = withTools;
+  }
 
   const sessionId = `${withTools ? 'popup_tools' : 'popup'}_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
 
@@ -1045,12 +2074,24 @@ async function sendRequest({ regenerate = false, forceNoTools = false } = {}) {
     // 等待参数期间用户可能已关闭浮层：不再发起请求
     if (!isStreaming) return;
     payload.apiParams = apiParams;
-    payload.model = state.currentModel || undefined;
+    payload.model = (hasImages ? (state.imageModelName || state.currentModel) : state.currentModel) || undefined;
     payload.tabId = state.currentTabId || undefined;
     payload.agentId = state.activeAgentId || null;
     payload.agentToolIds = state.activeAgentToolIds ?? null;
     payload.agentSkillIds = state.activeAgentSkillIds ?? null;
     payload.agentMcpExcludedServerIds = state.activeAgentMcpExcludedServerIds ?? null;
+    if (hasImages) {
+      payload.imageApiBase = state.imageApiBase || '';
+      payload.imageApiKey = state.imageApiKey || '';
+    }
+  } else if (hasImages) {
+    // 图片识别：轻量问答也需带上图片模型与独立配置，与主对话保持一致
+    const apiParams = await getApiParams();
+    if (!isStreaming) return;
+    payload.apiParams = apiParams;
+    payload.model = state.imageModelName || state.currentModel || undefined;
+    payload.imageApiBase = state.imageApiBase || '';
+    payload.imageApiKey = state.imageApiKey || '';
   }
 
   currentSessionId = sessionId;
@@ -1068,6 +2109,24 @@ async function sendRequest({ regenerate = false, forceNoTools = false } = {}) {
 
 let listenerRegistered = false;
 
+// 更新当前轮“执行中”提示的步骤文案（如 思考中 / 正在调用 xxx），不展示完整执行过程
+function updatePopupStep(message) {
+  if (!isStreaming) return;
+  const loading = currentTurnAnswerEl?.querySelector('.sap-loading');
+  if (!loading) return;
+  let text = '';
+  if (message.kind === 'tool' && message.toolName) {
+    text = t('sidePanel.popupStepTool', { name: message.toolName });
+  } else if (message.kind === 'thinking') {
+    text = t('sidePanel.popupStepThinking');
+  }
+  if (!text) return;
+  const textEl = loading.querySelector('.sap-loading-text');
+  if (!textEl) return;
+  textEl.textContent = text;
+  textEl.title = text;
+}
+
 function ensureStreamListener() {
   if (listenerRegistered) return;
   listenerRegistered = true;
@@ -1079,7 +2138,9 @@ function ensureStreamListener() {
     if (!message.type.startsWith('SIDEPANEL_POPUP_')) return;
     if (message.sessionId !== currentSessionId) return;
 
-    if (message.type === 'SIDEPANEL_POPUP_STREAM_CHUNK') {
+    if (message.type === 'SIDEPANEL_POPUP_STREAM_STEP') {
+      updatePopupStep(message);
+    } else if (message.type === 'SIDEPANEL_POPUP_STREAM_CHUNK') {
       if (message.delta) {
         currentResult += message.delta;
         updatePopupContent(formatMessageContent(currentResult));
@@ -1092,11 +2153,12 @@ function ensureStreamListener() {
       }
       // 记录本轮问答，供同浮层继续追问；迟到/重复的 DONE 不会重复写入
       if (pendingUserContent) {
-        if (currentResult) {
-          popupHistory.push({ role: 'user', content: pendingUserContent });
-          popupHistory.push({ role: 'assistant', content: currentResult });
-          if (popupHistory.length > POPUP_HISTORY_LIMIT) {
-            popupHistory = popupHistory.slice(-POPUP_HISTORY_LIMIT);
+        if (currentTurnData) {
+          currentTurnData.answer = currentResult;
+          currentTurnData.completed = !!currentResult;
+          if (currentTurnData.completed) {
+            rebuildPopupHistory();
+            showTurnActions();
           }
         }
         pendingUserContent = '';
@@ -1112,6 +2174,11 @@ function ensureStreamListener() {
       isStreaming = false;
       // 失败的一轮不写入历史，避免把半截问答带进后续上下文
       pendingUserContent = '';
+      if (currentTurnData) {
+        currentTurnData.completed = false;
+        currentTurnData.answer = '';
+      }
+      showTurnActions();
       showPopupError(message.error || t('sidePanel.popupRequestFailed'));
       updateSendState();
     }
@@ -1168,6 +2235,8 @@ export function openSelectionAnswerPopup(prompt, selectedText, mouseX, mouseY, r
   isCustomMode = false;
   inputHistoryIndex = -1;
   hidePopupPromptSelector();
+  hidePopupFileSelector();
+  clearPopupAttachments();
   // 新的选区是新的对话：不继承上一次浮层的问答历史
   resetPopupHistory();
   popupEl.classList.remove('sap-custom', 'show-input', 'has-result');

@@ -13,6 +13,8 @@ const modSrc = readFileSync(resolve(process.cwd(), 'src/side_panel/selection-ans
 const bgSrc = readFileSync(resolve(process.cwd(), 'src/background/index.js'), 'utf8');
 const cssSrc = readFileSync(resolve(process.cwd(), 'src/side_panel/styles.css'), 'utf8');
 const htmlSrc = readFileSync(resolve(process.cwd(), 'side_panel.html'), 'utf8');
+const previewSrc = readFileSync(resolve(process.cwd(), 'src/side_panel/image-preview.js'), 'utf8');
+const reactSrc = readFileSync(resolve(process.cwd(), 'src/background/react-loop.js'), 'utf8');
 
 function fnBody(src, name) {
   const start = src.indexOf(name);
@@ -123,7 +125,8 @@ describe('转入对话：全屏阅读下先退出全屏（接线守卫）', () =
   it('退出全屏在结果早退之后、写入对话流之前', () => {
     expect(fnStart).toBeGreaterThan(-1);
     expect(fnBody).toContain('if (isFullscreenActive()) {');
-    expect(fnBody.indexOf('if (!currentResult || !currentQuestion) return;')).toBeLessThan(fnBody.indexOf('if (isFullscreenActive())'));
+    expect(fnBody).toContain('if (!answerText || !questionText) return;');
+    expect(fnBody.indexOf('if (!answerText || !questionText) return;')).toBeLessThan(fnBody.indexOf('if (isFullscreenActive())'));
     expect(fnBody.indexOf('if (isFullscreenActive())')).toBeLessThan(fnBody.indexOf("import('./chat-manager.js')"));
   });
 
@@ -179,6 +182,167 @@ describe('自定义问答：先输入再发送（接线守卫）', () => {
     expect(cssSrc).not.toMatch(/\.sap-selection-text\s*\{[^}]*overflow-y/);
   });
 
+  it('自定义问答浮层保留多轮问答历史流：问题右对齐含附件、操作按钮附着在对应回答下、追问不清空旧轮', () => {
+    const showBody = fnBody(modSrc, 'function showPopup');
+    expect(showBody).toContain('appendPopupTurn(currentQuestion');
+    expect(showBody).not.toContain("el.querySelector('.sap-answer').innerHTML = `<div class=\"sap-loading\"");
+    expect(showBody).toContain('const hasPreviousTurns = !!(answer && answer.querySelector(\'.sap-turn\'));');
+    expect(showBody).toContain('images: meta.images || []');
+    expect(showBody).toContain('files: meta.files || []');
+    const appendBody = fnBody(modSrc, 'function appendPopupTurn');
+    expect(appendBody).toContain("turn.className = 'sap-turn'");
+    expect(appendBody).toContain("q.className = 'sap-turn-question'");
+    expect(appendBody).toContain("imagesWrap.className = 'sap-turn-images'");
+    expect(appendBody).toContain("filesWrap.className = 'sap-turn-files'");
+    expect(appendBody).toContain("ans.className = 'sap-turn-answer'");
+    expect(appendBody).toContain('createTurnActions(turnData)');
+    expect(appendBody).toContain('popupTurns.push(turnData)');
+    expect(appendBody).toContain('currentTurnAnswerEl = ans');
+    expect(appendBody).toContain('answer.appendChild(turn)');
+    const updateBody = fnBody(modSrc, 'function updatePopupContent');
+    expect(updateBody).toContain('const target = currentTurnAnswerEl || popupEl?.querySelector(\'.sap-answer\');');
+    expect(updateBody).toContain('target.innerHTML = `<div class="sap-content markdown-body">${html}</div>`');
+    expect(fnBody(modSrc, 'function resetPopupHistory')).toContain('clearPopupTurns()');
+    // 每条回答下方按轮次创建复制/转入对话/重新生成按钮，不再有底部全局操作条
+    expect(modSrc).not.toContain('class="sap-actions"');
+    expect(modSrc).toContain("actions.className = 'sap-turn-actions'");
+    expect(modSrc).toContain('sap-turn-action sap-turn-copy');
+    expect(modSrc).toContain('sap-turn-action sap-turn-transfer');
+    expect(modSrc).toContain('sap-turn-action sap-turn-regen');
+    expect(fnBody(modSrc, 'function createTurnActions')).toContain("actions.className = 'sap-turn-actions'");
+    const showActionsBody = fnBody(modSrc, 'function showTurnActions');
+    expect(showActionsBody).toContain("const regenBtn = turn.actionsEl.querySelector('.sap-turn-regen');");
+    expect(showActionsBody).toContain("regenBtn.style.display = (isLatest && turn.completed) ? '' : 'none';");
+    // 重新生成只允许针对最新一轮：仅移除最后一轮，保留之前的问答流
+    const regenBody = fnBody(modSrc, 'function handleRegenerateTurn');
+    expect(regenBody).toContain('const index = popupTurns.indexOf(turnData);');
+    expect(regenBody).toContain('if (index === -1 || index !== popupTurns.length - 1) return;');
+    expect(regenBody).toContain('turnData.el?.remove();');
+    expect(regenBody).toContain('popupTurns.pop();');
+    expect(regenBody).toContain('rebuildPopupHistory();');
+    expect(regenBody).toContain('sendRequest({ regenerate: true });');
+    expect(regenBody).not.toContain('popupTurns.slice(0, index)');
+    const sendBody = fnBody(modSrc, 'function sendRequest');
+    expect(sendBody).toContain('{ images: imagesSnapshot, files: filesSnapshot }');
+    expect(sendBody).toContain('currentTurnData.userContent = userContent;');
+    expect(modSrc).toContain('rebuildPopupHistory();');
+    expect(modSrc).toContain('showTurnActions();');
+    // 加载/执行中提示带动态旋转图标
+    expect(appendBody).toContain('class="sap-loading-spinner"');
+    expect(cssSrc).toContain('.selection-answer-popup .sap-loading-spinner');
+    expect(cssSrc).toContain('animation: sapSpin 0.8s linear infinite;');
+    expect(cssSrc).toContain('@keyframes sapSpin');
+    // 问题气泡右对齐 + 附件缩略图/文件 chips 样式
+    const questionCss = cssSrc.slice(cssSrc.indexOf('.selection-answer-popup .sap-turn-question {'), cssSrc.indexOf('.selection-answer-popup .sap-turn-q-text {'));
+    expect(questionCss).toContain('align-self: flex-end');
+    expect(cssSrc).toContain('.selection-answer-popup .sap-turn-images');
+    expect(cssSrc).toContain('.selection-answer-popup .sap-turn-file');
+    expect(cssSrc).toContain('.selection-answer-popup .sap-turn-actions');
+    expect(cssSrc).toContain('.selection-answer-popup .sap-turn:last-child');
+  });
+
+  it('语音录音条锚定在输入框上方悬浮遮挡附件区；已发送历史图片预览不显示编辑按钮', () => {
+    const moveBody = fnBody(modSrc, 'function moveVoiceBarToPopup');
+    expect(moveBody).toContain("popupEl?.querySelector('.sap-input-box')");
+    expect(moveBody).toContain('box.insertBefore(bar, box.firstChild)');
+    expect(cssSrc).toContain('.selection-answer-popup .sap-input-box > .voice-recorder-bar');
+    expect(cssSrc).toContain('.selection-answer-popup .sap-input-box {\n  position: relative;');
+    const voiceCss = cssSrc.slice(
+      cssSrc.indexOf('.selection-answer-popup .sap-input-box > .voice-recorder-bar'),
+      cssSrc.indexOf('}', cssSrc.indexOf('.selection-answer-popup .sap-input-box > .voice-recorder-bar'))
+    );
+    expect(voiceCss).toContain('position: absolute');
+    expect(voiceCss).toContain('bottom: calc(100% + 6px)');
+    // 历史已发送图片只读：隐藏编辑按钮并按同一问题气泡分组预览
+    expect(previewSrc).toContain("const isHistoryAttachment = sourceElement && sourceElement.closest('.sap-turn-images');");
+    expect(previewSrc).toContain('editBtn.style.display = readOnly ? \'none\' : \'\';');
+    expect(previewSrc).toContain("else if (sourceElement.closest('.sap-turn-images'))");
+    expect(previewSrc).toContain("container.querySelectorAll('.sap-turn-image img')");
+  });
+
+  it('自定义问答浮层支持拖拽边缘/四角调整窗口大小，并与全屏、关闭复位兼容', () => {
+    expect(modSrc).toContain('class="sap-resize-handle sap-resize-n"');
+    expect(modSrc).toContain('class="sap-resize-handle sap-resize-e"');
+    expect(modSrc).toContain('class="sap-resize-handle sap-resize-se"');
+    expect(fnBody(modSrc, 'function ensurePopupEl')).toContain('initResize();');
+    const resizeBody = fnBody(modSrc, 'function initResize');
+    expect(resizeBody).toContain("popupEl.classList.add('sap-resized', 'resizing')");
+    expect(modSrc).toContain('const POPUP_MIN_WIDTH = 260;');
+    expect(modSrc).toContain('const POPUP_MIN_HEIGHT = 180;');
+    expect(resizeBody).toContain('const minW = Math.min(POPUP_MIN_WIDTH');
+    expect(resizeBody).toContain("dir.includes('e')");
+    expect(resizeBody).toContain("dir.includes('w')");
+    expect(resizeBody).toContain("dir.includes('s')");
+    expect(resizeBody).toContain("dir.includes('n')");
+    expect(resizeBody).toContain('if (isPanelFullscreen(popupEl)) return;');
+    expect(resizeBody).toContain("document.addEventListener('mouseup', stopResize)");
+    const closeBody = fnBody(modSrc, 'function closePopup');
+    expect(closeBody).toContain("popupEl.classList.remove('show', 'sap-resized', 'resizing')");
+    expect(closeBody).toContain("popupEl.style.width = ''");
+    expect(closeBody).toContain("popupEl.style.height = ''");
+    // 样式：缩放热区、内容区随高度撑开、全屏隐藏热区并用 inset 撑满（不保留内联高度）
+    expect(cssSrc).toContain('.selection-answer-popup .sap-resize-handle');
+    expect(cssSrc).toContain('.selection-answer-popup .sap-resize-se');
+    expect(cssSrc).toContain('.selection-answer-popup.sap-resized .sap-body');
+    expect(cssSrc).toContain('.selection-answer-popup.panel-fullscreen .sap-resize-handle');
+    expect(cssSrc).toContain('.selection-answer-popup.panel-fullscreen {\n  inset: 8px !important;\n  width: auto !important;\n  height: auto !important;');
+    expect(cssSrc).toContain('.selection-answer-popup.show {\n  display: flex;\n  flex-direction: column;\n}');
+  });
+
+  it('工具执行阶段只向浮层推送“当前步骤”轻量文案（思考中 / 正在调用工具），不展示完整执行过程', () => {
+    // react-loop：仅通过可选 onStep 回调通知步骤，不影响主会话执行日志
+    expect(reactSrc).toContain('function notifyStep(step)');
+    expect(reactSrc).toContain("notifyStep({ kind: 'thinking' });");
+    expect(reactSrc).toContain("notifyStep({ kind: 'tool', toolName });");
+    expect(reactSrc).toContain("if (isSubtask || typeof options?.onStep !== 'function') return;");
+    // 后台浮层工具请求：透传步骤并广播 SIDEPANEL_POPUP_STREAM_STEP
+    expect(bgSrc).toContain('onStep: (step) => {');
+    expect(bgSrc).toContain("type: 'SIDEPANEL_POPUP_STREAM_STEP'");
+    expect(bgSrc).toContain('kind: step.kind');
+    // 浮层：收到步骤后仅更新当前加载行文案，不影响最终答案
+    expect(modSrc).toContain("message.type === 'SIDEPANEL_POPUP_STREAM_STEP'");
+    const stepBody = fnBody(modSrc, 'function updatePopupStep');
+    expect(stepBody).toContain("message.kind === 'tool' && message.toolName");
+    expect(stepBody).toContain("message.kind === 'thinking'");
+    expect(stepBody).toContain("loading.querySelector('.sap-loading-text')");
+    expect(stepBody).not.toContain('popupExecutingLabel');
+    expect(stepBody).toContain("text = t('sidePanel.popupStepTool', { name: message.toolName });");
+    expect(stepBody).toContain("text = t('sidePanel.popupStepThinking');");
+    expect(modSrc).toContain("popupStepThinking: '思考中...'");
+    expect(modSrc).toContain("popupStepTool: '正在调用 {name}'");
+    // 初始加载文案兜底：步骤事件到达前仍显示“执行中.../思考中...”，不会只有光秃秃的图标
+    expect(modSrc).toContain("withTools ? t('sidePanel.popupExecuting') : null");
+    expect(modSrc).toContain("loadingText || t('sidePanel.popupLoading')");
+    expect(cssSrc).toContain('.selection-answer-popup .sap-loading-text');
+  });
+
+  it('自定义问答复制复用主会话助手消息复制：默认 Markdown，Ctrl/Cmd 点击复制富文本', () => {
+    expect(modSrc).toContain("import { copyAssistantMessage } from './chat-copy.js';");
+    const copyBody = fnBody(modSrc, 'function handleCopy');
+    expect(copyBody).toContain('tempDiv.dataset.rawMarkdown = text;');
+    expect(copyBody).toContain("turnData?.answerEl?.querySelector('.markdown-body')");
+    expect(copyBody).toContain("finalAnswer.className = 'final-answer';");
+    expect(copyBody).toContain('copyAssistantMessage(tempDiv, btn, event);');
+    // 操作按钮点击需把事件对象透传给 handleCopy，才能识别 Ctrl/Cmd
+    expect(modSrc).toContain('def.onClick(e);');
+    expect(modSrc).toContain('onClick: (e) => handleCopy(turnData, e)');
+  });
+
+  it('$ 工作目录文件选择器内置搜索框：支持直接输入关键词搜索并将焦点交给搜索框', () => {
+    expect(modSrc).toContain('class="sap-file-search-input"');
+    expect(modSrc).toContain("popupFileSearchPlaceholder: '搜索工作目录文件...'");
+    expect(modSrc).toContain("popupFileSearchPlaceholder: 'Search workspace files...'");
+    expect(modSrc).toContain("fileSearchInput.addEventListener('input', () => {");
+    expect(modSrc).toContain('refreshPopupFileSelector(fileSearchInput.value);');
+    expect(modSrc).toContain("fileSearchInput.addEventListener('keydown', (e) => {");
+    expect(modSrc).toContain("if (e.key === 'Enter' && !e.isComposing && popupFileIndex >= 0) {");
+    expect(modSrc).toContain('searchInput.focus();');
+    expect(modSrc).toContain("if (searchInput) searchInput.value = '';");
+    expect(modSrc).toContain('fileSearchInput.placeholder = t(\'sidePanel.popupFileSearchPlaceholder\');');
+    expect(cssSrc).toContain('.selection-answer-popup .sap-file-search {');
+    expect(cssSrc).toContain('.selection-answer-popup .sap-file-search-input');
+  });
+
   it('自定义问答输入框支持输入历史记忆（↑/↓ 回填并与主输入框共享历史）', () => {
     const body = fnBody(modSrc, 'function initAskInput');
     expect(modSrc).toContain("import { addToInputHistory } from './input-history.js'");
@@ -195,9 +359,10 @@ describe('自定义问答：先输入再发送（接线守卫）', () => {
     expect(body).toContain("input.value = ''");
   });
 
-  it('自定义问答输入框支持 / 选择自定义提示词（仅提示词，不搬 @/$ 选择器）', () => {
+  it('自定义问答输入框支持 / 选择自定义提示词（/ 仅提示词；$ 另用于工作目录文件）', () => {
     const body = fnBody(modSrc, 'function initAskInput');
-    expect(modSrc).toContain("import { resolveActiveTrigger, replaceActiveTrigger } from './input-trigger.js'");
+    expect(modSrc).toContain("from './input-trigger.js'");
+    expect(modSrc).toContain('resolveActiveTrigger, replaceActiveTrigger, stripActiveTrigger');
     expect(modSrc).toContain('class="sap-prompt-selector"');
     expect(body).toContain('updatePopupPromptSelector()');
     expect(fnBody(modSrc, 'function renderPopupPromptList')).toContain('state.customPrompts');
@@ -207,11 +372,46 @@ describe('自定义问答：先输入再发送（接线守卫）', () => {
     expect(cssSrc).toContain('.selection-answer-popup .sap-prompt-selector.show');
     // 选择器是悬浮弹层（绝对定位），不能占文档流把输入框往下撑
     const promptCss = cssSrc.slice(
-      cssSrc.indexOf('.selection-answer-popup .sap-prompt-selector {'),
+      cssSrc.indexOf('.selection-answer-popup .sap-prompt-selector,'),
       cssSrc.indexOf('.selection-answer-popup .sap-prompt-selector.show')
     );
     expect(promptCss).toContain('position: absolute');
     expect(promptCss).toContain('bottom: calc(100% + 6px)');
+  });
+
+  it('自定义问答输入框：支持粘贴截图、上传/拖拽本地文件与 $ 引用工作目录文件', () => {
+    expect(modSrc).toContain('class="sap-attachments"');
+    expect(modSrc).toContain('class="sap-attach-btn"');
+    expect(modSrc).toContain('class="sap-file-selector"');
+    expect(modSrc).toContain('class="sap-file-input"');
+    const attachBody = fnBody(modSrc, 'function initPopupAttachments');
+    expect(attachBody).toContain("input?.addEventListener('paste'");
+    expect(attachBody).toContain("application/x-workspace-file");
+    expect(attachBody).toContain('addPopupLocalFiles(files)');
+    expect(attachBody).toContain('addPopupImage(file)');
+    expect(modSrc).toContain('updatePopupFileSelector()');
+    expect(fnBody(modSrc, 'function updatePopupFileSelector')).toContain("trigger.key === 'dollar'");
+    expect(fnBody(modSrc, 'function applyPopupFile')).toContain("stripActiveTrigger(input.value, input.selectionStart ?? input.value.length, 'dollar')");
+    expect(fnBody(modSrc, 'function addPopupWorkspaceFiles')).toContain('downloadFileStream(fullPath)');
+    expect(fnBody(modSrc, 'function addPopupWorkspaceFiles')).toContain('processPopupWorkspaceFile(fullPath, entry)');
+    expect(modSrc).toContain('buildPopupFileContent(filesSnapshot)');
+    expect(modSrc).toContain("type: 'image_url'");
+    expect(modSrc).toContain('const hasImages = imagesSnapshot.length > 0;');
+    expect(modSrc).toContain("t('sidePanel.popupAttachedImagesHint'");
+    expect(modSrc).toContain('payload.imageApiBase = state.imageApiBase');
+    // 编辑浮层附件图片：预览层需高于浮层，并把编辑结果回写到浮层自己的附件数组
+    const previewTagStart = htmlSrc.indexOf('id="imagePreviewOverlay"');
+    const previewTag = htmlSrc.slice(previewTagStart, htmlSrc.indexOf('>', previewTagStart));
+    const previewZ = Number(previewTag.match(/z-index:\s*(\d+)/)[1]);
+    expect(previewZ).toBeGreaterThan(10009);
+    expect(modSrc).toContain('onEdited: (updated) => {');
+    expect(modSrc).toContain('popupImages[index] = updated;');
+    // 后台轻量浮层问答透传图片模型与独立配置
+    const askIdx = bgSrc.indexOf("message.type === 'SIDEPANEL_POPUP_ASK'");
+    const askBody = bgSrc.slice(askIdx, askIdx + 2600);
+    expect(askBody).toContain('imageApiBase');
+    expect(askBody).toContain('imageApiKey');
+    expect(askBody).toContain('const popupModel = model || config.modelName;');
   });
 
   it('自定义问答输入框：发送按钮图标化融入输入盒，并接入语音输入与全屏切换', () => {
@@ -238,9 +438,14 @@ describe('自定义问答：先输入再发送（接线守卫）', () => {
 describe('自定义问答：允许使用工具（接线守卫）', () => {
   it('浮层含工具开关且默认关闭，仅在自定义输入区展开时展示', () => {
     expect(modSrc).toContain('class="sap-tools-checkbox"');
+    expect(modSrc).toContain('class="sap-switch-track"');
+    expect(modSrc).toContain('class="sap-input-toolbar"');
+    expect(modSrc).toContain('class="sap-input-toolbar-left"');
+    expect(modSrc).not.toContain('class="sap-tools-row"');
     expect(modSrc).toContain('let useTools = false;');
     expect(modSrc).toContain('toolsCheckbox.checked = useTools');
-    expect(cssSrc).toContain('.selection-answer-popup.show-input .sap-tools-row');
+    expect(cssSrc).toContain('.selection-answer-popup .sap-input-toolbar');
+    expect(cssSrc).toContain('.selection-answer-popup .sap-tools-checkbox:checked + .sap-switch-track');
   });
 
   it('开关打开时走带工具请求，预置菜单的追问同样生效', () => {
@@ -277,7 +482,7 @@ describe('自定义问答：允许使用工具（接线守卫）', () => {
   it('后台注册工具版请求、补发浮层终态，空工具降级普通问答', () => {
     const start = bgSrc.indexOf("message.type === 'SIDEPANEL_POPUP_TOOL_ASK'");
     expect(start).toBeGreaterThan(-1);
-    const body = bgSrc.slice(start, start + 2400);
+    const body = bgSrc.slice(start, start + 3600);
     expect(body).toContain('getTools(agentToolIds, agentId, agentSkillIds, null, agentMcpExcludedServerIds)');
     expect(body).toContain('reactLoop(');
     expect(body).toContain("type: 'SIDEPANEL_POPUP_STREAM_DONE'");
@@ -311,22 +516,28 @@ describe('自定义问答：多轮上下文记忆（接线守卫）', () => {
   it('发送时把本浮层历史插到 system 与当前问题之间', () => {
     const body = fnBody(modSrc, 'async function sendRequest');
     expect(body).toContain('messages.splice(1, 0, ...popupHistory');
-    expect(body).toContain('pendingUserContent = messages[messages.length - 1].content');
+    expect(body).toContain('pendingUserContent = userContent');
   });
 
-  it('DONE 时成对写入历史并限制条数，失败轮次不写入', () => {
+  it('DONE 时记录当前轮答案并重建历史，失败轮次不写入', () => {
     const doneIdx = modSrc.indexOf("message.type === 'SIDEPANEL_POPUP_STREAM_DONE'");
     expect(doneIdx).toBeGreaterThan(-1);
     const tail = modSrc.slice(doneIdx, doneIdx + 1200);
-    expect(tail).toContain("popupHistory.push({ role: 'user'");
-    expect(tail).toContain("popupHistory.push({ role: 'assistant'");
-    expect(tail).toContain('POPUP_HISTORY_LIMIT');
+    expect(tail).toContain('currentTurnData.answer = currentResult;');
+    expect(tail).toContain('rebuildPopupHistory();');
+    expect(tail).toContain('showTurnActions();');
+    const rebuildBody = fnBody(modSrc, 'function rebuildPopupHistory');
+    expect(rebuildBody).toContain("pairs.push({ role: 'user', content: turn.userContent })");
+    expect(rebuildBody).toContain("pairs.push({ role: 'assistant', content: turn.answer })");
+    expect(rebuildBody).toContain('POPUP_HISTORY_LIMIT');
     const errorIdx = modSrc.indexOf("message.type === 'SIDEPANEL_POPUP_STREAM_ERROR'");
     expect(modSrc.slice(errorIdx, errorIdx + 500)).toContain("pendingUserContent = ''");
   });
 
-  it('重新生成移除上一轮问答对，打开/关闭浮层清空历史', () => {
-    expect(fnBody(modSrc, 'function dropLastPopupTurn')).toContain('popupHistory.splice(-2, 2)');
+  it('重新生成只替换最新一轮并重建历史，打开/关闭浮层清空历史', () => {
+    const regenBody = fnBody(modSrc, 'function handleRegenerateTurn');
+    expect(regenBody).toContain('popupTurns.pop()');
+    expect(regenBody).toContain('rebuildPopupHistory()');
     expect(modSrc).toContain('sendRequest({ regenerate: true })');
     expect(fnBody(modSrc, 'function closePopup')).toContain('resetPopupHistory()');
     expect(fnBody(modSrc, 'function openCustomAsk')).toContain('resetPopupHistory()');

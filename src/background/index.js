@@ -2209,7 +2209,7 @@ chrome.runtime?.onMessage?.addListener?.((message, sender, sendResponse) => {
   // 侧边栏划词浮层解答：单次轻量调用，不写入会话历史、不占对话流状态。
   // 流式消息经 StreamController 以 SIDEPANEL_POPUP_ 前缀广播回侧边栏浮层监听。
   if (message.type === 'SIDEPANEL_POPUP_ASK') {
-    const { sessionId, messages: popupMessages } = message;
+    const { sessionId, messages: popupMessages, model, apiParams: rawApiParams, imageApiBase, imageApiKey } = message;
     if (!sessionId || !Array.isArray(popupMessages) || popupMessages.length === 0) {
       return false;
     }
@@ -2219,10 +2219,15 @@ chrome.runtime?.onMessage?.addListener?.((message, sender, sendResponse) => {
     getStoredConfig().then(async (config) => {
       try {
         const useStream = config.streamConfig?.streamEnabled !== false;
+        const popupModel = model || config.modelName;
+        // 图片识别独立配置合并进 apiParams（与 CALL_API 同口径）
+        const apiParams = { ...(rawApiParams || {}) };
+        if (imageApiBase) apiParams.imageApiBase = imageApiBase;
+        if (imageApiKey) apiParams.imageApiKey = imageApiKey;
         const result = await callApiNonStream(
           popupMessages,
-          config.modelName,
-          {},
+          popupModel,
+          apiParams,
           sessionId,
           useStream ? { typePrefix: 'SIDEPANEL_POPUP_' } : {}
         );
@@ -2231,7 +2236,7 @@ chrome.runtime?.onMessage?.addListener?.((message, sender, sendResponse) => {
         if (result.usage) {
           recordTokenUsage({
             sessionId: 'selection_popup',
-            model: config.modelName,
+            model: popupModel,
             usage: result.usage,
             callType: useStream ? 'stream' : 'non_stream'
           }).catch(() => {});
@@ -2271,6 +2276,8 @@ chrome.runtime?.onMessage?.addListener?.((message, sender, sendResponse) => {
       model,
       tabId,
       apiParams,
+      imageApiBase,
+      imageApiKey,
       agentId,
       agentToolIds,
       agentSkillIds,
@@ -2285,6 +2292,9 @@ chrome.runtime?.onMessage?.addListener?.((message, sender, sendResponse) => {
     getStoredConfig().then(async (config) => {
       const popupModel = model || config.modelName;
       const useStream = config.streamConfig?.streamEnabled !== false;
+      const popupApiParams = { ...(apiParams || {}) };
+      if (imageApiBase) popupApiParams.imageApiBase = imageApiBase;
+      if (imageApiKey) popupApiParams.imageApiKey = imageApiKey;
       const sendDone = (content) => {
         chrome.runtime.sendMessage({
           type: 'SIDEPANEL_POPUP_STREAM_DONE',
@@ -2301,7 +2311,7 @@ chrome.runtime?.onMessage?.addListener?.((message, sender, sendResponse) => {
           const result = await callApiNonStream(
             popupMessages,
             popupModel,
-            apiParams || {},
+            popupApiParams,
             sessionId,
             useStream ? { typePrefix: 'SIDEPANEL_POPUP_' } : {}
           );
@@ -2315,13 +2325,26 @@ chrome.runtime?.onMessage?.addListener?.((message, sender, sendResponse) => {
           popupModel,
           tools,
           tabId,
-          apiParams || {},
+          popupApiParams,
           sessionId,
           null,
           null,
           { value: 1 },
           [],
-          null
+          null,
+          null,
+          {
+            // 只向浮层推送“当前步骤”轻量文本来源，不推完整执行日志/工具细节
+            onStep: (step) => {
+              if (!step?.kind) return;
+              chrome.runtime.sendMessage({
+                type: 'SIDEPANEL_POPUP_STREAM_STEP',
+                sessionId,
+                kind: step.kind,
+                toolName: step.toolName || ''
+              }).catch(() => {});
+            }
+          }
         );
         // reactLoop 的流式消息走 STREAM_* 广播，浮层不消费；这里补发浮层专用终态
         sendDone(result && result.content !== undefined ? result.content : result);

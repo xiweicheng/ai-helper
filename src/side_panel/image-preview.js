@@ -34,6 +34,8 @@ let previewDragStartTY = 0;
 // 图片预览多图切换状态
 let previewImageList = [];
 let previewImageIndex = 0;
+// 外部入口（如划词浮层附件）编辑图片后的回写回调；为空时沿用主输入框 state.attachedImages 逻辑
+let previewEditedCallback = null;
 
 // ============================================================
 // 图片编辑状态（画笔、矩形、椭圆、箭头、直线等工具）
@@ -91,16 +93,20 @@ function resetPreviewTransform() {
   updatePreviewTransform();
 }
 
-export function openImagePreview(dataUrl, sourceElement) {
+export function openImagePreview(dataUrl, sourceElement, options = {}) {
   const overlay = document.getElementById('imagePreviewOverlay');
   const img = document.getElementById('imagePreviewLarge');
   const editBtn = document.getElementById('imagePreviewEdit');
   if (!overlay || !img) return;
 
-  // 判断来源：消息区图片不需要编辑按钮
+  previewEditedCallback = typeof options?.onEdited === 'function' ? options.onEdited : null;
+
+  // 判断来源：消息区图片、浮层历史已发送图片都不需要编辑按钮（只有发送前的附件可编辑）
   const isFromMessage = sourceElement && sourceElement.closest('.user-message-images');
+  const isHistoryAttachment = sourceElement && sourceElement.closest('.sap-turn-images');
+  const readOnly = !!options?.readOnly || !!isFromMessage || !!isHistoryAttachment;
   if (editBtn) {
-    editBtn.style.display = isFromMessage ? 'none' : '';
+    editBtn.style.display = readOnly ? 'none' : '';
   }
 
   // 根据来源分组收集图片
@@ -121,8 +127,21 @@ function collectPreviewImages(currentDataUrl, sourceElement) {
   previewImageList = [];
 
   if (sourceElement) {
+    // 划词浮层当前附件缩略图：仅收集浮层输入区的图片
+    if (sourceElement.closest('.sap-attachments')) {
+      document.querySelectorAll('.sap-attachment-thumb img').forEach((thumb) => {
+        if (thumb.src) previewImageList.push(thumb.src);
+      });
+    }
+    // 划词浮层历史消息里的已发送图片：仅收集同一问题气泡内的图片
+    else if (sourceElement.closest('.sap-turn-images')) {
+      const container = sourceElement.closest('.sap-turn-images');
+      container.querySelectorAll('.sap-turn-image img').forEach((thumb) => {
+        if (thumb.src) previewImageList.push(thumb.src);
+      });
+    }
     // 输入框缩略图：仅收集输入框预览区的图片
-    if (sourceElement.closest('.image-preview-bar') || sourceElement.classList.contains('image-preview-thumb')) {
+    else if (sourceElement.closest('.image-preview-bar') || sourceElement.classList.contains('image-preview-thumb')) {
       document.querySelectorAll('.image-preview-thumb').forEach((thumb) => {
         if (thumb.src) previewImageList.push(thumb.src);
       });
@@ -389,53 +408,71 @@ export function calculateCompressionParams(width, height) {
 }
 
 /**
+ * 压缩图片 Blob：原图 dataUrl + 压缩后 JPEG dataUrl + 压缩尺寸
+ * 不读写主输入框状态，供浮层等独立输入入口复用同一套压缩策略
+ * @param {Blob} blob - 原始图片 Blob
+ * @returns {Promise<{originalUrl: string, compressedUrl: string, width: number, height: number}>}
+ */
+export function compressImageBlob(blob) {
+  return new Promise((resolve, reject) => {
+    const img = new Image();
+    const url = URL.createObjectURL(blob);
+
+    img.onload = () => {
+      URL.revokeObjectURL(url);
+
+      const reader = new FileReader();
+      reader.onloadend = () => {
+        try {
+          const originalUrl = reader.result;
+          const { width: originalWidth, height: originalHeight } = img;
+          const { targetWidth, targetHeight, quality } = calculateCompressionParams(originalWidth, originalHeight);
+
+          const canvas = document.createElement('canvas');
+          canvas.width = targetWidth;
+          canvas.height = targetHeight;
+          const ctx = canvas.getContext('2d', { willReadFrequently: true });
+          ctx.imageSmoothingEnabled = true;
+          ctx.imageSmoothingQuality = 'high';
+          ctx.drawImage(img, 0, 0, targetWidth, targetHeight);
+
+          const compressedUrl = canvas.toDataURL('image/jpeg', quality);
+          resolve({ originalUrl, compressedUrl, width: targetWidth, height: targetHeight });
+        } catch (err) {
+          reject(err);
+        }
+      };
+      reader.onerror = () => reject(new Error('image read failed'));
+      reader.readAsDataURL(blob);
+    };
+
+    img.onerror = () => {
+      URL.revokeObjectURL(url);
+      reject(new Error('image load failed'));
+    };
+
+    img.src = url;
+  });
+}
+
+/**
  * 压缩图片并通过 canvas 转为 Base64，然后附加到 state.attachedImages
  * @param {Blob} blob - 原始图片 Blob
  */
 export function compressAndAttachImage(blob) {
-  const img = new Image();
-  const url = URL.createObjectURL(blob);
+  compressImageBlob(blob).then((imgEntry) => {
+    state.attachedImages.push(imgEntry);
 
-  img.onload = () => {
-    URL.revokeObjectURL(url);
+    const previewBar = document.getElementById('imagePreviewBar');
+    const userInput = document.getElementById('userInput');
+    if (previewBar) previewBar.style.display = '';
 
-    const reader = new FileReader();
-    reader.onloadend = () => {
-      const originalUrl = reader.result;
+    renderImagePreviewsFromChat();
 
-      const { width: originalWidth, height: originalHeight } = img;
-      const { targetWidth, targetHeight, quality } = calculateCompressionParams(originalWidth, originalHeight);
-
-      const canvas = document.createElement('canvas');
-      canvas.width = targetWidth;
-      canvas.height = targetHeight;
-      const ctx = canvas.getContext('2d', { willReadFrequently: true });
-      ctx.imageSmoothingEnabled = true;
-      ctx.imageSmoothingQuality = 'high';
-      ctx.drawImage(img, 0, 0, targetWidth, targetHeight);
-
-      const compressedUrl = canvas.toDataURL('image/jpeg', quality);
-
-      // 同时保存压缩后尺寸，供 Token 精准估算使用
-      state.attachedImages.push({ originalUrl, compressedUrl, width: targetWidth, height: targetHeight });
-
-      const previewBar = document.getElementById('imagePreviewBar');
-      const userInput = document.getElementById('userInput');
-      if (previewBar) previewBar.style.display = '';
-
-      renderImagePreviewsFromChat();
-
-      if (userInput) userInput.focus();
-    };
-    reader.readAsDataURL(blob);
-  };
-
-  img.onerror = () => {
-    URL.revokeObjectURL(url);
+    if (userInput) userInput.focus();
+  }).catch(() => {
     logger.error('[ChatManager] imageload failed');
-  };
-
-  img.src = url;
+  });
 }
 
 /**
@@ -1053,6 +1090,18 @@ function updateAnnotatedImage(annotatedUrl) {
     };
 
     renderImagePreviewsFromChat();
+  }
+
+  // 外部入口（如划词浮层附件）回写编辑结果
+  if (previewEditedCallback) {
+    const w = previewImg?.naturalWidth || 0;
+    const h = previewImg?.naturalHeight || 0;
+    previewEditedCallback({
+      originalUrl: annotatedUrl,
+      compressedUrl: annotatedUrl,
+      width: w,
+      height: h
+    });
   }
 
   const img = document.getElementById('imagePreviewLarge');

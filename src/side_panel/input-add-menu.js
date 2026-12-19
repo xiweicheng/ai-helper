@@ -250,7 +250,10 @@ export function initInputAddMenu() {
         // 打开失败（数据获取异常等）不阻塞输入
       }
       const input = document.getElementById('userInput');
-      if (input) input.focus();
+      // $ 文件选择器从菜单打开时已把焦点交给其搜索框，不回焦主输入框（否则无法直接输入过滤）
+      if (input && !document.getElementById('fileAtSearch')?.contains(document.activeElement)) {
+        input.focus();
+      }
     });
   });
 

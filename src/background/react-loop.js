@@ -1919,6 +1919,16 @@ async function reactLoopImpl(messages, model, tools, tabId, apiParams = {}, sess
   const lastStatusSendByNode = new Map(); // nodeName -> 最后发送时间
   // 跟踪已发送的执行日志条目，用于增量发送避免 64MiB 限制
   const lastSentLogSnapshot = new Map(); // id -> { status, nodeName }
+
+  // 轻量步骤通知：供不需要完整执行日志的入口（如划词浮层问答）展示当前执行到哪一步
+  function notifyStep(step) {
+    if (isSubtask || typeof options?.onStep !== 'function') return;
+    try {
+      options.onStep(step);
+    } catch (e) {
+      logger.debug('[Background] notifyStep failed:', e?.message);
+    }
+  }
   function sendExecutionStatusUpdate(nodeName, status) {
     try {
       // 内存窗口裁剪：发送前封顶日志，防止长任务期间无限增长
@@ -2644,6 +2654,7 @@ async function reactLoopImpl(messages, model, tools, tabId, apiParams = {}, sess
       });
       
       // 发送 API 调用状态
+      notifyStep({ kind: 'thinking' });
       sendExecutionStatusUpdate(t('reactLoop.apiCallNode', { count: currentCount, subtask: taskContext ? t('reactLoop.apiCallSubtask', { iteration }) : '' }), 'processing');
       
       // 外层超时 watchdog，需在 try/catch 外层声明以便 catch 块中清理
@@ -3155,6 +3166,7 @@ async function reactLoopImpl(messages, model, tools, tabId, apiParams = {}, sess
           });
           
           // 发送工具执行状态
+          notifyStep({ kind: 'tool', toolName });
           sendExecutionStatusUpdate(t('reactLoop.toolExecStart', { name: toolName }), 'processing');
           
           // 如果是澄清工具，暂停整体循环超时计时

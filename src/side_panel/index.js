@@ -314,7 +314,8 @@ import {
   clearKnowledgeRefs, renderKnowledgeIndicator, commitKnowledgeSelection
 } from './agent-at-selector.js';
 import {
-  showFileAtSelector, hideFileAtSelector, updateFileAtSelection, isFileAtSelectorVisible
+  showFileAtSelector, hideFileAtSelector, isFileAtSelectorVisible,
+  handleFileAtSelectorKeydown
 } from './file-at-selector.js';
 import {
   initSkillIndicatorEvents, initSkillTabEvents, updateSkillSelection,
@@ -3647,38 +3648,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     }
 
     // ========== $ 工作目录文件选择器键盘处理 ==========
-    const fileAtSelector = document.getElementById('fileAtSelector');
-    const fileAtDropdown = document.getElementById('fileAtDropdown');
-    if (fileAtSelector && fileAtDropdown && fileAtSelector.style.display !== 'none' && fileAtDropdown.classList.contains('show')) {
-      const fileAtList = document.getElementById('fileAtList');
-      const fileItems = fileAtList ? fileAtList.querySelectorAll('.prompt-item') : [];
-      const fileCount = fileItems.length;
-
-      if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
-        // 选择器打开时方向键不落入历史输入导航
-        e.preventDefault();
-        if (fileCount > 0) {
-          const newIdx = e.key === 'ArrowDown'
-            ? (state.selectedFileAtIndex < 0 ? 0 : (state.selectedFileAtIndex + 1) % fileCount)
-            : (state.selectedFileAtIndex < 0 ? fileCount - 1 : (state.selectedFileAtIndex === 0 ? fileCount - 1 : state.selectedFileAtIndex - 1));
-          state.selectedFileAtIndex = newIdx;
-          updateFileAtSelection(fileItems);
-        }
-        return;
-      }
-
-      if (e.key === 'Enter' && fileCount > 0 && state.selectedFileAtIndex >= 0) {
-        e.preventDefault();
-        fileItems[state.selectedFileAtIndex].click();
-        return;
-      }
-
-      if (e.key === 'Escape') {
-        e.preventDefault();
-        hideFileAtSelector();
-        return;
-      }
-    }
+    if (handleFileAtSelectorKeydown(e)) return;
 
     // ========== / 提示词选择器键盘处理 ==========
     if (promptSelector.style.display !== 'none' && promptDropdown.classList.contains('show')) {
@@ -3923,7 +3893,7 @@ document.addEventListener('DOMContentLoaded', async () => {
 
     const isPromptSelectorVisible = promptSelector.style.display !== 'none' && promptDropdown.classList.contains('show');
     const isAgentAtSelectorVisible = agentAtSelector.style.display !== 'none' && agentAtDropdown.classList.contains('show');
-    const isFileAtSelectorVisible = fileAtSelector.style.display !== 'none' && fileAtDropdown.classList.contains('show');
+    const isFileSelectorOpen = isFileAtSelectorVisible();
     // ↑ 编辑队尾：输入框空着、没挂任何上下文时，把队列最后一条取回来改。
     // 为什么优先于历史：队列是“这一刻还没说的话”，时效性强；历史长存，
     // 取回后那条就出队了，下一次 ↑ 自然又回到历史。
@@ -3937,7 +3907,7 @@ document.addEventListener('DOMContentLoaded', async () => {
 
     // 上下键翻历史：不再排除生成中 —— 任务执行时输入框照样能写草稿，翻历史同样要能用。
     // 何时接管交给 resolveHistoryNav（首行/末行/是否已在浏览），多行草稿里移动光标不被抢走。
-    if (!isPromptSelectorVisible && !isAgentAtSelectorVisible && !isFileAtSelectorVisible) {
+    if (!isPromptSelectorVisible && !isAgentAtSelectorVisible && !isFileSelectorOpen) {
       const nav = resolveHistoryNav({
         key: e.key,
         value: userInput.value,
