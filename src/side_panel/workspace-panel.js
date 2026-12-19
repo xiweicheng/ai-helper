@@ -1088,7 +1088,11 @@ export function initWorkspacePanel() {
   const wsPanel = document.getElementById('workspacePanel');
   if (wsPanel) {
     enablePanelFloat(wsPanel, {
-      header: wsPanel.querySelector('.workspace-panel-title-row'),
+      // 预览打开时默认标题栏被预览遮罩盖住，可见的是 .workspace-preview-header，两者都要支持拖拽
+      header: [
+        wsPanel.querySelector('.workspace-panel-title-row'),
+        wsPanel.querySelector('.workspace-preview-header'),
+      ],
       isEnabled: () => !document.getElementById('workspacePanelContainer')?.classList.contains('embedded'),
       minWidth: 280,
       minHeight: 220,

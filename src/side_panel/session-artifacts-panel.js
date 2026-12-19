@@ -22,7 +22,8 @@ import {
 import { getFileIcon, supportsPreview } from './workspace-manager.js';
 import { prepareWorkspacePanelForArtifacts } from './workspace-panel.js';
 import { bindFullscreenButton, createFullscreenButton, exitPanelFullscreen, isPanelFullscreen } from './panel-fullscreen.js';
-import { showToast, focusMessageInView } from './utils.js';
+import { enablePanelFloat } from './panel-float.js';
+import { showToast, focusMessageInView, clampPanelToViewport } from './utils.js';
 import { closeSessionFind } from './session-find.js';
 import { resolveHistoryNav } from './input-history-nav.js';
 import { getSession } from '../storage/db.js';
@@ -396,7 +397,8 @@ function ensureDrawer() {
     headerEl: drawerEl.querySelector('.session-artifacts-header'),
     onToggle: (on) => {
       if (on) {
-        clearDrawerInlinePosition();
+        // 已拖拽脱离锚点的抽屉保留内联几何，全屏由 .panel-fullscreen 的 !important 规则接管
+        if (!drawerEl.classList.contains('panel-detached')) clearDrawerInlinePosition();
         // 全屏会盖住工作目录面板，不能停在较低让位层级
         drawerEl.classList.remove('under-workspace');
         if (workspacePanelObserver) {
@@ -404,10 +406,19 @@ function ensureDrawer() {
           workspacePanelObserver = null;
         }
       } else if (isOpen) {
-        positionDrawer();
+        if (drawerEl.classList.contains('panel-detached')) clampPanelToViewport(drawerEl, { immediate: true });
+        else positionDrawer();
         syncDrawerUnderWorkspace();
       }
     },
+  });
+
+  // 支持标题栏拖拽移动 + 右下角拖拽缩放（挂载在 body 根层，基础层级对齐抽屉自身 z-index）
+  enablePanelFloat(drawerEl, {
+    header: drawerEl.querySelector('.session-artifacts-header'),
+    minWidth: 240,
+    minHeight: 180,
+    zIndexBase: 10004,
   });
   refreshBtn.addEventListener('click', () => {
     void refreshPanel({ force: true, validate: true });
@@ -450,6 +461,8 @@ function ensureDrawer() {
 /** 贴在对话区右侧，跟随侧栏开合 / 面板宽度变化；全屏时由 .panel-fullscreen 的 inset 铺满 */
 function positionDrawer() {
   if (!drawerEl || isPanelFullscreen(drawerEl)) return;
+  // 已拖拽/缩放到自由位置：保留用户几何，不再被对话区尺寸变化拽回默认锚点
+  if (drawerEl.classList.contains('panel-detached')) return;
   const chat = document.getElementById('chatContainer');
   if (!chat) return;
   const rect = chat.getBoundingClientRect();
@@ -474,7 +487,8 @@ function exitDrawerFullscreen() {
   exitPanelFullscreen(drawerEl);
   syncFullscreenBtn();
   if (isOpen) {
-    positionDrawer();
+    if (drawerEl.classList.contains('panel-detached')) clampPanelToViewport(drawerEl, { immediate: true });
+    else positionDrawer();
     syncDrawerUnderWorkspace();
   }
 }

@@ -8438,6 +8438,7 @@ body {
   color: var(--brand-500);
 }
 
+.followup-refresh-btn,
 .followup-close-btn {
   flex: 0 0 auto;
   display: inline-flex;
@@ -8445,16 +8446,23 @@ body {
   justify-content: center;
   width: 20px;
   height: 20px;
-  margin-left: auto;
   padding: 0;
   border: none;
   border-radius: 4px;
   background: transparent;
   color: var(--text-tertiary);
   cursor: pointer;
+  transition: color 0.15s, background-color 0.15s;
+}
+
+.followup-refresh-btn {
+  margin-left: auto;
+}
+
+.followup-close-btn {
+  margin-left: 0;
   /* 常驻占位但不显示，悬停推荐追问区域时才出现，避免布局跳动 */
   visibility: hidden;
-  transition: color 0.15s, background-color 0.15s;
 }
 
 .followup-suggestions:hover .followup-close-btn,
@@ -8463,10 +8471,26 @@ body {
   visibility: visible;
 }
 
+.followup-refresh-btn:hover,
+.followup-refresh-btn:focus-visible,
 .followup-close-btn:hover,
 .followup-close-btn:focus-visible {
   color: var(--text-primary);
   background: var(--bg-hover);
+}
+
+.followup-refresh-btn.loading {
+  cursor: default;
+}
+
+.followup-refresh-btn.loading svg {
+  animation: followupRefreshSpin 0.8s linear infinite;
+}
+
+@keyframes followupRefreshSpin {
+  to {
+    transform: rotate(360deg);
+  }
 }
 
 /* 触屏设备没有 hover，关闭按钮常显 */
@@ -25000,6 +25024,11 @@ mark.session-find-match.is-current {
   animation: sessionArtifactsDrawerIn 0.14s ease-out;
 }
 
+/* 拖拽脱离锚点后按用户几何直接显示，避免重开时入场位移动画造成位置跳动 */
+.session-artifacts-drawer.panel-detached.show {
+  animation: none;
+}
+
 .session-artifacts-drawer.panel-fullscreen {
   border-radius: 12px;
   animation: none;
@@ -25007,7 +25036,8 @@ mark.session-find-match.is-current {
 
 /* 浮窗工作目录面板展开且宽度不足以并排时：抽屉临时让到工作目录浮窗下方，关闭浮窗后自动恢复 */
 .session-artifacts-drawer.under-workspace {
-  z-index: 9998;
+  /* !important 保证拖拽脱离锚点后（内联 z-index）仍能稳定让位 */
+  z-index: 9998 !important;
   /* 侧边功能轨道（28px）与工作目录浮窗同层：给轨道让出右侧宽度，避免入口按钮压住抽屉内容 */
   padding-right: 28px;
 }
@@ -26997,20 +27027,24 @@ mark.session-find-match.is-current {
 /* 拖拽/缩放后脱离轨道锚点：内联 fixed 几何接管，关闭后重新打开沿用；全屏规则用 !important 压回 */
 .workspace-panel.panel-detached,
 .bookmark-panel.panel-detached,
+.message-toc-panel.panel-detached,
 .search-panel.panel-detached,
 .todo-panel.panel-detached,
 .schedule-panel.panel-detached,
-.terminal-panel.panel-detached {
+.terminal-panel.panel-detached,
+.session-artifacts-drawer.panel-detached {
   max-width: none !important;
   transition: opacity 0.2s ease, visibility 0.2s ease !important;
 }
 /* 自动高度面板（搜索/收藏/定时任务）未手动缩放前保留自身 max-height（65vh/70vh），随内容自然长高 */
 .workspace-panel.panel-detached,
+.message-toc-panel.panel-detached,
 .todo-panel.panel-detached,
 .terminal-panel.panel-detached,
 .bookmark-panel.panel-detached:not([data-panel-auto-height="1"]),
 .search-panel.panel-detached:not([data-panel-auto-height="1"]),
-.schedule-panel.panel-detached:not([data-panel-auto-height="1"]) {
+.schedule-panel.panel-detached:not([data-panel-auto-height="1"]),
+.session-artifacts-drawer.panel-detached {
   max-height: none !important;
 }
 
@@ -27041,6 +27075,11 @@ mark.session-find-match.is-current {
 }
 .todo-panel.panel-detached .todo-body {
   min-height: 0;
+}
+.message-toc-panel.panel-detached .message-toc-content {
+  flex: 1 1 auto;
+  min-height: 0;
+  max-height: none;
 }
 
 /* 右下角缩放手柄 */

@@ -68,12 +68,15 @@ export function resetPanelFloat(panel) {
  * 为面板启用标题栏拖拽与右下角缩放
  * @param {HTMLElement} panel - 浮层面板元素（需已有定位 CSS）
  * @param {Object} options
- * @param {HTMLElement} options.header - 可拖拽的标题栏元素
+ * @param {HTMLElement|HTMLElement[]} options.header - 可拖拽的标题栏元素（可传多个，如
+ *   工作目录面板的默认标题栏与文件预览标题栏；同一面板内所有标题栏共享同一份拖拽逻辑）
  * @param {() => boolean} [options.isEnabled] - 当前是否允许拖拽（如工作目录嵌入模式返回 false）
  * @param {number} [options.minWidth=240] - 缩放最小宽度
  * @param {number} [options.minHeight=160] - 缩放最小高度
  * @param {boolean} [options.autoHeight=false] - 是否随内容自动调整高度（搜索/收藏面板）；
  *   开启后拖拽移动不冻结高度，只有用户手动拖右下角缩放过才会切换为固定高度
+ * @param {number} [options.zIndexBase=0] - 面板挂载在文档根层（而非侧边轨道内）时的
+ *   基础层级；提到最上层时保证最终 z-index 不低于该值
  */
 export function enablePanelFloat(panel, {
   header,
@@ -81,13 +84,15 @@ export function enablePanelFloat(panel, {
   minWidth = 240,
   minHeight = 160,
   autoHeight = false,
+  zIndexBase = 0,
 } = {}) {
-  if (!panel || !header) return;
+  const headers = (Array.isArray(header) ? header : [header]).filter(Boolean);
+  if (!panel || headers.length === 0) return;
   if (panel.dataset.panelFloatEnabled === '1') return;
   panel.dataset.panelFloatEnabled = '1';
   if (autoHeight) panel.dataset.panelAutoHeight = '1';
 
-  header.classList.add('panel-float-drag-header');
+  headers.forEach((h) => h.classList.add('panel-float-drag-header'));
 
   // 右下角缩放手柄
   const resizeHandle = document.createElement('div');
@@ -115,7 +120,9 @@ export function enablePanelFloat(panel, {
 
   /** 多个自由面板重叠时，把当前操作的面板提到最上层 */
   const bringToFront = (target) => {
-    topZIndex += 1;
+    const computed = parseFloat(getComputedStyle(target).zIndex);
+    const base = Math.max(zIndexBase, Number.isFinite(computed) ? computed : 0);
+    topZIndex = Math.max(topZIndex + 1, base + 1);
     target.style.zIndex = String(topZIndex);
   };
 
@@ -146,7 +153,7 @@ export function enablePanelFloat(panel, {
   };
 
   // ==================== 标题栏拖拽移动 ====================
-  header.addEventListener('mousedown', (e) => {
+  const onHeaderMouseDown = (e) => {
     if (e.button !== 0 || e.detail > 1) return;
     if (!canInteract()) return;
     if (e.target.closest?.(INTERACTIVE_SELECTOR)) return;
@@ -182,7 +189,8 @@ export function enablePanelFloat(panel, {
     };
     document.addEventListener('mousemove', onMove);
     document.addEventListener('mouseup', onUp);
-  });
+  };
+  headers.forEach((h) => h.addEventListener('mousedown', onHeaderMouseDown));
 
   // ==================== 右下角拖拽缩放 ====================
   resizeHandle.addEventListener('mousedown', (e) => {

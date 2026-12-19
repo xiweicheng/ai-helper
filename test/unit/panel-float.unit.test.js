@@ -152,6 +152,17 @@ describe('侧边栏面板拖拽与缩放', () => {
     expect(parseFloat(panel.style.top)).toBe(window.innerHeight - 8 - 320);
   });
 
+  it('挂载在文档根层的面板拖拽后层级不低于自身基础 z-index', () => {
+    const { panel, header, title } = makePanel();
+    panel.className = 'session-artifacts-drawer';
+    panel.style.zIndex = '10004';
+    enablePanelFloat(panel, { header, zIndexBase: 10004 });
+    fire(title, 'mousedown', { clientX: 50, clientY: 50 });
+    fire(document, 'mousemove', { clientX: 90, clientY: 80 });
+    fire(document, 'mouseup', { clientX: 90, clientY: 80 });
+    expect(parseInt(panel.style.zIndex, 10)).toBeGreaterThanOrEqual(10005);
+  });
+
   it('自动高度面板拖拽移动后不写死高度，内容变多仍可自然撑高', () => {
     const { panel, header, title } = makePanel({ left: 100, top: 100, width: 300, height: 120 });
     enablePanelFloat(panel, { header, autoHeight: true });
@@ -205,14 +216,17 @@ describe('侧边栏面板拖拽与缩放', () => {
 });
 
 describe('侧边栏面板拖拽缩放：模块接线守卫', () => {
-  it('六个侧边栏窗口都接入了 enablePanelFloat', () => {
+  it('侧边栏窗口、会话文件产物抽屉与消息目录都接入了 enablePanelFloat', () => {
     const checks = [
       ['src/side_panel/workspace-panel.js', '.workspace-panel-title-row'],
+      ['src/side_panel/workspace-panel.js', '.workspace-preview-header'],
       ['src/side_panel/bookmark-panel.js', '.bookmark-panel-header'],
       ['src/side_panel/search-panel.js', '.search-panel-header'],
       ['src/side_panel/todo-panel.js', '.todo-panel-header'],
       ['src/side_panel/schedule-panel.js', '.schedule-panel-header'],
       ['src/side_panel/terminal-panel.js', '.terminal-panel-header'],
+      ['src/side_panel/message-toc.js', '.message-toc-header'],
+      ['src/side_panel/session-artifacts-panel.js', '.session-artifacts-header'],
     ];
     for (const [file, selector] of checks) {
       const src = readSrc(file);

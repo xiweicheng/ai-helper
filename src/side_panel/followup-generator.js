@@ -24,15 +24,22 @@ const SYSTEM_PROMPT = [
 
 /**
  * 构建推荐追问提示词
- * @param {{ question?: string, answer?: string }} input
+ * @param {{ question?: string, answer?: string, exclude?: string[] }} input
  * @returns {{ system: string, user: string }}
  */
-export function buildFollowupPrompt({ question = '', answer = '' } = {}) {
+export function buildFollowupPrompt({ question = '', answer = '', exclude = [] } = {}) {
   const q = String(question || '').trim().slice(0, MAX_QUESTION_CHARS);
   const a = String(answer || '').trim().slice(0, MAX_ANSWER_CHARS);
+  const avoid = (Array.isArray(exclude) ? exclude : [])
+    .map(item => String(item || '').trim())
+    .filter(Boolean)
+    .slice(0, 6);
+  const avoidBlock = avoid.length
+    ? `\n\n[已展示过的追问，请换一批不同角度的问题，避免重复]\n${avoid.map(item => `- ${item}`).join('\n')}`
+    : '';
   return {
     system: SYSTEM_PROMPT,
-    user: `[用户问题]\n${q}\n\n[AI 回答]\n${a}`,
+    user: `[用户问题]\n${q}\n\n[AI 回答]\n${a}${avoidBlock}`,
   };
 }
 
@@ -135,10 +142,10 @@ async function readModelConfig() {
 
 /**
  * 生成推荐追问
- * @param {{ question?: string, answer?: string, model?: string, signal?: AbortSignal, fetchImpl?: Function }} options
+ * @param {{ question?: string, answer?: string, exclude?: string[], model?: string, signal?: AbortSignal, fetchImpl?: Function }} options
  * @returns {Promise<string[]>} 失败或为空时返回 []
  */
-export async function generateFollowups({ question = '', answer = '', model = '', signal, fetchImpl } = {}) {
+export async function generateFollowups({ question = '', answer = '', exclude = [], model = '', signal, fetchImpl } = {}) {
   if (!String(question || '').trim() || !String(answer || '').trim()) return [];
   if (signal?.aborted) return [];
 
@@ -149,7 +156,7 @@ export async function generateFollowups({ question = '', answer = '', model = ''
   const headers = { 'Content-Type': 'application/json' };
   if (apiKey) headers.Authorization = `Bearer ${apiKey}`;
 
-  const { system, user } = buildFollowupPrompt({ question, answer });
+  const { system, user } = buildFollowupPrompt({ question, answer, exclude });
   const useStream = await readStreamEnabledFromStorage();
 
   const request = (attempt) => callChatCompletion(`${apiBase}/chat/completions`, {

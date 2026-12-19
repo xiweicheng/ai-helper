@@ -222,7 +222,8 @@ export async function restoreArchivedSession(archivedId) {
 // ==================== 归档区（用户可见的归档） ====================
 //
 // 与上面的 archiveCurrentSession / restoreArchivedSession 不是同一件事：
-// 那两个是「清空对话」时写进独立 archivedSessions 表的旧快照通道（上限 20、无 UI）。
+// 后者是「清空对话」时写进独立 archivedSessions 表的旧快照通道（上限 20、无 UI），
+// 清空后原会话仍保留（仅清消息）。
 // 本节的归档可逆：只给会话对象打 archivedAt，消息、工作目录绑定、checkpoint 全部保留。
 
 /**

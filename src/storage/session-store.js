@@ -1159,7 +1159,8 @@ export async function purgeExpiredTrash({ retentionDays = TRASH_RETENTION_DAYS, 
 /**
  * 清空当前对话时保存一份快照（旧通道，与「会话归档区」不是同一件事）。
  * 快照进独立 archivedSessions 表（上限 20、仅 RAG 的 all_sessions 检索可见），
- * 随后会话本身被删除。用户可见的「归档 / 恢复 / 彻底删除」走
+ * 随后原地清空当前会话的消息与压缩记录：会话本身（ID / 标题 / 目录绑定 / 配置）保留，
+ * 不再删除旧会话并另建新会话。用户可见的「归档 / 恢复 / 彻底删除」走
  * archiveSession / unarchiveSession / listArchivedSessions（会话对象上的 archivedAt 字段）。
  */
 export async function archiveCurrentSession() {
@@ -1205,10 +1206,15 @@ export async function archiveCurrentSession() {
 
   await idb.replaceArchivedSessions(archiveSessions);
 
-  // 从活跃会话列表中移除，保留一个空的新会话
-  const newEmptySession = await createSession();
-  await deleteStoreSession(currentSession.id);
-  await switchToSession(newEmptySession.id);
+  // 原地清空消息与上下文压缩记录，保留会话自身（标题/工作目录绑定/配置不变）
+  const clearedSession = await idb.getSession(currentSession.id);
+  if (!clearedSession) return false;
+  clearedSession.messageHistory = [];
+  clearedSession.contextCompaction = undefined;
+  clearedSession.isGenerating = false;
+  clearedSession.updatedAt = new Date().toISOString();
+  await idb.putSession(clearedSession);
+  await cleanupCheckpointForSession(currentSession.id);
 
   return true;
 }

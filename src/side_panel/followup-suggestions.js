@@ -23,6 +23,7 @@ registerTranslations('zh', {
     importTitle: '带入输入框继续编辑（Ctrl+点击）',
     sendHintMac: '点击直接发送，⌘+点击带入输入框',
     sendHint: '点击直接发送，Ctrl+点击带入输入框',
+    refreshTitle: '换一批',
     closeTitle: '关闭推荐追问',
     closeConfirmTitle: '关闭推荐追问',
     closeConfirmMessage: '确定要关闭 AI 推荐追问吗？\n关闭后，仍可前往设置页的「AI 回答后生成推荐追问」重新打开。',
@@ -37,6 +38,7 @@ registerTranslations('en', {
     importTitle: 'Insert into input to edit (Ctrl+click)',
     sendHintMac: 'Click to send, ⌘+click to insert into input',
     sendHint: 'Click to send, Ctrl+click to insert into input',
+    refreshTitle: 'Try another batch',
     closeTitle: 'Turn off suggested follow-ups',
     closeConfirmTitle: 'Turn off suggested follow-ups',
     closeConfirmMessage: 'Turn off suggested follow-ups?\nYou can turn them back on later in Settings under "Generate suggested follow-ups after AI answers".',
@@ -62,6 +64,13 @@ const CLOSE_ICON_SVG = [
   '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" width="12" height="12" aria-hidden="true">',
   '<path d="M3.5 3.5l9 9"/>',
   '<path d="M12.5 3.5l-9 9"/>',
+  '</svg>',
+].join('');
+
+const REFRESH_ICON_SVG = [
+  '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" width="13" height="13" aria-hidden="true">',
+  '<path d="M13.5 8a5.5 5.5 0 1 1-1.6-3.9"/>',
+  '<path d="M13.5 2.5v3h-3"/>',
   '</svg>',
 ].join('');
 
@@ -150,6 +159,15 @@ export function mountFollowups(messageEl, items) {
   const title = document.createElement('span');
   title.textContent = t('followupSuggestions.title');
   header.appendChild(title);
+
+  const refreshBtn = document.createElement('button');
+  refreshBtn.type = 'button';
+  refreshBtn.className = 'followup-refresh-btn';
+  const refreshTitle = t('followupSuggestions.refreshTitle');
+  refreshBtn.title = refreshTitle;
+  refreshBtn.setAttribute('aria-label', refreshTitle);
+  refreshBtn.innerHTML = REFRESH_ICON_SVG;
+  header.appendChild(refreshBtn);
 
   const closeBtn = document.createElement('button');
   closeBtn.type = 'button';
@@ -270,9 +288,92 @@ async function confirmAndDisableFollowups() {
   }
 }
 
+async function regenerateFollowups(messageEl, refreshBtn) {
+  if (!messageEl || !refreshBtn) return;
+  if (refreshBtn.disabled || refreshBtn.classList.contains('loading')) return;
+  const messageId = messageEl.dataset.messageId;
+  if (!messageId || !isEnabled()) return;
+  if (state.generatingSessionIds?.has?.(state.activeSessionId) || state.isGenerating) return;
+
+  const history = state.messageHistory || [];
+  const msgIndex = history.findIndex(m => m && m.role === 'assistant' && m.messageId === messageId);
+  if (msgIndex < 0) return;
+  const entry = history[msgIndex];
+  if (entry.resumable) return;
+
+  let question = '';
+  for (let i = msgIndex - 1; i >= 0; i--) {
+    if (history[i]?.role === 'user') {
+      question = extractPlainText(history[i].content).trim();
+      break;
+    }
+  }
+  const answer = extractPlainText(entry.content).trim();
+  if (!question || !answer) return;
+
+  // 取消可能仍在途的生成（含上一批），但不先移除当前块，失败时保留旧追问
+  cancelPendingFollowups();
+  const sessionId = state.activeSessionId;
+  const token = ++tokenSeq;
+  const controller = new AbortController();
+  const timeoutId = setTimeout(() => {
+    try { controller.abort(); } catch { /* 已结束 */ }
+  }, FOLLOWUP_TIMEOUT_MS);
+  pending = { controller, timeoutId, sessionId, messageId, token };
+  refreshBtn.classList.add('loading');
+  refreshBtn.disabled = true;
+
+  try {
+    const items = await generateFollowups({
+      question,
+      answer,
+      exclude: Array.isArray(entry.followups) ? entry.followups : [],
+      model: state.currentModel,
+      signal: controller.signal,
+    });
+    clearTimeout(timeoutId);
+    if (!pending || pending.token !== token) return;
+    pending = null;
+    if (!Array.isArray(items) || items.length === 0) return;
+    if (!isEnabled() || state.activeSessionId !== sessionId) return;
+    if (state.generatingSessionIds?.has?.(sessionId) || state.isGenerating) return;
+
+    const historyNow = state.messageHistory || [];
+    const idxNow = historyNow.findIndex(m => m && m.role === 'assistant' && m.messageId === messageId);
+    if (idxNow < 0 || idxNow !== historyNow.length - 1) return;
+    const entryNow = historyNow[idxNow];
+    if (entryNow.resumable) return;
+
+    entryNow.followups = items.slice(0, 3);
+    try { saveChatHistory(); } catch (err) {
+      logger.debug('[FollowupSuggestions] persist refreshed followups failed:', err?.message);
+    }
+    const el = findMessageElement(messageId);
+    if (el) mountFollowups(el, entryNow.followups);
+  } catch (err) {
+    clearTimeout(timeoutId);
+    if (pending?.token === token) pending = null;
+    logger.debug('[FollowupSuggestions] refresh failed:', err?.message || err);
+  } finally {
+    if (refreshBtn.isConnected) {
+      refreshBtn.classList.remove('loading');
+      refreshBtn.disabled = false;
+    }
+  }
+}
+
 function handleDocumentClick(event) {
   const target = event.target;
   if (!target || typeof target.closest !== 'function') return;
+
+  const refreshBtn = target.closest('.followup-refresh-btn');
+  if (refreshBtn && refreshBtn.closest('.followup-suggestions')) {
+    event.preventDefault();
+    event.stopPropagation();
+    const messageEl = refreshBtn.closest('.followup-suggestions')?.closest('.message');
+    regenerateFollowups(messageEl, refreshBtn);
+    return;
+  }
 
   const closeBtn = target.closest('.followup-close-btn');
   if (closeBtn && closeBtn.closest('.followup-suggestions')) {
