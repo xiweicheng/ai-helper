@@ -19,6 +19,7 @@ import { showInputDialog } from './input-dialog.js';
 import logger from '../shared/logger.js';
 import { showToast, copyToClipboard, clampPanelToViewport, releasePanelClamp, storageGetLocal } from './utils.js';
 import { getSideRailSlot } from './side-rail.js';
+import { enablePanelFloat, resetPanelFloat } from './panel-float.js';
 import { bindFullscreenButton, createFullscreenButton, exitPanelFullscreen, bindHeaderDblClick } from './panel-fullscreen.js';
 import state from './state.js';
 import { isWorkdirSwitchBlocked } from './workdir-switch-lock.js';
@@ -1083,6 +1084,17 @@ export function initWorkspacePanel() {
   // 嵌入模式由 applyEmbedMode 移回 mainRow 右侧参与分栏
   getSideRailSlot('workspace').appendChild(container);
 
+  // 浮窗模式下支持标题栏拖拽移动 + 右下角拖拽缩放；嵌入模式由分栏宽度把手控制
+  const wsPanel = document.getElementById('workspacePanel');
+  if (wsPanel) {
+    enablePanelFloat(wsPanel, {
+      header: wsPanel.querySelector('.workspace-panel-title-row'),
+      isEnabled: () => !document.getElementById('workspacePanelContainer')?.classList.contains('embedded'),
+      minWidth: 280,
+      minHeight: 220,
+    });
+  }
+
   bindEvents();
   // 会话切换 / 本会话目录变更：面板浏览位置必须按目标会话重解析
   // （currentPath 是模块级单例，不复位就会停在上一个会话的目录上）
@@ -1489,6 +1501,8 @@ function updateModeBtnIcon(embedded) {
 function applyEmbedMode() {
   const container = document.getElementById('workspacePanelContainer');
   if (!container) return;
+  // 嵌入模式是分栏布局，清掉浮窗拖拽/缩放留下的 fixed 内联几何
+  resetPanelFloat(document.getElementById('workspacePanel'));
   // 嵌入模式作为 mainRow 右列参与左右分栏，需先移出入口轨道
   const mainRow = document.getElementById('mainRow');
   if (mainRow && container.parentElement !== mainRow) mainRow.appendChild(container);

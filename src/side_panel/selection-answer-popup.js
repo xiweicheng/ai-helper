@@ -65,8 +65,8 @@ registerTranslations('zh', {
     popupTransferred: '已转入对话',
     popupRegenerate: '重新生成',
     popupClose: '关闭',
-    popupLock: '锁定（不随点击外部关闭）',
-    popupUnlock: '解锁（可点击外部关闭）',
+    popupLock: '锁定（不随 Esc 关闭）',
+    popupUnlock: '解锁（可按 Esc 关闭）',
     popupRequestFailed: '请求失败',
     popupContextLabel: '上下文',
     popupContextTruncated: '（已截断）',
@@ -113,8 +113,8 @@ registerTranslations('en', {
     popupTransferred: 'Moved to chat',
     popupRegenerate: 'Regenerate',
     popupClose: 'Close',
-    popupLock: 'Lock (keep open on outside click)',
-    popupUnlock: 'Unlock (close on outside click)',
+    popupLock: 'Lock (do not close with Esc)',
+    popupUnlock: 'Unlock (close with Esc)',
     popupRequestFailed: 'Request failed',
     popupContextLabel: 'Context',
     popupContextTruncated: '(truncated)',
@@ -1786,7 +1786,7 @@ function closePopup() {
 }
 
 // 与浮层并存、且可能属于同一轮工具执行的模态弹窗（澄清/风险确认/自定义确认等）。
-// 点选它们或在它们之上按 Esc 都不应关闭浮层 —— 否则会连带取消后台正在跑的任务。
+// 在它们之上按 Esc 不应关闭浮层 —— 否则会连带取消后台正在跑的任务。
 const MODAL_OVERLAY_SELECTOR = '.clarify-overlay, .modal-overlay, .delete-confirm-overlay, .artifacts-modal-overlay, .sched-modal-overlay, .todo-stats-overlay, .todo-io-overlay';
 
 function isModalOverlayOpen() {
@@ -1794,21 +1794,7 @@ function isModalOverlayOpen() {
     .some((el) => getComputedStyle(el).display !== 'none');
 }
 
-// 点击浮层外部：未锁定时关闭（锁定后只能由叉号或解锁关闭）
-function handleOutsidePointerDown(e) {
-  if (!isPopupVisible() || isLocked) return;
-  if (popupEl.contains(e.target)) return;
-  // 点在其他弹层上不是“关闭浮层”的语义（clarify/confirm 共用 .clarify-overlay）
-  if (e.target.closest?.(MODAL_OVERLAY_SELECTOR)) return;
-  // 点击本轮 Token 消耗明细弹窗（挂在 body 下）不关闭浮层
-  if (e.target.closest?.('.token-detail-popup')) return;
-  // 点击划词菜单自身不关闭（留给菜单逻辑处理）
-  const menu = document.getElementById('selectionFloatingMenu');
-  if (menu && menu.contains(e.target)) return;
-  closePopup();
-}
-
-// Esc 关闭：与点击外部同语义，锁定时不响应
+// Esc 关闭：锁定时不响应（浮层不再因点击外部关闭，由用户通过叉号或 Esc 主动关闭）
 function handleEscapeKey(e) {
   if (e.key !== 'Escape') return;
   // 已被更早的处理者消费（如语音录音中 Esc 取消录音）时不再关闭浮层
@@ -2308,7 +2294,7 @@ function ensureStreamListener() {
 // ==================== 公开 API ====================
 
 /**
- * 初始化浮层模块（注册流式消息监听 + 点击外部/Esc 关闭）
+ * 初始化浮层模块（注册流式消息监听 + Esc 关闭；不随点击外部自动关闭，由用户主动关闭）
  */
 export function initSelectionAnswerPopup() {
   ensureStreamListener();
@@ -2323,7 +2309,6 @@ export function initSelectionAnswerPopup() {
     updateSendState();
   });
   refreshVoiceGating().catch(() => {});
-  document.addEventListener('mousedown', handleOutsidePointerDown);
   document.addEventListener('keydown', handleEscapeKey);
   // 面板关闭/刷新会销毁浮层：仍在跑的旁支任务没有可接收结果的 UI，
   // 这里取消掉，避免它在后台悄悄继续执行工具（重开浮层也接不上这次运行）

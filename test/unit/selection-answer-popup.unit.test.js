@@ -616,10 +616,13 @@ describe('自定义问答：允许使用工具（接线守卫）', () => {
     expect(htmlSrc).not.toContain('id="confirmOverlay" style="display: none; z-index');
   });
 
-  it('与澄清/确认弹窗交互时浮层不关闭，避免连带取消后台任务', () => {
-    const outside = fnBody(modSrc, 'function handleOutsidePointerDown');
-    expect(outside).toContain('MODAL_OVERLAY_SELECTOR');
-    expect(outside).toContain('e.target.closest?.(MODAL_OVERLAY_SELECTOR)');
+  it('浮层不随点击外部自动关闭，仅由叉号或 Esc 主动关闭', () => {
+    expect(modSrc).not.toContain('handleOutsidePointerDown');
+    expect(modSrc).not.toContain("addEventListener('mousedown', handleOutsidePointerDown)");
+    expect(modSrc).toContain("popupEl.querySelector('.sap-close').addEventListener('click', closePopup)");
+  });
+
+  it('与澄清/确认弹窗交互时 Esc 不关闭浮层，避免连带取消后台任务', () => {
     const esc = fnBody(modSrc, 'function handleEscapeKey');
     expect(esc).toContain('isModalOverlayOpen()');
   });

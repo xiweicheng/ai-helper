@@ -4,6 +4,7 @@ import state from './state.js';
 import { switchToSession } from './session-manager.js';
 import { escapeHtml, showToast, clampPanelToViewport, releasePanelClamp, focusMessageInView } from './utils.js';
 import { getSideRailSlot } from './side-rail.js';
+import { enablePanelFloat } from './panel-float.js';
 import { bindFullscreenButton, createFullscreenButton, exitPanelFullscreen, isPanelFullscreen } from './panel-fullscreen.js';
 import { getAllSessions, getSession, deleteMessageFromSession } from '../storage/db.js';
 import logger from '../shared/logger.js';
@@ -151,6 +152,14 @@ function bindSearchPanelEvents() {
   const searchClose = document.getElementById('searchPanelClose');
   const modeGlobal = document.getElementById('searchModeGlobal');
   const modeCurrent = document.getElementById('searchModeCurrent');
+
+  // 支持标题栏拖拽移动 + 右下角拖拽缩放；默认随搜索结果自动调整高度（手动缩放过才固定）
+  enablePanelFloat(panel, {
+    header: panel.querySelector('.search-panel-header'),
+    minWidth: 260,
+    minHeight: 220,
+    autoHeight: true,
+  });
 
   toggle.addEventListener('click', () => {
     const isOpen = panel.classList.contains('expanded');

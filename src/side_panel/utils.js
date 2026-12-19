@@ -1180,6 +1180,12 @@ export async function getSelectedTextFromPage() {
 export function clampPanelToViewport(panel, { immediate = false } = {}) {
   if (!panel) return;
   const apply = () => {
+    // 已被拖拽/缩放到自由位置的面板：内联 left/top/width/height 优先，
+    // --clamp-y 走 transform 会被内联 transform:none 忽略，这里直接夹取内联几何
+    if (panel.classList.contains('panel-detached')) {
+      clampDetachedPanelGeometry(panel);
+      return;
+    }
     if (immediate) {
       // 同步重新夹取（如面板内容撑高触发 ResizeObserver）：临时禁用过渡，
       // 否则读取到的 rect 是过渡中的旧值，且移除偏移本身也会被动画延迟
@@ -1206,6 +1212,41 @@ export function clampPanelToViewport(panel, { immediate = false } = {}) {
   };
   if (immediate) apply();
   else requestAnimationFrame(apply);
+}
+
+/**
+ * 夹取自由定位/缩放面板的内联几何，保证完整落在视口内
+ * @param {HTMLElement} panel - 已脱离锚点的浮层面板
+ */
+function clampDetachedPanelGeometry(panel) {
+  const margin = 8;
+  const vw = window.innerWidth;
+  const vh = window.innerHeight;
+  const maxWidth = Math.max(120, vw - margin * 2);
+  const maxHeight = Math.max(120, vh - margin * 2);
+  let width = parseFloat(panel.style.width);
+  let left = parseFloat(panel.style.left);
+  let top = parseFloat(panel.style.top);
+  if (!Number.isFinite(width)) width = panel.offsetWidth;
+  if (!Number.isFinite(left)) left = panel.getBoundingClientRect().left;
+  if (!Number.isFinite(top)) top = panel.getBoundingClientRect().top;
+  width = Math.min(width, maxWidth);
+  const autoHeight = panel.dataset.panelAutoHeight === '1';
+  let height;
+  if (autoHeight) {
+    // 自动高度面板：不写死 height，内容撑高后只把面板位置夹回视口
+    height = panel.getBoundingClientRect().height || panel.offsetHeight;
+  } else {
+    height = parseFloat(panel.style.height);
+    if (!Number.isFinite(height)) height = panel.getBoundingClientRect().height || panel.offsetHeight;
+    height = Math.min(height, maxHeight);
+    panel.style.height = `${Math.round(height)}px`;
+  }
+  left = Math.min(Math.max(left, margin), Math.max(margin, vw - margin - width));
+  top = Math.min(Math.max(top, margin), Math.max(margin, vh - margin - height));
+  panel.style.left = `${Math.round(left)}px`;
+  panel.style.top = `${Math.round(top)}px`;
+  panel.style.width = `${Math.round(width)}px`;
 }
 
 /**

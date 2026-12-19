@@ -9,6 +9,7 @@
 import state from './state.js';
 import { t, registerTranslations } from '../shared/i18n.js';
 import { getSideRailSlot } from './side-rail.js';
+import { enablePanelFloat } from './panel-float.js';
 import { clampPanelToViewport, releasePanelClamp } from './utils.js';
 import { createFullscreenButton, bindFullscreenButton, exitPanelFullscreen } from './panel-fullscreen.js';
 import { getResolvedTheme, subscribeTheme } from '../shared/theme.js';
@@ -244,6 +245,13 @@ export function initTerminalPanel() {
   dom.newTabBtn = container.querySelector('#terminalNewTabBtn');
   dom.clearBtn = container.querySelector('#terminalClearBtn');
   dom.closeBtn = container.querySelector('#terminalPanelClose');
+
+  // 支持标题栏拖拽移动 + 右下角拖拽缩放
+  enablePanelFloat(dom.panel, {
+    header: dom.panel.querySelector('.terminal-panel-header'),
+    minWidth: 300,
+    minHeight: 220,
+  });
 
   // 所有标签共用一块 stage：尺寸变化时只需重排当前激活标签
   if (typeof ResizeObserver !== 'undefined') {

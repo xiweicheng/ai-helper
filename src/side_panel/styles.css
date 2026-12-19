@@ -22010,17 +22010,17 @@ body.voice-recording-active .input-container {
 /* 全屏：铺满侧边面板视口，脱离「输入区上沿」的高度约束。
    .side-rail 是 fixed + 无 transform，fixed 子元素直接相对视口定位 */
 .todo-panel.expanded.fullscreen {
-  position: fixed;
-  left: 8px;
-  right: 8px;
-  top: 8px;
-  bottom: 8px;
-  width: auto;
-  max-width: none;
-  height: auto;
-  max-height: none;
-  transform: none;
-  z-index: 3;
+  position: fixed !important;
+  left: 8px !important;
+  right: 8px !important;
+  top: 8px !important;
+  bottom: 8px !important;
+  width: auto !important;
+  max-width: none !important;
+  height: auto !important;
+  max-height: none !important;
+  transform: none !important;
+  z-index: 3 !important;
 }
 
 /* ==================== 侧边浮层全屏（搜索 / 收藏 / 目录 / 工作目录 / 定时任务） ==================== */
@@ -22042,14 +22042,15 @@ body.voice-recording-active .input-container {
 .session-artifacts-drawer.panel-fullscreen,
 .workspace-panel.panel-fullscreen {
   position: fixed;
-  inset: 8px;
-  width: auto;
-  max-width: none;
-  height: auto;
-  max-height: none;
-  transform: none;
+  /* 面板被拖拽/缩放后会带内联 left/top/width/height，全屏必须用 !important 压掉 */
+  inset: 8px !important;
+  width: auto !important;
+  max-width: none !important;
+  height: auto !important;
+  max-height: none !important;
+  transform: none !important;
   /* 高于入口轨道(10000)与会话列表(10003)，低于确认弹窗(10010)与菜单(10020) */
-  z-index: 10005;
+  z-index: 10005 !important;
 }
 
 /* 目录是纵向 flex：全屏时内容区撑满，不再锁 60vh */
@@ -26340,13 +26341,13 @@ mark.session-find-match.is-current {
    transform 必须显式清零：本规则与 .expanded 同优先级且在其后，才能压住 translateY(-50%) */
 .terminal-panel.panel-fullscreen {
   display: flex;
-  top: 8px;
-  right: 8px;
-  bottom: 8px;
-  left: 8px;
-  width: auto;
-  height: auto;
-  transform: none;
+  top: 8px !important;
+  right: 8px !important;
+  bottom: 8px !important;
+  left: 8px !important;
+  width: auto !important;
+  height: auto !important;
+  transform: none !important;
 }
 
 .terminal-panel.panel-fullscreen .terminal-output {
@@ -26898,6 +26899,98 @@ mark.session-find-match.is-current {
   line-height: 1.5;
   color: var(--text-tertiary);
   text-align: center;
+}
+
+/* ========== 侧边栏浮层面板：标题栏拖拽 + 右下角缩放 ========== */
+/* 拖拽/缩放后脱离轨道锚点：内联 fixed 几何接管，关闭后重新打开沿用；全屏规则用 !important 压回 */
+.workspace-panel.panel-detached,
+.bookmark-panel.panel-detached,
+.search-panel.panel-detached,
+.todo-panel.panel-detached,
+.schedule-panel.panel-detached,
+.terminal-panel.panel-detached {
+  max-width: none !important;
+  transition: opacity 0.2s ease, visibility 0.2s ease !important;
+}
+/* 自动高度面板（搜索/收藏/定时任务）未手动缩放前保留自身 max-height（65vh/70vh），随内容自然长高 */
+.workspace-panel.panel-detached,
+.todo-panel.panel-detached,
+.terminal-panel.panel-detached,
+.bookmark-panel.panel-detached:not([data-panel-auto-height="1"]),
+.search-panel.panel-detached:not([data-panel-auto-height="1"]),
+.schedule-panel.panel-detached:not([data-panel-auto-height="1"]) {
+  max-height: none !important;
+}
+
+/* 拖拽/缩放交互过程中禁用过渡与文本选中，避免跟手延迟 */
+.panel-detached.panel-float-interacting {
+  transition: none !important;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.panel-float-drag-header {
+  cursor: move;
+}
+
+/* 内容区在自由尺寸下撑满面板并保持内部滚动 */
+.workspace-panel.panel-detached .workspace-panel-content {
+  min-height: 0;
+}
+.bookmark-panel.panel-detached .bookmark-panel-content,
+.search-panel.panel-detached .search-panel-content {
+  flex: 1 1 auto;
+  min-height: 0;
+}
+/* 仅手动缩放固定高度后取消内容区 max-height 限制，自动高度时保留 65vh/70vh 上限 */
+.bookmark-panel.panel-detached:not([data-panel-auto-height="1"]) .bookmark-panel-content,
+.search-panel.panel-detached:not([data-panel-auto-height="1"]) .search-panel-content {
+  max-height: none;
+}
+.todo-panel.panel-detached .todo-body {
+  min-height: 0;
+}
+
+/* 右下角缩放手柄 */
+.panel-float-resize {
+  position: absolute;
+  right: 2px;
+  bottom: 2px;
+  width: 16px;
+  height: 16px;
+  z-index: 20;
+  cursor: nwse-resize;
+  touch-action: none;
+  color: var(--text-tertiary);
+  opacity: 0.55;
+  border-radius: 0 0 10px 0;
+  background: linear-gradient(
+    135deg,
+    transparent 0 44%,
+    currentColor 44% 51%,
+    transparent 51% 62%,
+    currentColor 62% 69%,
+    transparent 69%
+  );
+  transition: opacity 0.15s ease, color 0.15s ease;
+}
+.panel-float-resize:hover {
+  opacity: 1;
+  color: var(--brand-500);
+}
+
+/* 全屏 / 嵌入模式下隐藏缩放手柄并禁用标题栏拖拽光标 */
+.panel-fullscreen .panel-float-resize,
+.todo-panel.fullscreen .panel-float-resize,
+.workspace-panel.preview-fullscreen .panel-float-resize,
+.workspace-panel-container.embedded .panel-float-resize {
+  display: none;
+}
+.panel-fullscreen .panel-float-drag-header,
+.todo-panel.fullscreen .panel-float-drag-header,
+.workspace-panel.preview-fullscreen .panel-float-drag-header,
+.workspace-panel-container.embedded .panel-float-drag-header {
+  cursor: default;
 }
 
 

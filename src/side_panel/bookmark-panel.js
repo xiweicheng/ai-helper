@@ -3,8 +3,10 @@
 import state from './state.js';
 import { getSortedBookmarks, removeBookmarkById, removeBookmark, toggleBookmarkPin, isBookmarked } from './bookmark-manager.js';
 import { switchToSession } from './session-manager.js';
+import { getSession, getAllSessionSummaries } from '../storage/db.js';
 import { escapeHtml, showToast, clampPanelToViewport, releasePanelClamp, focusMessageInView } from './utils.js';
 import { getSideRailSlot } from './side-rail.js';
+import { enablePanelFloat } from './panel-float.js';
 import { bindFullscreenButton, createFullscreenButton, exitPanelFullscreen } from './panel-fullscreen.js';
 import logger from '../shared/logger.js';
 import { t, registerTranslations } from '../shared/i18n.js';
@@ -26,6 +28,7 @@ registerTranslations('zh', {
     removeBookmarkTitle: '取消收藏',
     addBookmarkTitle: '收藏消息',
     sessionNotExistToast: '会话已不存在，收藏已自动移除',
+    sessionInTrashToast: '会话在回收站中，恢复后可查看该收藏',
     messageNotExistToast: '消息已不存在，收藏已自动移除',
   },
 });
@@ -47,14 +50,35 @@ registerTranslations('en', {
     removeBookmarkTitle: 'Remove bookmark',
     addBookmarkTitle: 'Bookmark message',
     sessionNotExistToast: 'Session no longer exists, bookmark automatically removed',
+    sessionInTrashToast: 'Session is in Trash. Restore it to view this bookmark',
     messageNotExistToast: 'Message no longer exists, bookmark automatically removed',
   },
 });
 
+// 回收站会话 id 集合：回收站里的会话在收藏面板中不展示（与列表 / 标签栏 / 搜索隐藏口径一致），
+// 恢复会话后收藏自动重新出现；收藏数据本身始终保留在库里，供回收站恢复后继续使用。
+let trashedSessionIds = new Set();
+
+/** 刷新回收站会话 id 缓存；摘要库不可用时保留上一次结果，避免误露出回收站收藏 */
+async function reloadTrashedSessionIds() {
+  try {
+    const summaries = await getAllSessionSummaries();
+    if (!Array.isArray(summaries)) return;
+    trashedSessionIds = new Set(summaries.filter((s) => s.deletedAt).map((s) => s.id));
+  } catch (e) {
+    logger.warn('[BookmarkPanel] reload trashed sessions failed:', e?.message || e);
+  }
+}
+
+/** 过滤掉回收站会话的收藏 */
+function filterVisibleBookmarks(bookmarks) {
+  return bookmarks.filter((b) => !trashedSessionIds.has(b.sessionId));
+}
+
 /**
  * 初始化收藏面板：创建固定入口按钮和面板 DOM
  */
-export function initBookmarkPanel() {
+export async function initBookmarkPanel() {
 
   /**
    * 搜索匹配（支持 & AND / | OR 高级语法）
@@ -117,6 +141,14 @@ export function initBookmarkPanel() {
   const searchInput = document.getElementById('bookmarkSearchInput');
   const closeBtn = document.getElementById('bookmarkPanelClose');
 
+  // 支持标题栏拖拽移动 + 右下角拖拽缩放；默认随收藏条目数自动调整高度
+  enablePanelFloat(panel, {
+    header: panel.querySelector('.bookmark-panel-header'),
+    minWidth: 240,
+    minHeight: 200,
+    autoHeight: true,
+  });
+
   // 全屏：退出后重新夹取一次位置，避免全屏期间窗口尺寸变化留下偏差
   const fsBtn = createFullscreenButton('bookmark-panel-close-btn');
   closeBtn.before(fsBtn);
@@ -165,8 +197,19 @@ export function initBookmarkPanel() {
       refreshBookmarkPanel(searchInput.value);
       panel.classList.add('expanded');
       clampPanelToViewport(panel);
+      // 打开时对齐一次回收站会话集合：期间可能在其它面板/窗口移入或恢复了会话
+      void reloadTrashedSessionIds().then(() => {
+        if (panel.classList.contains('expanded')) refreshBookmarkPanel(searchInput.value);
+      });
     }
   });
+
+  // 会话移入回收站 / 从回收站恢复：重算过滤集合并重绘（收藏数据本身一直保留）
+  const refreshForSessionChange = () => {
+    void reloadTrashedSessionIds().then(() => refreshBookmarkPanel(searchInput.value));
+  };
+  document.addEventListener('session-deleted', refreshForSessionChange);
+  document.addEventListener('session-restored', refreshForSessionChange);
 
   // 关闭按钮
   closeBtn.addEventListener('click', () => {
@@ -267,6 +310,8 @@ export function initBookmarkPanel() {
     await navigateToBookmark(sessionId, messageId);
   });
 
+  // 先加载回收站会话集合，收藏入口显隐与面板渲染才不会短暂露出回收站收藏
+  await reloadTrashedSessionIds();
   logger.debug('[BookmarkPanel] bookmark panelinitializing');
 }
 
@@ -280,9 +325,11 @@ export function refreshBookmarkPanel(searchQuery) {
   if (!content || !count) return;
 
   const currentSessionId = state.activeSessionId;
-  let currentBookmarks = getSortedBookmarks(currentSessionId);
+  // 回收站会话的收藏不展示（与列表 / 标签栏 / 搜索口径一致），恢复会话后自动重现
+  const visibleBookmarks = filterVisibleBookmarks(state.bookmarks);
+  let currentBookmarks = filterVisibleBookmarks(getSortedBookmarks(currentSessionId));
   let otherBookmarks = currentSessionId
-    ? state.bookmarks.filter(b => b.sessionId !== currentSessionId).sort((a, b) => {
+    ? visibleBookmarks.filter(b => b.sessionId !== currentSessionId).sort((a, b) => {
         if (a.pinned && !b.pinned) return -1;
         if (!a.pinned && b.pinned) return 1;
         return b.createdAt - a.createdAt;
@@ -311,7 +358,7 @@ export function refreshBookmarkPanel(searchQuery) {
     otherBookmarks = otherBookmarks.filter(filterFn);
   }
 
-  const total = state.bookmarks.length;
+  const total = visibleBookmarks.length;
   const filteredTotal = currentBookmarks.length + otherBookmarks.length;
   if (query) {
     count.textContent = t('bookmark.searchCount', { filtered: filteredTotal, total });
@@ -429,8 +476,17 @@ async function navigateToBookmark(sessionId, messageId) {
     try {
       const previousSessionId = state.activeSessionId;
       const switched = await switchToSession(sessionId);
-      // 切换失败说明会话已不存在，移除孤儿收藏
       if (switched === false || state.activeSessionId !== sessionId) {
+        // 区分「在回收站」与「已彻底不存在」：回收站保留收藏供恢复，不能当孤儿收藏删掉
+        const targetSession = await getSession(sessionId).catch(() => null);
+        if (targetSession?.deletedAt) {
+          // 同步最新回收站集合后重绘，把这条收藏从面板隐藏
+          await reloadTrashedSessionIds();
+          refreshBookmarkPanel();
+          showToast(t('bookmark.sessionInTrashToast'), 'warning');
+          return;
+        }
+        // 会话已彻底不存在，移除孤儿收藏
         await removeBookmark(sessionId, messageId);
         refreshBookmarkPanel();
         showToast(t('bookmark.sessionNotExistToast'), 'warning');
@@ -471,7 +527,8 @@ async function navigateToBookmark(sessionId, messageId) {
  */
 export function updateBookmarkBadge() {
   const container = document.getElementById('bookmarkPanelContainer');
-  const count = state.bookmarks.length;
+  // 只统计可见收藏：回收站会话的收藏不展示，全部在回收站时入口一并无需显示
+  const count = filterVisibleBookmarks(state.bookmarks).length;
   
   // 无收藏时隐藏整个入口
   if (container) {

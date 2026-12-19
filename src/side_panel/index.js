@@ -5119,7 +5119,7 @@ document.addEventListener('DOMContentLoaded', async () => {
   // 面板重启后把「后台仍在跑」的任务重新接进会话区（无任务时零开销，纯一次查询）
   initChatReattach();
   await loadBookmarks();
-  initBookmarkPanel();
+  await initBookmarkPanel();
   await loadTodos();
   initTodoPanel();
   initSearchPanel();

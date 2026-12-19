@@ -11,6 +11,7 @@
 
 import { t, registerTranslations, subscribe, applyI18n, initI18n } from '../shared/i18n.js';
 import { getSideRailSlot } from './side-rail.js';
+import { enablePanelFloat } from './panel-float.js';
 import { bindHeaderDblClick } from './panel-fullscreen.js';
 import {
   escapeHtml,
@@ -511,6 +512,13 @@ export function initTodoPanel() {
   viewToggleBtnEl = containerEl.querySelector('.todo-view-toggle');
   syncFullscreenButton();
 
+  // 支持标题栏拖拽移动 + 右下角拖拽缩放（拖拽后不再受「贴输入区上沿」几何约束）
+  enablePanelFloat(panelEl, {
+    header: containerEl.querySelector('.todo-panel-header'),
+    minWidth: 280,
+    minHeight: 220,
+  });
+
   countEl.textContent = t('todo.progressLabel', { done: 0, total: 0 });
 
   toggleEl.addEventListener('click', togglePanel);
@@ -611,7 +619,7 @@ function openPanel() {
   lastSelectedId = null;
   if (searchInputEl) searchInputEl.value = '';
   heightFloor = 0;
-  panelEl.style.removeProperty('height');
+  if (!panelEl.classList.contains('panel-detached')) panelEl.style.removeProperty('height');
   render();
   panelEl.classList.add('expanded');
   toggleEl.classList.add('active');
@@ -632,7 +640,7 @@ function closePanel() {
   stopWatchingInputArea();
   panelEl.style.removeProperty('--fit-y');
   panelEl.style.removeProperty('--todo-max-h');
-  panelEl.style.removeProperty('height');
+  if (!panelEl.classList.contains('panel-detached')) panelEl.style.removeProperty('height');
   heightFloor = 0;
   closeMenu();
   cancelInlineEdit();
@@ -653,7 +661,7 @@ function setFullscreen(on) {
     stopWatchingInputArea();
     panelEl.style.removeProperty('--fit-y');
     panelEl.style.removeProperty('--todo-max-h');
-    panelEl.style.removeProperty('height');
+    if (!panelEl.classList.contains('panel-detached')) panelEl.style.removeProperty('height');
     heightFloor = 0;
   } else {
     watchInputArea();
@@ -897,6 +905,8 @@ function measureInputTop() {
 function fitPanelToInputArea() {
   // 全屏由 CSS 铺满视口，任何按输入区算出来的高度都会把面板拽回去
   if (!panelEl || !isOpen() || isFullscreen) return;
+  // 用户已拖拽/缩放的自由窗口不再按输入区上沿自动改高度和位移
+  if (panelEl.classList.contains('panel-detached')) return;
   panelEl.style.removeProperty('--fit-y');
   requestAnimationFrame(() => {
     if (!panelEl || !isOpen()) return;

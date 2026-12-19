@@ -3,6 +3,7 @@
 import { escapeHtml, showToast, clampPanelToViewport, releasePanelClamp } from './utils.js';
 import { bindFullscreenButton, createFullscreenButton, exitPanelFullscreen } from './panel-fullscreen.js';
 import { getSideRailSlot } from './side-rail.js';
+import { enablePanelFloat } from './panel-float.js';
 import { loadSessions } from '../storage/session-store.js';
 import { t, registerTranslations } from '../shared/i18n.js';
 import state from './state.js';
@@ -409,6 +410,14 @@ export function initSchedulePanel() {
 
   const toggle = document.getElementById('schedulePanelToggle');
   const panel = document.getElementById('schedulePanel');
+
+  // 支持标题栏拖拽移动 + 右下角拖拽缩放；默认随任务列表自动调整高度（手动缩放过才固定）
+  enablePanelFloat(panel, {
+    header: panel.querySelector('.schedule-panel-header'),
+    minWidth: 300,
+    minHeight: 220,
+    autoHeight: true,
+  });
 
   // 正在执行的任务 ID 集合（可能有多个任务并发执行）
   const runningTaskIds = new Set();
