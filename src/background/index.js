@@ -1130,6 +1130,29 @@ chrome.commands?.onCommand?.addListener((command) => {
 //
 // ==================== 消息监听 ====================
 
+/**
+ * 汇总 executionLog 中各次 API 调用的 token 消耗，供浮层单轮展示
+ * 返回与 API usage 同口径的对象，前端统一归一化
+ * @param {Array} executionLog
+ * @returns {{ prompt_tokens: number, completion_tokens: number, total_tokens: number } | null}
+ */
+function summarizeExecutionLogTokenUsage(executionLog) {
+  if (!Array.isArray(executionLog) || executionLog.length === 0) return null;
+  let promptTokens = 0;
+  let completionTokens = 0;
+  let totalTokens = 0;
+  let hasData = false;
+  for (const entry of executionLog) {
+    const usage = entry?.apiResponse?.tokenUsage;
+    if (!usage) continue;
+    hasData = true;
+    promptTokens += usage.prompt_tokens || 0;
+    completionTokens += usage.completion_tokens || 0;
+    totalTokens += usage.total_tokens || ((usage.prompt_tokens || 0) + (usage.completion_tokens || 0));
+  }
+  return hasData ? { prompt_tokens: promptTokens, completion_tokens: completionTokens, total_tokens: totalTokens } : null;
+}
+
 chrome.runtime?.onMessage?.addListener?.((message, sender, sendResponse) => {
   if (message.type === 'IFRAME_SELECTION') {
     const tabId = sender.tab?.id;
@@ -2247,7 +2270,8 @@ chrome.runtime?.onMessage?.addListener?.((message, sender, sendResponse) => {
           chrome.runtime.sendMessage({
             type: 'SIDEPANEL_POPUP_STREAM_DONE',
             sessionId,
-            finalContent: content
+            finalContent: content,
+            usage: result.usage || null
           }).catch(() => {});
         }
 
@@ -2295,11 +2319,12 @@ chrome.runtime?.onMessage?.addListener?.((message, sender, sendResponse) => {
       const popupApiParams = { ...(apiParams || {}) };
       if (imageApiBase) popupApiParams.imageApiBase = imageApiBase;
       if (imageApiKey) popupApiParams.imageApiKey = imageApiKey;
-      const sendDone = (content) => {
+      const sendDone = (content, usage = null) => {
         chrome.runtime.sendMessage({
           type: 'SIDEPANEL_POPUP_STREAM_DONE',
           sessionId,
-          finalContent: content
+          finalContent: content,
+          usage
         }).catch(() => {});
       };
 
@@ -2316,7 +2341,15 @@ chrome.runtime?.onMessage?.addListener?.((message, sender, sendResponse) => {
             useStream ? { typePrefix: 'SIDEPANEL_POPUP_' } : {}
           );
           const content = result.content !== undefined ? result.content : result;
-          if (!useStream) sendDone(content);
+          if (result.usage) {
+            recordTokenUsage({
+              sessionId: 'selection_popup',
+              model: popupModel,
+              usage: result.usage,
+              callType: useStream ? 'stream' : 'non_stream'
+            }).catch(() => {});
+          }
+          if (!useStream) sendDone(content, result.usage || null);
           return;
         }
 
@@ -2347,7 +2380,10 @@ chrome.runtime?.onMessage?.addListener?.((message, sender, sendResponse) => {
           }
         );
         // reactLoop 的流式消息走 STREAM_* 广播，浮层不消费；这里补发浮层专用终态
-        sendDone(result && result.content !== undefined ? result.content : result);
+        sendDone(
+          result && result.content !== undefined ? result.content : result,
+          summarizeExecutionLogTokenUsage(result?.executionLog)
+        );
       } catch (error) {
         // 用户关闭浮层/重新生成的主动取消不需要报错
         if (error?.name === 'AbortError' || isCancelled(sessionId)) return;

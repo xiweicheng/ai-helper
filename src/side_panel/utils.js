@@ -406,6 +406,10 @@ export function showTokenPopup(tokenSummary, anchorEl) {
   `;
 
   // 定位：放在锚点元素上方或下方
+  // 划词浮层（z-index:10009）内的 token 标签点击时，明细弹窗需高于浮层才能被看到
+  if (anchorEl.closest?.('.selection-answer-popup')) {
+    popup.style.zIndex = '10012';
+  }
   document.body.appendChild(popup);
 
   const rect = anchorEl.getBoundingClientRect();

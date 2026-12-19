@@ -7,7 +7,13 @@
 import { describe, it, expect } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { extractSelectionContext, buildPopupMessages } from '../../src/side_panel/selection-answer-popup.js';
+import {
+  extractSelectionContext,
+  buildPopupMessages,
+  buildPopupFileContent,
+  selectPopupHistoryForBudget,
+  normalizePopupTokenUsage,
+} from '../../src/side_panel/selection-answer-popup.js';
 
 const modSrc = readFileSync(resolve(process.cwd(), 'src/side_panel/selection-answer-popup.js'), 'utf8');
 const bgSrc = readFileSync(resolve(process.cwd(), 'src/background/index.js'), 'utf8');
@@ -111,6 +117,113 @@ describe('buildPopupMessages', () => {
     expect(msgs[1].content).not.toContain('[上下文]');
     expect(msgs[1].content).toContain('sel');
     expect(msgs[1].content).toContain('q');
+  });
+});
+
+describe('剪裁浮层上下文：历史预算 + 历史剥离图片', () => {
+  const makePair = (q, a) => [
+    { role: 'user', content: q },
+    { role: 'assistant', content: a },
+  ];
+
+  it('预算充足时保留全部历史轮次（完整问答对）', () => {
+    const history = [...makePair('q1', 'a1'), ...makePair('q2', 'a2')];
+    const kept = selectPopupHistoryForBudget(history, 100000);
+    expect(kept).toHaveLength(4);
+    expect(kept.map((m) => m.role)).toEqual(['user', 'assistant', 'user', 'assistant']);
+    expect(kept[0].content).toBe('q1');
+  });
+
+  it('预算不足时从最旧轮次开始丢弃，只保留最近完整轮次', () => {
+    const history = [...makePair('q1', 'a1'), ...makePair('q2', 'a2'), ...makePair('q3', 'a3')];
+    const oneTurnBudget = 12; // 单轮短问答约 10 token，两轮约 20 token，仅够保留一轮
+    const kept = selectPopupHistoryForBudget(history, oneTurnBudget);
+    expect(kept).toHaveLength(2);
+    expect(kept[0].content).toBe('q3');
+    expect(kept[1].content).toBe('a3');
+  });
+
+  it('预算 <= 0 或历史为空时返回空数组', () => {
+    expect(selectPopupHistoryForBudget([], 100)).toEqual([]);
+    expect(selectPopupHistoryForBudget(makePair('q', 'a'), 0)).toEqual([]);
+  });
+
+  it('历史轮次中的图片在进入模型前被剥离，仅保留文本', () => {
+    const history = [
+      {
+        role: 'user',
+        content: [
+          { type: 'text', text: '看图回答\n\n已附带 1 张图片' },
+          { type: 'image_url', image_url: { url: 'data:image/jpeg;base64,AAAA', width: 1024, height: 1024 } },
+        ],
+      },
+      { role: 'assistant', content: '看到了' },
+    ];
+    const kept = selectPopupHistoryForBudget(history, 100000);
+    expect(kept).toHaveLength(2);
+    expect(typeof kept[0].content).toBe('string');
+    expect(kept[0].content).toContain('看图回答');
+    expect(kept[0].content).not.toContain('image_url');
+  });
+});
+
+describe('剪裁浮层上下文：当前轮文件总长度上限', () => {
+  it('多文件总长度超上限时截断后续文件并标注省略', () => {
+    const files = [
+      { name: 'a.txt', text: 'a'.repeat(40000), status: 'done' },
+      { name: 'b.txt', text: 'b'.repeat(40000), status: 'done' },
+    ];
+    const content = buildPopupFileContent(files);
+    expect(content).toContain('a.txt');
+    expect(content).toContain('b.txt');
+    expect(content).toContain('其余文件内容因总长度限制已省略');
+    // 总正文长度应接近 60000（加上标记/头信息），远小于原始 80000
+    expect(content.length).toBeLessThan(65000);
+  });
+
+  it('单文件未超单文件上限且总长度未超上限时不截断', () => {
+    const files = [{ name: 'a.txt', text: 'hello world', status: 'done' }];
+    const content = buildPopupFileContent(files);
+    expect(content).toContain('hello world');
+    expect(content).not.toContain('其余文件内容因总长度限制已省略');
+  });
+});
+
+describe('单轮 Token 消耗展示', () => {
+  it('归一化 API 原始 usage（snake_case）', () => {
+    expect(normalizePopupTokenUsage({ prompt_tokens: 120, completion_tokens: 30, total_tokens: 150 }))
+      .toEqual({ promptTokens: 120, completionTokens: 30, totalTokens: 150 });
+  });
+
+  it('兼容汇总对象（camelCase），缺 total 时用输入+输出兜底', () => {
+    expect(normalizePopupTokenUsage({ promptTokens: 80, completionTokens: 20 }))
+      .toEqual({ promptTokens: 80, completionTokens: 20, totalTokens: 100 });
+  });
+
+  it('无 usage 或全 0 时返回 null（不展示标签）', () => {
+    expect(normalizePopupTokenUsage(null)).toBeNull();
+    expect(normalizePopupTokenUsage({})).toBeNull();
+    expect(normalizePopupTokenUsage({ prompt_tokens: 0, completion_tokens: 0 })).toBeNull();
+  });
+
+  it('浮层操作条产出 token 标签，DONE 时按 message.usage 渲染', () => {
+    const actionsBody = modSrc.slice(modSrc.indexOf('function createTurnActions'), modSrc.indexOf('\n}\n', modSrc.indexOf('function createTurnActions')));
+    expect(actionsBody).toContain('token-usage-tag sap-turn-token');
+    expect(actionsBody).toContain('showTokenPopup(turnData.tokenUsage, tokenTag)');
+    const doneIdx = modSrc.indexOf("message.type === 'SIDEPANEL_POPUP_STREAM_DONE'");
+    expect(doneIdx).toBeGreaterThan(-1);
+    expect(modSrc.slice(doneIdx, doneIdx + 900)).toContain('renderTurnTokenUsage(currentTurnData, message.usage)');
+  });
+
+  it('后台在浮层 DONE 中回传 usage（轻量/带工具/降级三条路径）', () => {
+    const askStart = bgSrc.indexOf("message.type === 'SIDEPANEL_POPUP_ASK'");
+    const askEnd = bgSrc.indexOf("message.type === 'SIDEPANEL_POPUP_TOOL_ASK'");
+    const askBody = bgSrc.slice(askStart, askEnd);
+    expect(askBody).toContain('usage: result.usage || null');
+    const toolBody = bgSrc.slice(askEnd, askEnd + 5000);
+    expect(toolBody).toContain('summarizeExecutionLogTokenUsage(result?.executionLog)');
+    expect(toolBody).toContain('sendDone(content, result.usage || null)');
+    expect(toolBody).toContain('usage = null');
   });
 });
 
@@ -513,9 +626,11 @@ describe('自定义问答：允许使用工具（接线守卫）', () => {
 });
 
 describe('自定义问答：多轮上下文记忆（接线守卫）', () => {
-  it('发送时把本浮层历史插到 system 与当前问题之间', () => {
+  it('发送时把本浮层历史插到 system 与当前问题之间（按模型上下文预算裁剪）', () => {
     const body = fnBody(modSrc, 'async function sendRequest');
-    expect(body).toContain('messages.splice(1, 0, ...popupHistory');
+    expect(body).toContain('selectPopupHistoryForBudget(popupHistory, historyBudget)');
+    expect(body).toContain('messages.splice(1, 0, ...historyMessages)');
+    expect(body).toContain('getContextWindow(effectiveModel, 0, state.customModelMap)');
     expect(body).toContain('pendingUserContent = userContent');
   });
 

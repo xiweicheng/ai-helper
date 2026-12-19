@@ -4,11 +4,16 @@
 import state from './state.js';
 import logger from '../shared/logger.js';
 import { t, registerTranslations } from '../shared/i18n.js';
-import { estimateTokens } from '../shared/token-counter.js';
+import {
+  estimateTokens,
+  estimateMessagesTokens,
+  getContextWindow,
+  stripImagesFromContent,
+} from '../shared/token-counter.js';
 import { formatMessageContent } from './markdown-render.js';
 import { copyAssistantMessage } from './chat-copy.js';
 import { isFullscreenActive, closeMessageFullscreen } from './message-fullscreen.js';
-import { escapeHtml, showToast, getApiParams } from './utils.js';
+import { escapeHtml, showToast, getApiParams, formatTokenCount, showTokenPopup } from './utils.js';
 import { isEphemeralSessionId } from '../shared/session-id.js';
 import { addToInputHistory } from './input-history.js';
 import { resolveHistoryNav } from './input-history-nav.js';
@@ -88,6 +93,8 @@ registerTranslations('zh', {
     popupFileSelectorNoWorkspace: '暂无工作目录，请先连接 Agent',
     popupFileSelectorLoadFailed: '加载失败: {error}',
     popupAttachedImagesHint: '已附带 {count} 张图片，请结合图片内容回答。',
+    popupFilesOmitted: '（其余文件内容因总长度限制已省略）',
+    popupTokenUsageTitle: 'Token 消耗: {total} (Prompt: {prompt}, Completion: {completion})',
   },
 });
 
@@ -134,6 +141,8 @@ registerTranslations('en', {
     popupFileSelectorNoWorkspace: 'No workspace directory. Connect an Agent first.',
     popupFileSelectorLoadFailed: 'Load failed: {error}',
     popupAttachedImagesHint: '{count} image(s) attached; please use them when answering.',
+    popupFilesOmitted: '(Remaining file contents omitted due to total length limit)',
+    popupTokenUsageTitle: 'Token usage: {total} (Prompt: {prompt}, Completion: {completion})',
   },
 });
 
@@ -199,6 +208,11 @@ let popupFileSearchSeq = 0;
 let popupFileSearchTimer = null;
 const POPUP_FILE_MAX_VISIBLE = 30;
 const POPUP_FILE_MAX_TEXT = 50000;
+// 浮层单轮附件文件内容总字符上限（单文件仍受 POPUP_FILE_MAX_TEXT 限制）
+const POPUP_FILES_TOTAL_MAX_CHARS = 60000;
+// 浮层上下文预算：输出预留 + 安全余量（与主会话 trimMessagesByBudget 同口径）
+const POPUP_OUTPUT_RESERVE_TOKENS = 4096;
+const POPUP_SAFETY_MARGIN_TOKENS = 1000;
 
 // ==================== 上下文提取 ====================
 
@@ -292,17 +306,61 @@ export function buildPopupMessages(selectedText, contextText, promptContent, tru
 export function buildPopupFileContent(files) {
   const done = (files || []).filter((f) => f && f.status === 'done');
   if (done.length === 0) return '';
-  const parts = done.map((file) => {
-    let text = file.text || '';
-    if (text.length > POPUP_FILE_MAX_TEXT) {
-      text = text.substring(0, POPUP_FILE_MAX_TEXT) + '\n' + t('fileExtract.truncated');
+  const parts = [];
+  let remainingChars = POPUP_FILES_TOTAL_MAX_CHARS;
+  let omitted = false;
+  for (let i = 0; i < done.length; i++) {
+    if (remainingChars <= 0) {
+      omitted = true;
+      break;
     }
+    const file = done[i];
+    const rawText = file.text || '';
+    const charLimit = Math.min(POPUP_FILE_MAX_TEXT, remainingChars);
+    let text = rawText;
+    if (rawText.length > charLimit) {
+      text = rawText.substring(0, charLimit) + '\n' + t('fileExtract.truncated');
+      // charLimit 小于单文件上限 → 说明被总长度预算截断；单文件本身撑满上限不算总长度省略
+      if (charLimit < POPUP_FILE_MAX_TEXT) omitted = true;
+    }
+    remainingChars -= Math.min(rawText.length, charLimit);
     const header = file.path
       ? `${t('fileExtract.workspaceFileMarker', { path: file.path, name: file.name })}\n`
       : '';
-    return header + t('fileExtract.fileContentMarker', { name: file.name }) + '\n' + text;
-  });
-  return '\n\n' + parts.join('\n\n---\n\n');
+    parts.push(header + t('fileExtract.fileContentMarker', { name: file.name }) + '\n' + text);
+  }
+  const content = '\n\n' + parts.join('\n\n---\n\n');
+  return omitted ? content + '\n\n' + t('sidePanel.popupFilesOmitted') : content;
+}
+
+/**
+ * 按 token 预算裁剪浮层多轮历史（从最新轮次往前保留完整问答对）
+ * 历史轮次中的图片在送入模型前剥离，避免每次追问重复传输旧图 base64
+ * @param {Array<{role:string, content:any}>} history - 按 user/assistant 成对排列的历史消息
+ * @param {number} budget - 允许占用的 token 预算
+ * @returns {Array<{role:string, content:any}>}
+ */
+export function selectPopupHistoryForBudget(history, budget) {
+  if (!Array.isArray(history) || history.length === 0 || budget <= 0) return [];
+  const stripped = history.map((m) => ({
+    ...m,
+    content: stripImagesFromContent(m.content),
+  }));
+  const pairs = [];
+  for (let i = 0; i + 1 < stripped.length; i += 2) {
+    pairs.push([stripped[i], stripped[i + 1]]);
+  }
+  const kept = [];
+  let used = 0;
+  for (let i = pairs.length - 1; i >= 0; i--) {
+    const pair = pairs[i];
+    const tokens = estimateMessagesTokens(pair);
+    // 只保留完整且落在预算内的最近轮次；最近一轮本身超预算时整体丢弃，避免总上下文超限
+    if (used + tokens > budget) break;
+    kept.unshift(pair[0], pair[1]);
+    used += tokens;
+  }
+  return kept;
 }
 
 // ==================== 浮层 UI ====================
@@ -1455,7 +1513,41 @@ function rebuildPopupHistory() {
   popupHistory = pairs.slice(-POPUP_HISTORY_LIMIT);
 }
 
-// 为某一轮回答创建附着在其下方的操作按钮（复制 / 转入对话 / 重新生成）
+/**
+ * 归一化浮层单轮 Token 消耗：兼容 API 原始 usage（snake_case）与汇总对象（camelCase）
+ * @param {Object|null} usage
+ * @returns {{ promptTokens: number, completionTokens: number, totalTokens: number } | null}
+ */
+export function normalizePopupTokenUsage(usage) {
+  if (!usage) return null;
+  const promptTokens = Number(usage.prompt_tokens ?? usage.promptTokens ?? 0) || 0;
+  const completionTokens = Number(usage.completion_tokens ?? usage.completionTokens ?? 0) || 0;
+  const totalTokens = Number(usage.total_tokens ?? usage.totalTokens ?? 0) || (promptTokens + completionTokens);
+  if (totalTokens <= 0) return null;
+  return { promptTokens, completionTokens, totalTokens };
+}
+
+// 在当前轮底部工具条里展示本轮 Token 消耗（无数据时隐藏）
+function renderTurnTokenUsage(turnData, usage) {
+  const summary = normalizePopupTokenUsage(usage);
+  turnData.tokenUsage = summary;
+  const tag = turnData.tokenTagEl;
+  if (!tag) return;
+  if (!summary) {
+    tag.style.display = 'none';
+    return;
+  }
+  tag.style.display = 'inline-flex';
+  tag.style.cursor = 'pointer';
+  tag.title = t('sidePanel.popupTokenUsageTitle', {
+    total: formatTokenCount(summary.totalTokens),
+    prompt: formatTokenCount(summary.promptTokens),
+    completion: formatTokenCount(summary.completionTokens),
+  });
+  tag.innerHTML = `<span class="token-tag-icon">⬤</span><span class="token-tag-value">${formatTokenCount(summary.totalTokens)}</span>`;
+}
+
+// 为某一轮回答创建附着在其下方的操作按钮（复制 / 转入对话 / 重新生成 + Token 消耗）
 function createTurnActions(turnData) {
   const actions = document.createElement('div');
   actions.className = 'sap-turn-actions';
@@ -1486,6 +1578,16 @@ function createTurnActions(turnData) {
     });
     actions.appendChild(btn);
   }
+  // 本轮 Token 消耗标签：初始隐藏，回答完成后按实际 usage 展示，点击可看明细
+  const tokenTag = document.createElement('span');
+  tokenTag.className = 'token-usage-tag sap-turn-token';
+  tokenTag.style.display = 'none';
+  tokenTag.addEventListener('click', (e) => {
+    e.stopPropagation();
+    if (turnData.tokenUsage) showTokenPopup(turnData.tokenUsage, tokenTag);
+  });
+  actions.appendChild(tokenTag);
+  turnData.tokenTagEl = tokenTag;
   return actions;
 }
 
@@ -1572,9 +1674,11 @@ function appendPopupTurn(question, { showQuestion = true, loadingText = '', imag
     files: files.slice(),
     withTools: false,
     completed: false,
+    tokenUsage: null,
     el: turn,
     answerEl: ans,
     actionsEl: null,
+    tokenTagEl: null,
   };
   const actionsEl = createTurnActions(turnData);
   turnData.actionsEl = actionsEl;
@@ -1696,6 +1800,8 @@ function handleOutsidePointerDown(e) {
   if (popupEl.contains(e.target)) return;
   // 点在其他弹层上不是“关闭浮层”的语义（clarify/confirm 共用 .clarify-overlay）
   if (e.target.closest?.(MODAL_OVERLAY_SELECTOR)) return;
+  // 点击本轮 Token 消耗明细弹窗（挂在 body 下）不关闭浮层
+  if (e.target.closest?.('.token-detail-popup')) return;
   // 点击划词菜单自身不关闭（留给菜单逻辑处理）
   const menu = document.getElementById('selectionFloatingMenu');
   if (menu && menu.contains(e.target)) return;
@@ -2025,13 +2131,6 @@ async function sendRequest({ regenerate = false, forceNoTools = false } = {}) {
   );
 
   const messages = buildPopupMessages(currentSelectedText, currentContextText, currentQuestion, currentTruncated);
-  // 带上本浮层内的历史问答，让“继续追问”能记住上文
-  if (popupHistory.length > 0) {
-    messages.splice(1, 0, ...popupHistory.map((m) => ({ ...m })));
-  }
-
-  // 文件内容拼进用户消息；图片走多模态内容数组（仅当前轮/历史快照携带）。
-  // 只要附件里确实有图片就发送，不再依赖发送瞬间的 state 开关，避免图片被静默丢弃
   const lastMsg = messages[messages.length - 1];
   const hasImages = imagesSnapshot.length > 0;
   let userText = (lastMsg?.content || '') + buildPopupFileContent(filesSnapshot);
@@ -2054,6 +2153,26 @@ async function sendRequest({ regenerate = false, forceNoTools = false } = {}) {
     ];
   }
   if (lastMsg) lastMsg.content = userContent;
+
+  // 带上本浮层内的历史问答，让“继续追问”能记住上文；
+  // 按模型上下文窗口做 token 预算裁剪（保留最近完整轮次），历史轮次剥离旧图片避免重复传输
+  if (popupHistory.length > 0) {
+    const effectiveModel = hasImages
+      ? (state.imageModelName || state.currentModel || '')
+      : (state.currentModel || '');
+    const contextWindow = getContextWindow(effectiveModel, 0, state.customModelMap);
+    const systemTokens = estimateTokens(messages[0]?.content || '');
+    const messageBudget = Math.max(
+      contextWindow - systemTokens - POPUP_OUTPUT_RESERVE_TOKENS - POPUP_SAFETY_MARGIN_TOKENS,
+      2000
+    );
+    const currentTokens = lastMsg ? estimateMessagesTokens([lastMsg]) : 0;
+    const historyBudget = Math.max(messageBudget - currentTokens, 0);
+    const historyMessages = selectPopupHistoryForBudget(popupHistory, historyBudget);
+    if (historyMessages.length > 0) {
+      messages.splice(1, 0, ...historyMessages);
+    }
+  }
 
   // 记录本轮用户消息与附件，DONE 时写入界面轮次并重建多轮历史
   pendingUserContent = userContent;
@@ -2157,6 +2276,7 @@ function ensureStreamListener() {
           currentTurnData.answer = currentResult;
           currentTurnData.completed = !!currentResult;
           if (currentTurnData.completed) {
+            renderTurnTokenUsage(currentTurnData, message.usage);
             rebuildPopupHistory();
             showTurnActions();
           }

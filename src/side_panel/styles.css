@@ -11185,6 +11185,12 @@ body {
   color: var(--brand-violet-600);
 }
 
+/* 单轮 Token 消耗标签：复用主会话 .token-usage-tag，仅微调在浮层操作条中的间距 */
+.selection-answer-popup .sap-turn-token {
+  margin-left: 2px;
+  flex-shrink: 0;
+}
+
 .selection-answer-popup .sap-loading {
   display: flex;
   align-items: center;
