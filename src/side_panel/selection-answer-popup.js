@@ -442,6 +442,18 @@ function ensurePopupEl() {
   `;
   document.body.appendChild(popupEl);
 
+  // 浮层宽度变化（拖拽缩放 / 视口变化）时重新评估操作条是否需要隐藏文案；
+  // 仅在宽度真正变化时处理，避免高度抖动触发 ResizeObserver 反复回调
+  if (typeof ResizeObserver !== 'undefined') {
+    let lastWidth = -1;
+    new ResizeObserver((entries) => {
+      const width = entries[0]?.contentRect?.width || 0;
+      if (Math.abs(width - lastWidth) < 1) return;
+      lastWidth = width;
+      popupTurns.forEach(turn => fitTurnActions(turn.actionsEl));
+    }).observe(popupEl);
+  }
+
   // 关闭（叉号始终可关，不受锁定影响）
   popupEl.querySelector('.sap-close').addEventListener('click', closePopup);
   // 锁定切换
@@ -1545,6 +1557,16 @@ function renderTurnTokenUsage(turnData, usage) {
     completion: formatTokenCount(summary.completionTokens),
   });
   tag.innerHTML = `<span class="token-tag-icon">⬤</span><span class="token-tag-value">${formatTokenCount(summary.totalTokens)}</span>`;
+  fitTurnActions(turnData.actionsEl);
+}
+
+// 操作条自适应：一行放不下时（如英文文案 + 动态 Token 数字）隐藏按钮文案，仅保留图标
+function fitTurnActions(actionsEl) {
+  if (!actionsEl || actionsEl.style.display === 'none') return;
+  actionsEl.classList.remove('sap-actions-icons-only');
+  if (actionsEl.scrollWidth > actionsEl.clientWidth + 1) {
+    actionsEl.classList.add('sap-actions-icons-only');
+  }
 }
 
 // 为某一轮回答创建附着在其下方的操作按钮（复制 / 转入对话 / 重新生成 + Token 消耗）
@@ -1599,6 +1621,7 @@ function showTurnActions() {
     turn.actionsEl.style.display = turn.completed ? '' : 'none';
     const regenBtn = turn.actionsEl.querySelector('.sap-turn-regen');
     if (regenBtn) regenBtn.style.display = (isLatest && turn.completed) ? '' : 'none';
+    fitTurnActions(turn.actionsEl);
   });
 }
 
@@ -2014,6 +2037,10 @@ function doRequest(prompt, selectedText, range) {
   currentSelectedText = selectedText;
   currentContextText = contextText;
   currentTruncated = truncated;
+
+  // 与自定义问答一致：顶部展示本次划选的原文，方便用户对照答案
+  const selectionEl = ensurePopupEl().querySelector('.sap-selection-text');
+  if (selectionEl) selectionEl.textContent = selectedText;
 
   // 预置指令首次提问保持轻量问答（不带工具）
   sendRequest({ forceNoTools: true });

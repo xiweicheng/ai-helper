@@ -180,6 +180,13 @@ export function copyAssistantMessage(messageDiv, copyBtn, event) {
 }
 
 export function showCopySuccess(copyBtn, isRichText = false) {
+  // 浮层工具条空间有限：不替换按钮内容（文案变长会把工具条挤到折行），改用 Toast + 短暂高亮反馈
+  if (copyBtn && copyBtn.classList.contains('sap-turn-copy')) {
+    copyBtn.classList.add('copied');
+    showToast(isRichText ? t('chatCopy.copiedRich') : t('chatCopy.copiedMarkdown'));
+    setTimeout(() => copyBtn.classList.remove('copied'), 2000);
+    return;
+  }
   const originalHTML = copyBtn.innerHTML;
   copyBtn.innerHTML = `
     <svg viewBox="0 0 16 16" fill="currentColor">

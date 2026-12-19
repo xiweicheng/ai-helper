@@ -37,7 +37,8 @@ import { initVersionInfo } from './version-info.js';
 import { initPanelContext } from './panel-context.js';
 import { initWorkdirBranchTag, updateWorkdirBranchTag, hideWorkdirBranchTag } from './workdir-git-tag.js';
 import logger from '../shared/logger.js';
-import { initI18n, applyI18n, subscribe, t, registerTranslations } from '../shared/i18n.js';
+import { initI18n, applyI18n, subscribe, t, registerTranslations, getLanguage } from '../shared/i18n.js';
+import { getDefaultPrompts } from '../shared/default-prompts.js';
 import { playCompletionFeedback, playFailureFeedback } from './completion-feedback.js';
 import { initProviderSelector } from './provider-selector.js';
 import { closeAllSectionSelects, sectionSelectSearchHtml } from './section-select.js';
@@ -2887,7 +2888,14 @@ document.addEventListener('DOMContentLoaded', async () => {
     if (savedModelName) {
       state.currentModel = savedModelName;
     }
-    state.customPrompts = result.customPrompts || [];
+    // 自定义指令为空时，按界面语言初始化 3 个默认指令（翻译 / 解释 / 总结）
+    const storedPrompts = Array.isArray(result.customPrompts) ? result.customPrompts : [];
+    if (storedPrompts.length === 0) {
+      state.customPrompts = getDefaultPrompts(getLanguage());
+      chrome.storage.local.set({ customPrompts: state.customPrompts });
+    } else {
+      state.customPrompts = storedPrompts;
+    }
     state.systemPrompt = result.systemPrompt || '';
     state.inputHistory = result.inputHistory || [];
     if (result.agentPlatform) {

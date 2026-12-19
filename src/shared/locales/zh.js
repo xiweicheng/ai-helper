@@ -370,9 +370,13 @@ export default {
   // 指令管理
   promptManager: {
     title: '指令管理',
-    codePlaceholder: '编码（如: code）',
-    contentPlaceholder: '指令内容',
+    codePlaceholder: '编码（如：translate）',
+    contentPlaceholder: '指令内容，如：请将以下内容翻译成英文：',
     addPrompt: '添加指令',
+    helpTooltip: '使用说明',
+    tipCode: '编码：指令的调用名称，在输入框输入 / + 编码 即可触发（如 /translate），建议使用简短英文或拼音，不含空格。',
+    tipContent: '指令内容：触发后发送给 AI 的提示词，写清楚你想让 AI 做什么即可，例如「请把以下内容翻译成英文：」。',
+    tipExample: '示例：编码 translate + 内容「请把以下内容翻译成英文：」，之后输入 /translate 选择指令，点击直接发送，Ctrl/Cmd+点击 填入输入框。',
   },
 
   // 澄清对话框

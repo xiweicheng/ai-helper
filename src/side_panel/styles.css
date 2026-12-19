@@ -10238,6 +10238,82 @@ body {
   color: var(--brand-500);
 }
 
+/* 指令管理：新手使用提示（左下角帮助图标，悬停/聚焦向上弹出） */
+.prompt-manage-help-btn {
+  position: absolute;
+  bottom: 27px;
+  left: 20px;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border: none;
+  border-radius: 50%;
+  background: none;
+  color: var(--text-tertiary);
+  cursor: pointer;
+  transition: color 0.15s, background 0.15s;
+}
+
+.prompt-manage-help-btn:hover,
+.prompt-manage-help:focus-within .prompt-manage-help-btn {
+  color: var(--brand-500);
+  background: var(--brand-soft-bg);
+}
+
+.prompt-manage-help-popup {
+  display: none;
+  position: absolute;
+  bottom: 56px;
+  left: 12px;
+  right: 12px;
+  z-index: 20;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px 12px;
+  background: var(--bg-surface);
+  border: 1px solid var(--border-default);
+  border-radius: 8px;
+  box-shadow: var(--shadow-md);
+  cursor: default;
+}
+
+/* 悬停桥接：图标与弹层之间的空隙不丢失 hover */
+.prompt-manage-help-popup::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: -16px;
+  height: 16px;
+}
+
+.prompt-manage-help:hover .prompt-manage-help-popup,
+.prompt-manage-help:focus-within .prompt-manage-help-popup {
+  display: flex;
+}
+
+.prompt-manage-tip {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--text-secondary);
+}
+
+.prompt-manage-tip-dot {
+  flex-shrink: 0;
+  width: 4px;
+  height: 4px;
+  margin-top: 7px;
+  border-radius: 50%;
+  background: var(--brand-500);
+}
+
 /* 指令管理列表项样式 */
 .prompt-manage-item {
   display: flex;
@@ -10953,7 +11029,7 @@ body {
 
 /* 自定义问答：选中的原文作为内容流的第一块，与答案共用 .sap-body 的单一滚动条 */
 .selection-answer-popup .sap-selection {
-  display: none;
+  display: block;
   margin-bottom: 10px;
   padding-bottom: 8px;
   border-bottom: 1px solid rgba(var(--overlay-rgb), 0.1);
@@ -11122,11 +11198,11 @@ body {
 /* 附着在每条回答下方的轻量操作栏：无边框 ghost 按钮，悬停才强化 */
 .selection-answer-popup .sap-turn-actions {
   display: flex;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
   align-items: center;
-  gap: 2px;
+  gap: 1px;
   margin-top: 2px;
-  margin-left: -7px;
+  margin-left: -5px;
   opacity: 0.72;
   transition: opacity 0.15s ease;
 }
@@ -11139,8 +11215,8 @@ body {
 .selection-answer-popup .sap-turn-action {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
-  padding: 4px 7px;
+  gap: 3px;
+  padding: 4px 5px;
   font-size: 11px;
   line-height: 1.4;
   border: none;
@@ -11157,8 +11233,23 @@ body {
   color: var(--text-primary);
 }
 
+.selection-answer-popup .sap-turn-copy.copied {
+  background: rgba(var(--success-rgb), 0.1);
+  color: var(--success-500);
+}
+
 .selection-answer-popup .sap-turn-action:active {
   background: rgba(var(--overlay-rgb), 0.12);
+}
+
+/* 一行放不下时（如英文文案 + 动态 Token 数字）仅显示图标，文案保留在 title / aria-label */
+.selection-answer-popup .sap-turn-actions.sap-actions-icons-only .sap-turn-action {
+  gap: 0;
+  padding: 4px 5px;
+}
+
+.selection-answer-popup .sap-turn-actions.sap-actions-icons-only .sap-turn-action-label {
+  display: none;
 }
 
 .selection-answer-popup .sap-turn-action-icon {
@@ -11187,7 +11278,8 @@ body {
 
 /* 单轮 Token 消耗标签：复用主会话 .token-usage-tag，仅微调在浮层操作条中的间距 */
 .selection-answer-popup .sap-turn-token {
-  margin-left: 2px;
+  margin-left: 0;
+  padding: 0 6px;
   flex-shrink: 0;
 }
 

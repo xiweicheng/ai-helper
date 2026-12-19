@@ -370,9 +370,13 @@ export default {
   // Instruction manager
   promptManager: {
     title: 'Instruction Manager',
-    codePlaceholder: 'Code (e.g. code)',
-    contentPlaceholder: 'Instruction content',
+    codePlaceholder: 'Code (e.g. translate)',
+    contentPlaceholder: 'Instruction content, e.g. Please translate the following into English:',
     addPrompt: 'Add Instruction',
+    helpTooltip: 'How to use',
+    tipCode: 'Code: the name used to call this instruction. Type / + code in the input box to trigger it (e.g. /translate). Short English letters or numbers without spaces are recommended.',
+    tipContent: 'Content: the prompt sent to AI when triggered. Just describe what you want AI to do, e.g. "Please translate the following into English:".',
+    tipExample: 'Example: code "translate" + content "Please translate the following into English:". Then type /translate and select it — click to send directly, Ctrl/Cmd+click to fill the input box.',
   },
 
   // Clarify dialog
