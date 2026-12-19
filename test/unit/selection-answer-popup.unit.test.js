@@ -163,6 +163,70 @@ describe('自定义问答：先输入再发送（接线守卫）', () => {
     expect(modSrc).not.toContain('currentPrompt');
   });
 
+  it('自定义问答浮层顶部展示用户选中的原文，并与答案共用单一滚动区域', () => {
+    expect(modSrc).toContain('class="sap-selection-text"');
+    expect(fnBody(modSrc, 'function openCustomAsk')).toContain('selectionEl.textContent = selectedText');
+    expect(modSrc).toContain("selLabel.textContent = t('sidePanel.popupSelectedLabel')");
+    expect(cssSrc).toContain('.selection-answer-popup.sap-custom .sap-selection');
+    // 选中内容块位于 .sap-body 内，不再单独滚动
+    const bodyStart = modSrc.indexOf('<div class="sap-body">');
+    const selStart = modSrc.indexOf('<div class="sap-selection">');
+    const answerStart = modSrc.indexOf('<div class="sap-answer">');
+    expect(bodyStart).toBeGreaterThan(-1);
+    expect(selStart).toBeGreaterThan(bodyStart);
+    expect(answerStart).toBeGreaterThan(selStart);
+    expect(modSrc).toContain("el.querySelector('.sap-answer').innerHTML");
+    expect(cssSrc).not.toMatch(/\.sap-selection-text\s*\{[^}]*overflow-y/);
+  });
+
+  it('自定义问答输入框支持输入历史记忆（↑/↓ 回填并与主输入框共享历史）', () => {
+    const body = fnBody(modSrc, 'function initAskInput');
+    expect(modSrc).toContain("import { addToInputHistory } from './input-history.js'");
+    expect(modSrc).toContain("import { resolveHistoryNav } from './input-history-nav.js'");
+    expect(body).toContain('resolveHistoryNav({');
+    expect(body).toContain('history: state.inputHistory');
+    expect(fnBody(modSrc, 'function submitQuestion')).toContain('addToInputHistory(question)');
+  });
+
+  it('自定义问答输入框支持 ESC 清空，且不连带关闭浮层', () => {
+    const body = fnBody(modSrc, 'function initAskInput');
+    expect(body).toContain("if (e.key === 'Escape')");
+    expect(body).toContain('e.stopPropagation()');
+    expect(body).toContain("input.value = ''");
+  });
+
+  it('自定义问答输入框支持 / 选择自定义提示词（仅提示词，不搬 @/$ 选择器）', () => {
+    const body = fnBody(modSrc, 'function initAskInput');
+    expect(modSrc).toContain("import { resolveActiveTrigger, replaceActiveTrigger } from './input-trigger.js'");
+    expect(modSrc).toContain('class="sap-prompt-selector"');
+    expect(body).toContain('updatePopupPromptSelector()');
+    expect(fnBody(modSrc, 'function renderPopupPromptList')).toContain('state.customPrompts');
+    expect(fnBody(modSrc, 'function renderPopupPromptList')).toContain('prompt-item');
+    expect(fnBody(modSrc, 'function applyPopupPrompt')).toContain("replaceActiveTrigger(value, caret, 'slash', prompt.content)");
+    expect(fnBody(modSrc, 'function updatePopupPromptSelector')).toContain("if (trigger && trigger.key === 'slash')");
+    expect(cssSrc).toContain('.selection-answer-popup .sap-prompt-selector.show');
+    // 选择器是悬浮弹层（绝对定位），不能占文档流把输入框往下撑
+    const promptCss = cssSrc.slice(
+      cssSrc.indexOf('.selection-answer-popup .sap-prompt-selector {'),
+      cssSrc.indexOf('.selection-answer-popup .sap-prompt-selector.show')
+    );
+    expect(promptCss).toContain('position: absolute');
+    expect(promptCss).toContain('bottom: calc(100% + 6px)');
+  });
+
+  it('自定义问答输入框：发送按钮图标化融入输入盒，并接入语音输入与全屏切换', () => {
+    expect(modSrc).toContain('class="sap-input-box"');
+    expect(modSrc).toContain('class="sap-voice-btn"');
+    expect(modSrc).not.toContain("sendBtn.textContent = t('sidePanel.popupSend')");
+    expect(modSrc).toContain("sendBtn.setAttribute('aria-label', t('sidePanel.popupSend'))");
+    expect(modSrc).toContain('bindFullscreenButton(');
+    expect(modSrc).toContain('initPopupVoice()');
+    expect(modSrc).toContain('moveVoiceBarToPopup()');
+    expect(modSrc).toContain('setVoiceTarget({');
+    expect(cssSrc).toContain('.selection-answer-popup.panel-fullscreen.show');
+    expect(cssSrc).toContain('.selection-answer-popup .sap-input-box');
+  });
+
   it('预置提问的浮层在答案出来后露出追问输入框', () => {
     const doneIdx = modSrc.indexOf("message.type === 'SIDEPANEL_POPUP_STREAM_DONE'");
     expect(doneIdx).toBeGreaterThan(-1);
@@ -181,7 +245,7 @@ describe('自定义问答：允许使用工具（接线守卫）', () => {
 
   it('开关打开时走带工具请求，预置菜单的追问同样生效', () => {
     const body = fnBody(modSrc, 'async function sendRequest');
-    expect(body).toContain('const withTools = useTools');
+    expect(body).toContain('forceNoTools ? false : useTools');
     expect(body).not.toContain('isCustomMode && useTools');
     expect(body).toContain("type: withTools ? 'SIDEPANEL_POPUP_TOOL_ASK' : 'SIDEPANEL_POPUP_ASK'");
     expect(body).toContain('payload.agentToolIds');
@@ -190,9 +254,20 @@ describe('自定义问答：允许使用工具（接线守卫）', () => {
     expect(body).toContain("t('sidePanel.popupExecuting')");
   });
 
-  it('打开自定义问答与关闭浮层时复位开关', () => {
-    expect(fnBody(modSrc, 'function openCustomAsk')).toContain('useTools = false');
-    expect(fnBody(modSrc, 'function closePopup')).toContain('useTools = false');
+  it('工具开关偏好持久化：勾选状态写入存储并在下次打开时恢复', () => {
+    expect(modSrc).toContain("const STORAGE_POPUP_USE_TOOLS = 'selectionPopupUseTools'");
+    expect(fnBody(modSrc, 'function initToolsToggle')).toContain('saveUseToolsPref(useTools)');
+    expect(fnBody(modSrc, 'export function initSelectionAnswerPopup')).toContain('loadUseToolsPref()');
+    expect(fnBody(modSrc, 'function openCustomAsk')).not.toContain('useTools = false');
+    expect(fnBody(modSrc, 'function closePopup')).not.toContain('useTools = false');
+    expect(fnBody(modSrc, 'export function openSelectionAnswerPopup')).not.toContain('useTools = false');
+  });
+
+  it('预置提示词首轮请求强制不带工具，重新生成沿用上一轮模式', () => {
+    expect(fnBody(modSrc, 'function doRequest')).toContain('sendRequest({ forceNoTools: true })');
+    const sendBody = fnBody(modSrc, 'function sendRequest');
+    expect(sendBody).toContain('forceNoTools ? false : useTools');
+    expect(sendBody).toContain('regenerate ? lastRequestWithTools');
   });
 
   it('工具模式不渲染 ReAct 流式过程，只消费浮层专用消息', () => {

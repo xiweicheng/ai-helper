@@ -1083,7 +1083,7 @@ function ensureSelectionMenuEl() {
     window.getSelection()?.removeAllRanges();
     window.hideFloatingMenu();
   });
-  // 右上角加号：直接跳到提示词管理弹窗，去新增/编辑「在划词菜单显示」的项
+  // 右上角加号：直接跳到指令管理弹窗，去新增/编辑「在划词菜单显示」的项
   const addBtn = selectionMenuEl.querySelector('.menu-add-btn');
   addBtn?.addEventListener('click', (e) => {
     e.stopPropagation();
@@ -1122,10 +1122,6 @@ function openCustomAskFromMenu(text, anchorEl) {
 }
 
 function showFloatingMenu(selection, text, mouseX = 0, mouseY = 0) {
-  if (!state.enableSelectionQuery) {
-    return;
-  }
-
   const menuPrompts = state.customPrompts.filter(p => p.enabledInMenu === true);
 
   const menuEl = ensureSelectionMenuEl();
@@ -1170,7 +1166,7 @@ function showFloatingMenu(selection, text, mouseX = 0, mouseY = 0) {
     selectionMenuItems.appendChild(item);
   });
 
-  // 自定义问答常驻菜单底部：与提示词是否配置在菜单中无关，划词功能开启即可用
+  // 自定义问答常驻菜单底部：与指令是否配置在菜单中无关，划词菜单默认始终可用
   const divider = document.createElement('div');
   divider.className = 'menu-divider';
   selectionMenuItems.appendChild(divider);
@@ -1242,10 +1238,6 @@ window.hideFloatingMenu = function() {
 // ==================== 划词问答 - 点击处理 ====================
 
 async function handleSelectionPromptClick(prompt, selectedText) {
-  if (!state.enableSelectionQuery) {
-    return;
-  }
-
   window.hideFloatingMenu();
 
   if (state.isGenerating) {
@@ -2797,10 +2789,6 @@ document.addEventListener('DOMContentLoaded', async () => {
     if (!isInSelectionScope(e.target)) return;
     state.lastMouseX = e.clientX;
     state.lastMouseY = e.clientY;
-
-    if (!state.enableSelectionQuery) {
-      return;
-    }
 
     setTimeout(() => {
       const selection = window.getSelection();

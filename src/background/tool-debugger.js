@@ -21,8 +21,10 @@ registerTranslations('zh', {
     unknownNetworkMode: '不支持的 networkMode: {mode}（合法值：start/collect/stop）',
     unknownEmulateTarget: '不支持的 emulateTarget: {target}（合法值：ua/viewport/geolocation/timezone/colorScheme/reset）',
     noTab: '未找到可调试的标签页',
-    attachSuccess: '已附着到标签页 {tabId}，调试会话已开启。\n注意：该标签页顶部会显示"扩展程序正在调试此浏览器"提示条，调试结束后请调用 action=detach 关闭；空闲 2 分钟也会自动脱离。受限页面（chrome://、扩展商店等）无法调试。',
+    attachSuccess: '已附着到标签页 {tabId}，调试会话已开启。\n注意：调试期间 Chrome 会在窗口顶部显示"扩展程序正在调试此浏览器"提示条，调试结束后请调用 action=detach 关闭；空闲 2 分钟或任务结束也会自动脱离。受限页面（chrome://、扩展商店等）无法调试。',
     attachReused: '标签页 {tabId} 的调试会话已存在，直接复用。',
+    attachTargetInfo: '目标页面: {title} ({url})',
+    attachReplaced: '已自动脱离之前调试的标签页: {tabIds}（同一时间只保留一个调试会话）。',
     detachSuccess: '已脱离标签页 {tabId}，调试会话关闭，提示条已消除。',
     notAttached: '调试会话不存在或已结束（可能用户取消了调试、打开了 DevTools 或页面已关闭）。请先调用 action=attach 重新附着。',
     restrictedPage: '无法调试受限页面（{url}）。chrome://、扩展商店、PDF 阅读器等浏览器内部页面不允许调试，请切换到普通网页。',
@@ -81,8 +83,10 @@ registerTranslations('en', {
     unknownNetworkMode: 'Unsupported networkMode: {mode} (expected start/collect/stop)',
     unknownEmulateTarget: 'Unsupported emulateTarget: {target} (expected ua/viewport/geolocation/timezone/colorScheme/reset)',
     noTab: 'No debuggable tab found',
-    attachSuccess: 'Attached to tab {tabId}, debugger session started.\nNote: a yellow "extension is debugging this browser" infobar appears on the tab until action=detach is called; it also auto-detaches after 2 minutes idle. Restricted pages (chrome://, extension stores, etc.) cannot be debugged.',
+    attachSuccess: 'Attached to tab {tabId}, debugger session started.\nNote: while debugging, Chrome shows a yellow "extension is debugging this browser" bar at the top of the window until action=detach is called; it also auto-detaches after 2 minutes idle or when the task ends. Restricted pages (chrome://, extension stores, etc.) cannot be debugged.',
     attachReused: 'A debugger session for tab {tabId} already exists, reusing it.',
+    attachTargetInfo: 'Target page: {title} ({url})',
+    attachReplaced: 'Auto-detached previously debugged tab(s): {tabIds} (only one debugger session is kept at a time).',
     detachSuccess: 'Detached from tab {tabId}; session closed and infobar removed.',
     notAttached: 'Debugger session does not exist or has ended (the user may have canceled it, DevTools took over, or the tab closed). Call action=attach again first.',
     restrictedPage: 'Cannot debug a restricted page ({url}). Browser internal pages such as chrome://, extension stores and the PDF viewer are not debuggable. Switch to a normal web page.',
@@ -209,10 +213,17 @@ const DEEP_QUERY_HELPER = `
 
 // ───────────────────────── action 实现 ─────────────────────────
 
-async function handleAttach(args, tabId) {
+async function handleAttach(args, tabId, sessionId = null) {
   try {
-    const { reused } = await dbgAttach(tabId);
-    return makeResult(true, t(reused ? 'toolDebugger.attachReused' : 'toolDebugger.attachSuccess', { tabId }), { tool_call_id: args.__toolCallId });
+    const { reused, url, title, detachedTabIds = [] } = await dbgAttach(tabId, sessionId);
+    let content = t(reused ? 'toolDebugger.attachReused' : 'toolDebugger.attachSuccess', { tabId });
+    if (url) {
+      content += `\n${t('toolDebugger.attachTargetInfo', { title: title || '(untitled)', url })}`;
+    }
+    if (detachedTabIds.length > 0) {
+      content += `\n${t('toolDebugger.attachReplaced', { tabIds: detachedTabIds.join(', ') })}`;
+    }
+    return makeResult(true, content, { tool_call_id: args.__toolCallId });
   } catch (e) {
     if (e instanceof RestrictedPageError) {
       return makeResult(false, t('toolDebugger.restrictedPage', { url: e.url }), { tool_call_id: args.__toolCallId });
@@ -647,7 +658,7 @@ export async function executeDebugPage(args, toolCallId, sessionId = null) {
   }
 
   switch (action) {
-    case 'attach': return handleAttach(callArgs, tabId);
+    case 'attach': return handleAttach(callArgs, tabId, sessionId);
     case 'detach': return handleDetach(callArgs, tabId);
     case 'evaluate': return handleEvaluate(callArgs, tabId);
     case 'input': return handleInput(callArgs, tabId);

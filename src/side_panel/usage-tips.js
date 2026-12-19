@@ -40,8 +40,8 @@ const TIPS = [
   {
     id: 'slash',
     scene: 'plugin',
-    zh: '输入「/」唤起快捷提示，用方向键选择提示词、技能或 MCP，回车直接套用。',
-    en: 'Type "/" to open quick prompts, pick a prompt, skill, or MCP with arrow keys and press Enter.',
+    zh: '输入「/」唤起快捷指令，用方向键选择指令、技能或 MCP，回车直接套用。',
+    en: 'Type "/" to open quick instructions, pick an instruction, skill, or MCP with arrow keys and press Enter.',
   },
   {
     id: 'at-page',
@@ -196,8 +196,8 @@ const TIPS = [
   {
     id: 'custom-prompt',
     scene: 'plugin',
-    zh: '把常用指令存成自定义提示词，下次用「/」一键调用。',
-    en: 'Save frequent instructions as custom prompts and recall them with "/" next time.',
+    zh: '把常用指令存成自定义指令，下次用「/」一键调用。',
+    en: 'Save frequent instructions as custom instructions and recall them with "/" next time.',
   },
   {
     id: 'kb-ingest',

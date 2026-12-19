@@ -16,7 +16,7 @@ export const AI_TOOLS = [
         properties: {
           question: { type: 'string' },
           options: { type: 'array', items: { type: 'string' } },
-          recommendedOption: { type: 'integer' },
+          recommendedOption: { type: 'integer', description: '0-based index of the recommended option in options' },
           allowCustomInput: { type: 'boolean' },
           allowAdditionalInfo: { type: 'boolean' }
         },
@@ -130,6 +130,7 @@ export const AI_TOOLS = [
     category: 'ai_collaboration',
     execution: 'background',
     parallelizable: false,
+    parallelizableActions: ['list'],
     requiresConfirmation: false,
     confirmationActions: ['delete'],
     type: 'function',
@@ -159,6 +160,7 @@ export const AI_TOOLS = [
     category: 'ai_collaboration',
     execution: 'background',
     parallelizable: false,
+    parallelizableActions: ['list'],
     requiresConfirmation: false,
     confirmationActions: ['delete'],
     type: 'function',

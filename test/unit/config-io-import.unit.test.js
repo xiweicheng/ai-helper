@@ -9,6 +9,7 @@ vi.mock('../../src/options/config-manager.js', () => ({
 vi.mock('../../src/options/toolbar-config.js', () => ({
   loadToolbarTools: () => Promise.resolve(),
   loadBlockedDomainsUI: () => {},
+  renderToolbarToolsList: () => {},
 }));
 
 import { confirmImport } from '../../src/options/config-io.js';

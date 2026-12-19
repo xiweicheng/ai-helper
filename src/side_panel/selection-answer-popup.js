@@ -9,6 +9,28 @@ import { formatMessageContent } from './markdown-render.js';
 import { isFullscreenActive, closeMessageFullscreen } from './message-fullscreen.js';
 import { escapeHtml, showToast, getApiParams } from './utils.js';
 import { isEphemeralSessionId } from '../shared/session-id.js';
+import { addToInputHistory } from './input-history.js';
+import { resolveHistoryNav } from './input-history-nav.js';
+import { resolveActiveTrigger, replaceActiveTrigger } from './input-trigger.js';
+import {
+  toggleVoiceInput,
+  handleVoiceEscape,
+  isVoiceRecording,
+  isVoiceArmed,
+  refreshVoiceGating,
+  onVoiceArmedChange,
+  onVoiceIdle,
+  setVoiceTarget,
+  restoreVoiceTarget,
+  abortVoiceInput,
+  notifyVoiceInputEdited,
+} from './voice-input.js';
+import {
+  bindFullscreenButton,
+  syncFullscreenButton,
+  exitPanelFullscreen,
+  isPanelFullscreen,
+} from './panel-fullscreen.js';
 
 // 浮层自有文案：模块自注册，保证独立可测（不依赖 index.js 的注册时机）
 registerTranslations('zh', {
@@ -35,6 +57,9 @@ registerTranslations('zh', {
     popupUseTools: '允许使用工具',
     popupUseToolsHint: '开启后由 AI 调用工具完成任务，浮层只显示执行中与最终结果',
     popupExecuting: '执行中...',
+    popupSelectedLabel: '选中内容',
+    popupPromptHint: '方向键切换 · Enter发送 · Ctrl+Enter带入文本框',
+    popupPromptEmpty: '暂无匹配的指令',
   },
 });
 
@@ -62,17 +87,22 @@ registerTranslations('en', {
     popupUseTools: 'Allow tools',
     popupUseToolsHint: 'Let the AI call tools. Only the running state and final result are shown.',
     popupExecuting: 'Running...',
+    popupSelectedLabel: 'Selected text',
+    popupPromptHint: 'Arrow keys to switch · Enter to send · Ctrl+Enter to insert',
+    popupPromptEmpty: 'No matching instructions',
   },
 });
 
 // 上下文 token 预算（超出时以选中点为中心截断）
 const CONTEXT_TOKEN_BUDGET = 1500;
+// 「允许使用工具」开关偏好的持久化 key
+const STORAGE_POPUP_USE_TOOLS = 'selectionPopupUseTools';
 
 // 浮层单例 DOM + 状态
 let popupEl = null;
 let currentSessionId = null;
 let currentResult = '';
-// 当前问题文案：预置提示词取其 content，自定义问答取用户输入。两种模式共用一条请求链路。
+// 当前问题文案：预置指令取其 content，自定义问答取用户输入。两种模式共用一条请求链路。
 let currentQuestion = '';
 // 自定义问答模式：打开时先展示输入框，用户输入后才发请求
 let isCustomMode = false;
@@ -89,6 +119,19 @@ let pendingUserContent = '';
 let popupHistory = [];
 // 历史条数上限（user/assistant 成对追加，偶数裁剪不会拆散问答对）
 const POPUP_HISTORY_LIMIT = 8;
+// 输入历史浏览下标（-1 表示未在浏览历史）；与主输入框共用 state.inputHistory
+let inputHistoryIndex = -1;
+// / 自定义指令选择器的过滤结果与当前选中下标
+let popupPromptResults = [];
+let popupPromptIndex = -1;
+// 语音输入是否由浮层发起（用于归还录音条与输入目标）
+let popupVoiceOwned = false;
+// 录音条被临时搬进浮层前的原位置（关闭/结束时归位）
+let voiceBarHome = null;
+// 上一轮请求实际是否带工具（重新生成沿用同一模式，避免持久化开关改变首轮预置提问语义）
+let lastRequestWithTools = false;
+// 用户是否已在本次面板生命周期内手动改过工具开关（避免异步偏好加载覆盖用户选择）
+let useToolsPrefDirty = false;
 
 // ==================== 上下文提取 ====================
 
@@ -185,11 +228,18 @@ function ensurePopupEl() {
     <div class="sap-header">
       <span class="sap-title"></span>
       <div class="sap-header-actions">
+        <button class="sap-fs-btn" type="button"></button>
         <button class="sap-lock" title=""></button>
         <button class="sap-close" title="">&times;</button>
       </div>
     </div>
-    <div class="sap-body"></div>
+    <div class="sap-body">
+      <div class="sap-selection">
+        <div class="sap-selection-label"></div>
+        <div class="sap-selection-text"></div>
+      </div>
+      <div class="sap-answer"></div>
+    </div>
     <div class="sap-tools-row">
       <label class="sap-tools">
         <input type="checkbox" class="sap-tools-checkbox" />
@@ -197,8 +247,21 @@ function ensurePopupEl() {
       </label>
     </div>
     <div class="sap-input-area">
-      <textarea class="sap-input" rows="1"></textarea>
-      <button class="sap-send" type="button"></button>
+      <div class="sap-prompt-selector">
+        <div class="sap-prompt-header"></div>
+        <div class="sap-prompt-list"></div>
+      </div>
+      <div class="sap-input-box">
+        <textarea class="sap-input" rows="1"></textarea>
+        <div class="sap-input-actions">
+          <button class="sap-voice-btn" type="button" style="display:none;" aria-pressed="false">
+            <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><path d="M12 19v3"/></svg>
+          </button>
+          <button class="sap-send" type="button">
+            <svg viewBox="0 0 24 24" width="17" height="17" fill="currentColor"><path d="M12 4l-1.41 1.41L16.17 11H4v2h12.17l-5.58 5.59L12 20l8-8-8-8z"/></svg>
+          </button>
+        </div>
+      </div>
     </div>
     <div class="sap-actions">
       <button class="sap-btn sap-copy"></button>
@@ -220,6 +283,14 @@ function ensurePopupEl() {
   initAskInput();
   // 工具开关：仅自定义模式可见，控制本轮是否带工具执行
   initToolsToggle();
+  // 浮层内语音输入（复用主输入框的语音链路，录音期间临时接管目标）
+  initPopupVoice();
+  // 全屏切换：右上角按钮 + 双击标题栏（与其它侧边浮层同一套语义）
+  bindFullscreenButton(
+    popupEl.querySelector('.sap-fs-btn'),
+    popupEl,
+    { headerEl: popupEl.querySelector('.sap-header') }
+  );
   // 重新生成（复用已提取的上下文，因为选区在打开时已被清除）
   popupEl.querySelector('.sap-regen').addEventListener('click', () => {
     if (currentQuestion && currentSelectedText) {
@@ -233,7 +304,172 @@ function ensurePopupEl() {
   return popupEl;
 }
 
-// ==================== 自定义提问输入 ====================
+// ==================== 自定义提问输入 / 指令选择器 ====================
+
+function hidePopupPromptSelector() {
+  popupPromptResults = [];
+  popupPromptIndex = -1;
+  if (!popupEl) return;
+  const selector = popupEl.querySelector('.sap-prompt-selector');
+  const list = popupEl.querySelector('.sap-prompt-list');
+  if (selector) selector.classList.remove('show');
+  if (list) list.innerHTML = '';
+}
+
+function selectPopupPromptIndex(nextIndex) {
+  popupPromptIndex = nextIndex;
+  const list = popupEl?.querySelector('.sap-prompt-list');
+  if (!list) return;
+  list.querySelectorAll('.prompt-item').forEach((item, index) => {
+    const selected = index === popupPromptIndex;
+    item.classList.toggle('selected', selected);
+    if (selected) item.scrollIntoView({ block: 'nearest' });
+  });
+}
+
+// 渲染 / 触发的自定义指令列表（仅指令，不含 @/$ 选择器）
+function renderPopupPromptList(filterText = '') {
+  const selector = popupEl?.querySelector('.sap-prompt-selector');
+  const list = popupEl?.querySelector('.sap-prompt-list');
+  const header = popupEl?.querySelector('.sap-prompt-header');
+  if (!selector || !list) return;
+
+  const filterLower = filterText.toLowerCase();
+  const prompts = (state.customPrompts || []).filter((prompt) => {
+    if (!filterLower) return true;
+    return (prompt.code || '').toLowerCase().includes(filterLower)
+      || (prompt.content || '').toLowerCase().includes(filterLower);
+  });
+  popupPromptResults = prompts;
+  popupPromptIndex = prompts.length ? 0 : -1;
+  if (header) header.textContent = t('sidePanel.popupPromptHint');
+
+  if (prompts.length === 0) {
+    list.innerHTML = `<div class="prompt-empty">${escapeHtml(t('sidePanel.popupPromptEmpty'))}</div>`;
+  } else {
+    list.innerHTML = prompts.map((prompt, index) => `
+      <div class="prompt-item ${index === 0 ? 'selected' : ''}" data-index="${index}">
+        <span class="prompt-item-index">${index + 1}</span>
+        <span class="prompt-item-content">${escapeHtml(prompt.content)}</span>
+        <span class="prompt-item-code">/${escapeHtml(prompt.code || '')}</span>
+      </div>
+    `).join('');
+    list.querySelectorAll('.prompt-item').forEach((item) => {
+      // 保持输入框焦点，避免 mousedown 触发 blur 提前收起列表
+      item.addEventListener('mousedown', (e) => e.preventDefault());
+      item.addEventListener('click', (e) => {
+        const prompt = popupPromptResults[Number(item.dataset.index)];
+        if (prompt) applyPopupPrompt(prompt, { send: !(e.ctrlKey || e.metaKey) });
+      });
+    });
+  }
+  selector.classList.add('show');
+}
+
+function updatePopupPromptSelector() {
+  const input = popupEl?.querySelector('.sap-input');
+  if (!input) return;
+  const trigger = resolveActiveTrigger({ value: input.value, caret: input.selectionStart });
+  if (trigger && trigger.key === 'slash') {
+    renderPopupPromptList(trigger.filterText);
+  } else {
+    hidePopupPromptSelector();
+  }
+}
+
+// 把 /code 触发 token 替换为指令正文，再按需发送（与主输入框选择器行为一致）
+function applyPopupPrompt(prompt, { send = false } = {}) {
+  const input = popupEl?.querySelector('.sap-input');
+  if (!input) return;
+  const value = input.value;
+  const caret = input.selectionStart ?? value.length;
+  const replaced = replaceActiveTrigger(value, caret, 'slash', prompt.content) || {
+    value: value.substring(0, caret) + prompt.content + value.substring(caret),
+    caret: caret + prompt.content.length,
+  };
+  input.value = replaced.value;
+  hidePopupPromptSelector();
+  inputHistoryIndex = -1;
+  autoResizeInput();
+  updateSendState();
+
+  if (send && !isStreaming) {
+    submitQuestion();
+    return;
+  }
+  input.focus();
+  input.selectionStart = input.selectionEnd = replaced.caret;
+}
+
+// ==================== 浮层内语音输入 ====================
+
+// 录音条是主输入框的单例节点：浮层发起录音期间临时搬进浮层，结束后原样归位（保留已绑定的取消/完成按钮）
+function moveVoiceBarToPopup() {
+  const bar = document.getElementById('voiceRecorderBar');
+  const area = popupEl?.querySelector('.sap-input-area');
+  if (!bar || !area || voiceBarHome) return;
+  voiceBarHome = { parent: bar.parentElement, nextSibling: bar.nextSibling };
+  // 放进输入区容器内做绝对定位悬浮层，不占文档流、不把输入框往下顶
+  area.insertBefore(bar, area.firstChild);
+}
+
+function restoreVoiceBar() {
+  const bar = document.getElementById('voiceRecorderBar');
+  const home = voiceBarHome;
+  voiceBarHome = null;
+  if (!bar || !home || !home.parent || !home.parent.isConnected) return;
+  if (home.nextSibling && home.nextSibling.parentElement === home.parent) {
+    home.parent.insertBefore(bar, home.nextSibling);
+  } else {
+    home.parent.appendChild(bar);
+  }
+}
+
+function updatePopupVoiceButton(armed = isVoiceArmed()) {
+  const btn = popupEl?.querySelector('.sap-voice-btn');
+  if (!btn) return;
+  btn.style.display = armed ? '' : 'none';
+  if (!armed || popupVoiceOwned) return;
+  // 未录音时 tooltip 跟随主 🎤（含快捷键提示）；录音中的文案由 voice-input 模块按状态写
+  const mainBtn = document.getElementById('voiceInputBtn');
+  const label = mainBtn?.getAttribute('aria-label') || t('voice.start');
+  btn.title = mainBtn?.title || label;
+  btn.setAttribute('aria-label', label);
+}
+
+// 归还录音条与输入目标，浮层语音回到待命态
+function restorePopupVoiceState() {
+  if (!popupEl) return;
+  popupVoiceOwned = false;
+  restoreVoiceBar();
+  restoreVoiceTarget();
+  updatePopupVoiceButton(isVoiceArmed());
+  updateSendState();
+}
+
+function initPopupVoice() {
+  const btn = popupEl?.querySelector('.sap-voice-btn');
+  if (!btn) return;
+  btn.addEventListener('click', async (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    // 主输入框正在录音时不抢占
+    if (!popupVoiceOwned && isVoiceRecording()) return;
+    if (!popupVoiceOwned) {
+      moveVoiceBarToPopup();
+      setVoiceTarget({
+        input: popupEl.querySelector('.sap-input'),
+        btn,
+        adjustInputHeight: autoResizeInput,
+      });
+      popupVoiceOwned = true;
+    }
+    await toggleVoiceInput();
+    // 未 armed / 启动失败直接回到 idle：立即归还目标，避免按钮与录音条悬挂
+    if (popupVoiceOwned && !isVoiceRecording()) restorePopupVoiceState();
+  });
+  updatePopupVoiceButton(isVoiceArmed());
+}
 
 // 输入区：中文输入法组词时按 Enter 选词不能误发送，用 composition 状态兜底
 function initAskInput() {
@@ -247,24 +483,130 @@ function initAskInput() {
     updateSendState();
   });
   input.addEventListener('input', () => {
+    inputHistoryIndex = -1;
+    // 仅浮层发起录音时同步手改；主输入框录音中不能把浮层的编辑误记到主草稿上
+    if (popupVoiceOwned) notifyVoiceInputEdited();
     autoResizeInput();
     updateSendState();
+    updatePopupPromptSelector();
   });
   input.addEventListener('keydown', (e) => {
+    const selector = popupEl?.querySelector('.sap-prompt-selector');
+    const selectorOpen = !!selector && selector.classList.contains('show');
+
+    // Esc：录音中优先取消录音并回滚草稿（与主输入框一致），不误清空输入框
+    if (e.key === 'Escape' && handleVoiceEscape()) {
+      e.preventDefault();
+      e.stopPropagation();
+      return;
+    }
+
+    // / 指令选择器打开时：上下键切换，Enter 发送，Ctrl/Cmd+Enter 带入文本框，Esc 只关列表
+    if (selectorOpen) {
+      const count = popupPromptResults.length;
+      if (e.key === 'ArrowDown' && count > 0) {
+        e.preventDefault();
+        selectPopupPromptIndex((popupPromptIndex + 1) % count);
+        return;
+      }
+      if (e.key === 'ArrowUp' && count > 0) {
+        e.preventDefault();
+        selectPopupPromptIndex(popupPromptIndex <= 0 ? count - 1 : popupPromptIndex - 1);
+        return;
+      }
+      if (e.key === 'Enter' && !e.shiftKey && !(composing || e.isComposing) && popupPromptIndex >= 0) {
+        e.preventDefault();
+        const prompt = popupPromptResults[popupPromptIndex];
+        if (prompt) applyPopupPrompt(prompt, { send: !(e.ctrlKey || e.metaKey) });
+        return;
+      }
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        e.stopPropagation();
+        hidePopupPromptSelector();
+        return;
+      }
+    }
+
+    // Esc 清空输入内容；输入框已空时不拦截，交给浮层的 Esc 关闭逻辑
+    if (e.key === 'Escape') {
+      if (input.value) {
+        e.preventDefault();
+        e.stopPropagation();
+        input.value = '';
+        inputHistoryIndex = -1;
+        hidePopupPromptSelector();
+        autoResizeInput();
+        updateSendState();
+      }
+      return;
+    }
+
+    // 上下键翻输入历史：与主输入框共用 state.inputHistory 及同一套边界判定
+    if (!selectorOpen && (e.key === 'ArrowUp' || e.key === 'ArrowDown')) {
+      const nav = resolveHistoryNav({
+        key: e.key,
+        value: input.value,
+        caret: input.selectionStart,
+        history: state.inputHistory,
+        index: inputHistoryIndex,
+      });
+      if (nav.handled) {
+        e.preventDefault();
+        inputHistoryIndex = nav.index;
+        input.value = nav.value;
+        autoResizeInput();
+        updateSendState();
+        input.setSelectionRange(nav.value.length, nav.value.length);
+        updatePopupPromptSelector();
+        return;
+      }
+    }
+
     if (e.key !== 'Enter' || e.shiftKey) return;
     if (composing || e.isComposing) return;
     e.preventDefault();
     submitQuestion();
   });
   sendBtn.addEventListener('click', submitQuestion);
+  // 点击输入区/选择器以外的地方时收起指令列表
+  popupEl.addEventListener('mousedown', (e) => {
+    if (e.target.closest?.('.sap-input, .sap-prompt-selector')) return;
+    hidePopupPromptSelector();
+  });
 }
 
-// 工具开关：勾选后本轮自定义问答走带工具的 ReAct 执行
+// 读取已保存的工具开关偏好，下次打开浮层仍保持上次勾选状态
+function loadUseToolsPref() {
+  try {
+    chrome.storage.local.get([STORAGE_POPUP_USE_TOOLS]).then((stored) => {
+      if (useToolsPrefDirty) return;
+      if (!stored || stored[STORAGE_POPUP_USE_TOOLS] === undefined) return;
+      useTools = !!stored[STORAGE_POPUP_USE_TOOLS];
+      const checkbox = popupEl?.querySelector('.sap-tools-checkbox');
+      if (checkbox) checkbox.checked = useTools;
+    }).catch(() => {});
+  } catch {
+    // 扩展上下文失效或测试环境无 chrome.storage 时忽略
+  }
+}
+
+function saveUseToolsPref(value) {
+  try {
+    chrome.storage.local.set({ [STORAGE_POPUP_USE_TOOLS]: value }).catch(() => {});
+  } catch {
+    // 忽略
+  }
+}
+
+// 工具开关：勾选后本轮自定义问答走带工具的 ReAct 执行；勾选状态持久化
 function initToolsToggle() {
   const checkbox = popupEl?.querySelector('.sap-tools-checkbox');
   if (!checkbox) return;
   checkbox.addEventListener('change', () => {
+    useToolsPrefDirty = true;
     useTools = checkbox.checked;
+    saveUseToolsPref(useTools);
   });
 }
 
@@ -300,6 +642,15 @@ function submitQuestion() {
   if (!question) return;
   input.value = '';
   autoResizeInput();
+  // 写入共享输入历史，供本次及下次 ↑/↓ 回填
+  addToInputHistory(question);
+  inputHistoryIndex = -1;
+  hidePopupPromptSelector();
+  // 录音中直接发送：先收尾浮层语音，避免录音条与输入目标悬挂
+  if (popupVoiceOwned && isVoiceRecording()) {
+    abortVoiceInput();
+    restorePopupVoiceState();
+  }
   currentQuestion = question;
   sendRequest();
 }
@@ -338,8 +689,8 @@ function applyPopupLabels() {
   regenBtn.textContent = t('sidePanel.popupRegenerate');
   regenBtn.title = t('sidePanel.popupRegenerate');
   const sendBtn = popupEl.querySelector('.sap-send');
-  sendBtn.textContent = t('sidePanel.popupSend');
   sendBtn.title = t('sidePanel.popupSendHint');
+  sendBtn.setAttribute('aria-label', t('sidePanel.popupSend'));
   const toolsLabel = popupEl.querySelector('.sap-tools-label');
   if (toolsLabel) {
     toolsLabel.textContent = t('sidePanel.popupUseTools');
@@ -347,6 +698,10 @@ function applyPopupLabels() {
   }
   const toolsCheckbox = popupEl.querySelector('.sap-tools-checkbox');
   if (toolsCheckbox) toolsCheckbox.checked = useTools;
+  const selLabel = popupEl.querySelector('.sap-selection-label');
+  if (selLabel) selLabel.textContent = t('sidePanel.popupSelectedLabel');
+  syncFullscreenButton(popupEl.querySelector('.sap-fs-btn'), isPanelFullscreen(popupEl));
+  updatePopupVoiceButton(isVoiceArmed());
   syncInputPlaceholder();
   updateSendState();
   updateLockUI();
@@ -395,11 +750,13 @@ function showPopup(title, loadingText) {
   const el = ensurePopupEl();
   applyPopupLabels();
   el.querySelector('.sap-title').textContent = title || t('sidePanel.popupTitle');
-  el.querySelector('.sap-body').innerHTML = `<div class="sap-loading">${escapeHtml(loadingText || t('sidePanel.popupLoading'))}</div>`;
+  // 只替换答案区，保留同处滚动流里的选中内容块
+  el.querySelector('.sap-answer').innerHTML = `<div class="sap-loading">${escapeHtml(loadingText || t('sidePanel.popupLoading'))}</div>`;
   // 新一轮问答：结果区与操作区回到初始态（自定义模式下操作区随结果出现）
   el.classList.remove('has-result');
   el.classList.add('show');
-  el.style.display = 'block';
+  // 不写内联 display，交给 .show / .panel-fullscreen.show 决定 block 或 flex
+  el.style.display = '';
   updateSendState();
 }
 
@@ -409,16 +766,17 @@ function isPopupVisible() {
 
 function updatePopupContent(html, scrollToEnd = true) {
   const body = popupEl?.querySelector('.sap-body');
-  if (!body) return;
-  body.innerHTML = `<div class="sap-content markdown-body">${html}</div>`;
+  const answer = popupEl?.querySelector('.sap-answer');
+  if (!body || !answer) return;
+  answer.innerHTML = `<div class="sap-content markdown-body">${html}</div>`;
   if (scrollToEnd) body.scrollTop = body.scrollHeight;
   popupEl.classList.add('has-result');
 }
 
 function showPopupError(msg) {
-  const body = popupEl?.querySelector('.sap-body');
-  if (!body) return;
-  body.innerHTML = `<div class="sap-error">${escapeHtml(msg)}</div>`;
+  const answer = popupEl?.querySelector('.sap-answer');
+  if (!answer) return;
+  answer.innerHTML = `<div class="sap-error">${escapeHtml(msg)}</div>`;
 }
 
 function closePopup() {
@@ -427,6 +785,13 @@ function closePopup() {
     chrome.runtime.sendMessage({ type: 'CANCEL_REACT', sessionId: currentSessionId }).catch(() => {});
   }
   if (popupEl) {
+    // 关闭前收尾浮层发起的语音，并归还录音条 / 输入目标 / 退出全屏
+    if (popupVoiceOwned) {
+      if (isVoiceRecording()) abortVoiceInput();
+      restorePopupVoiceState();
+    }
+    exitPanelFullscreen(popupEl);
+    syncFullscreenButton(popupEl.querySelector('.sap-fs-btn'), isPanelFullscreen(popupEl));
     popupEl.classList.remove('show');
     popupEl.style.display = 'none';
     const input = popupEl.querySelector('.sap-input');
@@ -443,7 +808,8 @@ function closePopup() {
   isCustomMode = false;
   isStreaming = false;
   isLocked = false;
-  useTools = false;
+  inputHistoryIndex = -1;
+  hidePopupPromptSelector();
   resetPopupHistory();
 }
 
@@ -471,6 +837,8 @@ function handleOutsidePointerDown(e) {
 // Esc 关闭：与点击外部同语义，锁定时不响应
 function handleEscapeKey(e) {
   if (e.key !== 'Escape') return;
+  // 已被更早的处理者消费（如语音录音中 Esc 取消录音）时不再关闭浮层
+  if (e.defaultPrevented) return;
   if (!isPopupVisible() || isLocked) return;
   // 有其他模态弹窗压在上面时不响应，避免把等待用户作答的任务取消掉
   if (isModalOverlayOpen()) return;
@@ -484,8 +852,9 @@ function initDrag(handle) {
   let startX, startY, origTop, origLeft;
 
   handle.addEventListener('mousedown', (e) => {
-    // 标题栏上的锁定/关闭按钮不参与拖拽
-    if (e.target.closest('.sap-close, .sap-lock')) return;
+    // 标题栏上的按钮不参与拖拽；全屏铺满视口时也不拖
+    if (e.target.closest('button')) return;
+    if (isPanelFullscreen(popupEl)) return;
     dragging = true;
     startX = e.clientX;
     startY = e.clientY;
@@ -575,7 +944,7 @@ function handleTransferToChat() {
 
 // ==================== 请求发送 ====================
 
-// 预置提示词：直接带着问题发请求
+// 预置指令：直接带着问题发请求
 function doRequest(prompt, selectedText, range) {
   const { context: contextText, truncated } = extractSelectionContext(range, selectedText);
 
@@ -584,7 +953,8 @@ function doRequest(prompt, selectedText, range) {
   currentContextText = contextText;
   currentTruncated = truncated;
 
-  sendRequest();
+  // 预置指令首次提问保持轻量问答（不带工具）
+  sendRequest({ forceNoTools: true });
 }
 
 // 自定义问答：先打开输入框，用户输入后再发请求
@@ -597,12 +967,16 @@ function openCustomAsk(selectedText, range) {
   currentTruncated = truncated;
   currentResult = '';
   isStreaming = false;
-  useTools = false;
+  inputHistoryIndex = -1;
+  hidePopupPromptSelector();
   resetPopupHistory();
 
   const el = ensurePopupEl();
   el.querySelector('.sap-title').textContent = t('sidePanel.popupCustomTitle');
-  el.querySelector('.sap-body').innerHTML = '';
+  // 顶部展示本次划选的原文，方便用户对照提问（与答案同处一个滚动区域）
+  const selectionEl = el.querySelector('.sap-selection-text');
+  if (selectionEl) selectionEl.textContent = selectedText;
+  el.querySelector('.sap-answer').innerHTML = '';
   // 重置输入框：清掉上一次残留的内联高度/滚动状态，避免打开时就是一条线或带滚动条
   const input = el.querySelector('.sap-input');
   if (input) {
@@ -613,7 +987,7 @@ function openCustomAsk(selectedText, range) {
   // 还没提问：结果区与操作区都收起，只留输入框
   el.classList.remove('has-result');
   el.classList.add('sap-custom', 'show-input', 'show');
-  el.style.display = 'block';
+  el.style.display = '';
   applyPopupLabels();
   focusInput();
 }
@@ -635,13 +1009,14 @@ function resetPopupHistory() {
 }
 
 // 用已存快照（问题/选中/上下文）发起一次请求；重新生成、追问复用同一份上下文
-async function sendRequest({ regenerate = false } = {}) {
+async function sendRequest({ regenerate = false, forceNoTools = false } = {}) {
   currentResult = '';
   isStreaming = true;
 
-  // 工具开关对追问同样生效：预置提示词的首次提问保持原来的轻量问答，
-  // 答案出来后的追问可以按用户勾选决定是否带工具。
-  const withTools = useTools;
+  // 工具开关对追问同样生效：预置指令的首次提问保持原来的轻量问答，
+  // 答案出来后的追问可以按用户勾选决定是否带工具；重新生成沿用上一轮模式。
+  const withTools = regenerate ? lastRequestWithTools : (forceNoTools ? false : useTools);
+  lastRequestWithTools = withTools;
   showPopup(
     isCustomMode ? t('sidePanel.popupCustomTitle') : currentQuestion,
     withTools ? t('sidePanel.popupExecuting') : null
@@ -750,6 +1125,17 @@ function ensureStreamListener() {
  */
 export function initSelectionAnswerPopup() {
   ensureStreamListener();
+  loadUseToolsPref();
+  // 浮层语音：门控变化同步 🎤 显隐；录音回到空闲后归还录音条与输入目标
+  onVoiceArmedChange((armed) => { updatePopupVoiceButton(armed); });
+  onVoiceIdle(() => { if (popupVoiceOwned) restorePopupVoiceState(); });
+  // 语音草稿是程序化写入（不派发 input），靠专用信号刷新发送按钮与高度
+  document.addEventListener('voice-draft-written', () => {
+    if (!isPopupVisible()) return;
+    autoResizeInput();
+    updateSendState();
+  });
+  refreshVoiceGating().catch(() => {});
   document.addEventListener('mousedown', handleOutsidePointerDown);
   document.addEventListener('keydown', handleEscapeKey);
   // 面板关闭/刷新会销毁浮层：仍在跑的旁支任务没有可接收结果的 UI，
@@ -766,7 +1152,7 @@ export function initSelectionAnswerPopup() {
 
 /**
  * 打开浮层解答（由划词菜单项点击触发）
- * @param {Object} prompt - 提示词对象 { content, code, ... }
+ * @param {Object} prompt - 指令对象 { content, code, ... }
  * @param {string} selectedText - 选中的文本
  * @param {number} mouseX - 鼠标 x 坐标（视口坐标，用于定位浮层）
  * @param {number} mouseY - 鼠标 y 坐标
@@ -780,7 +1166,8 @@ export function openSelectionAnswerPopup(prompt, selectedText, mouseX, mouseY, r
   // 新打开重置锁定态（先于 showPopup，applyPopupLabels 会刷出图标）
   isLocked = false;
   isCustomMode = false;
-  useTools = false;
+  inputHistoryIndex = -1;
+  hidePopupPromptSelector();
   // 新的选区是新的对话：不继承上一次浮层的问答历史
   resetPopupHistory();
   popupEl.classList.remove('sap-custom', 'show-input', 'has-result');

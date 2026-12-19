@@ -6,6 +6,7 @@ export const AGENT_TOOLS = [
     category: 'local_agent',
     execution: 'background',
     parallelizable: false,
+    parallelizableActions: ['read', 'list', 'trash_list'],
     requiresConfirmation: false,
     confirmationActions: ['delete'],
     type: 'function',
@@ -108,6 +109,7 @@ export const AGENT_TOOLS = [
     category: 'ai_collaboration',
     execution: 'background',
     parallelizable: false,
+    parallelizableActions: ['list'],
     requiresConfirmation: false,
     type: 'function',
     function: {

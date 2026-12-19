@@ -341,7 +341,8 @@ describe('P1-5/P1-6/P1-7/P1-8/P2-10 接线守卫', () => {
     expect(REACT_LOOP_SRC).toMatch(/const tcGroups = \[\]/);
     expect(REACT_LOOP_SRC).toMatch(/group\.parallel && group\.calls\.length > 1/);
     expect(REACT_LOOP_SRC).toMatch(/toolMessages\.sort/);
-    expect(REACT_LOOP_SRC).not.toMatch(/allParallelizable/); // 全有或全无路径已替换
+    // 全有或全无路径已替换（注意用词边界，避免误匹配 isToolCallParallelizable 标识符）
+    expect(REACT_LOOP_SRC).not.toMatch(/\ballParallelizable\b/);
   });
   test('工具级反思 LLM 队列已移除，改为规则内联', () => {
     expect(REACT_LOOP_SRC).not.toMatch(/pendingReflections/);

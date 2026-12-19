@@ -148,6 +148,12 @@ const st = {
   deviceFellBack: false,
 };
 
+// 主输入框的默认目标：划词浮层等外部输入框临时借用语音能力时，
+// 通过 setVoiceTarget 切走 input/btn/adjustInputHeight，录音回到空闲后再归还
+let mainTarget = null;
+const armedListeners = new Set();
+const idleListeners = new Set();
+
 // ==================== 小工具 ====================
 
 function s(input) {
@@ -284,6 +290,8 @@ async function refreshGating() {
   if (st.btn) {
     st.btn.style.display = st.armed ? '' : 'none';
   }
+  // 外部入口（如划词浮层的 🎤）需要跟着门控显示/隐藏
+  armedListeners.forEach((cb) => { try { cb(st.armed); } catch { /* 忽略 */ } });
   if (!st.armed && st.phase !== 'idle') {
     cancelRecording({ rollback: true });
   }
@@ -748,7 +756,14 @@ function stopCapture() {
  */
 function resetToIdle() {
   if (st.finishWaitTimer) { clearTimeout(st.finishWaitTimer); st.finishWaitTimer = null; }
+  const wasActive = st.phase !== 'idle';
   st.phase = 'idle';
+  if (wasActive && idleListeners.size > 0) {
+    // 延后一个微任务：先让本次收尾里的按钮态/录音条更新走完，再由外部入口归还输入目标
+    Promise.resolve().then(() => {
+      idleListeners.forEach((cb) => { try { cb(); } catch { /* 忽略 */ } });
+    });
+  }
 }
 
 function startTimer() {
@@ -1121,6 +1136,59 @@ export function abortVoiceInput() {
   return cancelRecording({ rollback: false });
 }
 
+// ==================== 外部输入框接入（划词浮层等） ====================
+
+/** 当前是否满足语音门控（依赖 / 模型 / 总开关三者全真） */
+export function isVoiceArmed() {
+  return st.armed;
+}
+
+/** 手动刷新门控（供外部入口在打开时同步按钮可见性） */
+export function refreshVoiceGating() {
+  return refreshGating();
+}
+
+export function onVoiceArmedChange(cb) {
+  if (typeof cb !== 'function') return () => {};
+  armedListeners.add(cb);
+  return () => armedListeners.delete(cb);
+}
+
+/** 录音回到空闲（完成 / 取消 / 失败）后通知，调用方在此归还输入目标与录音条 */
+export function onVoiceIdle(cb) {
+  if (typeof cb !== 'function') return () => {};
+  idleListeners.add(cb);
+  return () => idleListeners.delete(cb);
+}
+
+/**
+ * 把录音目标切到外部输入框（按钮 / 输入框 / 高度回调）；只在空闲时调用
+ * @param {{input?: HTMLElement, btn?: HTMLElement, adjustInputHeight?: Function}} target
+ */
+export function setVoiceTarget(target = {}) {
+  if (!mainTarget) return false;
+  st.input = target.input || mainTarget.input;
+  st.btn = target.btn || mainTarget.btn;
+  st.adjustInputHeight = typeof target.adjustInputHeight === 'function'
+    ? target.adjustInputHeight
+    : mainTarget.adjustInputHeight;
+  return true;
+}
+
+/** 归还主输入框目标，并按门控恢复主 🎤 可见性 */
+export function restoreVoiceTarget() {
+  if (!mainTarget) return;
+  st.input = mainTarget.input;
+  st.btn = mainTarget.btn;
+  st.adjustInputHeight = mainTarget.adjustInputHeight;
+  if (mainTarget.btn) mainTarget.btn.style.display = st.armed ? '' : 'none';
+}
+
+/** 外部输入框在录音期间被用户手改：同步给句表，避免草稿刷新覆盖用户文字 */
+export function notifyVoiceInputEdited() {
+  if (st.phase === 'recording' || st.phase === 'finalizing') markDirty();
+}
+
 // ==================== 一次性 pending 标记 ====================
 
 async function consumePendingStart() {
@@ -1222,6 +1290,7 @@ export async function initVoiceInput(opts = {}) {
   st.statusEl = document.getElementById('voiceStatusText');
   st.permBtn = document.getElementById('voicePermBtn');
   st.adjustInputHeight = typeof opts.adjustInputHeight === 'function' ? opts.adjustInputHeight : null;
+  mainTarget = { input: st.input, btn: st.btn, adjustInputHeight: st.adjustInputHeight };
 
   if (!st.input || !st.btn) {
     logger.debug('[Voice] input or button missing, skip init');

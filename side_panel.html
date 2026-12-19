@@ -655,10 +655,10 @@
           <button class="input-add-btn" id="inputAddBtn" type="button" data-i18n-title="input.addMenuTitle" title="添加内容" aria-expanded="false"><span class="input-add-icon">+</span></button>
           <div class="input-add-menu" id="inputAddMenu" style="display:none;">
             <div class="input-add-nav">
-            <!-- 选择器直达组①（/ 弹窗）：提示词 / 技能 / MCP；点击直接打开弹窗并定位对应 Tab -->
+            <!-- 选择器直达组①（/ 弹窗）：指令 / 技能 / MCP；点击直接打开弹窗并定位对应 Tab -->
             <button class="input-add-item" id="promptTriggerBtn" type="button">
               <svg viewBox="0 0 1024 1024" width="16" height="16" fill="currentColor"><path d="M274.090667 107.861333l43.235555 116.792889 116.792889 43.235556-116.792889 43.235555-43.235555 116.736-43.235556-116.792889-116.736-43.235555 116.736-43.235556 43.235556-116.736zM717.937778 532.138667l51.825778 140.117333 140.117333 51.882667-140.117333 51.882666-51.882667 140.117334-51.825778-140.117334-140.174222-51.882666 140.174222-51.882667 51.825778-140.117333zM699.278222 190.350222a36.977778 36.977778 0 1 0-64.056889-36.977778L219.192889 873.927111a36.977778 36.977778 0 1 0 64.056889 36.977778l416.028444-720.554667z"/></svg>
-              <span class="add-item-label" data-i18n="input.addMenuPrompt">提示词</span>
+              <span class="add-item-label" data-i18n="input.addMenuPrompt">指令</span>
               <svg class="add-item-chevron" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 18l6-6-6-6"/></svg>
             </button>
             <button class="input-add-item" id="addMenuSkillBtn" type="button" style="display:none;">
@@ -945,11 +945,11 @@
     <div class="skill-indicator" id="skillIndicator" style="display: none;"></div>
     <div class="image-preview-bar" id="imagePreviewBar" style="display:none;"></div>
     <div class="file-preview-bar" id="filePreviewBar" style="display:none;"></div>
-    <!-- 提示词选择器 -->
+    <!-- 指令选择器 -->
     <div class="prompt-selector" id="promptSelector" style="display: none;">
       <div class="prompt-dropdown" id="promptDropdown">
         <div class="prompt-dropdown-tabs" id="promptDropdownTabs">
-          <button class="prompt-tab active" data-tab="prompts" data-i18n="promptSelector.prompts">提示词</button>
+          <button class="prompt-tab active" data-tab="prompts" data-i18n="promptSelector.prompts">指令</button>
           <button class="prompt-tab" data-tab="skills" id="skillsTab" style="display: none;" data-i18n="promptSelector.skills">技能</button>
           <button class="prompt-tab" data-tab="mcp" id="mcpTab" style="display: none;">MCP</button>
           <div class="prompt-merged-title" id="promptMergedTitle" data-i18n="promptSelector.mergedTitle">聚合搜索</div>
@@ -1054,7 +1054,7 @@
   <div class="modal-overlay" id="deleteConfirmModal" style="z-index: 10100;">
     <div class="modal-container">
       <div class="modal-title" data-i18n="chat.confirmDeletePromptTitle">确认删除</div>
-      <div class="modal-message" id="deleteConfirmMessage" data-i18n="chat.confirmDeletePromptMessage">确定要删除这个提示词吗？</div>
+      <div class="modal-message" id="deleteConfirmMessage" data-i18n="chat.confirmDeletePromptMessage">确定要删除这个指令吗？</div>
       <div class="modal-actions">
         <button class="modal-btn cancel" id="deleteCancelBtn" data-i18n="common.cancel">取消</button>
         <button class="modal-btn confirm" id="deleteConfirmBtn" data-i18n="common.delete">删除</button>
@@ -1062,7 +1062,7 @@
     </div>
   </div>
   
-  <!-- 提示词校验错误模态框 -->
+  <!-- 指令校验错误模态框 -->
   <div class="modal-overlay" id="promptErrorModal" style="z-index: 10100;">
     <div class="modal-container">
       <div class="modal-title" data-i18n="promptDialog.title">提示</div>
@@ -1073,22 +1073,22 @@
     </div>
   </div>
   
-  <!-- 提示词管理模态框 -->
+  <!-- 指令管理模态框 -->
   <div class="modal-overlay" id="promptManageModal" style="z-index: 10002;">
     <div class="modal-container" style="max-width: 600px;">
       <button class="prompt-modal-close" id="promptModalCloseBtn" data-i18n-title="common.close" title="关闭">×</button>
-      <div class="modal-title" data-i18n="promptManager.title">提示词管理</div>
+      <div class="modal-title" data-i18n="promptManager.title">指令管理</div>
       <div style="max-height: 300px; overflow-y: auto; margin-bottom: 16px;">
         <div id="promptManageList"></div>
       </div>
       <div style="margin-bottom: 16px;">
         <input type="text" id="editPromptIndex" placeholder="" style="display: none;">
         <input type="text" id="newPromptCode" data-i18n-placeholder="promptManager.codePlaceholder" placeholder="编码（如: code）" style="width: 100%; padding: 8px; margin-bottom: 8px; border: 1px solid var(--border-default); border-radius: 6px; font-size: 13px;">
-        <textarea id="newPromptContent" data-i18n-placeholder="promptManager.contentPlaceholder" placeholder="提示词内容" rows="3" style="width: 100%; padding: 8px; border: 1px solid var(--border-default); border-radius: 6px; font-size: 13px; resize: vertical; font-family: inherit;"></textarea>
+        <textarea id="newPromptContent" data-i18n-placeholder="promptManager.contentPlaceholder" placeholder="指令内容" rows="3" style="width: 100%; padding: 8px; border: 1px solid var(--border-default); border-radius: 6px; font-size: 13px; resize: vertical; font-family: inherit;"></textarea>
       </div>
       <div class="modal-actions">
         <button class="modal-btn cancel" id="promptManageCancelBtn" data-i18n="common.cancel">取消</button>
-        <button class="modal-btn confirm" id="promptManageAddBtn" style="background: var(--brand-gradient);" data-i18n="promptManager.addPrompt">添加提示词</button>
+        <button class="modal-btn confirm" id="promptManageAddBtn" style="background: var(--brand-gradient);" data-i18n="promptManager.addPrompt">添加指令</button>
       </div>
     </div>
   </div>

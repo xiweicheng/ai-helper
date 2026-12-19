@@ -1502,7 +1502,7 @@ body {
   text-overflow: ellipsis;
   text-align: right;
 }
-/* 双行项（提示词/网页/技能/MCP/知识库/助手/代理）：标题整行 + 副文本第二行，避免长副文本把标题挤到一个字 */
+/* 双行项（指令/网页/技能/MCP/知识库/助手/代理）：标题整行 + 副文本第二行，避免长副文本把标题挤到一个字 */
 .input-add-panel-list .input-add-panel-item.input-add-panel-item-two-line {
   flex-direction: column;
   align-items: stretch;
@@ -1513,7 +1513,7 @@ body {
 .input-add-panel-item-two-line .input-add-panel-item-sub {
   width: 100%;
 }
-/* 标题行内嵌图标（提示词 SVG / 网页 favicon 或 🌐）：inline 上下文行内对齐 */
+/* 标题行内嵌图标（指令 SVG / 网页 favicon 或 🌐）：inline 上下文行内对齐 */
 .input-add-panel-item-inline-icon,
 .input-add-panel-item-title .favicon-img {
   display: inline-block;
@@ -9157,7 +9157,7 @@ body {
   justify-content: flex-start;
 }
 
-/* 提示词选择器样式 - 绝对定位脱离文档流，避免弹出时引起布局抖动 */
+/* 指令选择器样式 - 绝对定位脱离文档流，避免弹出时引起布局抖动 */
 .prompt-selector {
   position: absolute;
   bottom: 0;
@@ -9641,7 +9641,7 @@ body {
   color: var(--brand-500);
 }
 
-/* 提示词/技能 Tab 栏 */
+/* 指令/技能 Tab 栏 */
 .prompt-dropdown-tabs {
   position: sticky;
   top: 0;
@@ -10174,7 +10174,7 @@ body {
   color: var(--brand-500);
 }
 
-/* 提示词管理列表项样式 */
+/* 指令管理列表项样式 */
 .prompt-manage-item {
   display: flex;
   justify-content: space-between;
@@ -10628,7 +10628,7 @@ body {
   color: var(--brand-violet-600);
 }
 
-/* 自定义问答入口：与提示词项用分隔线区隔，文案带编辑图标 */
+/* 自定义问答入口：与指令项用分隔线区隔，文案带编辑图标 */
 .selection-floating-menu .menu-divider {
   height: 1px;
   margin: 4px 10px;
@@ -10675,6 +10675,31 @@ body {
   display: block;
 }
 
+/* 浮层全屏：铺满侧边栏视口，内容区撑满并保持单一滚动条。
+   内联 top/left 是定位弹窗用的，全屏时用 !important 的 inset 压掉，退出全屏后自动恢复原位 */
+.selection-answer-popup.panel-fullscreen {
+  inset: 8px !important;
+  width: auto !important;
+  max-width: none !important;
+  max-height: none !important;
+  z-index: 10009;
+}
+
+.selection-answer-popup.panel-fullscreen.show {
+  display: flex;
+  flex-direction: column;
+}
+
+.selection-answer-popup.panel-fullscreen .sap-header {
+  cursor: default;
+}
+
+.selection-answer-popup.panel-fullscreen .sap-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  max-height: none;
+}
+
 .selection-answer-popup .sap-header {
   display: flex;
   align-items: center;
@@ -10703,7 +10728,8 @@ body {
   flex-shrink: 0;
 }
 
-.selection-answer-popup .sap-lock {
+.selection-answer-popup .sap-lock,
+.selection-answer-popup .sap-fs-btn {
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -10718,12 +10744,15 @@ body {
   transition: all 0.15s ease;
 }
 
-.selection-answer-popup .sap-lock svg {
+.selection-answer-popup .sap-lock svg,
+.selection-answer-popup .sap-fs-btn svg {
   width: 12px;
   height: 12px;
+  display: block;
 }
 
-.selection-answer-popup .sap-lock:hover {
+.selection-answer-popup .sap-lock:hover,
+.selection-answer-popup .sap-fs-btn:hover {
   background: rgba(var(--overlay-rgb), 0.08);
   color: var(--text-primary);
 }
@@ -10748,6 +10777,34 @@ body {
 
 .selection-answer-popup .sap-close:hover {
   color: var(--text-primary);
+}
+
+/* 自定义问答：选中的原文作为内容流的第一块，与答案共用 .sap-body 的单一滚动条 */
+.selection-answer-popup .sap-selection {
+  display: none;
+  margin-bottom: 10px;
+  padding-bottom: 8px;
+  border-bottom: 1px solid rgba(var(--overlay-rgb), 0.1);
+}
+
+.selection-answer-popup.sap-custom .sap-selection {
+  display: block;
+}
+
+.selection-answer-popup .sap-selection-label {
+  margin-bottom: 4px;
+  font-size: 11px;
+  color: var(--text-tertiary);
+}
+
+.selection-answer-popup .sap-selection-text {
+  padding-left: 8px;
+  border-left: 2px solid rgba(var(--brand-violet-rgb), 0.4);
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--text-secondary);
+  white-space: pre-wrap;
+  word-break: break-word;
 }
 
 .selection-answer-popup .sap-body {
@@ -10801,8 +10858,44 @@ body {
   cursor: pointer;
 }
 
+/* 自定义问答输入框的 / 自定义指令选择器：悬浮在输入区上方的弹层，不占文档流、不把输入框顶下去 */
+.selection-answer-popup .sap-prompt-selector {
+  display: none;
+  position: absolute;
+  left: 8px;
+  right: 8px;
+  bottom: calc(100% + 6px);
+  z-index: 3;
+  background: var(--bg-surface);
+  border: 1px solid rgba(var(--overlay-rgb), 0.12);
+  border-radius: 10px;
+  box-shadow:
+    0 10px 30px rgba(var(--overlay-rgb), 0.16),
+    0 1px 3px rgba(var(--overlay-rgb), 0.12);
+  overflow: hidden;
+}
+
+.selection-answer-popup .sap-prompt-selector.show {
+  display: block;
+}
+
+.selection-answer-popup .sap-prompt-header {
+  padding: 5px 12px;
+  font-size: 11px;
+  color: var(--text-tertiary);
+  background: var(--bg-subtle);
+  border-bottom: 1px solid var(--border-subtle);
+  user-select: none;
+}
+
+.selection-answer-popup .sap-prompt-list {
+  max-height: 160px;
+  overflow-y: auto;
+}
+
 /* 自定义提问/连续追问输入区：默认收起，.show-input 时展开 */
 .selection-answer-popup .sap-input-area {
+  position: relative;
   display: none;
   align-items: flex-end;
   gap: 8px;
@@ -10814,25 +10907,41 @@ body {
   display: flex;
 }
 
+/* 一体化输入盒：textarea 与右侧图标按钮（语音 / 发送）融合在同一容器内 */
+.selection-answer-popup .sap-input-box {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: flex-end;
+  gap: 4px;
+  padding: 3px 4px 3px 8px;
+  background: rgba(var(--overlay-rgb), 0.04);
+  border: 1px solid rgba(var(--overlay-rgb), 0.15);
+  border-radius: 8px;
+  transition: border-color 0.15s ease;
+}
+
+.selection-answer-popup .sap-input-box:focus-within {
+  border-color: rgba(var(--brand-violet-rgb), 0.5);
+}
+
 .selection-answer-popup .sap-input {
   flex: 1;
   min-width: 0;
-  min-height: 32px;
+  min-height: 26px;
   max-height: 96px;
-  padding: 6px 8px;
+  padding: 4px 0;
   font-family: inherit;
   font-size: 13px;
-  line-height: 1.5;
+  line-height: 1.45;
   color: var(--text-primary);
-  background: rgba(var(--overlay-rgb), 0.04);
-  border: 1px solid rgba(var(--overlay-rgb), 0.15);
-  border-radius: 6px;
+  background: transparent;
+  border: none;
   /* 单行时不出现竖向滚动条；超过 max-height 后由 JS 切到 auto */
   overflow-y: hidden;
   scrollbar-width: none;
   resize: none;
   outline: none;
-  transition: border-color 0.15s ease;
 }
 
 .selection-answer-popup .sap-input::-webkit-scrollbar {
@@ -10840,40 +10949,85 @@ body {
   height: 0;
 }
 
-.selection-answer-popup .sap-input:focus {
-  border-color: rgba(var(--brand-violet-rgb), 0.5);
-}
-
 .selection-answer-popup .sap-input::placeholder {
   color: var(--text-tertiary);
 }
 
-.selection-answer-popup .sap-send {
+.selection-answer-popup .sap-input-actions {
+  display: flex;
+  align-items: center;
+  gap: 2px;
   flex-shrink: 0;
-  padding: 6px 12px;
-  font-size: 12px;
-  border: 1px solid rgba(var(--brand-violet-rgb), 0.35);
+  padding-bottom: 1px;
+}
+
+.selection-answer-popup .sap-voice-btn,
+.selection-answer-popup .sap-send {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border: none;
   border-radius: 6px;
-  background: rgba(var(--brand-violet-rgb), 0.12);
-  color: var(--brand-violet-600);
+  background: transparent;
   cursor: pointer;
-  transition: all 0.15s ease;
+  transition: background 0.15s ease, color 0.15s ease, opacity 0.15s ease;
+}
+
+.selection-answer-popup .sap-voice-btn svg,
+.selection-answer-popup .sap-send svg {
+  display: block;
+}
+
+.selection-answer-popup .sap-voice-btn {
+  color: var(--text-tertiary);
+}
+
+.selection-answer-popup .sap-voice-btn:hover {
+  background: rgba(var(--overlay-rgb), 0.1);
+  color: var(--text-primary);
+}
+
+/* 录音中：与主输入框 🎤 同款品牌色脉冲 */
+.selection-answer-popup .sap-voice-btn.recording {
+  background: var(--brand-gradient);
+  color: var(--text-on-brand);
+  box-shadow: 0 2px 8px rgba(var(--brand-rgb), 0.35);
+  animation: voice-btn-pulse 1.6s ease-in-out infinite;
+}
+
+.selection-answer-popup .sap-send {
+  color: var(--brand-violet-600);
+  background: rgba(var(--brand-violet-rgb), 0.12);
 }
 
 .selection-answer-popup .sap-send:hover:not(:disabled) {
-  background: rgba(var(--brand-violet-rgb), 0.2);
+  background: rgba(var(--brand-violet-rgb), 0.22);
 }
 
 .selection-answer-popup .sap-send:disabled {
-  opacity: 0.5;
+  opacity: 0.4;
+  background: transparent;
   cursor: not-allowed;
 }
 
-/* 自定义模式还没出结果：结果区空着就收起，操作区等结果出现再显示 */
-.selection-answer-popup.sap-custom .sap-body:empty {
-  display: none;
+/* 浮层发起的语音：录音条悬浮在输入区上方（临时遮挡后方内容），不占文档流、不顶动输入框 */
+.selection-answer-popup .sap-input-area > .voice-recorder-bar {
+  position: absolute;
+  left: 8px;
+  right: 8px;
+  bottom: calc(100% + 6px);
+  z-index: 4;
+  margin: 0;
+  background: var(--bg-surface);
+  box-shadow:
+    0 10px 30px rgba(var(--overlay-rgb), 0.16),
+    0 1px 3px rgba(var(--overlay-rgb), 0.12);
 }
 
+/* 自定义模式还没出结果：操作区等结果出现再显示 */
 .selection-answer-popup.sap-custom:not(.has-result) .sap-actions {
   display: none;
 }
@@ -21150,6 +21304,7 @@ body.voice-recording-active .input-container {
 /* 动效克制：尊重系统「减少动态效果」偏好 */
 @media (prefers-reduced-motion: reduce) {
   .voice-input-btn.recording,
+  .selection-answer-popup .sap-voice-btn.recording,
   body.voice-recording-active .input-container {
     animation: none;
   }

@@ -287,7 +287,7 @@ export default {
     confirmClearTitle: 'Confirm Clear',
     confirmClearMessage: 'Are you sure you want to clear all conversation history?',
     confirmDeletePromptTitle: 'Confirm Delete',
-    confirmDeletePromptMessage: 'Are you sure you want to delete this prompt?',
+    confirmDeletePromptMessage: 'Are you sure you want to delete this instruction?',
     requestFailed: 'Request failed: {message}',
     networkError: 'Network error, please check your connection and try again',
     timeoutError: 'Request timeout: {message}',
@@ -367,12 +367,12 @@ export default {
     title: 'Notice',
   },
 
-  // Prompt manager
+  // Instruction manager
   promptManager: {
-    title: 'Prompt Manager',
+    title: 'Instruction Manager',
     codePlaceholder: 'Code (e.g. code)',
-    contentPlaceholder: 'Prompt content',
-    addPrompt: 'Add Prompt',
+    contentPlaceholder: 'Instruction content',
+    addPrompt: 'Add Instruction',
   },
 
   // Clarify dialog
@@ -573,8 +573,8 @@ export default {
 
   // Input area
   input: {
-    atHint: 'Prompts (click) / Pages (Ctrl/Cmd+click)',
-    placeholder: "Type '/' for prompts, '@' to switch assistant/page, '$' to pick workspace file, '↑↓' for history, Esc to clear",
+    atHint: 'Instructions (click) / Pages (Ctrl/Cmd+click)',
+    placeholder: "Type '/' for instructions, '@' to switch assistant/page, '$' to pick workspace file, '↑↓' for history, Esc to clear",
     send: 'Send',
     clearSelection: 'Clear selected content',
     pageLabel: '🌐 Page',
@@ -588,7 +588,7 @@ export default {
     screenshot: 'Capture current page',
     uploadFile: 'Upload file (PDF/Word/Excel/Text)',
     addMenuTitle: 'Add content',
-    addMenuPrompt: 'Prompts',
+    addMenuPrompt: 'Instructions',
     addMenuScreenshot: 'Screenshot',
     addMenuScreenshotFull: 'Full page capture',
     addMenuScreenshotFullDesc: 'Capture the current visible page',
@@ -616,9 +616,9 @@ export default {
     manage: 'Manage provider profiles',
   },
 
-  // Prompt/Agent selector
+  // Instruction/Agent selector
   promptSelector: {
-    prompts: 'Prompts',
+    prompts: 'Instructions',
     skills: 'Skills',
     pages: 'Pages',
     agents: 'Assistants',

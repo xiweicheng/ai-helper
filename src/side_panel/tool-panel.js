@@ -4,7 +4,7 @@ import { showToast, escapeHtml, escapeAttr } from './utils.js';
 import { saveCurrentSession } from './session-manager.js';
 import logger from '../shared/logger.js';
 import { t, registerTranslations } from '../shared/i18n.js';
-import { isWebSearchEnabled } from '../shared/web-search-config.js';
+import { isWebSearchAvailable } from '../shared/web-search-config.js';
 
 registerTranslations('zh', {
   toolPanel: {
@@ -177,8 +177,8 @@ chrome.storage.onChanged.addListener((changes, area) => {
     needsRefresh = true;
   }
   if (changes.webSearchConfig) {
-    globalWebSearchEnabled = isWebSearchEnabled(changes.webSearchConfig.newValue);
-    logger.debug('[SidePanel] WebSearch 配置变更, enabled:', globalWebSearchEnabled);
+    globalWebSearchAvailable = isWebSearchAvailable(changes.webSearchConfig.newValue);
+    logger.debug('[SidePanel] WebSearch 配置变更, available:', globalWebSearchAvailable);
     needsRefresh = true;
   }
 
@@ -216,14 +216,14 @@ loadRagToolsFromStorage().then(() => updateToolsToggleState());
 let globalMcpEnabled = false;
 let globalSkillsEnabled = true;
 let globalVisionEnabled = false;
-let globalWebSearchEnabled = false;
+let globalWebSearchAvailable = false;
 
 // 加载全局开关初始状态
 chrome.storage.local.get(['mcpEnabled', 'skillsEnabled', 'enableImageInput', 'webSearchConfig'], (result) => {
   globalMcpEnabled = result.mcpEnabled === true;
   globalSkillsEnabled = result.skillsEnabled !== false;
   globalVisionEnabled = result.enableImageInput === true;
-  globalWebSearchEnabled = isWebSearchEnabled(result.webSearchConfig);
+  globalWebSearchAvailable = isWebSearchAvailable(result.webSearchConfig);
   updateToolsToggleState();
 });
 
@@ -255,8 +255,8 @@ function getAgentFilteredTools() {
   if (!globalVisionEnabled) {
     filtered = filtered.filter(t => t.id !== 'read_image');
   }
-  // WebSearch 总开关关闭时，从工具列表/工具配置中隐藏（同时 background 也不下发）
-  if (!globalWebSearchEnabled) {
+  // WebSearch 总开关关闭或供应商未配置完整时，从工具列表/工具配置中隐藏（与 background 下发门控同口径）
+  if (!globalWebSearchAvailable) {
     filtered = filtered.filter(t => t.id !== 'web_search');
   }
   return filtered;

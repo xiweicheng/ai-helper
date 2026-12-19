@@ -52,6 +52,7 @@ export const MEDIA_TOOLS = [
     category: 'media_output',
     execution: 'background',
     parallelizable: false,
+    parallelizableActions: ['list', 'status'],
     requiresConfirmation: false,
     confirmationActions: ['start'],
     type: 'function',

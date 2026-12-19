@@ -80,3 +80,13 @@ export function isWebSearchConfigured(raw) {
   if (def.needsEndpoint && !cfg.endpoint) return false;
   return true;
 }
+
+/**
+ * WebSearch 是否可以生效：总开关开启且供应商配置完整
+ * 用于侧栏工具列表/助手工具目录的显示门控（与 background 下发条件同口径）。
+ * raw 可为存储配置（apiKey 为密文，仅判非空，无需解码）。
+ */
+export function isWebSearchAvailable(raw) {
+  const cfg = normalizeWebSearchConfig(raw);
+  return cfg.enabled === true && isWebSearchConfigured(cfg);
+}

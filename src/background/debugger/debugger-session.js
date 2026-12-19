@@ -33,6 +33,8 @@ function createConsoleState() {
 // {
 //   attached: boolean,
 //   idleTimer: number|null,
+//   lastActivityAt: number,   // 最近一次命令/事件时间，用于真实空闲判定
+//   ownerSessionId: string|null, // 创建该调试会话的对话会话 ID，任务结束按属主清理
 //   network: {
 //     recording: boolean,
 //     filter: string,
@@ -98,11 +100,38 @@ function sendCommand(tabId, method, params = {}) {
 function bumpIdleTimer(tabId) {
   const session = getSession(tabId);
   if (!session) return;
+  session.lastActivityAt = Date.now();
   if (session.idleTimer) clearTimeout(session.idleTimer);
-  session.idleTimer = setTimeout(() => {
+  const checkIdle = () => {
+    const current = getSession(tabId);
+    if (!current?.attached) return;
+    const elapsed = Date.now() - (current.lastActivityAt || 0);
+    if (elapsed < IDLE_DETACH_MS) {
+      current.idleTimer = setTimeout(checkIdle, IDLE_DETACH_MS - elapsed);
+      return;
+    }
+    current.idleTimer = null;
     logger.debug(`[Debugger] idle timeout, auto-detaching tab ${tabId}`);
     detach(tabId, 'idle_timeout').catch(() => {});
-  }, IDLE_DETACH_MS);
+  };
+  session.idleTimer = setTimeout(checkIdle, IDLE_DETACH_MS);
+}
+
+/**
+ * 空闲检查（由 keepalive alarm 唤醒时调用）：
+ * 只读取 lastActivityAt 判断真实空闲，绝不重置计时，否则保活闹钟会把
+ * 2 分钟自动脱离无限续命。
+ */
+function checkIdleSessions() {
+  const now = Date.now();
+  for (const [tabId, session] of [...sessions.entries()]) {
+    if (!session?.attached) continue;
+    const elapsed = now - (session.lastActivityAt || 0);
+    if (elapsed >= IDLE_DETACH_MS) {
+      logger.debug(`[Debugger] idle timeout (alarm), auto-detaching tab ${tabId}`);
+      detach(tabId, 'idle_timeout').catch(() => {});
+    }
+  }
 }
 
 function clearIdleTimer(session) {
@@ -231,12 +260,10 @@ function bindListeners() {
   chrome.debugger.onDetach.addListener(onDebuggerDetach);
   listenersBound = true;
 
-  // SW 被 alarm 唤醒时刷新所有存活会话的计时
+  // SW 被 alarm 唤醒时检查真实空闲时长；超时则自动脱离（不刷新活动时间）
   chrome.alarms.onAlarm.addListener((alarm) => {
     if (alarm.name !== KEEPALIVE_ALARM) return;
-    for (const tabId of sessions.keys()) {
-      if (getSession(tabId)?.attached) bumpIdleTimer(tabId);
-    }
+    checkIdleSessions();
   });
 }
 
@@ -253,17 +280,27 @@ function bindTabCloseListener() {
  * @param {number} tabId
  * @returns {Promise<{tabId:number, reused:boolean}>}
  */
-export async function attach(tabId) {
+export async function attach(tabId, ownerSessionId = null) {
   const existing = getSession(tabId);
   if (existing?.attached) {
+    if (ownerSessionId) existing.ownerSessionId = ownerSessionId;
     bumpIdleTimer(tabId);
-    return { tabId, reused: true };
+    const tabInfo = await chrome.tabs.get(tabId).catch(() => null);
+    return { tabId, reused: true, url: tabInfo?.url || '', title: tabInfo?.title || '', detachedTabIds: [] };
   }
 
   // 受限页面预检
   const tab = await chrome.tabs.get(tabId).catch(() => null);
   if (!tab) throw new Error(`Tab ${tabId} does not exist or is not accessible`);
   if (isRestrictedUrl(tab.url || '')) throw new RestrictedPageError(tab.url || '');
+
+  // 单调试会话约束：附着新标签页前先脱离其它标签页的旧会话
+  const detachedTabIds = [];
+  for (const [otherTabId, otherSession] of [...sessions.entries()]) {
+    if (otherTabId === tabId || !otherSession?.attached) continue;
+    await detach(otherTabId, 'single_session').catch(() => {});
+    detachedTabIds.push(otherTabId);
+  }
 
   bindListeners();
   bindTabCloseListener();
@@ -303,6 +340,8 @@ export async function attach(tabId) {
   sessions.set(tabId, {
     attached: true,
     idleTimer: null,
+    lastActivityAt: Date.now(),
+    ownerSessionId: ownerSessionId || null,
     network: createNetworkState(),
     console: createConsoleState(),
   });
@@ -323,7 +362,7 @@ export async function attach(tabId) {
   bumpIdleTimer(tabId);
   refreshKeepaliveAlarm();
   logger.debug(`[Debugger] attached to tab ${tabId}`);
-  return { tabId, reused: false };
+  return { tabId, reused: false, url: tab.url || '', title: tab.title || '', detachedTabIds };
 }
 
 /**
@@ -365,6 +404,21 @@ export async function detach(tabId, reason = 'manual') {
 
 export function isAttached(tabId) {
   return !!getSession(tabId)?.attached;
+}
+
+/**
+ * 按归属会话清理调试会话（任务结束自动调用）
+ * @param {string} ownerSessionId
+ * @param {string} reason
+ */
+export async function detachSessionsByOwner(ownerSessionId, reason = 'task_end') {
+  if (!ownerSessionId) return;
+  const ownedTabIds = [];
+  for (const [tabId, session] of sessions.entries()) {
+    if (session?.attached && session.ownerSessionId === ownerSessionId) ownedTabIds.push(tabId);
+  }
+  if (ownedTabIds.length === 0) return;
+  await Promise.allSettled(ownedTabIds.map(tabId => detach(tabId, reason)));
 }
 
 /**

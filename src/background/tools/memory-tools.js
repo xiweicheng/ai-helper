@@ -8,6 +8,7 @@ export const MEMORY_TOOLS = [
     category: 'local_agent',
     execution: 'background',
     parallelizable: false,
+    parallelizableActions: ['recall'],
     requiresConfirmation: false,
     type: 'function',
     function: {

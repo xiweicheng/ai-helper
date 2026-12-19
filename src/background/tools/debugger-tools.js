@@ -5,8 +5,8 @@
 // 普通点击/输入/内容提取应优先使用 interact_element、page_content 等常规工具，
 // 本工具仅覆盖 content script 无法实现的场景（原生输入、网络抓包、最早时机执行 JS 等）。
 
-export const DEBUG_SCREENSHOT_DESC_ANALYZE = 'screenshot: capture viewport, full page, or a single element (by selector); screenshotMode defaults to analyze (the screenshot is sent directly to the vision model and its analysis is returned without saving a file); use download only when the user explicitly asks to save the image file, or both to save and analyze.';
-export const DEBUG_SCREENSHOT_DESC_DOWNLOAD = 'screenshot: capture viewport, full page, or a single element (by selector); the image is downloaded locally.';
+export const DEBUG_SCREENSHOT_DESC_ANALYZE = 'capture viewport, full page, or one element by selector; screenshotMode analyze (default)=vision analysis without saving, download=save file (only when user explicitly asks), both=save+analyze.';
+export const DEBUG_SCREENSHOT_DESC_DOWNLOAD = 'capture viewport, full page, or one element by selector; the image is downloaded locally.';
 
 export const DEBUGGER_TOOLS = [
   {
@@ -20,19 +20,10 @@ export const DEBUGGER_TOOLS = [
     function: {
       name: 'debug_page',
       description: [
-        'Advanced page debugging via Chrome DevTools Protocol (stronger than content scripts).',
-        'Usage flow: MUST call action=attach first (user confirmation required; a yellow debugger infobar shows on the tab until detach), then call other actions, and finally call action=detach.',
-        'Only use this when normal tools are insufficient: native-level mouse/keyboard events (canvas, file inputs, widgets that ignore synthetic events), capturing XHR/fetch request and response bodies, capturing console output / uncaught errors, evaluating JS at page context, full-page screenshots beyond the viewport, or device/UA emulation.',
-        'For ordinary clicking, typing, scrolling and content extraction, prefer interact_element / page_content (no debugger bar).',
-        'Actions:',
-        'attach: open a debugger session on the target tab (requires user confirmation).',
-        'detach: close the session and remove the debugger infobar. Call it when debugging work is done.',
-        'evaluate: execute JavaScript in the page main world and get its return value (async/await supported).',
-        'input: dispatch native input events — click (by selector or x/y), type text into a focused element, press a key (Enter/Tab/Escape/arrows...), mouse-wheel scroll.',
-        'network: passive network recording — start (optionally filterUrl), collect (drain recorded requests incl. response bodies), stop.',
-        'console: passive console recording — start (optionally filterText), collect (drain recorded console output incl. log/info/warn/error and uncaught exceptions, with source location), stop.',
-        DEBUG_SCREENSHOT_DESC_ANALYZE,
-        'emulate: override userAgent, viewport/device metrics, geolocation, timezone, or prefers-color-scheme; use target=reset to clear all overrides.',
+        'Advanced page debugging via Chrome DevTools Protocol; use only when normal tools are insufficient: native/canvas input, XHR/fetch request and response bodies, console output/uncaught errors, page-context JS, full-page/element screenshots, or UA/viewport/geolocation/timezone/color-scheme emulation.',
+        'For ordinary click/type/scroll/extraction prefer interact_element / page_content.',
+        'Flow: MUST call action=attach first (requires user confirmation; a yellow debugger infobar shows until detach), perform actions, then action=detach.',
+        'Actions: evaluate=run JS in page main world (async supported); input=native click/type/press/scroll; network=start/collect/stop request capture; console=start/collect/stop console+exception capture; screenshot: ' + DEBUG_SCREENSHOT_DESC_ANALYZE + '; emulate=override UA/viewport/geolocation/timezone/color scheme (target=reset clears all).',
       ].join(' '),
       parameters: {
         type: 'object',
@@ -65,7 +56,7 @@ export const DEBUGGER_TOOLS = [
           text: { type: 'string', description: 'action=input type: text to insert into the focused/target element.' },
           key: {
             type: 'string',
-            description: 'action=input press: key name, e.g. "Enter", "Tab", "Escape", "Backspace", "Delete", "Space", "ArrowLeft/Up/Right/Down", "Home", "End", "PageUp", "PageDown", "F5", or a single character like "a" (prefix with "Control+"/"Shift+"/"Alt+" for modifiers). Single printable characters are typed as text (Shift-aware); Ctrl/Alt/Meta combos are treated as shortcuts and do not insert characters. For multi-character input use inputType=type.',
+            description: 'action=input press: key name (Enter/Tab/Escape/Backspace/Arrows/F5/Home/End or a single char like "a"); supports Control+/Shift+/Alt+ modifiers. Printable chars type text; Ctrl/Alt/Meta combos are shortcuts; use inputType=type for multi-character input.',
           },
           deltaX: { type: 'number', description: 'action=input scroll: horizontal wheel delta (positive scrolls left). Default 0.' },
           deltaY: { type: 'number', description: 'action=input scroll: vertical wheel delta (positive scrolls down). Default 300.' },
@@ -74,7 +65,7 @@ export const DEBUGGER_TOOLS = [
           networkMode: {
             type: 'string',
             enum: ['start', 'collect', 'stop'],
-            description: 'action=network: start=begin recording; collect=return and clear buffered entries; stop=stop recording and return remaining entries.',
+            description: 'action=network: start=record; collect=drain and clear buffered entries; stop=stop and drain remaining.',
           },
           filterUrl: { type: 'string', description: 'action=network start: only record requests whose URL contains this substring (e.g. "/api/"). Omit to record all.' },
 
@@ -82,7 +73,7 @@ export const DEBUGGER_TOOLS = [
           consoleMode: {
             type: 'string',
             enum: ['start', 'collect', 'stop'],
-            description: 'action=console: start=begin recording console output and uncaught exceptions; collect=return and clear buffered entries; stop=stop recording and return remaining entries.',
+            description: 'action=console: start=record console output and uncaught exceptions; collect=drain and clear buffered entries; stop=stop and drain remaining.',
           },
           filterText: { type: 'string', description: 'action=console start: only record entries whose text contains this substring (case-insensitive). Omit to record all.' },
 
@@ -91,7 +82,7 @@ export const DEBUGGER_TOOLS = [
             type: 'string',
             enum: ['analyze', 'download', 'both'],
             default: 'analyze',
-            description: 'action=screenshot: analyze (default)=send the screenshot directly to the vision model and return its analysis without saving a file; download=save locally (only when the user explicitly asks to save the image); both=download + analyze. analyze/both require the image recognition API to be configured.',
+            description: 'action=screenshot: analyze=vision analysis without saving (default), download=save locally, both=save+analyze; analyze/both require image recognition API.',
           },
           fullPage: { type: 'boolean', description: 'action=screenshot: capture the full scrollable page, not only the viewport. Ignored when selector is provided.' },
           imageFormat: { type: 'string', enum: ['png', 'jpeg'], description: 'action=screenshot: image format (default png).' },

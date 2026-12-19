@@ -1,5 +1,5 @@
 // background/tool-executor.js - 工具定义与执行
-import { BUILTIN_TOOLS, TOOL_EXECUTION_MAP, RAW_TOOLS, PARALLELIZABLE_TOOLS, CONFIRMATION_REQUIRED_TOOLS, INTERACTION_PANEL_POLL_MS, PRESELECT_MIN_TOOL_COUNT } from './constants.js';
+import { BUILTIN_TOOLS, TOOL_EXECUTION_MAP, RAW_TOOLS, PARALLELIZABLE_TOOLS, PARALLELIZABLE_ACTION_MAP, CONFIRMATION_REQUIRED_TOOLS, INTERACTION_PANEL_POLL_MS, PRESELECT_MIN_TOOL_COUNT } from './constants.js';
 import { PLAN_TASK_DONE_CRITERIA_ITEM } from './tools/ai-tools.js';
 import { getStoredConfig } from './config.js';
 import { searchActiveSessionsMessages, getArchivedSessionsMessages, getActiveSessionId, saveUiPrototype, getUiPrototype, getSession } from '../storage/db.js';
@@ -855,14 +855,18 @@ function rebuildBgHandlers() {
   for (const key of Object.keys(BG_HANDLERS)) {
     delete BG_HANDLERS[key];
   }
-  // 同步重建 PARALLELIZABLE_TOOLS / CONFIRMATION_REQUIRED_TOOLS，确保 MCP 工具也被纳入
+  // 同步重建 PARALLELIZABLE_TOOLS / PARALLELIZABLE_ACTION_MAP / CONFIRMATION_REQUIRED_TOOLS，确保 MCP 工具也被纳入
   PARALLELIZABLE_TOOLS.clear();
   CONFIRMATION_REQUIRED_TOOLS.clear();
+  for (const key of Object.keys(PARALLELIZABLE_ACTION_MAP)) delete PARALLELIZABLE_ACTION_MAP[key];
   for (const tool of RAW_TOOLS) {
     if (tool.execution === 'background' && TOOL_HANDLERS[tool.id]) {
       BG_HANDLERS[tool.id] = TOOL_HANDLERS[tool.id];
     }
     if (tool.parallelizable) PARALLELIZABLE_TOOLS.add(tool.id);
+    if (Array.isArray(tool.parallelizableActions) && tool.parallelizableActions.length > 0) {
+      PARALLELIZABLE_ACTION_MAP[tool.id] = new Set(tool.parallelizableActions.map(a => String(a).toLowerCase()));
+    }
     if (tool.requiresConfirmation) CONFIRMATION_REQUIRED_TOOLS.add(tool.id);
   }
 }

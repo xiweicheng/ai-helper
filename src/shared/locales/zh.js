@@ -287,7 +287,7 @@ export default {
     confirmClearTitle: '确认清除',
     confirmClearMessage: '确定要清除所有对话历史吗？',
     confirmDeletePromptTitle: '确认删除',
-    confirmDeletePromptMessage: '确定要删除这个提示词吗？',
+    confirmDeletePromptMessage: '确定要删除这个指令吗？',
     requestFailed: '请求失败: {message}',
     networkError: '网络错误，请检查网络连接后重试',
     timeoutError: '请求超时: {message}',
@@ -367,12 +367,12 @@ export default {
     title: '提示',
   },
 
-  // 提示词管理
+  // 指令管理
   promptManager: {
-    title: '提示词管理',
+    title: '指令管理',
     codePlaceholder: '编码（如: code）',
-    contentPlaceholder: '提示词内容',
-    addPrompt: '添加提示词',
+    contentPlaceholder: '指令内容',
+    addPrompt: '添加指令',
   },
 
   // 澄清对话框
@@ -573,8 +573,8 @@ export default {
 
   // 输入区
   input: {
-    atHint: '提示词 (单击) / 网页 (Ctrl/Cmd+单击)',
-    placeholder: "输入'/'快捷提示、'@'切换助手或网页、'$'选择工作目录文件、'↑↓'切换历史输入、Esc清空",
+    atHint: '指令 (单击) / 网页 (Ctrl/Cmd+单击)',
+    placeholder: "输入'/'快捷指令、'@'切换助手或网页、'$'选择工作目录文件、'↑↓'切换历史输入、Esc清空",
     send: '发送',
     clearSelection: '取消选中内容',
     pageLabel: '🌐 网页',
@@ -588,7 +588,7 @@ export default {
     screenshot: '截取当前页面',
     uploadFile: '上传文件（PDF/Word/Excel/文本）',
     addMenuTitle: '添加内容',
-    addMenuPrompt: '提示词',
+    addMenuPrompt: '指令',
     addMenuScreenshot: '截图',
     addMenuScreenshotFull: '整页截图',
     addMenuScreenshotFullDesc: '截取当前可见页面',
@@ -616,9 +616,9 @@ export default {
     manage: '管理厂商配置',
   },
 
-  // 提示词/Agent 选择器
+  // 指令/Agent 选择器
   promptSelector: {
-    prompts: '提示词',
+    prompts: '指令',
     skills: '技能',
     pages: '网页',
     agents: '助手',

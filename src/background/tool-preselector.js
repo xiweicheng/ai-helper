@@ -1,7 +1,7 @@
 // background/tool-preselector.js - 工具预筛选：通过前置规划调用减少工具传递
 
 import { getStoredConfig } from './config.js';
-import { PRESELECT_MIN_TOOL_COUNT } from './constants.js';
+import { PRESELECT_MIN_TOOL_COUNT, TOOL_CATEGORY_MAP } from './constants.js';
 import { fetchWithRetry } from './tool-executor.js';
 import { callChatCompletion, resolveUseStream } from '../shared/chat-client.js';
 import { extractTextFromContent } from '../shared/token-counter.js';
@@ -75,16 +75,185 @@ function extractHistoryContext(messages) {
   }));
 }
 
+// 预筛选目录分类展示顺序（与工具面板分类顺序保持一致，动态分类追加到末尾）
+const PRESELECT_CATEGORY_LABELS = {
+  page_interaction: 'Page Interaction',
+  form_operation: 'Form Operations',
+  content_extraction: 'Content Extraction',
+  tab_management: 'Tab Management',
+  bookmark_history: 'Bookmarks & History',
+  storage_management: 'Storage & Cookies',
+  network_request: 'Network & Search',
+  media_output: 'Media & Downloads',
+  debug_dev: 'Debugging',
+  ai_collaboration: 'AI Collaboration & Tasks',
+  local_agent: 'Local Agent',
+  mcp: 'MCP Tools',
+  knowledge: 'Knowledge Base',
+};
+const PRESELECT_CATEGORY_ORDER = Object.keys(PRESELECT_CATEGORY_LABELS);
+
+// 仅用于预筛选摘要的通用/低信息参数，不进入能力摘要
+const PRESELECT_IGNORED_PARAMS = new Set([
+  'tabId', 'waitTime', 'timeout', 'waitForLoad', 'loadTimeout', 'bypassCache', 'pauseMs',
+]);
+// 对能力判断更有价值的参数名（优先进入摘要，避免机械截取前几个参数）
+const PRESELECT_KEY_PARAMS = new Set([
+  'action', 'subAction', 'query', 'url', 'selector', 'ref', 'text', 'value', 'path', 'domain',
+  'name', 'command', 'pattern', 'content', 'format', 'dataType', 'file', 'image', 'question',
+  'title', 'message', 'searchType', 'scope', 'fields', 'optionText', 'key', 'expression',
+  'filterUrl', 'filterText', 'css', 'injectMode', 'prompt', 'schedule', 'taskDescription',
+  'filterType', 'mode', 'elementTypes', 'triggerSelector', 'optionSelector', 'agentId',
+  'task', 'subAgentId', 'prototypeId', 'includeHeaders', 'filePattern', 'fileName',
+]);
+
+function cleanPreselectText(value) {
+  return String(value || '').replace(/\s+/g, ' ').trim();
+}
+
+function truncatePreselectText(value, maxLen) {
+  const text = cleanPreselectText(value);
+  if (!text || text.length <= maxLen) return text;
+  let cut = text.slice(0, maxLen);
+  const lastSpace = cut.lastIndexOf(' ');
+  if (lastSpace > maxLen * 0.6) cut = cut.slice(0, lastSpace);
+  return cut.trimEnd().replace(/[;,.:\s]+$/, '') + '…';
+}
+
+function summarizeToolPurpose(description, maxLen = 240) {
+  const text = cleanPreselectText(description);
+  if (!text) return '';
+  if (text.length <= maxLen) return text;
+  const firstSentence = text.match(/^.*?[.!?](?=\s|$)/);
+  if (firstSentence && firstSentence[0].length >= 60 && firstSentence[0].length <= maxLen) {
+    return firstSentence[0].trim();
+  }
+  return truncatePreselectText(text, maxLen);
+}
+
+function formatPreselectParam(name, schema, required) {
+  const segments = [];
+  if (Array.isArray(schema?.enum) && schema.enum.length > 0) {
+    segments.push(schema.enum.join('/'));
+  } else if (schema?.type && schema.type !== 'string') {
+    segments.push(schema.type);
+  }
+  const desc = truncatePreselectText(schema?.description, 45);
+  if (desc) segments.push(desc);
+  return `${name}${required ? '*' : ''}${segments.length > 0 ? ` (${segments.join('; ')})` : ''}`;
+}
+
+function selectPreselectParams(properties = {}, required = []) {
+  const requiredSet = new Set(required);
+  const requiredNames = [];
+  const optionalNames = [];
+
+  for (const name of Object.keys(properties)) {
+    // action 枚举统一由 Actions 行展示，避免与 Params 重复
+    if (name === 'action' && Array.isArray(properties[name]?.enum) && properties[name].enum.length > 0) {
+      continue;
+    }
+    if (requiredSet.has(name)) requiredNames.push(name);
+    else if (!PRESELECT_IGNORED_PARAMS.has(name)) optionalNames.push(name);
+  }
+
+  const rankedOptional = optionalNames
+    .map((name, index) => {
+      const schema = properties[name] || {};
+      let score = 0;
+      if (PRESELECT_KEY_PARAMS.has(name)) score += 3;
+      if (Array.isArray(schema.enum) && schema.enum.length > 0) score += 2;
+      if (schema.description) score += 1;
+      return { name, index, score };
+    })
+    .sort((a, b) => (b.score - a.score) || (a.index - b.index));
+
+  const chosenOptional = rankedOptional.slice(0, 5).sort((a, b) => a.index - b.index).map(item => item.name);
+  return [...requiredNames, ...chosenOptional];
+}
+
+function prettifyPreselectCategory(category) {
+  return String(category || 'other')
+    .replace(/[_-]+/g, ' ')
+    .replace(/\b\w/g, ch => ch.toUpperCase());
+}
+
+function buildToolSelectionEntry(tool) {
+  const fn = tool?.function || {};
+  const name = fn.name || tool?.id;
+  if (!name) return '';
+  const properties = fn.parameters?.properties || {};
+  const required = Array.isArray(fn.parameters?.required) ? fn.parameters.required : [];
+  const lines = [`- ${name}`];
+
+  const purpose = summarizeToolPurpose(fn.description);
+  if (purpose) lines.push(`  Use: ${purpose}`);
+
+  const actionSchema = properties.action;
+  if (actionSchema && Array.isArray(actionSchema.enum) && actionSchema.enum.length > 0) {
+    const actionRequired = required.includes('action') ? '*' : '';
+    const actionDesc = truncatePreselectText(actionSchema.description, 130);
+    lines.push(`  Actions${actionRequired}: ${actionSchema.enum.join(' | ')}${actionDesc ? ` — ${actionDesc}` : ''}`);
+  }
+
+  const keyParamNames = selectPreselectParams(properties, required);
+  if (keyParamNames.length > 0) {
+    const requiredSet = new Set(required);
+    const paramText = keyParamNames
+      .map(paramName => formatPreselectParam(paramName, properties[paramName] || {}, requiredSet.has(paramName)))
+      .join(', ');
+    lines.push(`  Params: ${paramText}`);
+  }
+  return lines.join('\n');
+}
+
+/**
+ * 解析工具分类：getTools() 下发给模型的工具对象不携带 category，
+ * 需要回退到内置映射（按 id/name）或动态工具前缀，否则所有工具都会落入 Other 分组。
+ */
+function resolvePreselectCategory(tool) {
+  if (tool?.category) return tool.category;
+  const id = tool?.id || '';
+  const name = tool?.function?.name || '';
+  const mapped = TOOL_CATEGORY_MAP[id] || TOOL_CATEGORY_MAP[name];
+  if (mapped) return mapped;
+  if (id.startsWith('mcp_') || name.startsWith('mcp_')) return 'mcp';
+  if (id.startsWith('knowledge_') || name.startsWith('knowledge_')) return 'knowledge';
+  return 'other';
+}
+
+/**
+ * 构建传给预筛选模型的工具目录：按分类分组 + 结构化摘要（用途 / Actions / 关键参数）。
+ * 不改变工具定义本身，也不影响主模型收到的 schema。
+ */
+export function buildToolSelectionCatalog(tools = []) {
+  const groups = new Map();
+  for (const tool of tools || []) {
+    const fn = tool?.function || {};
+    const name = fn.name || tool?.id;
+    if (!name) continue;
+    const category = resolvePreselectCategory(tool);
+    if (!groups.has(category)) groups.set(category, []);
+    const entry = buildToolSelectionEntry(tool);
+    if (entry) groups.get(category).push(entry);
+  }
+
+  const orderedCategories = [
+    ...PRESELECT_CATEGORY_ORDER.filter(category => groups.has(category)),
+    ...[...groups.keys()].filter(category => !PRESELECT_CATEGORY_ORDER.includes(category)),
+  ];
+
+  return orderedCategories.map((category) => {
+    const label = PRESELECT_CATEGORY_LABELS[category] || prettifyPreselectCategory(category);
+    return `## ${label}\n${groups.get(category).join('\n')}`;
+  }).join('\n\n');
+}
+
 /**
  * 构建工具预筛选的系统提示词
  */
-function buildPreselectPrompt(tools) {
-  const toolList = tools.map(t => {
-    const params = t.function.parameters?.properties;
-    const paramNames = params ? Object.keys(params).slice(0, 3) : []; // 最多展示 3 个参数名
-    const paramInfo = paramNames.length > 0 ? ` (params: ${paramNames.join(', ')})` : '';
-    return `- ${t.function.name}${paramInfo}: ${t.function.description}`;
-  }).join('\n');
+export function buildPreselectPrompt(tools) {
+  const toolCatalog = buildToolSelectionCatalog(tools);
 
   return `You are an intelligent assistant. Based on the user's question, determine whether tools are needed to complete the task.
 
@@ -92,8 +261,8 @@ Rules:
 1. If the question is very simple and you can answer directly (e.g., greetings, general knowledge, simple calculations), provide the answer directly.
 2. If the question requires tools to complete (e.g., reading files, searching code, executing commands, fetching real-time information), select the needed tools.
 
-Available tools:
-${toolList}
+Available tools (grouped by category; * marks a required action or parameter):
+${toolCatalog}
 
 Output in JSON format:
 - For direct answers: {"type": "answer", "data": "your answer text"}

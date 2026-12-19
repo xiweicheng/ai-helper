@@ -330,6 +330,34 @@ export function makeResult(success, content, extra = {}) {
 }
 
 /**
+ * 创建统一格式的工具错误结果（增量规范版）。
+ * 保留旧有 error 字符串与 content 字段以兼容现有链路，同时补充机器可读的 errorCode / retryable / hint。
+ * 新工具或后续修改的工具优先使用；不要求存量工具批量迁移。
+ * @param {string} errorCode - 机器可读错误码，如 AUTH_FAILED / RATE_LIMITED
+ * @param {string} message - 给大模型和用户看的错误信息
+ * @param {Object} [options] - 可选配置
+ * @param {boolean} [options.retryable=false] - 是否建议重试同一调用
+ * @param {string} [options.hint=''] - 下一步处理建议
+ * @param {string} [options.content] - 自定义给大模型读的内容；缺省与 message 一致
+ * @param {Object} [options.extra={}] - 额外元数据字段（如 tool_call_id）
+ * @returns {{ success: false, content: string, error: string, errorCode: string, retryable: boolean, hint?: string }}
+ */
+export function makeErrorResult(errorCode, message, options = {}) {
+  const { retryable = false, hint = '', content, extra = {} } = options;
+  const errorMessage = message == null ? '' : String(message);
+  const result = {
+    success: false,
+    content: content !== undefined ? String(content) : errorMessage,
+    error: errorMessage,
+    errorCode: String(errorCode || 'UNKNOWN_ERROR'),
+    retryable: Boolean(retryable),
+    ...extra,
+  };
+  if (hint) result.hint = String(hint);
+  return result;
+}
+
+/**
  * 安全网：统一工具结果格式为 { success, content, error?, ... }
  * 所有 handler 都应该使用 makeResult() 返回，此函数仅处理异常情况
  */

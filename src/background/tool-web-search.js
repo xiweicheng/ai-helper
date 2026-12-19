@@ -6,6 +6,7 @@ import { t, registerTranslations } from '../shared/i18n.js';
 import { decideNetworkAccess, classifyUrlTarget } from '../shared/network-scope.js';
 import { normalizeWebSearchConfig, getWebSearchProvider } from '../shared/web-search-config.js';
 import { getStoredConfig } from './config.js';
+import { makeErrorResult } from './tool-helpers.js';
 
 const SEARCH_TIMEOUT_MS = 15000;
 const DEFAULT_MAX_RESULTS = 5;
@@ -516,13 +517,63 @@ const ERROR_MESSAGE_KEYS = new Set([
   'invalidResponse', 'providerError', 'resultPathNotFound',
 ]);
 
-function failResult(message, toolCallId) {
-  return { success: false, content: message, tool_call_id: toolCallId };
+const ERROR_CODE_MAP = {
+  missingQuery: 'INVALID_ARGUMENT',
+  disabled: 'WEB_SEARCH_DISABLED',
+  notConfigured: 'WEB_SEARCH_NOT_CONFIGURED',
+  missingKey: 'MISSING_API_KEY',
+  missingEndpoint: 'MISSING_ENDPOINT',
+  invalidEndpoint: 'INVALID_ENDPOINT',
+  schemeBlocked: 'ENDPOINT_SCHEME_BLOCKED',
+  gateClosed: 'PRIVATE_NETWORK_BLOCKED',
+  noAllowlistedHost: 'PRIVATE_NETWORK_NOT_ALLOWLISTED',
+  hostNotAllowlisted: 'PRIVATE_NETWORK_NOT_ALLOWLISTED',
+  authFailed: 'AUTH_FAILED',
+  rateLimited: 'RATE_LIMITED',
+  httpError: 'HTTP_ERROR',
+  timeout: 'TIMEOUT',
+  networkError: 'NETWORK_ERROR',
+  invalidResponse: 'INVALID_RESPONSE',
+  providerError: 'PROVIDER_ERROR',
+  resultPathNotFound: 'RESULT_PATH_NOT_FOUND',
+};
+const RETRYABLE_ERROR_KEYS = new Set(['rateLimited', 'timeout', 'networkError']);
+const ERROR_HINT_MAP = {
+  missingQuery: 'Provide a non-empty search query.',
+  disabled: 'Enable WebSearch in settings first.',
+  notConfigured: 'Configure a search provider and credentials in settings.',
+  missingKey: 'Fill in the API key for the selected provider.',
+  missingEndpoint: 'Fill in the search endpoint URL.',
+  invalidEndpoint: 'Endpoint must start with http:// or https://.',
+  schemeBlocked: 'Use an http:// or https:// endpoint.',
+  gateClosed: 'Enable private network access and allowlist the host, or use a public provider.',
+  noAllowlistedHost: 'Add the host to the private network allowlist, or use a public provider.',
+  hostNotAllowlisted: 'Add the host to the private network allowlist, or use a public provider.',
+  authFailed: 'Check the API key and provider permissions.',
+  rateLimited: 'Retry later or switch to another provider.',
+  httpError: 'Check provider status and request parameters.',
+  timeout: 'Check network connectivity or the service endpoint.',
+  networkError: 'Check network connectivity or the service endpoint.',
+  invalidResponse: 'Check the provider response format or custom result path.',
+  providerError: 'Check provider settings and request parameters.',
+  resultPathNotFound: 'Check the custom Result Path setting.',
+};
+
+function failResult(message, toolCallId, meta = {}) {
+  return makeErrorResult(meta.code || 'WEB_SEARCH_ERROR', message, {
+    retryable: meta.retryable === true,
+    hint: meta.hint || '',
+    extra: { tool_call_id: toolCallId },
+  });
 }
 
 function errorResult(error, toolCallId, cfg = null) {
   if (!(error instanceof SearchError)) {
-    return failResult(t('toolWebSearch.networkError'), toolCallId);
+    return failResult(t('toolWebSearch.networkError'), toolCallId, {
+      code: ERROR_CODE_MAP.networkError,
+      retryable: true,
+      hint: ERROR_HINT_MAP.networkError,
+    });
   }
   const params = { ...(error.params || {}) };
   if (params.detail && cfg?.apiKey) {
@@ -538,7 +589,11 @@ function errorResult(error, toolCallId, cfg = null) {
     params.detail = detail;
   }
   const key = ERROR_MESSAGE_KEYS.has(error.code) ? error.code : 'networkError';
-  return failResult(t(`toolWebSearch.${key}`, params), toolCallId);
+  return failResult(t(`toolWebSearch.${key}`, params), toolCallId, {
+    code: ERROR_CODE_MAP[key] || 'WEB_SEARCH_ERROR',
+    retryable: RETRYABLE_ERROR_KEYS.has(key),
+    hint: ERROR_HINT_MAP[key] || '',
+  });
 }
 
 function successResult(results, provider, toolCallId) {
@@ -562,7 +617,12 @@ function successResult(results, provider, toolCallId) {
 
 export async function executeWebSearch(args = {}, toolCallId) {
   const queryRaw = typeof args.query === 'string' ? args.query.trim() : '';
-  if (!queryRaw) return failResult(t('toolWebSearch.missingQuery'), toolCallId);
+  if (!queryRaw) {
+    return failResult(t('toolWebSearch.missingQuery'), toolCallId, {
+      code: ERROR_CODE_MAP.missingQuery,
+      hint: ERROR_HINT_MAP.missingQuery,
+    });
+  }
 
   const maxResultsRaw = Number(args.maxResults);
   const maxResults = Number.isFinite(maxResultsRaw)
@@ -576,17 +636,36 @@ export async function executeWebSearch(args = {}, toolCallId) {
   try {
     stored = await getStoredConfig();
   } catch {
-    return failResult(t('toolWebSearch.notConfigured'), toolCallId);
+    return failResult(t('toolWebSearch.notConfigured'), toolCallId, {
+      code: ERROR_CODE_MAP.notConfigured,
+      hint: ERROR_HINT_MAP.notConfigured,
+    });
   }
   const cfg = normalizeWebSearchConfig(stored.webSearchConfig);
-  if (!cfg.enabled) return failResult(t('toolWebSearch.disabled'), toolCallId);
+  if (!cfg.enabled) {
+    return failResult(t('toolWebSearch.disabled'), toolCallId, {
+      code: ERROR_CODE_MAP.disabled,
+      hint: ERROR_HINT_MAP.disabled,
+    });
+  }
   const providerDef = getWebSearchProvider(cfg.provider);
-  if (!cfg.provider || !providerDef) return failResult(t('toolWebSearch.notConfigured'), toolCallId);
+  if (!cfg.provider || !providerDef) {
+    return failResult(t('toolWebSearch.notConfigured'), toolCallId, {
+      code: ERROR_CODE_MAP.notConfigured,
+      hint: ERROR_HINT_MAP.notConfigured,
+    });
+  }
   if (providerDef.needsKey && !cfg.apiKey) {
-    return failResult(t('toolWebSearch.missingKey', { provider: cfg.provider }), toolCallId);
+    return failResult(t('toolWebSearch.missingKey', { provider: cfg.provider }), toolCallId, {
+      code: ERROR_CODE_MAP.missingKey,
+      hint: ERROR_HINT_MAP.missingKey,
+    });
   }
   if (providerDef.needsEndpoint && !cfg.endpoint) {
-    return failResult(t('toolWebSearch.missingEndpoint'), toolCallId);
+    return failResult(t('toolWebSearch.missingEndpoint'), toolCallId, {
+      code: ERROR_CODE_MAP.missingEndpoint,
+      hint: ERROR_HINT_MAP.missingEndpoint,
+    });
   }
 
   const opts = { query, maxResults, recency };
@@ -610,7 +689,10 @@ export async function executeWebSearch(args = {}, toolCallId) {
       hostname: decision.hostname || '',
       scheme: decision.scheme || '',
       url: clipText(cfg.endpoint, 120),
-    }), toolCallId);
+    }), toolCallId, {
+      code: ERROR_CODE_MAP[reason] || 'WEB_SEARCH_ERROR',
+      hint: ERROR_HINT_MAP[reason] || '',
+    });
   }
 
   const cacheKey = buildCacheKey(cfg, opts);

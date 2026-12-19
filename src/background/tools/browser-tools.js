@@ -170,7 +170,7 @@ export const BROWSER_TOOLS = [
               required: ['value']
             }
           },
-          waitTime: { type: 'integer' }
+          waitTime: { type: 'integer', description: 'Wait after filling, in milliseconds' }
         },
         required: ['fields']
       }
@@ -268,7 +268,7 @@ export const BROWSER_TOOLS = [
           tabId: { type: 'integer', description: 'Omit to use active tab' },
           format: { type: 'string', enum: ['text', 'html'] },
           selector: { type: 'string' },
-          maxLength: { type: 'integer' }
+          maxLength: { type: 'integer', description: 'Maximum characters of content to return' }
         },
         required: []
       }
@@ -283,7 +283,7 @@ export const BROWSER_TOOLS = [
     type: 'function',
     function: {
       name: 'extract_data',
-      description: 'Extract structured data from page',
+      description: 'Extract structured data from the page: tables, metadata, links, forms, or images. Use page_content for raw text and query_elements for interactive elements',
       parameters: {
         type: 'object',
         properties: {
@@ -340,7 +340,7 @@ export const BROWSER_TOOLS = [
     type: 'function',
     function: {
       name: 'search_in_page',
-      description: 'Find text in current page content',
+      description: 'Search text or regex within the current page and return matching snippets with context; set highlight=true to mark matches. Use page_content for full page text; use web_search for the public web',
       parameters: {
         type: 'object',
         properties: {
@@ -348,7 +348,7 @@ export const BROWSER_TOOLS = [
           query: { type: 'string' },
           mode: { type: 'string', enum: ['plain', 'regex'] },
           caseSensitive: { type: 'boolean' },
-          contextLength: { type: 'integer' },
+          contextLength: { type: 'integer', description: 'Characters of surrounding context returned per match' },
           maxResults: { type: 'integer' },
           highlight: { type: 'boolean' }
         },
@@ -365,14 +365,14 @@ export const BROWSER_TOOLS = [
     type: 'function',
     function: {
       name: 'iframe_content',
-      description: 'Get content of an iframe embedded in the page',
+      description: 'Read text content inside an iframe embedded in the page. Use query_elements for an interactive snapshot that includes visible iframes',
       parameters: {
         type: 'object',
         properties: {
           tabId: { type: 'integer', description: 'Omit to use active tab' },
           selector: { type: 'string' },
           includeNested: { type: 'boolean' },
-          maxLength: { type: 'integer' }
+          maxLength: { type: 'integer', description: 'Maximum characters of iframe content to return' }
         },
         required: []
       }
@@ -392,9 +392,9 @@ export const BROWSER_TOOLS = [
         type: 'object',
         properties: {
           tabId: { type: 'integer', description: 'Omit to use active tab' },
-          scrollPixels: { type: 'integer' },
+          scrollPixels: { type: 'integer', description: 'Pixels to scroll each step' },
           maxScrolls: { type: 'integer' },
-          pauseMs: { type: 'integer' },
+          pauseMs: { type: 'integer', description: 'Wait after each scroll, in milliseconds' },
           selector: { type: 'string' }
         },
         required: []

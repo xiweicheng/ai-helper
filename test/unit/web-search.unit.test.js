@@ -7,7 +7,7 @@ vi.mock('../../src/background/config.js', () => ({
 
 const { executeWebSearch, clearWebSearchCache } = await import('../../src/background/tool-web-search.js');
 const { getStoredConfig } = await import('../../src/background/config.js');
-const { normalizeWebSearchConfig, isWebSearchConfigured, isWebSearchEnabled, WEB_SEARCH_PROVIDERS } = await import('../../src/shared/web-search-config.js');
+const { normalizeWebSearchConfig, isWebSearchConfigured, isWebSearchEnabled, isWebSearchAvailable, WEB_SEARCH_PROVIDERS } = await import('../../src/shared/web-search-config.js');
 const { RAW_TOOLS } = await import('../../src/background/constants.js');
 const { UNTRUSTED_CONTENT_TOOLS, KNOWN_SAFE_TOOLS } = await import('../../src/shared/untrusted-content.js');
 
@@ -93,6 +93,17 @@ describe('WebSearch 配置归一化与可用性判定', () => {
     // 旧配置无 enabled 字段：有供应商视为开启
     expect(isWebSearchEnabled({ provider: 'tavily', apiKey: 'k' })).toBe(true);
     expect(isWebSearchEnabled({ provider: '' })).toBe(false);
+  });
+
+  it('isWebSearchAvailable 要求总开关开启且供应商配置完整（显示门控同口径）', () => {
+    expect(isWebSearchAvailable({})).toBe(false);
+    expect(isWebSearchAvailable({ enabled: true })).toBe(false);
+    expect(isWebSearchAvailable({ enabled: true, provider: 'tavily' })).toBe(false);
+    expect(isWebSearchAvailable({ enabled: true, provider: 'tavily', apiKey: '' })).toBe(false);
+    expect(isWebSearchAvailable({ enabled: false, provider: 'tavily', apiKey: 'k' })).toBe(false);
+    expect(isWebSearchAvailable({ enabled: true, provider: 'tavily', apiKey: 'k' })).toBe(true);
+    expect(isWebSearchAvailable({ enabled: true, provider: 'searxng', endpoint: 'http://localhost:8080' })).toBe(true);
+    expect(isWebSearchAvailable({ enabled: true, provider: 'custom', endpoint: '' })).toBe(false);
   });
 
   it('isWebSearchConfigured 按供应商所需字段判定', () => {
@@ -508,6 +519,9 @@ describe('错误处理与脱敏', () => {
     expect(res.success).toBe(false);
     expect(res.content).toContain('401');
     expect(res.content).not.toContain('SUPER-SECRET');
+    expect(res.errorCode).toBe('AUTH_FAILED');
+    expect(res.retryable).toBe(false);
+    expect(res.hint).toContain('API key');
   });
 
   it('429 映射为限流提示', async () => {
@@ -516,6 +530,8 @@ describe('错误处理与脱敏', () => {
     const res = await executeWebSearch({ query: 'x' }, 'tc-1');
     expect(res.success).toBe(false);
     expect(res.content).toContain('429');
+    expect(res.errorCode).toBe('RATE_LIMITED');
+    expect(res.retryable).toBe(true);
   });
 
   it('5xx 触发一次重试后返回错误', async () => {
@@ -541,6 +557,8 @@ describe('错误处理与脱敏', () => {
     const res = await executeWebSearch({ query: 'x' }, 'tc-1');
     expect(res.success).toBe(false);
     expect(res.content).toContain('搜索请求失败');
+    expect(res.errorCode).toBe('NETWORK_ERROR');
+    expect(res.retryable).toBe(true);
     expect(fetchMock).toHaveBeenCalledTimes(2);
   });
 });

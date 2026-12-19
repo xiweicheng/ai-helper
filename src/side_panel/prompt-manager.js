@@ -21,43 +21,43 @@ import { playCompletionFeedback, playFailureFeedback } from './completion-feedba
 
 registerTranslations('zh', {
   promptMgr: {
-    promptsTabCount: '提示词 ({count})',
+    promptsTabCount: '指令 ({count})',
     skillsTabCount: '技能 ({count})',
     mcpTabCount: 'MCP ({count})',
-    noMatchPrompt: '暂无匹配的提示词',
+    noMatchPrompt: '暂无匹配的指令',
     mergedHeaderHint: '方向键切换 · Enter发送/选中并关闭 · Ctrl+Enter带入/多选反选 · Esc取消',
     noMatchResult: '暂无匹配结果',
     requestFailed: '❌ 请求失败：{message}',
-    emptyPromptHint: '暂无提示词，请添加',
+    emptyPromptHint: '暂无指令，请添加',
     menuEnableTooltip: '加入右键菜单',
     menuDisableTooltip: '移出右键菜单',
     codeAndContentRequired: '请填写编码和内容',
     codeExists: '编码已存在',
     saveChanges: '保存修改',
-    confirmDeletePrompt: '确定要删除提示词 "/{code}" 吗？',
+    confirmDeletePrompt: '确定要删除指令 "/{code}" 吗？',
   },
 });
 
 registerTranslations('en', {
   promptMgr: {
-    promptsTabCount: 'Prompts ({count})',
+    promptsTabCount: 'Instructions ({count})',
     skillsTabCount: 'Skills ({count})',
     mcpTabCount: 'MCP ({count})',
-    noMatchPrompt: 'No matching prompts',
+    noMatchPrompt: 'No matching instructions',
     mergedHeaderHint: 'Arrow keys to switch · Enter to send / select & close · Ctrl+Enter to insert / multi-select · Esc to cancel',
     noMatchResult: 'No matching results',
     requestFailed: '❌ Request failed: {message}',
-    emptyPromptHint: 'No prompts yet, please add one',
+    emptyPromptHint: 'No instructions yet, please add one',
     menuEnableTooltip: 'Add to right-click menu',
     menuDisableTooltip: 'Remove from right-click menu',
     codeAndContentRequired: 'Please fill in both code and content',
     codeExists: 'Code already exists',
     saveChanges: 'Save changes',
-    confirmDeletePrompt: 'Are you sure you want to delete prompt "/{code}"?',
+    confirmDeletePrompt: 'Are you sure you want to delete instruction "/{code}"?',
   },
 });
 
-// 提示词图标 SVG（与提示词管理按钮一致；加号菜单二级面板同款复用）
+// 指令图标 SVG（与指令管理按钮一致；加号菜单二级面板同款复用）
 export const PROMPT_ICON_SVG = '<svg viewBox="0 0 1024 1024" width="12" height="12" fill="currentColor"><path d="M674.56 231.552l101.568 56.96-56.896-101.632 56.96-101.568-101.632 56.896-101.632-56.896 56.96 101.568-56.896 101.632 101.568-56.96zM186.944 629.76l-101.504-56.896 56.832 101.632-56.832 101.568 101.504-56.96 101.632 56.96-56.896-101.568 56.896-101.568-101.568 56.832zM85.44 85.312l56.832 101.568-56.832 101.632 101.504-56.96 101.632 56.96L231.68 186.88l56.896-101.568-101.568 56.896-101.568-56.896z m351.872 438.016l-99.2-99.136L424.32 337.984l99.072 99.264-86.08 86.144m-41.856-223.04L300.352 395.392a40.448 40.448 0 0 0 0 57.28l474.24 474.112a40.448 40.448 0 0 0 57.344 0l94.912-95.04a40.448 40.448 0 0 0 0-57.344L452.736 300.288a40.448 40.448 0 0 0-57.28 0z"/></svg>';
 
 // ==================== 清除选中内容上下文（sendPromptByCode 依赖） ====================
@@ -105,10 +105,10 @@ function clearSelectedContext() {
   state.currentSelectionRange = null;
 }
 
-// ==================== 提示词拖拽排序 ====================
+// ==================== 指令拖拽排序 ====================
 
 /**
- * 初始化提示词拖拽排序
+ * 初始化指令拖拽排序
  */
 export function initPromptDragAndDrop() {
   const list = document.getElementById('promptManageList');
@@ -166,10 +166,10 @@ export function initPromptDragAndDrop() {
   });
 }
 
-// ==================== 提示词管理按钮 ====================
+// ==================== 指令管理按钮 ====================
 
 /**
- * 添加提示词管理按钮到工具栏
+ * 添加指令管理按钮到工具栏
  */
 export function addPromptManageButton() {
   const promptDropdownHeader = document.querySelector('#promptDropdown .prompt-dropdown-header');
@@ -191,10 +191,10 @@ export function addPromptManageButton() {
   promptDropdownHeader.appendChild(manageBtn);
 }
 
-// ==================== 提示词选择器 ====================
+// ==================== 指令选择器 ====================
 
 /**
- * 显示提示词选择器
+ * 显示指令选择器
  * @param {string} filterText - 预填过滤文本
  * @param {string|null} targetTab - 指定打开的 Tab（菜单直达）；null 时保持“记忆上次 Tab”行为
  */
@@ -224,7 +224,7 @@ export async function showPromptSelector(filterText = '', targetTab = null) {
   updateTabCounts(showSkills, showMcp);
 
   if (filterText) {
-    // 有搜索内容：合并显示提示词和技能
+    // 有搜索内容：合并显示指令和技能
     await renderMergedList(filterText);
   } else {
     // 无搜索内容：Tab 模式；菜单直达的 targetTab 优先于上次记忆的 Tab
@@ -250,7 +250,7 @@ export async function showPromptSelector(filterText = '', targetTab = null) {
 }
 
 /**
- * 隐藏提示词选择器
+ * 隐藏指令选择器
  */
 export function hidePromptSelector() {
   const promptSelector = document.getElementById('promptSelector');
@@ -272,7 +272,7 @@ export function hidePromptSelector() {
  */
 async function updateTabCounts(showSkills, showMcp) {
   try {
-    // 提示词数量
+    // 指令数量
     const promptCount = state.customPrompts.length;
     const promptsTab = document.querySelector('#promptDropdownTabs .prompt-tab[data-tab="prompts"]');
     if (promptsTab) {
@@ -302,7 +302,7 @@ async function updateTabCounts(showSkills, showMcp) {
 }
 
 /**
- * 切换提示词选择器显示/隐藏
+ * 切换指令选择器显示/隐藏
  */
 export async function togglePromptSelector() {
   const promptSelector = document.getElementById('promptSelector');
@@ -319,7 +319,7 @@ export async function togglePromptSelector() {
 }
 
 /**
- * 更新提示词列表（用于输入时实时过滤）
+ * 更新指令列表（用于输入时实时过滤）
  */
 export function updatePromptList(filterText = '') {
   if (filterText) {
@@ -330,7 +330,7 @@ export function updatePromptList(filterText = '') {
 }
 
 /**
- * 渲染提示词列表
+ * 渲染指令列表
  */
 export function renderPromptList(filterText = '') {
   const promptList = document.getElementById('promptList');
@@ -363,7 +363,7 @@ export function renderPromptList(filterText = '') {
   promptList.querySelectorAll('.prompt-item').forEach(item => {
     item.addEventListener('click', (e) => {
       const code = item.dataset.code;
-      // 如果按下Ctrl键（或Mac的Cmd键），则将提示词带入文本框，否则直接发送
+      // 如果按下Ctrl键（或Mac的Cmd键），则将指令带入文本框，否则直接发送
       if (e.ctrlKey || e.metaKey) {
         insertPromptToInputByCode(code);
       } else {
@@ -374,7 +374,7 @@ export function renderPromptList(filterText = '') {
 }
 
 /**
- * 渲染合并列表（提示词 + 技能 + MCP，用于搜索模式）
+ * 渲染合并列表（指令 + 技能 + MCP，用于搜索模式）
  */
 async function renderMergedList(filterText = '') {
   const promptList = document.getElementById('promptList');
@@ -401,7 +401,7 @@ async function renderMergedList(filterText = '') {
 
   const filterLower = filterText.toLowerCase();
 
-  // 过滤提示词
+  // 过滤指令
   const filteredPrompts = state.customPrompts.filter(p => {
     if (!filterText) return true;
     return p.code.toLowerCase().includes(filterLower) ||
@@ -524,7 +524,7 @@ async function renderMergedList(filterText = '') {
 }
 
 /**
- * 更新提示词选中状态
+ * 更新指令选中状态
  */
 export function updatePromptSelection(promptItems) {
   promptItems.forEach((item, index) => {
@@ -538,8 +538,8 @@ export function updatePromptSelection(promptItems) {
 }
 
 /**
- * 通过编码插入提示词到输入框（Ctrl+Enter）
- * @param {string} code - 提示词编码
+ * 通过编码插入指令到输入框（Ctrl+Enter）
+ * @param {string} code - 指令编码
  * @param {{skipTriggerStrip?: boolean}} [options] - skipTriggerStrip=true 时保留输入框全文（菜单面板场景，不按 / 截断）
  */
 export function insertPromptToInputByCode(code, { skipTriggerStrip = false } = {}) {
@@ -553,12 +553,12 @@ export function insertPromptToInputByCode(code, { skipTriggerStrip = false } = {
   let newValue;
   let newCaret;
   if (skipTriggerStrip) {
-    // 菜单面板场景：无 / 触发符，输入框全文保留，在末尾追加提示词
+    // 菜单面板场景：无 / 触发符，输入框全文保留，在末尾追加指令
     newValue = value + (value && !value.endsWith('\n') ? '\n\n' : '') + prompt.content;
     newCaret = newValue.length;
   } else {
-    // 弹窗场景：把光标前的 /code 触发 token 原地替换为提示词正文，
-    // token 之前与光标之后的内容（包括其他行）一律保留——填入式提示词不能把
+    // 弹窗场景：把光标前的 /code 触发 token 原地替换为指令正文，
+    // token 之前与光标之后的内容（包括其他行）一律保留——填入式指令不能把
     // 用户写在其他行的内容清掉。旧实现按最后一个 / 截断到文末会一并清空下方内容。
     const replaced = replaceActiveTrigger(value, caret, 'slash', prompt.content);
     if (replaced) {
@@ -575,7 +575,7 @@ export function insertPromptToInputByCode(code, { skipTriggerStrip = false } = {
   userInput.focus();
   userInput.selectionStart = userInput.selectionEnd = newCaret;
 
-  // 隐藏提示词选择器
+  // 隐藏指令选择器
   hidePromptSelector();
 
   // 自动调整输入框高度
@@ -585,7 +585,7 @@ export function insertPromptToInputByCode(code, { skipTriggerStrip = false } = {
 }
 
 /**
- * 通过编码发送提示词（直接发送消息）
+ * 通过编码发送指令（直接发送消息）
  */
 export async function sendPromptByCode(code) {
   const prompt = state.customPrompts.find(p => p.code === code);
@@ -597,7 +597,7 @@ export async function sendPromptByCode(code) {
     return;
   }
 
-  // 提示词直发也先复用填入逻辑：替换光标前的 /code（无合法触发符则插入光标处），
+  // 指令直发也先复用填入逻辑：替换光标前的 /code（无合法触发符则插入光标处），
   // 保留输入框其他内容；发送正文是填入后的完整输入，而不是单独的 prompt.content。
   insertPromptToInputByCode(code);
 
@@ -639,7 +639,7 @@ export async function sendPromptByCode(code) {
     return;
   }
 
-  // 隐藏提示词选择器
+  // 隐藏指令选择器
   hidePromptSelector();
 
   // 清除欢迎消息
@@ -987,10 +987,10 @@ export async function sendPromptByCode(code) {
   }
 }
 
-// ==================== 提示词管理模态框 ====================
+// ==================== 指令管理模态框 ====================
 
 /**
- * 显示提示词管理模态框
+ * 显示指令管理模态框
  */
 export function showPromptManageModal() {
   const modal = document.getElementById('promptManageModal');
@@ -999,7 +999,7 @@ export function showPromptManageModal() {
 }
 
 /**
- * 隐藏提示词管理模态框
+ * 隐藏指令管理模态框
  */
 export function hidePromptManageModal() {
   const modal = document.getElementById('promptManageModal');
@@ -1020,7 +1020,7 @@ export function hidePromptManageModal() {
 }
 
 /**
- * 渲染提示词管理列表
+ * 渲染指令管理列表
  */
 export function renderPromptManageList() {
   const list = document.getElementById('promptManageList');
@@ -1124,10 +1124,10 @@ export function renderPromptManageList() {
   initPromptDragAndDrop();
 }
 
-// ==================== 提示词错误模态框 ====================
+// ==================== 指令错误模态框 ====================
 
 /**
- * 显示提示词校验错误模态框
+ * 显示指令校验错误模态框
  */
 export function showPromptErrorModal(message) {
   const modal = document.getElementById('promptErrorModal');
@@ -1137,17 +1137,17 @@ export function showPromptErrorModal(message) {
 }
 
 /**
- * 隐藏提示词校验错误模态框
+ * 隐藏指令校验错误模态框
  */
 export function hidePromptErrorModal() {
   const modal = document.getElementById('promptErrorModal');
   modal.classList.remove('show');
 }
 
-// ==================== 提示词增删改 ====================
+// ==================== 指令增删改 ====================
 
 /**
- * 添加提示词
+ * 添加指令
  */
 export function addPrompt() {
   const editIndex = document.getElementById('editPromptIndex');
@@ -1172,10 +1172,10 @@ export function addPrompt() {
   }
 
   if (editIdx >= 0 && editIdx < state.customPrompts.length) {
-    // 编辑已有提示词，保留 enabledInMenu 状态
+    // 编辑已有指令，保留 enabledInMenu 状态
     state.customPrompts[editIdx] = { ...state.customPrompts[editIdx], code, content };
   } else {
-    // 添加新提示词，默认不在菜单中显示
+    // 添加新指令，默认不在菜单中显示
     state.customPrompts.push({ code, content, enabledInMenu: false });
   }
 
@@ -1198,7 +1198,7 @@ export function addPrompt() {
 }
 
 /**
- * 编辑提示词
+ * 编辑指令
  */
 export function editPrompt(index) {
   const prompt = state.customPrompts[index];
@@ -1250,7 +1250,7 @@ export function hideDeleteConfirmModal() {
 }
 
 /**
- * 删除提示词
+ * 删除指令
  */
 export function deletePrompt(index) {
   state.customPrompts.splice(index, 1);
@@ -1258,13 +1258,13 @@ export function deletePrompt(index) {
   renderPromptManageList();
 }
 
-// ==================== 初始化提示词事件 ====================
+// ==================== 初始化指令事件 ====================
 
 /**
- * 初始化提示词相关事件（原 IIFE）
+ * 初始化指令相关事件（原 IIFE）
  */
 export function initPromptEvents() {
-  // 提示词管理模态框按钮
+  // 指令管理模态框按钮
   const promptManageCancelBtn = document.getElementById('promptManageCancelBtn');
   const promptManageAddBtn = document.getElementById('promptManageAddBtn');
   const promptModalCloseBtn = document.getElementById('promptModalCloseBtn');
@@ -1309,13 +1309,13 @@ export function initPromptEvents() {
     });
   }
 
-  // 提示词错误模态框按钮
+  // 指令错误模态框按钮
   const promptErrorConfirmBtn = document.getElementById('promptErrorConfirmBtn');
   if (promptErrorConfirmBtn) {
     promptErrorConfirmBtn.addEventListener('click', hidePromptErrorModal);
   }
 
-  // 点击提示词错误模态框外部关闭
+  // 点击指令错误模态框外部关闭
   const promptErrorModal = document.getElementById('promptErrorModal');
   if (promptErrorModal) {
     promptErrorModal.addEventListener('click', (e) => {
@@ -1325,7 +1325,7 @@ export function initPromptEvents() {
     });
   }
 
-  // 提示词下拉 mousedown 保焦：点击列表项/标签时焦点不离开输入框，选中后可直接继续输入
+  // 指令下拉 mousedown 保焦：点击列表项/标签时焦点不离开输入框，选中后可直接继续输入
   const promptDropdown = document.getElementById('promptDropdown');
   if (promptDropdown) {
     promptDropdown.addEventListener('mousedown', (e) => {

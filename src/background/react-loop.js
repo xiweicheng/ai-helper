@@ -3,7 +3,7 @@ import { cancelReactLoop, resetReactCancel, isCancelled, getOrCreateAbortControl
 import { getStoredConfig, getChatConfig } from './config.js';
 import { getTools, executeTool, fetchWithRetry, getSessionForcedMcpServers } from './tool-executor.js';
 import { decideNetworkAccess, classifyUrlTarget, toCleanHostList } from '../shared/network-scope.js';
-import { PARALLELIZABLE_TOOLS, CONFIRMATION_REQUIRED_TOOLS, CONFIRMATION_ACTION_MAP, TOOL_TIMEOUT_MS, INTERACTION_CONFIRM_TIMEOUT_MS, INTERACTION_PANEL_POLL_MS, PRESELECT_MIN_TOOL_COUNT, DEFAULT_REACT_CONFIG } from './constants.js';
+import { CONFIRMATION_REQUIRED_TOOLS, CONFIRMATION_ACTION_MAP, isToolCallParallelizable, TOOL_TIMEOUT_MS, INTERACTION_CONFIRM_TIMEOUT_MS, INTERACTION_PANEL_POLL_MS, PRESELECT_MIN_TOOL_COUNT, DEFAULT_REACT_CONFIG } from './constants.js';
 import { estimateTokens, estimateMessagesTokens, truncateByTokens, truncateContentSmart, getContextWindow, assessContextPressure, filterApiMessages, sanitizeImageUrlsForApi, stripImagesFromContent, trimMessagesByBudget, updateCalibration, getCalibratedTokens, getCalibrationInfo } from '../shared/token-counter.js';
 import { recordTokenUsage } from './token-recorder.js';
 import { StreamController, readSSEStream, STREAM_IDLE_TIMEOUT_MS, sendStreamMessage } from './stream-controller.js';
@@ -32,6 +32,7 @@ import { startAutoResumeWatch, stopAutoResumeWatch } from './auto-resume.js';
 // 重新接入实时流（否则 STREAM_* 会被前端 myCallId 过滤全部丢弃）
 import { setActiveCall, clearActiveCall } from './active-call-registry.js';
 import { weightTrimFallback } from './trim-fallback.js';
+import { detachSessionsByOwner } from './debugger/debugger-session.js';
 import { createRoutingEvidenceCollector, annotateOneSubtaskCompletion, verifySubtaskCompletion } from './completion-verifier.js';
 // 目标模式（Goal）：纯内核（状态机/提示词）+ 独立评估器 + 会话级注册表。
 // 关键设计：不新增并行循环，只在「模型交回纯文本」那一拍做评估与续跑判定，
@@ -1429,9 +1430,13 @@ export async function reactLoop(...args) {
   try {
     return await reactLoopImpl(...args);
   } finally {
-    if (sessionId) endSessionRun(sessionId);
-    if (isTopLevelTask) stopAutoResumeWatch();
     stopSwHeartbeat();
+    if (sessionId) endSessionRun(sessionId);
+    if (isTopLevelTask) {
+      stopAutoResumeWatch();
+      // 任务结束自动释放本会话创建的 debugger 会话，及时消除 Chrome 调试提示条
+      await detachSessionsByOwner(sessionId, 'task_end').catch(() => {});
+    }
   }
 }
 
@@ -2986,6 +2991,7 @@ async function reactLoopImpl(messages, model, tools, tabId, apiParams = {}, sess
             if (typeof rawArgs === 'object') return rawArgs;
             try { return JSON.parse(rawArgs || '{}'); } catch { return {}; }
           })();
+          const isParallelizableCall = isToolCallParallelizable(toolName, toolArgs);
           // 防御：流式模式下 tool_call.id 可能为空，用 index 生成回退 id
           const toolCallId = toolCall.id || `tc_fallback_${crypto.randomUUID()}`;
           // 回写规范化 ID：下游 executeTool（agent_exec 灰名单确认、结果的 tool_call_id）
@@ -3114,7 +3120,7 @@ async function reactLoopImpl(messages, model, tools, tabId, apiParams = {}, sess
           if (toolResultCache.has(cacheKey)) {
             const cached = toolResultCache.get(cacheKey);
             if (Date.now() - cached.timestamp < CACHE_TTL_MS) {
-              if (PARALLELIZABLE_TOOLS.has(toolName)) {
+              if (isParallelizableCall) {
                 // 缓存命中同样喂入检测器：被替换的旧指纹逻辑不依赖 tool 消息即可识别重复调用，
                 // 若不记录则 TTL 内模型重发同一调用将完全不可见（重复检测能力回退）
                 loopRecords.push({ order: callOrder, name: toolName, args: toolArgs, result: cached.toolResult ?? { fromCache: true } });
@@ -3129,7 +3135,7 @@ async function reactLoopImpl(messages, model, tools, tabId, apiParams = {}, sess
           }
 
           // 清除非并行工具缓存
-          if (!PARALLELIZABLE_TOOLS.has(toolName)) {
+          if (!isParallelizableCall) {
             toolResultCache.clear();
           }
           
@@ -3425,7 +3431,7 @@ async function reactLoopImpl(messages, model, tools, tabId, apiParams = {}, sess
               await trimMessages();
               
               // 缓存结果（plan_task 也是可缓存的只读操作）
-              if (PARALLELIZABLE_TOOLS.has(toolName)) {
+              if (isParallelizableCall) {
                 if (toolResultCache.size >= MAX_CACHE_SIZE) {
                   // 删除最早插入的条目（Map 保持插入顺序）
                   const firstKey = toolResultCache.keys().next().value;
@@ -3473,7 +3479,7 @@ async function reactLoopImpl(messages, model, tools, tabId, apiParams = {}, sess
             }
             
             // 缓存结果（仅并行工具）
-            if (PARALLELIZABLE_TOOLS.has(toolName)) {
+            if (isParallelizableCall) {
               if (toolResultCache.size >= MAX_CACHE_SIZE) {
                 const firstKey = toolResultCache.keys().next().value;
                 toolResultCache.delete(firstKey);
@@ -3564,7 +3570,14 @@ async function reactLoopImpl(messages, model, tools, tabId, apiParams = {}, sess
         // 轮内工具部分并行：连续的 parallelizable 工具合并为一组并发执行，
         // 非并行工具（含 plan_task/clarify_question 的独占语义）单独按序执行；
         // tool 消息最终仍按 tool_calls 声明顺序重排写回
-        const isParallelizableTc = tc => PARALLELIZABLE_TOOLS.has(tc.function?.name || tc.name);
+        const isParallelizableTc = tc => {
+          const name = tc.function?.name || tc.name;
+          let args = tc.function?.arguments;
+          if (typeof args === 'string') {
+            try { args = JSON.parse(args || '{}'); } catch { args = {}; }
+          }
+          return isToolCallParallelizable(name, args || {});
+        };
         const tcGroups = [];
         for (const tc of assistantMessage.tool_calls) {
           const parallel = isParallelizableTc(tc);

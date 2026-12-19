@@ -173,6 +173,11 @@ export const BUILTIN_TOOLS = RAW_TOOLS.map(t => ({ id: t.id, type: t.type, funct
 export const TOOL_CATEGORY_MAP = Object.fromEntries(RAW_TOOLS.map(t => [t.id, t.category]));
 export const TOOL_EXECUTION_MAP = Object.fromEntries(RAW_TOOLS.map(t => [t.id, t.execution]));
 export const PARALLELIZABLE_TOOLS = new Set(RAW_TOOLS.filter(t => t.parallelizable).map(t => t.id));
+// 合并工具中仅指定 action 可并行的白名单（只读 action），如 manage_storage 的 get
+export const PARALLELIZABLE_ACTION_MAP = Object.fromEntries(
+  RAW_TOOLS.filter(t => Array.isArray(t.parallelizableActions) && t.parallelizableActions.length > 0)
+    .map(t => [t.id, new Set(t.parallelizableActions.map(a => String(a).toLowerCase()))])
+);
 export const CONFIRMATION_REQUIRED_TOOLS = new Set(RAW_TOOLS.filter(t => t.requiresConfirmation).map(t => t.id));
 // 合并工具的 action 级别确认映射（如 manage_tab 的 close action 需要确认）
 // 派生结果示例：{ manage_tab: ['close'] }
@@ -186,6 +191,19 @@ export const BUILTIN_TOOLS_UI = RAW_TOOLS.map(t => ({
   parallelizable: t.parallelizable, requiresConfirmation: t.requiresConfirmation,
   enabled: true
 }));
+
+/**
+ * 判断一次具体工具调用是否可并行：
+ * - 工具级 parallelizable=true：所有调用都可并行；
+ * - 否则仅 parallelizableActions 中声明的 action 可并行，未知/缺失 action 默认 false。
+ */
+export function isToolCallParallelizable(toolName, toolArgs) {
+  if (PARALLELIZABLE_TOOLS.has(toolName)) return true;
+  const actions = PARALLELIZABLE_ACTION_MAP[toolName];
+  if (!actions) return false;
+  const action = toolArgs && typeof toolArgs === 'object' ? String(toolArgs.action || '').toLowerCase() : '';
+  return !!action && actions.has(action);
+}
 
 // ==================== 工具自定义超时配置 ====================
 // 语义：显式列出的工具使用「本表值」作为权威超时（不再被全局 toolTimeout 压缩），

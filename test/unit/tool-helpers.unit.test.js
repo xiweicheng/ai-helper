@@ -5,6 +5,7 @@ import {
   fixArrayObjectMismatch,
   tryParseToolArgs,
   makeResult,
+  makeErrorResult,
   normalizeToolResult,
 } from '../../src/background/tool-helpers.js';
 
@@ -155,6 +156,44 @@ describe('makeResult - 统一结果构造', () => {
 
   test('空内容字符串', () => {
     expect(makeResult(true, '')).toEqual({ success: true, content: '' });
+  });
+});
+
+// ==================== makeErrorResult ====================
+
+describe('makeErrorResult - 增量错误协议', () => {
+  test('默认字段：保留 error 字符串并补充 errorCode/retryable', () => {
+    expect(makeErrorResult('AUTH_FAILED', 'bad key')).toEqual({
+      success: false,
+      content: 'bad key',
+      error: 'bad key',
+      errorCode: 'AUTH_FAILED',
+      retryable: false,
+    });
+  });
+
+  test('支持 retryable / hint / 自定义 content / extra', () => {
+    expect(makeErrorResult('RATE_LIMITED', '429', {
+      retryable: true,
+      hint: 'Retry later',
+      content: 'Rate limited',
+      extra: { tool_call_id: 'tc-1' },
+    })).toEqual({
+      success: false,
+      content: 'Rate limited',
+      error: '429',
+      errorCode: 'RATE_LIMITED',
+      retryable: true,
+      tool_call_id: 'tc-1',
+      hint: 'Retry later',
+    });
+  });
+
+  test('空 errorCode / hint 不产生冗余空字段', () => {
+    const r = makeErrorResult('', 'failed');
+    expect(r.errorCode).toBe('UNKNOWN_ERROR');
+    expect('hint' in r).toBe(false);
+    expect(r.retryable).toBe(false);
   });
 });
 

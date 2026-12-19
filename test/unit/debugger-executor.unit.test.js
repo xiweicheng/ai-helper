@@ -3,6 +3,7 @@
 // @vitest-environment jsdom
 import { describe, test, expect, beforeEach, afterEach, vi } from 'vitest';
 import { executeDebugPage } from '../../src/background/tool-debugger.js';
+import { detachSessionsByOwner } from '../../src/background/debugger/debugger-session.js';
 
 // ───────────────────────── chrome mock 工厂 ─────────────────────────
 
@@ -53,7 +54,7 @@ function createChromeMock(options = {}) {
     alarms: {
       create: vi.fn(),
       clear: vi.fn(() => Promise.resolve(true)),
-      onAlarm: { addListener: vi.fn() },
+      onAlarm: { addListener: vi.fn((fn) => { boundAlarmListeners.push(fn); }) },
     },
     downloads: {
       download: vi.fn((opts, cb) => { downloads.push(opts); cb && cb(1); }),
@@ -105,6 +106,7 @@ let harness;
 // onDebuggerEvent 是模块单例且 bindListeners 全局只绑定一次，
 // 因此用文件级数组保留任意 harness 捕获到的监听器（函数引用相同）
 const boundEventListeners = [];
+const boundAlarmListeners = [];
 
 async function run(args, toolCallId = 'call-1') {
   return executeDebugPage(args, toolCallId);
@@ -295,6 +297,49 @@ describe('attach / detach 会话管理', () => {
     expect(res.success).toBe(true);
     // 后续清理：显式 detach tab1
     await run({ action: 'detach', tabId: 1 });
+  });
+
+  test('单会话约束：attach 新标签页会自动脱离旧会话，并返回目标页面信息', async () => {
+    harness.setTabs([{ id: 1, url: 'https://example.com/a' }]);
+    await run({ action: 'attach' });
+    expect(harness.attachCalls[0].target.tabId).toBe(1);
+
+    harness.setTabs([{ id: 2, url: 'https://example.com/b' }]);
+    const res = await run({ action: 'attach' });
+    expect(res.success).toBe(true);
+    expect(harness.detachCalls.some(t => t.tabId === 1)).toBe(true);
+    expect(harness.attachCalls.at(-1).target.tabId).toBe(2);
+    expect(res.content).toContain('已自动脱离之前调试的标签页: 1');
+    expect(res.content).toContain('目标页面');
+  });
+
+  test('空闲自动脱离不被 keepalive alarm 重置', async () => {
+    vi.useFakeTimers();
+    try {
+      await run({ action: 'attach' });
+      expect(boundAlarmListeners.length).toBeGreaterThan(0);
+      // 模拟每 30s 的保活闹钟，推进到 90s：不应重置空闲计时
+      for (let i = 0; i < 3; i++) {
+        await vi.advanceTimersByTimeAsync(30000);
+        for (const fn of boundAlarmListeners) fn({ name: 'debugger-keepalive' });
+      }
+      expect(harness.detachCalls.some(t => t.tabId === 1)).toBe(false);
+      // 到达 120s 空闲阈值后自动脱离
+      await vi.advanceTimersByTimeAsync(30000);
+      expect(harness.detachCalls.some(t => t.tabId === 1)).toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  test('任务结束可按 owner sessionId 自动清理调试会话', async () => {
+    await executeDebugPage({ action: 'attach' }, 'call-attach', 'session-A');
+    expect(harness.detachCalls.length).toBe(0);
+    // 其它会话清理不影响本会话
+    await detachSessionsByOwner('session-B', 'task_end');
+    expect(harness.detachCalls.length).toBe(0);
+    await detachSessionsByOwner('session-A', 'task_end');
+    expect(harness.detachCalls.some(t => t.tabId === 1)).toBe(true);
   });
 });
 

@@ -6,6 +6,7 @@ export const STORAGE_TOOLS = [
     category: 'storage_management',
     execution: 'content_script',
     parallelizable: false,
+    parallelizableActions: ['get'],
     requiresConfirmation: false,
     confirmationActions: ['clear'],
     type: 'function',
@@ -29,7 +30,9 @@ export const STORAGE_TOOLS = [
     category: 'storage_management',
     execution: 'background',
     parallelizable: false,
-    requiresConfirmation: true,
+    parallelizableActions: ['get', 'list'],
+    requiresConfirmation: false,
+    confirmationActions: ['set', 'remove', 'clear'],
     type: 'function',
     function: {
       name: 'manage_cookies',
@@ -44,7 +47,7 @@ export const STORAGE_TOOLS = [
           path: { type: 'string' },
           secure: { type: 'boolean' },
           httpOnly: { type: 'boolean' },
-          expirationDate: { type: 'number' }
+          expirationDate: { type: 'number', description: 'Cookie expiry as a Unix timestamp in seconds' }
         },
         required: ['action']
       }
