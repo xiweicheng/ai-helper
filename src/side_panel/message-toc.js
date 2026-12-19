@@ -9,7 +9,6 @@ import state from './state.js';
 import logger from '../shared/logger.js';
 import { clampPanelToViewport, releasePanelClamp, scrollElementIntoChatView } from './utils.js';
 import { getSideRailSlot } from './side-rail.js';
-import { enablePanelFloat } from './panel-float.js';
 import {
   bindFullscreenButton,
   createFullscreenButton,
@@ -50,30 +49,6 @@ let tocFullscreenMsg = null;
 /** 全屏时被挪到 body 的面板及其原位置 */
 let tocFsPanel = null;
 let tocFsHome = null;
-/** 目录面板每次显示都会重建：把用户拖拽/缩放后的几何暂存在模块内，重建后恢复 */
-let tocFloatGeom = null;
-const TOC_FLOAT_STYLE_PROPS = ['position', 'left', 'top', 'right', 'bottom', 'width', 'height', 'max-width', 'max-height', 'transform', 'z-index'];
-
-function captureTocFloatGeometry(panel) {
-  if (!panel || !panel.classList.contains('panel-detached')) return;
-  const geom = { detached: true };
-  TOC_FLOAT_STYLE_PROPS.forEach((prop) => {
-    const value = panel.style.getPropertyValue(prop);
-    if (value) geom[prop] = value;
-  });
-  if (panel.dataset.panelAutoHeight === '1') geom.autoHeight = true;
-  tocFloatGeom = geom;
-}
-
-function restoreTocFloatGeometry(panel) {
-  if (!panel || !tocFloatGeom?.detached) return;
-  panel.classList.add('panel-detached');
-  if (tocFloatGeom.autoHeight) panel.dataset.panelAutoHeight = '1';
-  TOC_FLOAT_STYLE_PROPS.forEach((prop) => {
-    const value = tocFloatGeom[prop];
-    if (value !== undefined) panel.style.setProperty(prop, value);
-  });
-}
 
 /**
  * 进入目录全屏：消息全屏 / 预览全屏的 rail 带 transform，fixed 会被限制成 rail 大小，
@@ -214,10 +189,8 @@ export function handleMouseOut(event) {
     // 延迟 800ms 隐藏目录，让用户有充足时间将鼠标移动到目录区域
     state.tocHideTimer = setTimeout(() => {
       // 再次检查鼠标是否已经进入目录区域；全屏面板挂在 body 上，
-      // 已经脱离 .message-toc-container，靠 hover 判定会误收起，直接豁免；
-      // 正在拖拽/缩放目录面板时也不能收起
-      const panel = state.messageTocContainer?.querySelector('.message-toc-panel');
-      if (!state.isMouseOverToc && !tocFsPanel && !panel?.classList.contains('panel-float-interacting')) {
+      // 已经脱离 .message-toc-container，靠 hover 判定会误收起，直接豁免
+      if (!state.isMouseOverToc && !tocFsPanel) {
         hideMessageToc();
       }
       state.tocHideTimer = null;
@@ -411,10 +384,6 @@ function unbindTocScrollSpy() {
  * 显示目录
  */
 export function showMessageToc(messageDiv, headings) {
-  // 拖拽/缩放目录面板过程中鼠标经过消息区会触发这里，不能重建面板打断操作
-  const interactingPanel = state.messageTocContainer?.querySelector('.message-toc-panel');
-  if (interactingPanel?.classList.contains('panel-float-interacting')) return;
-
   // 将 NodeList 转换为数组
   const headingsArray = Array.from(headings);
   
@@ -495,14 +464,6 @@ export function showMessageToc(messageDiv, headings) {
   // 绑定事件
   const toggle = container.querySelector('.message-toc-toggle');
   const panel = container.querySelector('.message-toc-panel');
-
-  // 与其他侧栏浮层统一：标题栏拖拽移动 + 右下角拖拽缩放（重建后沿用上次几何）
-  enablePanelFloat(panel, {
-    header: panel.querySelector('.message-toc-header'),
-    minWidth: 200,
-    minHeight: 160,
-  });
-  restoreTocFloatGeometry(panel);
 
   // 目录随消息/内容重建：同一条消息保留全屏态，换消息则回到普通浮层。
   // 注意先只记状态，等所有查询与监听绑完再把面板挪到 body（挪走后 container 查不到面板内部节点）
@@ -637,8 +598,6 @@ export function showMessageToc(messageDiv, headings) {
 export function hideMessageToc() {
   // 关闭目录后不保留全屏态，下次打开从普通浮层开始；
   // 全屏面板可能挂在 body 上，必须先放回容器随容器一起销毁
-  const currentPanel = state.messageTocContainer?.querySelector('.message-toc-panel') || tocFsPanel;
-  captureTocFloatGeometry(currentPanel);
   tocFullscreenMsg = null;
   exitTocFullscreen();
   // 清除可能存在的延迟隐藏定时器

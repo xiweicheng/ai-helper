@@ -27027,7 +27027,6 @@ mark.session-find-match.is-current {
 /* 拖拽/缩放后脱离轨道锚点：内联 fixed 几何接管，关闭后重新打开沿用；全屏规则用 !important 压回 */
 .workspace-panel.panel-detached,
 .bookmark-panel.panel-detached,
-.message-toc-panel.panel-detached,
 .search-panel.panel-detached,
 .todo-panel.panel-detached,
 .schedule-panel.panel-detached,
@@ -27038,7 +27037,6 @@ mark.session-find-match.is-current {
 }
 /* 自动高度面板（搜索/收藏/定时任务）未手动缩放前保留自身 max-height（65vh/70vh），随内容自然长高 */
 .workspace-panel.panel-detached,
-.message-toc-panel.panel-detached,
 .todo-panel.panel-detached,
 .terminal-panel.panel-detached,
 .bookmark-panel.panel-detached:not([data-panel-auto-height="1"]),
@@ -27075,11 +27073,6 @@ mark.session-find-match.is-current {
 }
 .todo-panel.panel-detached .todo-body {
   min-height: 0;
-}
-.message-toc-panel.panel-detached .message-toc-content {
-  flex: 1 1 auto;
-  min-height: 0;
-  max-height: none;
 }
 
 /* 右下角缩放手柄 */

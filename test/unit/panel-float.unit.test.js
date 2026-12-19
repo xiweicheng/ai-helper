@@ -216,7 +216,7 @@ describe('侧边栏面板拖拽与缩放', () => {
 });
 
 describe('侧边栏面板拖拽缩放：模块接线守卫', () => {
-  it('侧边栏窗口、会话文件产物抽屉与消息目录都接入了 enablePanelFloat', () => {
+  it('六个侧边栏窗口与产物抽屉都接入了 enablePanelFloat', () => {
     const checks = [
       ['src/side_panel/workspace-panel.js', '.workspace-panel-title-row'],
       ['src/side_panel/workspace-panel.js', '.workspace-preview-header'],
@@ -225,7 +225,6 @@ describe('侧边栏面板拖拽缩放：模块接线守卫', () => {
       ['src/side_panel/todo-panel.js', '.todo-panel-header'],
       ['src/side_panel/schedule-panel.js', '.schedule-panel-header'],
       ['src/side_panel/terminal-panel.js', '.terminal-panel-header'],
-      ['src/side_panel/message-toc.js', '.message-toc-header'],
       ['src/side_panel/session-artifacts-panel.js', '.session-artifacts-header'],
     ];
     for (const [file, selector] of checks) {
