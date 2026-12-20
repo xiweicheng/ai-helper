@@ -105,7 +105,6 @@ registerTranslations('zh', {
     popupImageNotEnabled: '请先在设置中开启图片识别',
     popupImageFailed: '图片处理失败',
     popupFileFailed: '文件解析失败: {error}',
-    popupFileSearchPlaceholder: '搜索工作目录文件...',
     popupFileSelectorHint: '方向键切换 · Enter添加文件 · Esc取消',
     popupFileSelectorSearching: '搜索中...',
     popupFileSelectorEmpty: '没有匹配的文件',
@@ -187,7 +186,6 @@ registerTranslations('en', {
     popupImageNotEnabled: 'Enable image recognition in settings first',
     popupImageFailed: 'Image processing failed',
     popupFileFailed: 'File extraction failed: {error}',
-    popupFileSearchPlaceholder: 'Search workspace files...',
     popupFileSelectorHint: '↑↓ navigate · Enter attach · Esc cancel',
     popupFileSelectorSearching: 'Searching...',
     popupFileSelectorEmpty: 'No matching files',
@@ -506,10 +504,6 @@ function ensurePopupEl() {
         <div class="sap-prompt-list"></div>
       </div>
       <div class="sap-file-selector">
-        <div class="sap-file-search">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg>
-          <input type="text" class="sap-file-search-input" autocomplete="off" spellcheck="false" />
-        </div>
         <div class="sap-file-header"></div>
         <div class="sap-file-list"></div>
       </div>
@@ -1784,10 +1778,8 @@ function hidePopupFileSelector() {
   if (!popupEl) return;
   const selector = popupEl.querySelector('.sap-file-selector');
   const list = popupEl.querySelector('.sap-file-list');
-  const searchInput = popupEl.querySelector('.sap-file-search-input');
   if (selector) selector.classList.remove('show');
   if (list) list.innerHTML = '';
-  if (searchInput) searchInput.value = '';
 }
 
 function selectPopupFileIndex(nextIndex) {
@@ -1909,26 +1901,9 @@ function refreshPopupFileSelector(filterText = '') {
 function updatePopupFileSelector() {
   const input = popupEl?.querySelector('.sap-input');
   if (!input) return;
-  const selector = popupEl.querySelector('.sap-file-selector');
-  const searchInput = popupEl.querySelector('.sap-file-search-input');
   const trigger = resolveActiveTrigger({ value: input.value, caret: input.selectionStart });
   if (trigger && trigger.key === 'dollar') {
-    const wasShown = !!selector?.classList.contains('show');
-    // 输入框里的 $关键词 与选择器搜索框保持同步（焦点在搜索框时以搜索框为准）
-    if (searchInput && document.activeElement !== searchInput) {
-      searchInput.value = trigger.filterText || '';
-    }
-    const query = searchInput && document.activeElement === searchInput
-      ? searchInput.value
-      : (trigger.filterText || '');
-    refreshPopupFileSelector(query);
-    // 首次由 $ 打开时把焦点交给搜索框，可直接输入关键词搜索整个工作目录
-    if (!wasShown && searchInput && document.activeElement === input) {
-      requestAnimationFrame(() => {
-        if (!selector?.classList.contains('show')) return;
-        searchInput.focus();
-      });
-    }
+    refreshPopupFileSelector(trigger.filterText || '');
   } else {
     hidePopupFileSelector();
   }
@@ -2170,41 +2145,6 @@ function initAskInput() {
     submitQuestion();
   });
 
-  // 文件选择器内置搜索框：直接输入关键词递归搜索工作目录，方向键/Enter/Esc 与输入框保持一致
-  const fileSearchInput = popupEl.querySelector('.sap-file-search-input');
-  if (fileSearchInput) {
-    fileSearchInput.addEventListener('input', () => {
-      refreshPopupFileSelector(fileSearchInput.value);
-    });
-    fileSearchInput.addEventListener('keydown', (e) => {
-      const fileSelector = popupEl?.querySelector('.sap-file-selector');
-      if (!fileSelector?.classList.contains('show')) return;
-      const count = popupFileResults.length;
-      if (e.key === 'ArrowDown' && count > 0) {
-        e.preventDefault();
-        selectPopupFileIndex((popupFileIndex + 1) % count);
-        return;
-      }
-      if (e.key === 'ArrowUp' && count > 0) {
-        e.preventDefault();
-        selectPopupFileIndex(popupFileIndex <= 0 ? count - 1 : popupFileIndex - 1);
-        return;
-      }
-      if (e.key === 'Enter' && !e.isComposing && popupFileIndex >= 0) {
-        e.preventDefault();
-        const entry = popupFileResults[popupFileIndex];
-        if (entry) applyPopupFile(entry);
-        return;
-      }
-      if (e.key === 'Escape') {
-        e.preventDefault();
-        e.stopPropagation();
-        hidePopupFileSelector();
-        input.focus();
-      }
-    });
-  }
-
   // 点击输入区/选择器以外的地方时收起指令、文件与 @ 列表
   popupEl.addEventListener('mousedown', (e) => {
     if (e.target.closest?.('.sap-input, .sap-prompt-selector, .sap-file-selector, .sap-at-selector, .sap-at-chips, .sap-attachments')) return;
@@ -2404,11 +2344,6 @@ function applyPopupLabels() {
   if (attachBtn) {
     attachBtn.title = t('sidePanel.popupAttachAdd');
     attachBtn.setAttribute('aria-label', t('sidePanel.popupAttachAdd'));
-  }
-  const fileSearchInput = popupEl.querySelector('.sap-file-search-input');
-  if (fileSearchInput) {
-    fileSearchInput.placeholder = t('sidePanel.popupFileSearchPlaceholder');
-    fileSearchInput.setAttribute('aria-label', t('sidePanel.popupFileSearchPlaceholder'));
   }
   const toolsLabel = popupEl.querySelector('.sap-tools-label');
   if (toolsLabel) {

@@ -448,19 +448,13 @@ describe('自定义问答：先输入再发送（接线守卫）', () => {
     expect(modSrc).toContain('onClick: (e) => handleCopy(turnData, e)');
   });
 
-  it('$ 工作目录文件选择器内置搜索框：支持直接输入关键词搜索并将焦点交给搜索框', () => {
-    expect(modSrc).toContain('class="sap-file-search-input"');
-    expect(modSrc).toContain("popupFileSearchPlaceholder: '搜索工作目录文件...'");
-    expect(modSrc).toContain("popupFileSearchPlaceholder: 'Search workspace files...'");
-    expect(modSrc).toContain("fileSearchInput.addEventListener('input', () => {");
-    expect(modSrc).toContain('refreshPopupFileSelector(fileSearchInput.value);');
-    expect(modSrc).toContain("fileSearchInput.addEventListener('keydown', (e) => {");
-    expect(modSrc).toContain("if (e.key === 'Enter' && !e.isComposing && popupFileIndex >= 0) {");
-    expect(modSrc).toContain('searchInput.focus();');
-    expect(modSrc).toContain("if (searchInput) searchInput.value = '';");
-    expect(modSrc).toContain('fileSearchInput.placeholder = t(\'sidePanel.popupFileSearchPlaceholder\');');
-    expect(cssSrc).toContain('.selection-answer-popup .sap-file-search {');
-    expect(cssSrc).toContain('.selection-answer-popup .sap-file-search-input');
+  it('$ 工作目录文件选择器不内置搜索框，直接复用输入框 $ 后的关键词过滤', () => {
+    expect(modSrc).not.toContain('sap-file-search-input');
+    expect(modSrc).not.toContain('popupFileSearchPlaceholder');
+    expect(cssSrc).not.toContain('.selection-answer-popup .sap-file-search');
+    const body = fnBody(modSrc, 'function updatePopupFileSelector');
+    expect(body).toContain("trigger.key === 'dollar'");
+    expect(body).toContain('refreshPopupFileSelector(trigger.filterText || \'\');');
   });
 
   it('自定义问答输入框支持输入历史记忆（↑/↓ 回填并与主输入框共享历史）', () => {

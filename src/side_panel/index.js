@@ -1117,6 +1117,7 @@ function ensureSelectionMenuEl() {
       </div>
     </div>
     <div class="menu-items"></div>
+    <div class="menu-footer"></div>
   `;
   // 右上角一键复制：复用表格/代码块同一套 copyToClipboard（图标变打勾后恢复），
   // 不进对话流；复制完收口菜单（先清选区再隐藏，否则划词 mouseup 定时器检测到
@@ -1196,8 +1197,10 @@ function showFloatingMenu(selection, text, mouseX = 0, mouseY = 0) {
   const addBtnEl = menuEl.querySelector('.menu-add-btn');
   if (addBtnEl) addBtnEl.title = t('sidePanel.manageSelectionMenuTooltip');
   const selectionMenuItems = menuEl.querySelector('.menu-items');
+  const selectionMenuFooter = menuEl.querySelector('.menu-footer');
 
   selectionMenuItems.innerHTML = '';
+  selectionMenuFooter.innerHTML = '';
 
   menuPrompts.forEach(prompt => {
     const displayContent = prompt.content.length > 10 ? prompt.content.substring(0, 10) + '...' : prompt.content;
@@ -1232,7 +1235,7 @@ function showFloatingMenu(selection, text, mouseX = 0, mouseY = 0) {
   // 自定义问答常驻菜单底部：与指令是否配置在菜单中无关，划词菜单默认始终可用
   const divider = document.createElement('div');
   divider.className = 'menu-divider';
-  selectionMenuItems.appendChild(divider);
+  selectionMenuFooter.appendChild(divider);
 
   const customItem = document.createElement('div');
   customItem.className = 'menu-item menu-item-custom';
@@ -1249,7 +1252,7 @@ function showFloatingMenu(selection, text, mouseX = 0, mouseY = 0) {
     e.stopPropagation();
     openCustomAskFromMenu(text, customItem);
   });
-  selectionMenuItems.appendChild(customItem);
+  selectionMenuFooter.appendChild(customItem);
 
   // 添加到对话：仅在「划词」总开关关闭时展示——开关开启时选中即自动挂到输入框，无需重复入口
   const showAddToConversation = !state.enableSelectionQuery;
@@ -1270,7 +1273,7 @@ function showFloatingMenu(selection, text, mouseX = 0, mouseY = 0) {
       e.stopPropagation();
       addSelectionToConversation(text);
     });
-    selectionMenuItems.appendChild(addToConversationItem);
+    selectionMenuFooter.appendChild(addToConversationItem);
   }
 
   // mouseX/mouseY 是视口坐标，菜单为 fixed 定位，直接以视口为基准估算并 clamp
@@ -1306,7 +1309,8 @@ function showFloatingMenu(selection, text, mouseX = 0, mouseY = 0) {
 
   menuEl.style.top = top + 'px';
   menuEl.style.left = left + 'px';
-  menuEl.style.maxHeight = Math.max(120, viewportHeight - top - 20) + 'px';
+  // 整体高度不超过 320px，且不超过视口剩余空间；中间指令列表内部滚动，头部与底部固定
+  menuEl.style.maxHeight = Math.min(320, Math.max(120, viewportHeight - top - 20)) + 'px';
   menuEl.classList.add('show');
 }
 

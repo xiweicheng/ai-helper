@@ -10696,9 +10696,10 @@ body {
     inset 0 1px 0 rgba(255, 255, 255, 0.8);
   z-index: 10008;
   display: none;
+  flex-direction: column;
   min-width: 180px;
   max-height: 320px;
-  overflow-y: auto;
+  overflow: hidden;
   animation: menuFadeIn 0.2s cubic-bezier(0.16, 1, 0.3, 1);
 }
 
@@ -10714,10 +10715,50 @@ body {
 }
 
 .selection-floating-menu.show {
-  display: block;
+  display: flex;
+}
+
+/* 中间指令区域独立滚动；头部与底部固定不随列表滚动 */
+.selection-floating-menu .menu-items {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  /* 滚动条默认不可见，仅悬停到列表区域时显示窄滚动条 */
+  scrollbar-width: thin;
+  scrollbar-color: transparent transparent;
+}
+
+.selection-floating-menu .menu-items:hover {
+  scrollbar-color: rgba(var(--overlay-rgb), 0.2) transparent;
+}
+
+.selection-floating-menu .menu-items::-webkit-scrollbar {
+  width: 5px;
+}
+
+.selection-floating-menu .menu-items::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.selection-floating-menu .menu-items::-webkit-scrollbar-thumb {
+  background: transparent;
+  border-radius: 3px;
+}
+
+.selection-floating-menu .menu-items:hover::-webkit-scrollbar-thumb {
+  background: rgba(var(--overlay-rgb), 0.18);
+}
+
+.selection-floating-menu .menu-items::-webkit-scrollbar-thumb:hover {
+  background: rgba(var(--overlay-rgb), 0.32);
+}
+
+.selection-floating-menu .menu-footer {
+  flex-shrink: 0;
 }
 
 .selection-floating-menu .menu-header {
+  flex-shrink: 0;
   padding: 10px 14px;
   font-size: 12px;
   color: var(--text-secondary);
@@ -10825,8 +10866,9 @@ body {
 }
 
 .selection-floating-menu .menu-item:hover {
+  /* 悬停只改变背景与左侧引导竖线（::before 绝对定位），不改变 padding，
+     避免撑宽菜单容器导致整个弹框宽度跳动 */
   background: linear-gradient(90deg, rgba(var(--brand-violet-rgb), 0.06), rgba(var(--brand-violet-rgb), 0.02));
-  padding-left: 16px;
 }
 
 .selection-floating-menu .menu-item:hover::before {
@@ -11660,42 +11702,6 @@ body {
 }
 .selection-answer-popup .sap-at-chip-close:hover {
   background: rgba(var(--brand-rgb), 0.18);
-}
-
-.selection-answer-popup .sap-file-search {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  padding: 6px 10px;
-  border-bottom: 1px solid var(--border-subtle);
-  background: var(--bg-surface);
-}
-
-.selection-answer-popup .sap-file-search svg {
-  width: 13px;
-  height: 13px;
-  flex-shrink: 0;
-  color: var(--text-tertiary);
-}
-
-.selection-answer-popup .sap-file-search-input {
-  flex: 1;
-  min-width: 0;
-  padding: 0;
-  border: none;
-  outline: none;
-  background: transparent;
-  color: var(--text-primary);
-  font-size: 12px;
-  line-height: 1.5;
-}
-
-.selection-answer-popup .sap-file-search-input::placeholder {
-  color: var(--text-tertiary);
-}
-
-.selection-answer-popup .sap-file-search:focus-within svg {
-  color: var(--brand-violet-600);
 }
 
 .selection-answer-popup .sap-prompt-header,
