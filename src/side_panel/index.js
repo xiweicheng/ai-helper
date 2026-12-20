@@ -3,7 +3,7 @@
 import { initTheme, subscribeTheme, getTheme, setTheme } from '../shared/theme.js';
 import state from './state.js';
 import { BUILTIN_TOOLS, PRESET_MODES } from './constants.js';
-import { showToast, loadChatConfig, getApiParams, ensureChatConfigLoaded, getCurrentActiveTabId, getSystemPrompt, escapeHtml, formatDuration, updateDropdownPosition, copyToClipboard } from './utils.js';
+import { showToast, loadChatConfig, getApiParams, ensureChatConfigLoaded, getCurrentActiveTabId, getSystemPrompt, escapeHtml, formatDuration, updateDropdownPosition, copyToClipboard, syncDropdownTabsHeight } from './utils.js';
 import { estimateTokens, getContextWindow, compressQuotedContext, normalizeCustomModels, stripImagesFromContent, formatContextWindow, inferContextWindow } from '../shared/token-counter.js';
 import { selectHistoryForSend, applyCompactionInjection } from '../shared/context-usage.js';
 import { addToInputHistory } from './input-history.js';
@@ -80,6 +80,7 @@ registerTranslations('zh', {
     copySelectionDone: '已复制选中内容',
     sendToChatTooltip: '在对话中提问',
     customAskMenuItem: '自定义问答',
+    addToConversationMenuItem: '添加到对话',
     manageSelectionMenuTooltip: '管理划词菜单',
     selectedContentLabel: '选中内容',
     selectedContentSummary: '摘要',
@@ -167,6 +168,7 @@ registerTranslations('en', {
     copySelectionDone: 'Selection copied',
     sendToChatTooltip: 'Ask in conversation',
     customAskMenuItem: 'Custom question',
+    addToConversationMenuItem: 'Add to conversation',
     manageSelectionMenuTooltip: 'Manage selection menu',
     selectedContentLabel: 'Selected content',
     selectedContentSummary: 'summary',
@@ -302,7 +304,7 @@ import {
   compressAndAttachImage, openImagePreview, initImagePreviewOverlay,
   cancelStreamingTask, reconnectStreamingElement,
   _checkForAbandonedCheckpoint, setQuoteContext,
-  setMessageTimestampVisible, refreshSelectionIndicatorFromState
+  setMessageTimestampVisible, refreshSelectionIndicatorFromState, syncSelectionDisableVisibility
 } from './chat-manager.js';
 import {
   addPromptManageButton, showPromptSelector, hidePromptSelector,
@@ -314,6 +316,7 @@ import {
   showAgentAtSelector, hideAgentAtSelector, updateAgentAtSelection, switchAtTab, activeAtTab,
   clearKnowledgeRefs, renderKnowledgeIndicator, commitKnowledgeSelection
 } from './agent-at-selector.js';
+import { initTurnOverride, renderTurnOverrideIndicator, getModelOverrideLabel } from './turn-override.js';
 import {
   showFileAtSelector, hideFileAtSelector, isFileAtSelectorVisible,
   handleFileAtSelectorKeydown
@@ -623,14 +626,26 @@ async function saveTempToAgentOrGlobal(temperature, topP, selectedTempIndex) {
   }
 }
 
-/** 输入区右下角：刷新当前模型名展示（点击可打开模型设置浮层） */
+/** 输入区右下角：刷新当前模型名展示（点击可打开模型设置浮层）；存在临时模型时展示临时标记 */
 function updateCurrentModelTag() {
   const el = document.getElementById('currentModelTag');
   if (!el) return;
   const name = state.currentModel || '';
-  el.textContent = name;
-  el.title = name ? `${name} · ${t('toggle.modelSettings')}` : '';
-  el.style.display = name ? '' : 'none';
+  const tempModelLabel = getModelOverrideLabel(state.turnOverrides && state.turnOverrides.model);
+  if (!name && !tempModelLabel) {
+    el.style.display = 'none';
+    return;
+  }
+  if (tempModelLabel) {
+    el.textContent = t('turnOverride.modelTagTemp', { base: name || '-', temp: tempModelLabel });
+    el.title = t('turnOverride.modelTagTempTip', { temp: tempModelLabel });
+    el.classList.add('is-turn-override');
+  } else {
+    el.textContent = name;
+    el.title = name ? `${name} · ${t('toggle.modelSettings')}` : '';
+    el.classList.remove('is-turn-override');
+  }
+  el.style.display = '';
 }
 
 /**
@@ -663,9 +678,10 @@ async function updateWorkdirTag() {
   const nameEl = document.getElementById('workdirTagName');
   if (!el || !nameEl) return;
   const sid = state.activeSessionId || null;
-  // 显隐条件：代理未连接 / 未启用 agent_exec / 目录为空 → 整块隐藏
-  const execEnabled = Array.isArray(state.enabledTools) && state.enabledTools.includes('agent_exec');
-  if (state.agentPlatform?.connected !== true || !execEnabled) {
+  // 显隐条件：代理未连接 / 目录为空 → 整块隐藏。
+  // 不跟具体工具（如 agent_exec）的启停绑定：只要代理在线且能解析出目录，
+  // 用户就应当能查看 / 切换本会话目录与 Git 分支（没有执行工具也不影响查看与切换）。
+  if (state.agentPlatform?.connected !== true) {
     el.style.display = 'none';
     hideWorkdirBranchTag();
     return;
@@ -754,8 +770,6 @@ function initWorkdirTag() {
   document.addEventListener('session-switched', () => { updateWorkdirTag(); });
   document.addEventListener('session-workdir-changed', () => { updateWorkdirTag(); });
   document.addEventListener('agent-model-changed', () => { updateWorkdirTag(); });
-  // 工具勾选会改变 chip 的显隐条件（未启用 agent_exec 时整块隐藏）
-  document.addEventListener('agent-tools-changed', () => { updateWorkdirTag(); });
   // 锁定态与「在跑/在排队」同步：这两条事件覆盖生成的起止（chat-manager 标记开始、
   // generation-lifecycle 收尾都会派发 generating-state-changed）
   document.addEventListener('generating-state-changed', () => { syncWorkdirTagLock(); });
@@ -763,6 +777,35 @@ function initWorkdirTag() {
   // 队列的删除/清空/暂停与跨窗口同步都没有 DOM 事件，只能订阅 store：
   // 删掉最后一条排队项后 chip 必须当场解锁，否则又是同一类假锁。
   subscribeQueueStore(() => { syncWorkdirTagLock(); });
+}
+
+/**
+ * 下拉 Tab 栏高度同步：把实际高度写入父容器 CSS 变量，
+ * 吸顶 header 与 scroll-padding 才能稳定跟随 Tab 栏高度变化。
+ */
+function initDropdownTabsHeightSync() {
+  const tabsList = Array.from(document.querySelectorAll('.prompt-dropdown-tabs'));
+  if (tabsList.length === 0) return;
+  const syncAll = () => tabsList.forEach((tabs) => syncDropdownTabsHeight(tabs));
+  if (typeof ResizeObserver === 'function') {
+    const ro = new ResizeObserver((entries) => {
+      entries.forEach((entry) => syncDropdownTabsHeight(entry.target));
+    });
+    tabsList.forEach((tabs) => ro.observe(tabs));
+  }
+  // 单行 Tab 放不下时：把鼠标纵向滚轮转成横向滚动，让被裁切的 Tab 可滚出查看
+  tabsList.forEach((tabs) => {
+    tabs.addEventListener('wheel', (e) => {
+      if (tabs.scrollWidth <= tabs.clientWidth + 1) return;
+      // 触摸板横向滚动 / Shift+滚轮交由浏览器默认行为
+      if (e.shiftKey || Math.abs(e.deltaX) >= Math.abs(e.deltaY)) return;
+      if (!e.deltaY) return;
+      e.preventDefault();
+      tabs.scrollLeft += e.deltaY;
+    }, { passive: false });
+  });
+  window.addEventListener('resize', syncAll);
+  syncAll();
 }
 
 /** 初始化模型名指示：绑定点击（打开模型设置）并首次刷新 */
@@ -778,6 +821,8 @@ function initCurrentModelTag() {
       document.getElementById('tempDisplay')?.click();
     });
   }
+  // 临时指定增删 / 发送消费 / 切换会话清空都要同步模型名指示
+  document.addEventListener('turn-override-changed', updateCurrentModelTag);
   updateCurrentModelTag();
 }
 
@@ -1012,8 +1057,10 @@ function loadCustomModelsToDropdown(customModels, callback) {
 
 // ==================== 选中内容上下文 ====================
 
-function setSelectedContext(text, prefix = t('sidePanel.selectedPrefix')) {
-  if (!state.enableSelectionQuery) {
+function setSelectedContext(text, prefix = t('sidePanel.selectedPrefix'), { force = false } = {}) {
+  // force：菜单「添加到对话」主动挂载，不受「划词」总开关限制；
+  // 发送链路直接读取 state.selectedContextText，同样不校验该开关
+  if (!state.enableSelectionQuery && !force) {
     return;
   }
   state.quotedContextText = '';
@@ -1032,6 +1079,7 @@ function setSelectedContext(text, prefix = t('sidePanel.selectedPrefix')) {
       displayText = text;
     }
     selectionText.textContent = `${prefix}: ${displayText}`;
+    syncSelectionDisableVisibility();
     indicator.classList.add('show');
   }
 }
@@ -1123,6 +1171,19 @@ function openCustomAskFromMenu(text, anchorEl) {
   openSelectionCustomAskPopup(text, x, y, rangeSnapshot);
 }
 
+// 「添加到对话」：把选中内容主动挂到输入框上方做引用效果，不发送；
+// 即使「划词」总开关关闭也可用，后续发送由 sendMessage 直接消费 state.selectedContextText
+function addSelectionToConversation(text) {
+  window.getSelection()?.removeAllRanges();
+  window.hideFloatingMenu();
+  if (isFullscreenActive()) {
+    closeMessageFullscreen();
+  }
+  setSelectedContext(text, undefined, { force: true });
+  const userInput = document.getElementById('userInput');
+  if (userInput) userInput.focus();
+}
+
 function showFloatingMenu(selection, text, mouseX = 0, mouseY = 0) {
   const menuPrompts = state.customPrompts.filter(p => p.enabledInMenu === true);
 
@@ -1190,12 +1251,34 @@ function showFloatingMenu(selection, text, mouseX = 0, mouseY = 0) {
   });
   selectionMenuItems.appendChild(customItem);
 
+  // 添加到对话：仅在「划词」总开关关闭时展示——开关开启时选中即自动挂到输入框，无需重复入口
+  const showAddToConversation = !state.enableSelectionQuery;
+  if (showAddToConversation) {
+    const addToConversationItem = document.createElement('div');
+    addToConversationItem.className = 'menu-item menu-item-custom menu-item-add-to-conversation';
+    addToConversationItem.innerHTML = `
+      <span class="menu-item-custom-label">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M12 3v12"/>
+          <path d="m7 10 5 5 5-5"/>
+          <path d="M4 20h16"/>
+        </svg>
+        <span>${t('sidePanel.addToConversationMenuItem')}</span>
+      </span>
+    `;
+    addToConversationItem.addEventListener('click', (e) => {
+      e.stopPropagation();
+      addSelectionToConversation(text);
+    });
+    selectionMenuItems.appendChild(addToConversationItem);
+  }
+
   // mouseX/mouseY 是视口坐标，菜单为 fixed 定位，直接以视口为基准估算并 clamp
   const viewportWidth = window.innerWidth;
   const viewportHeight = window.innerHeight;
 
-  // header 40 + 每项 36 + 分隔线 9 + 自定义项 36
-  const estimatedMenuHeight = 40 + menuPrompts.length * 36 + 45;
+  // header 40 + 每项 36 + 分隔线 9 + 自定义项 36 + 添加到对话项 36（仅总开关关闭时渲染）
+  const estimatedMenuHeight = 40 + menuPrompts.length * 36 + 45 + (showAddToConversation ? 36 : 0);
   const estimatedMenuWidth = 180;
   const menuOffset = 30;
 
@@ -2438,6 +2521,12 @@ document.addEventListener('DOMContentLoaded', async () => {
       // 清除存储的待填充文本
       chrome.storage.session.remove('pendingFillInput').catch(() => {});
     }
+    if (message.type === 'ADD_SELECTION_TO_CONVERSATION' && message.text) {
+      logger.debug('[SidePanel] received add to conversation:', message.text?.substring(0, 50));
+      addSelectionToConversation(message.text);
+      // 清除存储的待挂载选中内容
+      chrome.storage.session.remove('pendingSelectionAttach').catch(() => {});
+    }
     if (message.type === 'DIRECT_SEND' && message.text) {
       logger.debug('[SidePanel] received directsend:', message.text?.substring(0, 50));
       if (message.selectedText) {
@@ -2874,6 +2963,7 @@ document.addEventListener('DOMContentLoaded', async () => {
       // 同步 checkbox UI
       const checkbox = document.getElementById('enableSelectionQueryBtn');
       if (checkbox) checkbox.checked = state.enableSelectionQuery;
+      syncSelectionDisableVisibility();
       refreshSelectionInterval();
     }
   });
@@ -3011,7 +3101,7 @@ document.addEventListener('DOMContentLoaded', async () => {
 
   // 一次性读取所有待处理任务（合并 3 次 session.get 为 1 次，减少 IPC 开销）
   const pendingTasks = await chrome.storage.session.get([
-    'pendingSelectionSearch', 'pendingFillInput', 'pendingDirectSend'
+    'pendingSelectionSearch', 'pendingFillInput', 'pendingDirectSend', 'pendingSelectionAttach'
   ]);
   const keysToRemove = [];
 
@@ -3034,6 +3124,16 @@ document.addEventListener('DOMContentLoaded', async () => {
       fillSidePanelInput(text);
     }, 500);
     keysToRemove.push('pendingFillInput');
+  }
+
+  // 检查是否有待挂到对话的选中内容（Side Panel 刚打开时）
+  if (pendingTasks.pendingSelectionAttach && pendingTasks.pendingSelectionAttach.text) {
+    const { text } = pendingTasks.pendingSelectionAttach;
+    logger.debug('[SidePanel] pending selection attach:', text?.substring(0, 50));
+    setTimeout(() => {
+      addSelectionToConversation(text);
+    }, 500);
+    keysToRemove.push('pendingSelectionAttach');
   }
 
   // 检查是否有待直接发送的文本（Side Panel 刚打开时）
@@ -3140,7 +3240,13 @@ document.addEventListener('DOMContentLoaded', async () => {
         } else {
           // resumable 必须透传：非流式（无 htmlContent）的软着陆/中断消息重建时
           // 写死 false 会把「继续执行」入口整条丢掉（预算软着陆在非流式下必然命中）
-          addMessage(msg.role, msg.content, false, msg.executionLog || [], msg.reflectionScore, msg.wasRevised, null, msg.messageId, [], msg.resumable || false, msg.timestamp ?? null);
+          const turnMeta = (msg.usedAgent || msg.usedModel) ? {
+            usedAgent: msg.usedAgent,
+            usedModel: msg.usedModel,
+            usedProvider: msg.usedProvider || '',
+            usedProviderId: msg.usedProviderId || '',
+          } : null;
+          addMessage(msg.role, msg.content, false, msg.executionLog || [], msg.reflectionScore, msg.wasRevised, null, msg.messageId, [], msg.resumable || false, msg.timestamp ?? null, turnMeta);
         }
       });
       // 统一绑定事件委托（避免逐条消息重复绑定）
@@ -3584,6 +3690,9 @@ document.addEventListener('DOMContentLoaded', async () => {
       } else if (activeAtTab === 'knowledge') {
         listContainer = document.getElementById('agentKnowledgeList');
         selectedIndex = state.selectedKnowledgeAtIndex;
+      } else if (activeAtTab === 'models') {
+        listContainer = document.getElementById('agentModelList');
+        selectedIndex = state.selectedModelAtIndex;
       } else {
         listContainer = document.getElementById('agentAtList');
         selectedIndex = state.selectedAgentAtIndex;
@@ -3606,6 +3715,9 @@ document.addEventListener('DOMContentLoaded', async () => {
         } else if (activeAtTab === 'knowledge') {
           state.selectedKnowledgeAtIndex = newIdx;
           updateAgentAtSelection(items);
+        } else if (activeAtTab === 'models') {
+          state.selectedModelAtIndex = newIdx;
+          updateAgentAtSelection(items);
         } else if (activeAtTab === 'pages') {
           state.selectedPageIndex = newIdx;
           updatePageSelection(items);
@@ -3625,6 +3737,9 @@ document.addEventListener('DOMContentLoaded', async () => {
           updateAgentAtSelection(items);
         } else if (activeAtTab === 'knowledge') {
           state.selectedKnowledgeAtIndex = newIdx;
+          updateAgentAtSelection(items);
+        } else if (activeAtTab === 'models') {
+          state.selectedModelAtIndex = newIdx;
           updateAgentAtSelection(items);
         } else if (activeAtTab === 'pages') {
           state.selectedPageIndex = newIdx;
@@ -4622,9 +4737,7 @@ document.addEventListener('DOMContentLoaded', async () => {
 
     // 刷新工具栏工具配置按钮上的已启用数量数字
     updateToolsToggleState();
-    // chip 的显隐依赖 enabledTools（未启用 agent_exec 时整块隐藏），
-    // 而这里比 updateAgentIndicator 晚一步：不补刷的话，首次打开面板
-    // 目录 chip 要等到下一次会话/代理事件才出现（实测就是这么丢的）
+    // 初始化阶段异步状态就绪后再兜底刷新一次，避免首次打开面板时 chip 漏显
     updateWorkdirTag();
 
     refreshSelectionInterval();
@@ -4644,6 +4757,7 @@ document.addEventListener('DOMContentLoaded', async () => {
       chrome.storage.local.set({ enableSelectionQuery: state.enableSelectionQuery });
       logger.debug('[SidePanel] text Q&A:', state.enableSelectionQuery ? 'enabled' : 'disabled');
 
+      syncSelectionDisableVisibility();
       if (!state.enableSelectionQuery && state.selectedContextText) {
         clearSelectedContext();
       }
@@ -5104,6 +5218,8 @@ document.addEventListener('DOMContentLoaded', () => {
 document.addEventListener('DOMContentLoaded', initMessageToc);
 document.addEventListener('DOMContentLoaded', initContextIndicator);
 document.addEventListener('DOMContentLoaded', initCurrentModelTag);
+document.addEventListener('DOMContentLoaded', initDropdownTabsHeightSync);
+document.addEventListener('DOMContentLoaded', initTurnOverride);
 document.addEventListener('DOMContentLoaded', initMoreOptionsMenu);
 document.addEventListener('DOMContentLoaded', initWorkdirTag);
 document.addEventListener('DOMContentLoaded', initToolbarAdaptive);
@@ -5170,6 +5286,8 @@ function clearInputContextIndicators() {
   clearKnowledgeRefs();
   clearPageSelection();
   clearFiles();
+  renderTurnOverrideIndicator();
+  updateCurrentModelTag();
   const previewBar = document.getElementById('imagePreviewBar');
   if (previewBar) {
     previewBar.innerHTML = '';
@@ -5188,6 +5306,8 @@ function restoreInputContextIndicators(snapshot) {
   renderSkillIndicator();
   renderMcpIndicator();
   renderKnowledgeIndicator();
+  renderTurnOverrideIndicator();
+  updateCurrentModelTag();
   renderImagePreviews();
   renderFilePreviews();
 }

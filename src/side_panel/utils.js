@@ -4,6 +4,7 @@ import state from './state.js';
 import { getAgent, getAllAgents } from './agent-store.js';
 import { DEFAULT_REACT_CONFIG } from '../background/constants.js';
 import { decodeSecret } from '../shared/secret.js';
+import { getState as getModelProfilesState } from '../shared/model-profiles.js';
 import { getEffectiveWorkdir } from '../shared/workdir-scope.js';
 import logger from '../shared/logger.js';
 import { t, registerTranslations, getLanguage } from '../shared/i18n.js';
@@ -177,6 +178,22 @@ export function escapeHtml(text) {
   return div.innerHTML;
 }
 
+/**
+ * 同步下拉 Tab 栏实际高度到父容器 CSS 变量 --dropdown-tabs-height。
+ * Tab 栏在窄面板/长文案下会换行变高，吸顶 header 与 scroll-padding 依赖该值避免遮挡。
+ * @param {HTMLElement|string} tabsElOrId
+ */
+export function syncDropdownTabsHeight(tabsElOrId) {
+  const tabsEl = typeof tabsElOrId === 'string' ? document.getElementById(tabsElOrId) : tabsElOrId;
+  if (!tabsEl) return;
+  const dropdown = tabsEl.closest('.prompt-dropdown');
+  if (!dropdown) return;
+  const height = tabsEl.offsetHeight;
+  if (height > 0) {
+    dropdown.style.setProperty('--dropdown-tabs-height', `${height}px`);
+  }
+}
+
 export function escapeAttr(str) {
   if (!str) return '';
   return String(str)
@@ -313,7 +330,9 @@ registerTranslations('zh', {
     inputUnit: 'tokens',
     outputUnit: 'tokens',
     percent: '{p}%',
-    balanceTitle: '账户余额',
+    balanceTitle: 'DeepSeek 账户余额',
+    balanceHelpLabel: '余额说明',
+    balanceScopeHint: '仅统计本轮实际使用模型所属的官方 DeepSeek 账户',
     balanceTotal: '总余额',
     balanceGranted: '赠送余额',
     balanceToppedUp: '充值余额',
@@ -329,7 +348,9 @@ registerTranslations('en', {
     inputUnit: 'tokens',
     outputUnit: 'tokens',
     percent: '{p}%',
-    balanceTitle: 'Account Balance',
+    balanceTitle: 'DeepSeek Account Balance',
+    balanceHelpLabel: 'Balance info',
+    balanceScopeHint: 'Official DeepSeek account used by this turn only',
     balanceTotal: 'Total Balance',
     balanceGranted: 'Granted',
     balanceToppedUp: 'Topped Up',
@@ -341,8 +362,10 @@ registerTranslations('en', {
  * 显示 Token 消耗明细弹窗
  * @param {{ promptTokens: number, completionTokens: number, totalTokens: number }} tokenSummary
  * @param {HTMLElement} anchorEl - 点击的锚点元素，弹窗定位在其附近
+ * @param {{ model?: string, providerProfileId?: string, providerName?: string }|null} turnModelInfo
+ *   本轮实际使用的模型/厂商信息；用于决定是否展示及查询哪个官方 DeepSeek 账户余额
  */
-export function showTokenPopup(tokenSummary, anchorEl) {
+export function showTokenPopup(tokenSummary, anchorEl, turnModelInfo = null) {
   if (!tokenSummary) return;
 
   // 关闭已有弹窗
@@ -397,6 +420,10 @@ export function showTokenPopup(tokenSummary, anchorEl) {
         <div class="token-popup-divider"></div>
         <div class="token-popup-balance-header">
           <span class="token-popup-balance-title">${t('tokenPopup.balanceTitle')}</span>
+          <button class="token-popup-balance-help" type="button" aria-label="${t('tokenPopup.balanceHelpLabel')}">
+            <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
+            <span class="token-popup-balance-tooltip" role="tooltip"></span>
+          </button>
         </div>
         <div class="token-popup-balance-content">
           <span class="token-popup-balance-loading">${t('tokenPopup.balanceLoading')}</span>
@@ -461,16 +488,115 @@ export function showTokenPopup(tokenSummary, anchorEl) {
     document.addEventListener('click', outsideHandler, true);
   }, 0);
 
-  // 官方 DeepSeek 模型时异步查询账户余额（第三方厂商或查询失败时自动隐藏）
-  _fetchDeepSeekBalance(popup);
+  // 仅当本轮实际使用的是官方 DeepSeek 模型时，才异步查询对应官方账户余额；
+  // 第三方厂商模型 / 其他模型 / 查询失败时自动隐藏余额区块，避免余额与模型对不上
+  const resolvedTurnModelInfo = turnModelInfo || _getTurnModelInfoFromAnchor(anchorEl);
+  _fetchDeepSeekBalance(popup, resolvedTurnModelInfo);
+}
+
+/**
+ * 从主会话消息 DOM 上读取本轮实际使用的模型/厂商信息：
+ * 临时指定过的模型/厂商会记录在对应 user 消息的 dataset 上，未记录时返回 null 走当前激活配置兜底。
+ */
+function _getTurnModelInfoFromAnchor(anchorEl) {
+  try {
+    const msgEl = anchorEl?.closest?.('.message');
+    if (!msgEl) return null;
+    let userEl = msgEl.classList?.contains('user') ? msgEl : null;
+    if (!userEl) {
+      let prev = msgEl.previousElementSibling;
+      while (prev && !prev.classList?.contains('message')) prev = prev.previousElementSibling;
+      if (prev && prev.classList?.contains('user')) userEl = prev;
+    }
+    if (!userEl) return null;
+    const model = userEl.dataset?.usedModel || '';
+    const providerProfileId = userEl.dataset?.usedProviderId || '';
+    if (!model && !providerProfileId) return null;
+    return { model, providerProfileId };
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * 解析本轮余额查询目标：只有「本轮实际模型 = deepseek」且「所属厂商 apiBase = DeepSeek 官方域名」才返回
+ * @param {{ model?: string, providerProfileId?: string, providerName?: string }|null} turnModelInfo
+ * @returns {Promise<{ apiBase: string, apiKey: string, modelName: string, providerName: string }|null>}
+ */
+async function _resolveDeepSeekBalanceTarget(turnModelInfo) {
+  const hasTurnInfo = !!(turnModelInfo && (turnModelInfo.model || turnModelInfo.providerProfileId));
+  if (hasTurnInfo) {
+    const rawModel = String(turnModelInfo.model || '');
+    if (rawModel && !rawModel.toLowerCase().includes('deepseek')) return null;
+
+    if (turnModelInfo.providerProfileId) {
+      // 指定了厂商：以该厂商配置为准（临时模型跨厂商 / 历史轮次）
+      try {
+        const profilesState = await getModelProfilesState();
+        const profile = profilesState.profiles.find(p => p.id === turnModelInfo.providerProfileId);
+        if (!profile) return null;
+        const apiBase = (profile.apiBase || 'https://api.deepseek.com').replace(/\/+$/, '');
+        if (!apiBase.includes('deepseek.com')) return null;
+        const modelName = rawModel || profile.modelName || '';
+        const profileModel = String(profile.modelName || '').toLowerCase();
+        if (!modelName.toLowerCase().includes('deepseek') && !profileModel.includes('deepseek')) return null;
+        const apiKey = decodeSecret(profile.apiKey);
+        if (!apiKey) return null;
+        return {
+          apiBase,
+          apiKey,
+          modelName,
+          providerName: profile.name || turnModelInfo.providerName || 'DeepSeek',
+        };
+      } catch {
+        return null;
+      }
+    }
+
+    // 仅有本轮模型名：必须当前激活厂商本身是 DeepSeek 官方才可能查询余额
+    try {
+      const config = await chrome.storage.local.get(['apiBase', 'apiKey']);
+      const apiBase = (config.apiBase || 'https://api.deepseek.com').replace(/\/+$/, '');
+      if (!apiBase.includes('deepseek.com')) return null;
+      const apiKey = decodeSecret(config.apiKey);
+      if (!apiKey) return null;
+      let providerName = 'DeepSeek';
+      try {
+        const profilesState = await getModelProfilesState();
+        const active = profilesState.profiles.find(p => p.id === profilesState.activeProfileId);
+        if (active?.name) providerName = active.name;
+      } catch { /* 读取名称失败不影响查询 */ }
+      return { apiBase, apiKey, modelName: rawModel, providerName };
+    } catch {
+      return null;
+    }
+  }
+
+  // 兼容未携带轮次信息的旧入口：按当前激活配置判断
+  try {
+    const config = await chrome.storage.local.get(['apiBase', 'apiKey', 'modelName']);
+    const model = (config.modelName || '').toLowerCase();
+    const apiBase = (config.apiBase || 'https://api.deepseek.com').replace(/\/+$/, '');
+    if (!model.includes('deepseek') || !apiBase.includes('deepseek.com')) return null;
+    const apiKey = decodeSecret(config.apiKey);
+    if (!apiKey) return null;
+    let providerName = 'DeepSeek';
+    try {
+      const profilesState = await getModelProfilesState();
+      const active = profilesState.profiles.find(p => p.id === profilesState.activeProfileId);
+      if (active?.name) providerName = active.name;
+    } catch { /* 读取名称失败不影响查询 */ }
+    return { apiBase, apiKey, modelName: config.modelName || '', providerName };
+  } catch {
+    return null;
+  }
 }
 
 /**
  * 查询 DeepSeek 账户余额并更新弹窗 UI
- * 仅当模型名称包含 'deepseek' 且 API 地址为 DeepSeek 官方域名时发起查询
- * （/user/balance 是 DeepSeek 私有接口，第三方厂商的 deepseek 模型不支持）；查询失败时隐藏余额区块
+ * 严格按本轮实际模型与所属官方厂商判定；查询失败时隐藏余额区块
  */
-async function _fetchDeepSeekBalance(popup) {
+async function _fetchDeepSeekBalance(popup, turnModelInfo) {
   const balanceSection = popup.querySelector('.token-popup-balance-section');
   if (!balanceSection) return;
   // 失败即隐藏：余额区块仅在官方接口查询成功且有数据时展示
@@ -479,19 +605,23 @@ async function _fetchDeepSeekBalance(popup) {
   };
 
   try {
-    const config = await chrome.storage.local.get(['apiBase', 'apiKey', 'modelName']);
-    const model = (config.modelName || '').toLowerCase();
-    const apiBase = (config.apiBase || 'https://api.deepseek.com').replace(/\/+$/, '');
-    // 严格判定：模型名含 deepseek 且地址为官方域名才查询，避免第三方厂商误触发私有接口
-    if (!model.includes('deepseek') || !apiBase.includes('deepseek.com')) return;
-    const apiKey = decodeSecret(config.apiKey);
-    if (!apiKey) return;
+    const target = await _resolveDeepSeekBalanceTarget(turnModelInfo);
+    if (!target) return;
 
+    // 收敛说明：模型/厂商与长描述收进标题旁的帮助图标，悬停/聚焦时展示，避免标题下多行小字
+    const tooltipEl = popup.querySelector('.token-popup-balance-tooltip');
+    if (tooltipEl) {
+      const scopeParts = [target.providerName, target.modelName].filter(Boolean);
+      const metaHtml = scopeParts.length
+        ? `<span class="token-popup-balance-tooltip-meta">${escapeHtml(scopeParts.join(' · '))}</span>`
+        : '';
+      tooltipEl.innerHTML = `${metaHtml}<span class="token-popup-balance-tooltip-desc">${escapeHtml(t('tokenPopup.balanceScopeHint'))}</span>`;
+    }
     balanceSection.style.display = '';
 
-    const resp = await fetch(`${apiBase}/user/balance`, {
+    const resp = await fetch(`${target.apiBase}/user/balance`, {
       method: 'GET',
-      headers: { 'Authorization': `Bearer ${apiKey}` }
+      headers: { 'Authorization': `Bearer ${target.apiKey}` }
     });
 
     if (!resp.ok) throw new Error(`HTTP ${resp.status}`);

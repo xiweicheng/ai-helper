@@ -54,6 +54,7 @@ registerTranslations('zh', {
     moreTools: '更多工具',
     contextAware: '结合网页上下文',
     contextAwareTitle: '回答时参考选中内容所在段落及页面信息',
+    addToConversation: '添加到对话',
     copySelectedTitle: '复制选中内容',
     askPlaceholder: '问问...',
     sendTitle: '发送',
@@ -103,6 +104,7 @@ registerTranslations('en', {
     moreTools: 'More tools',
     contextAware: 'Include page context',
     contextAwareTitle: 'Use the surrounding paragraph and page info when answering',
+    addToConversation: 'Add to conversation',
     copySelectedTitle: 'Copy selected content',
     askPlaceholder: 'Ask...',
     sendTitle: 'Send',
@@ -159,7 +161,8 @@ const ICONS = {
   refresh: `<svg class="aih-ic" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="23 4 23 10 17 10"/><polyline points="1 20 1 14 7 14"/><path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"/></svg>`,
   block: `<svg class="aih-ic" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><line x1="4.93" y1="4.93" x2="19.07" y2="19.07"/></svg>`,
   eyeOff: `<svg class="aih-ic" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19M14.12 14.12a3 3 0 1 1-4.24-4.24"/><line x1="1" y1="1" x2="23" y2="23"/></svg>`,
-  check: `<svg class="aih-ic" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>`
+  check: `<svg class="aih-ic" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>`,
+  addToChat: `<svg class="aih-ic" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12"/><path d="m7 10 5 5 5-5"/><path d="M4 20h16"/></svg>`
 };
 
 // ==================== DOM 元素 ====================
@@ -178,6 +181,7 @@ let lastActionType = '';       // 上次操作类型（用于重新生成）
 let lastActionCustomPrompt = ''; // 上次操作的自定义系统提示词
 let currentSelectedText = '';
 let enableSelectionToolbar = true;
+let selectionQueryEnabled = false; // 侧边栏「划词」总开关：开启时选中即自动引用，无需菜单入口
 let blockedDomains = []; // 域名屏蔽列表
 let toolbarTemporarilyHidden = false; // 临时隐藏（页面刷新后恢复）
 let suppressNextClick = false;
@@ -511,6 +515,12 @@ function renderOverflowDropdown(overflowTools) {
   itemsHtml += `<div class="aih-dropdown-item aih-dropdown-settings" role="button" tabindex="0" title="${t('selToolbar.settingsTitle')}">
     <span class="aih-tb-icon">${ICONS.gear}</span>${t('selToolbar.settings')}
   </div>`;
+
+  // 「添加到对话」：归入下方设置区块（与上方直接触发指令的 AI 操作区隔）；
+  // 仅当侧边栏「划词」总开关关闭时展示（开启时选中已自动引用到输入框）
+  itemsHtml += `<div class="aih-dropdown-item aih-dropdown-add-to-conversation" role="button" tabindex="0"${selectionQueryEnabled ? ' style="display:none"' : ''}>
+    <span class="aih-tb-icon">${ICONS.addToChat}</span>${t('selToolbar.addToConversation')}
+  </div>`;
   
   // 配置项：是否结合网页上下文（跟随「设置」，勾选态即时切换，不关闭菜单）
   itemsHtml += `<div class="aih-dropdown-item aih-dropdown-context" role="button" tabindex="0" title="${t('selToolbar.contextAwareTitle')}" aria-pressed="${includePageContext ? 'true' : 'false'}">
@@ -527,6 +537,15 @@ function renderOverflowDropdown(overflowTools) {
   overflowDropdownEl.innerHTML = itemsHtml;
   
   overflowDropdownEl._clickHandler = (e) => {
+    if (e.target.closest('.aih-dropdown-add-to-conversation')) {
+      e.stopPropagation();
+      e.preventDefault();
+      closeFloat(overflowDropdownEl);
+      releaseOcclusionIfIdle();
+      sendSelectionToConversation(currentSelectedText);
+      return;
+    }
+
     if (e.target.closest('.aih-dropdown-settings')) {
       e.stopPropagation();
       closeFloat(overflowDropdownEl);
@@ -602,6 +621,13 @@ function updateContextMenuCheck() {
   item.setAttribute('aria-pressed', includePageContext ? 'true' : 'false');
   const icon = item.querySelector('.aih-context-check');
   if (icon) icon.innerHTML = includePageContext ? ICONS.check : '';
+}
+
+/** 同步「添加到对话」菜单项显隐：划词总开关开启时隐藏（选中已自动引用到输入框） */
+function updateAddToConversationMenuVisibility() {
+  if (!overflowDropdownEl) return;
+  const item = overflowDropdownEl.querySelector('.aih-dropdown-add-to-conversation');
+  if (item) item.style.display = selectionQueryEnabled ? 'none' : '';
 }
 
 /** 通知子 frame 用当前选区重新采集上下文（开关开启后立即生效，含嵌套 iframe） */
@@ -1179,6 +1205,25 @@ function sendToSidePanelInput(text) {
   } catch {
     // 扩展上下文失效时静默忽略
   }
+}
+
+// 「添加到对话」：把选中内容挂到侧边栏输入框上方做引用效果，不发送
+function sendSelectionToConversation(text) {
+  if (!text || !isExtensionValid()) return;
+  try {
+    chrome.runtime.sendMessage({ type: 'ADD_SELECTION_TO_CONVERSATION', text }).catch(err => {
+      logger.error('[SelectionToolbar] add to conversation failed:', err);
+    });
+  } catch {
+    // 扩展上下文失效时静默忽略
+  }
+  // 收口工具栏与选区状态，避免残留触发重复交互
+  hideToolbar();
+  window.getSelection()?.removeAllRanges();
+  currentSelectedText = '';
+  currentSelectionRange = null;
+  currentSelectionContext = '';
+  currentSelectionFromIframe = false;
 }
 
 function sendToSidePanelInputWithContext(text, selectedText) {
@@ -2503,13 +2548,15 @@ function loadToggleState() {
   if (!isExtensionValid()) return;
   
   const gen = ++toggleGeneration;
-  chrome.storage.local.get(['enableSelectionToolbar', 'blockedDomains', 'selectionToolbarIncludeContext'], (result) => {
+  chrome.storage.local.get(['enableSelectionToolbar', 'blockedDomains', 'selectionToolbarIncludeContext', 'enableSelectionQuery'], (result) => {
     // 发出与回包之间若发生过 onChanged，则本快照已陈旧，直接丢弃，避免旧值回写开开关并重建 observer
     if (gen !== toggleGeneration) return;
     enableSelectionToolbar = result.enableSelectionToolbar !== undefined ? !!result.enableSelectionToolbar : true;
     blockedDomains = result.blockedDomains || [];
     includePageContext = !!result.selectionToolbarIncludeContext;
+    selectionQueryEnabled = !!result.enableSelectionQuery;
     updateContextMenuCheck();
+    updateAddToConversationMenuVisibility();
     logger.debug('[SelectionToolbar] toggle state:', enableSelectionToolbar ? 'enabled' : 'disabled', 'blocked domains:', blockedDomains.length);
     // shadow 监听覆盖依赖异步读取的真实开关：开启时才建立 observer 与初次挂载，
     // 关闭时完全不挂 shadow 监听（与 onSelectionChange 首行 return 的现有行为等价，无功能损失）
@@ -2608,6 +2655,11 @@ if (isExtensionValid()) {
       includePageContext = !!changes.selectionToolbarIncludeContext.newValue;
       if (!includePageContext) currentSelectionContext = '';
       updateContextMenuCheck();
+    }
+
+    if (areaName === 'local' && changes.enableSelectionQuery) {
+      selectionQueryEnabled = !!changes.enableSelectionQuery.newValue;
+      updateAddToConversationMenuVisibility();
     }
     
     if (areaName === 'local' && changes.toolbarTools) {

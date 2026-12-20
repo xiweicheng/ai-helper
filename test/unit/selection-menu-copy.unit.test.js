@@ -138,6 +138,80 @@ describe('划词菜单行为对调 + 自定义问答入口', () => {
   });
 });
 
+describe('划词菜单「添加到对话」入口', () => {
+  const showFn = indexSrc.slice(
+    indexSrc.indexOf('function showFloatingMenu'),
+    indexSrc.indexOf('async function handleSelectionPromptClick')
+  );
+  const addHelper = indexSrc.slice(
+    indexSrc.indexOf('function addSelectionToConversation'),
+    indexSrc.indexOf('function showFloatingMenu')
+  );
+  const setFn = indexSrc.slice(
+    indexSrc.indexOf('function setSelectedContext'),
+    indexSrc.indexOf('// ==================== 划词问答 - 浮动菜单')
+  );
+
+  test('菜单底部渲染「添加到对话」项，点击主动挂载选中内容', () => {
+    expect(showFn).toContain("t('sidePanel.addToConversationMenuItem')");
+    expect(showFn).toContain('addToConversationItem');
+    expect(showFn).toContain('addSelectionToConversation(text)');
+    // 只挂载到输入框，不直接触发发送
+    expect(addHelper).not.toContain('handleSelectionPromptClick');
+  });
+
+  test('「添加到对话」仅在划词总开关关闭时渲染，开启时选中已自动引用无需重复入口', () => {
+    expect(showFn).toContain('const showAddToConversation = !state.enableSelectionQuery;');
+    expect(showFn).toMatch(/if\s*\(showAddToConversation\)\s*\{/);
+    // 估算高度也随该项显隐变化，避免菜单定位偏移
+    expect(showFn).toContain('(showAddToConversation ? 36 : 0)');
+  });
+
+  test('总开关关闭时仍可强制挂载到输入框，且发送链路不校验开关', () => {
+    expect(setFn).toContain('force = false');
+    expect(setFn).toMatch(/!state\.enableSelectionQuery\s*&&\s*!force/);
+    expect(addHelper).toContain('setSelectedContext(text, undefined, { force: true })');
+    expect(addHelper).toContain('removeAllRanges');
+    expect(addHelper.indexOf('hideFloatingMenu()')).toBeLessThan(addHelper.indexOf('setSelectedContext('));
+    // 发送管线只读 selectedContextText，不按划词总开关拦截
+    const chatSrc = read('src/side_panel/chat-manager.js');
+    const sendFn = chatSrc.slice(
+      chatSrc.indexOf('export async function sendMessage'),
+      chatSrc.indexOf('state.generatingSessionIds.add(mySessionId)')
+    );
+    expect(sendFn).toContain('inputCtx.selectedContextText');
+    expect(sendFn).not.toContain('enableSelectionQuery');
+  });
+
+  test('提示条「关闭划词」按钮仅在划词总开关开启时展示', () => {
+    expect(setFn).toContain('syncSelectionDisableVisibility()');
+    const chatSrc = read('src/side_panel/chat-manager.js');
+    const syncFn = chatSrc.slice(
+      chatSrc.indexOf('export function syncSelectionDisableVisibility'),
+      chatSrc.indexOf('export function setQuoteContext')
+    );
+    expect(syncFn).toContain('selectionDisable');
+    expect(syncFn).toContain("state.enableSelectionQuery ? '' : 'none'");
+    // 引用条 / 重绘提示条等展示路径都要同步该按钮显隐
+    const refreshFn = chatSrc.slice(
+      chatSrc.indexOf('export function refreshSelectionIndicatorFromState'),
+      chatSrc.indexOf('export function clearSelectedContext')
+    );
+    expect(refreshFn).toContain('syncSelectionDisableVisibility()');
+  });
+
+  test('新增 i18n 键在 zh/en 两个注册块成对存在', () => {
+    const zhBlock = indexSrc.slice(
+      indexSrc.indexOf("registerTranslations('zh'"),
+      indexSrc.indexOf("registerTranslations('en'")
+    );
+    const enBlock = indexSrc.slice(indexSrc.indexOf("registerTranslations('en'"));
+    for (const [name, block] of [['zh', zhBlock], ['en', enBlock]]) {
+      expect(block, name).toContain('addToConversationMenuItem');
+    }
+  });
+});
+
 describe('划词菜单复制按钮 - i18n 键成对', () => {
   // 新键跟随 index.js 模块内的 registerTranslations zh/en 双块惯例，不动共享 locales
   test('index.js 的 zh/en 注册块都含 tooltip 与 done 两个键', () => {

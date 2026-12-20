@@ -134,7 +134,7 @@ describe('chip 接线：锁定态必须跟着生成与队列事件重算', () =>
   });
 
   test('会话/代理类事件保持不变（目录文案仍要靠它们刷新）', () => {
-    for (const type of ['session-switched', 'session-workdir-changed', 'agent-model-changed', 'agent-tools-changed']) {
+    for (const type of ['session-switched', 'session-workdir-changed', 'agent-model-changed']) {
       expect(initBody).toContain(`addEventListener('${type}'`);
     }
   });

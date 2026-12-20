@@ -18,6 +18,9 @@ import { saveDocImageSnapshot, buildChatImageHint } from './doc-images.js';
 import logger from '../shared/logger.js';
 import { t, registerTranslations } from '../shared/i18n.js';
 import { playCompletionFeedback, playFailureFeedback } from './completion-feedback.js';
+import { getAgent } from './agent-store.js';
+import { normalizeTurnOverrides, snapshotTurnOverrides, consumeTurnOverrides, clearTurnOverrideAgent, clearTurnOverrideModel } from './turn-override.js';
+import { getState as getModelProfilesState } from '../shared/model-profiles.js';
 
 registerTranslations('zh', {
   promptMgr: {
@@ -619,7 +622,54 @@ export async function sendPromptByCode(code) {
     selectedPage: state.selectedPage,
     attachedImages: state.attachedImages.slice(),
     attachedFiles: state.attachedFiles.slice(),
+    turnOverrides: snapshotTurnOverrides(),
   };
+  // 单轮临时指定（与主发送链路一致）：仅本轮生效，不写回会话助手/模型
+  const turnOverride = normalizeTurnOverrides(ctxSnapshot.turnOverrides);
+  let tempAgent = null;
+  if (turnOverride && turnOverride.agent) {
+    try { tempAgent = await getAgent(turnOverride.agent.id); } catch { tempAgent = null; }
+    if (!tempAgent) {
+      showToast(t('turnOverride.agentMissing', { name: turnOverride.agent.name || turnOverride.agent.id }), 'warning');
+      if (state.turnOverrides && state.turnOverrides.agent
+        && state.turnOverrides.agent.id === turnOverride.agent.id) {
+        clearTurnOverrideAgent();
+      }
+    }
+  }
+  // 临时模型可来自任意已配置厂商：按 profileId 解析厂商连接信息（不存在则提示并回退会话模型）
+  let tempModel = turnOverride && turnOverride.model ? turnOverride.model : null;
+  let tempProviderProfileId = null;
+  let tempProviderName = tempModel ? (tempModel.providerName || '') : '';
+  // 临时助手绑定模型（没有临时模型）时请求仍走当前激活厂商，记录发送时的厂商快照，
+  // 供该轮 Token 余额判断与推荐追问沿用，避免用户之后切厂商后误用新配置
+  let activeProviderProfileId = '';
+  let activeProviderName = '';
+  if (tempModel || (tempAgent && tempAgent.model)) {
+    try {
+      const profilesState = await getModelProfilesState();
+      const activeProfile = profilesState.profiles.find(p => p.id === profilesState.activeProfileId) || null;
+      activeProviderProfileId = activeProfile ? (activeProfile.id || '') : '';
+      activeProviderName = activeProfile ? (activeProfile.name || '') : '';
+      if (tempModel) {
+        const profile = tempModel.profileId
+          ? profilesState.profiles.find(p => p.id === tempModel.profileId)
+          : activeProfile;
+        if (profile) {
+          tempProviderProfileId = profile.id;
+          tempProviderName = profile.name || tempProviderName;
+        } else if (tempModel.profileId) {
+          showToast(t('turnOverride.providerMissing', { name: tempModel.providerName || tempModel.name }), 'warning');
+          if (state.turnOverrides && state.turnOverrides.model
+            && (state.turnOverrides.model.profileId || '') === tempModel.profileId) {
+            clearTurnOverrideModel();
+          }
+          tempModel = null;
+          tempProviderName = '';
+        }
+      }
+    } catch { /* 读取厂商配置失败：保留模型名，按当前厂商配置尝试 */ }
+  }
   // 直发链路仍以当前会话的 DOM/内存历史落消息与发起生成：等待期间切换会话会导致
   // 快照写旧会话、消息/请求落新会话，因此在关键 await 后校验会话未变，变了就放弃本次发送
   const abortDirectSendIfSessionChanged = (stage) => {
@@ -802,11 +852,48 @@ export async function sendPromptByCode(code) {
   // 构建用户消息 content（支持图片附件；用入口处取的批次快照）
   const userContent = buildUserContent(userMessage, attachedImagesSnapshot);
 
+  // 本轮临时指定标注（仅临时换助手/模型时记录）
+  const usedAgentMeta = tempAgent
+    ? {
+      id: tempAgent.id,
+      name: tempAgent.id === 'default' ? t('agentMgr.defaultAgentName') : (tempAgent.name || tempAgent.id),
+      icon: tempAgent.icon || '🤖',
+    }
+    : null;
+  // 实际生效的模型：临时模型 > 临时助手绑定模型（都未指定则沿用会话模型，不记录）
+  const effectiveTempModelName = tempModel && tempModel.name
+    ? tempModel.name
+    : (tempAgent && tempAgent.model ? tempAgent.model : null);
+  const usedModelMeta = effectiveTempModelName;
+  const fromTempModel = !!(tempModel && tempModel.name);
+  const fromTempAgentModel = !fromTempModel && !!(tempAgent && tempAgent.model);
+  const usedProviderMeta = fromTempModel
+    ? (tempProviderName || '')
+    : (fromTempAgentModel ? activeProviderName : '');
+  const usedProviderIdMeta = fromTempModel
+    ? (tempProviderProfileId || '')
+    : (fromTempAgentModel ? activeProviderProfileId : '');
+  const usedTurnMeta = (usedAgentMeta || usedModelMeta) ? {
+    usedAgent: usedAgentMeta,
+    usedModel: usedModelMeta,
+    usedProvider: usedProviderMeta,
+    usedProviderId: usedProviderIdMeta || '',
+  } : null;
+
   // 添加用户问题气泡（含图片），传入完整上下文格式供编辑时恢复，文件标签由 attachedFilesSnapshot 渲染
-  const { messageId, timestamp } = addMessage('user', buildUserContent(promptContentAtEntry, attachedImagesSnapshot), true, [], null, false, userMessage, null, attachedFilesSnapshot);
+  const { messageId, timestamp } = addMessage('user', buildUserContent(promptContentAtEntry, attachedImagesSnapshot), true, [], null, false, userMessage, null, attachedFilesSnapshot, false, undefined, usedTurnMeta);
 
   // 更新消息历史（附带上下文气泡信息，供刷新恢复）
-  state.messageHistory.push({ role: 'user', content: userContent, messageId, timestamp, contextBubbles });
+  state.messageHistory.push({
+    role: 'user', content: userContent, messageId, timestamp, contextBubbles,
+    usedAgent: usedAgentMeta || undefined,
+    usedModel: usedModelMeta || undefined,
+    usedProvider: usedProviderMeta || undefined,
+    usedProviderId: usedProviderIdMeta || undefined,
+  });
+
+  // 单轮临时指定消费：仅清理与本次快照一致的值
+  if (turnOverride) consumeTurnOverrides(ctxSnapshot.turnOverrides);
 
   // 保存历史
   saveChatHistory();
@@ -828,9 +915,15 @@ export async function sendPromptByCode(code) {
   const loadingId = addLoadingMessage();
   const mySessionId = sessionIdAtEntry;
 
-  const model = state.enableImageInput && attachedImagesSnapshot.length > 0
-    ? (state.imageModelName || state.currentModel)
-    : state.currentModel;
+  // 模型优先级：临时模型 > 临时助手绑定模型 > 会话模型
+  let resolvedModel = state.currentModel;
+  if (tempAgent && tempAgent.model) resolvedModel = tempAgent.model;
+  if (tempModel && tempModel.name) resolvedModel = tempModel.name;
+  // 单轮临时模型是用户本轮明确指定的模型，优先于图片识别默认模型
+  const tempModelSelected = !!(tempModel && tempModel.name);
+  const model = !tempModelSelected && state.enableImageInput && attachedImagesSnapshot.length > 0
+    ? (state.imageModelName || resolvedModel)
+    : resolvedModel;
 
   // 图片已包含在本条 userContent 快照中：只移除"本条那批"并重绘预览栏
   // （发送期间用户新挂的图片属于下一条消息，绝不能被这次清理带走）
@@ -870,7 +963,7 @@ export async function sendPromptByCode(code) {
       {
         role: 'system',
         // 目录注入按本次发送的目标会话解析（不能读已被就地改写的全局单例）
-        content: await getSystemPrompt(null, { sessionId: mySessionId })
+        content: await getSystemPrompt(tempAgent, { sessionId: mySessionId })
       }
     ];
 
@@ -909,13 +1002,37 @@ export async function sendPromptByCode(code) {
       messages.push({ role: 'user', content: userContent });
     }
 
-    // 调用 background.js 的 API
-    const apiParams = await getApiParams();
+    // 调用 background.js 的 API（临时助手的温度/topP 若已定义则覆盖本轮采样参数）
+    const apiParams = await getApiParams(
+      tempAgent
+        ? {
+          temperature: tempAgent.temperature !== null && tempAgent.temperature !== undefined ? tempAgent.temperature : undefined,
+          topP: tempAgent.topP !== null && tempAgent.topP !== undefined ? tempAgent.topP : undefined,
+        }
+        : null
+    );
+    // 临时模型跨厂商：请求级指定厂商配置（后台按 profileId 取该厂商 apiBase/apiKey，不改当前激活配置）
+    if (tempProviderProfileId && tempModel && tempModel.name) {
+      apiParams.providerProfileId = tempProviderProfileId;
+    }
+    // 临时助手：提示词、工具白名单、技能、MCP 排除列表同源随请求下发，不写回会话 state
+    const tempAgentForSend = tempAgent
+      ? {
+        agentId: tempAgent.id,
+        agentToolIds: tempAgent.toolIds ?? null,
+        agentSkillIds: tempAgent.skillIds ?? null,
+        agentMcpExcludedServerIds: tempAgent.mcpExcludedServerIds ?? null,
+      }
+      : null;
     let content, executionLog, wasStreamed = false, streamingHtml = null;
     let streamingConnected = true, streamingMsgId = null;
 
     try {
-      const result = await callApi(messages, model, state.useTools, apiParams, { forcedMcpServerIds, sessionId: mySessionId });
+      const result = await callApi(messages, model, state.useTools, apiParams, {
+        forcedMcpServerIds,
+        sessionId: mySessionId,
+        ...(tempAgentForSend ? { agent: tempAgentForSend } : {}),
+      });
       content = result.content;
       executionLog = result.executionLog || [];
       wasStreamed = result.wasStreamed || false;

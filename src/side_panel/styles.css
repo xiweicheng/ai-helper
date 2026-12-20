@@ -4146,6 +4146,34 @@ body {
   user-select: none;
 }
 
+/* 用户消息气泡上的「本轮临时指定」标注（仅临时换助手/模型的那一轮展示） */
+.message-turn-override-tags {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 4px;
+  margin-top: 4px;
+}
+.message-turn-override-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 1px 6px;
+  border-radius: 8px;
+  font-size: 10px;
+  line-height: 1.5;
+  white-space: nowrap;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  background: rgba(var(--brand-rgb), 0.1);
+  color: var(--brand-500);
+}
+.message-turn-override-tag.is-model {
+  background: var(--warning-soft-bg);
+  color: var(--warning-strong);
+}
+
 /* 基础配置关闭"显示消息时间戳"：隐藏时间行并收回占位间距 */
 .chat-container.timestamps-hidden .message.user.has-time {
   margin-bottom: 0;
@@ -5606,15 +5634,78 @@ body {
   margin-top: 2px;
 }
 .token-popup-balance-header {
+  position: relative;
   display: flex;
   align-items: center;
-  gap: 6px;
+  flex-wrap: nowrap;
+  gap: 5px;
   padding: 2px 0 4px;
 }
 .token-popup-balance-title {
   font-size: 12px;
   font-weight: 600;
   color: var(--brand-500);
+}
+/* 标题旁帮助图标：悬停/聚焦展示模型厂商与余额口径说明 */
+.token-popup-balance-help {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 15px;
+  height: 15px;
+  padding: 0;
+  border: none;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--text-tertiary);
+  cursor: help;
+  flex-shrink: 0;
+}
+.token-popup-balance-help:hover,
+.token-popup-balance-help:focus-visible {
+  color: var(--brand-500);
+  background: rgba(var(--brand-rgb), 0.1);
+  outline: none;
+}
+.token-popup-balance-help svg {
+  display: block;
+}
+.token-popup-balance-tooltip {
+  position: absolute;
+  top: calc(100% + 4px);
+  left: 0;
+  right: 0;
+  z-index: 5;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 7px 9px;
+  border-radius: 7px;
+  background: var(--tooltip-bg);
+  color: #fff;
+  font-size: 11px;
+  line-height: 1.5;
+  text-align: left;
+  white-space: normal;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.22);
+  opacity: 0;
+  visibility: hidden;
+  transform: translateY(-2px);
+  transition: opacity 0.15s ease, transform 0.15s ease, visibility 0s linear;
+  pointer-events: none;
+}
+.token-popup-balance-help:hover .token-popup-balance-tooltip,
+.token-popup-balance-help:focus-visible .token-popup-balance-tooltip {
+  opacity: 1;
+  visibility: visible;
+  transform: none;
+}
+.token-popup-balance-tooltip-meta {
+  font-weight: 600;
+  color: #fff;
+}
+.token-popup-balance-tooltip-desc {
+  color: rgba(255, 255, 255, 0.82);
 }
 .token-popup-balance-loading {
   font-size: 11px;
@@ -6314,6 +6405,7 @@ body {
 .input-container > .selection-indicator,
 .input-container > .page-indicator,
 .input-container > .knowledge-indicator,
+.input-container > .turn-override-indicator,
 .input-container > .mcp-indicator,
 .input-container > .skill-indicator,
 .input-container > .image-preview-bar,
@@ -9207,7 +9299,8 @@ body {
   max-height: 300px;
   overflow-y: auto;
   overflow-x: hidden;
-  scroll-padding-top: 65px;
+  /* 用 Tab 栏实际高度 + 提示行高度（约 31px）动态计算，避免选中项被吸顶区遮挡 */
+  scroll-padding-top: calc(var(--dropdown-tabs-height, 34px) + 31px);
   /* 始终为滚动条预留空间，避免 Windows 经典滚动条出现/消失时内容横向偏移 */
   scrollbar-gutter: stable;
   animation: dropdownFadeIn 0.2s cubic-bezier(0.4, 0, 0.2, 1);
@@ -9231,8 +9324,8 @@ body {
 }
 .prompt-dropdown-header {
   position: sticky;
-  /* Tab 栏高度（8+17+8+1=34px），滚动时固定在 Tab 栏下方 */
-  top: 34px;
+  /* 滚动时固定在 Tab 栏下方；Tab 换行时由 JS 写入实际高度（默认单行 34px） */
+  top: var(--dropdown-tabs-height, 34px);
   z-index: 2;
   padding: 6px 12px;
   font-size: 11px;
@@ -9244,13 +9337,13 @@ body {
   justify-content: space-between;
   align-items: center;
 }
-/* 文件选择器无 Tab 栏：标题行(33px) + 搜索行(40px) 两段吸顶，提示行吸附在其下方 */
+/* 文件选择器无 Tab 栏：标题行(33px) 吸顶，提示行吸附在其下方 */
 #fileAtSelector .prompt-dropdown {
   max-height: 360px;
-  scroll-padding-top: 106px; /* 33 + 40 + 33，避免选中项被吸顶头部遮挡 */
+  scroll-padding-top: 66px; /* 33 + 33，避免选中项被吸顶头部遮挡 */
 }
 #fileAtSelector .prompt-dropdown-header {
-  top: 73px;
+  top: 33px;
 }
 .prompt-item {
   padding: 8px 12px;
@@ -9395,67 +9488,6 @@ body {
   overflow: hidden;
   text-overflow: ellipsis;
 }
-/* $ 选择器搜索过滤框：吸附在标题行下方（固定 40px 高度，与提示行 sticky top 对应） */
-.file-at-search-wrap {
-  position: sticky;
-  top: 33px;
-  z-index: 3;
-  background: var(--bg-surface);
-  height: 40px;
-  box-sizing: border-box;
-  padding: 4px 12px 6px;
-  display: flex;
-  align-items: center;
-}
-.file-at-search-icon {
-  position: absolute;
-  left: 21px;
-  color: var(--text-tertiary);
-  pointer-events: none;
-}
-.file-at-search {
-  width: 100%;
-  height: 30px;
-  box-sizing: border-box;
-  padding: 0 26px 0 28px;
-  border: 1px solid transparent;
-  border-radius: 8px;
-  background: var(--bg-subtle);
-  font-size: 12px;
-  font-family: inherit;
-  color: var(--text-primary);
-  outline: none;
-  transition: background 0.12s ease, border-color 0.12s ease, box-shadow 0.12s ease;
-}
-.file-at-search::placeholder {
-  color: var(--text-tertiary);
-}
-.file-at-search:focus {
-  background: var(--bg-surface);
-  border-color: rgba(var(--brand-rgb), 0.5);
-  box-shadow: 0 0 0 3px rgba(var(--brand-rgb), 0.12);
-}
-.file-at-search-clear {
-  position: absolute;
-  right: 17px;
-  display: none;
-  align-items: center;
-  justify-content: center;
-  width: 18px;
-  height: 18px;
-  padding: 0;
-  border: none;
-  border-radius: 50%;
-  background: transparent;
-  color: var(--text-tertiary);
-  font-size: 10px;
-  cursor: pointer;
-  transition: background 0.12s ease, color 0.12s ease;
-}
-.file-at-search-clear:hover {
-  background: rgba(var(--overlay-rgb), 0.1);
-  color: var(--brand-500);
-}
 .file-at-truncated {
   padding: 6px 12px;
   font-size: 11px;
@@ -9589,6 +9621,13 @@ body {
 }
 .agent-active-mark {
   display: inline;
+}
+/* 本轮临时助手标记（与当前会话已选 ✓ 独立共存） */
+.agent-temp-mark {
+  display: inline;
+  color: var(--info-strong);
+  font-size: 12px;
+  margin-right: 2px;
 }
 .agent-edit-btn {
   display: none;
@@ -9735,17 +9774,29 @@ body {
   top: 0;
   z-index: 3;
   display: flex;
+  /* 单行展示不折行；放不下时横向裁切，可用鼠标滚轮横向滚动查看被隐藏的 Tab */
+  flex-wrap: nowrap;
   gap: 0;
   border-bottom: 1px solid var(--border-subtle);
   padding: 0 8px;
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+  -webkit-overflow-scrolling: touch;
   /* 不透明背景，滚动时遮挡下方的列表内容 */
   background: var(--bg-surface);
 }
+.prompt-dropdown-tabs::-webkit-scrollbar {
+  display: none;
+}
 .prompt-tab {
-  flex: 1;
-  padding: 8px 0;
-  /* 固定行高，保证 Tab 栏高度精确为 34px（供 header sticky 偏移量使用） */
+  /* 文案完整展示不换行；按内容宽度撑开、不收缩，总宽超出时由容器横向滚动 */
+  flex: 1 0 auto;
+  padding: 8px 7px;
   line-height: 17px;
+  white-space: nowrap;
+  text-align: center;
   background: none;
   border: none;
   border-bottom: 2px solid transparent;
@@ -9803,10 +9854,46 @@ body {
   background: rgba(var(--brand-rgb), 0.25);
 }
 
-/* 网页 Tab / 搜索模式下隐藏助手 ✚ 按钮 */
+/* 网页 / 模型 Tab / 搜索模式下隐藏助手 ✚ 按钮 */
 #agentAtDropdown[data-active-tab="pages"] #agentAddBtn,
-#agentAtDropdown[data-active-tab="merged"] #agentAddBtn {
+#agentAtDropdown[data-active-tab="merged"] #agentAddBtn,
+#agentAtDropdown[data-active-tab="models"] #agentAddBtn {
   display: none !important;
+}
+
+/* 模型列表项：当前会话模型标记（临时指定的已选标记复用 .picked） */
+.prompt-item-model.picked {
+  box-shadow: inset 2px 0 0 0 var(--brand-violet-600);
+}
+.prompt-item-model.picked::after {
+  content: '✓';
+  margin-left: auto;
+  color: var(--brand-violet-600);
+  font-weight: 700;
+  flex-shrink: 0;
+}
+.prompt-item-model .model-item-tag {
+  font-size: 10px;
+  padding: 1px 5px;
+  border-radius: 3px;
+  background: var(--bg-subtle);
+  color: var(--text-tertiary);
+  flex-shrink: 0;
+  margin-left: 6px;
+}
+/* 模型所属厂商标签（@ 模型列表跨厂商展示，便于识别来源） */
+.model-provider-tag {
+  font-size: 10px;
+  padding: 1px 6px;
+  border-radius: 8px;
+  background: rgba(var(--brand-rgb), 0.12);
+  color: var(--brand-500);
+  flex-shrink: 0;
+  margin-left: 6px;
+  max-width: 110px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 /* 代理 Tab 下显示代理 ✚ 按钮，隐藏助手 ✚ 按钮 */
@@ -9940,6 +10027,23 @@ body {
 }
 .knowledge-chip-close:hover {
   background: rgba(255, 255, 255, 0.4);
+}
+/* 单轮临时指定（临时助手 / 临时模型）chips：与知识库/技能 chip 同构，颜色区分语义 */
+.turn-override-indicator {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 4px;
+  animation: slideDown 0.2s ease-out;
+}
+.turn-override-chip {
+  background: linear-gradient(135deg, var(--info-strong) 0%, var(--info-strong) 100%);
+}
+.turn-override-chip.turn-override-model {
+  background: linear-gradient(135deg, var(--warning-strong) 0%, var(--warning-strong) 100%);
+}
+.turn-override-chip .ref-chip-name {
+  max-width: 200px;
 }
 /* 停用知识库的手动引用模式：chip 橙色（与技能 .skill-ref-chip-manual 一致） */
 .knowledge-chip-manual {
@@ -11215,6 +11319,16 @@ body {
   white-space: nowrap;
 }
 
+/* 历史问题气泡里的引用上下文标签（助手/模型/网页/知识库/技能/MCP） */
+.selection-answer-popup .sap-turn-ref {
+  color: var(--brand-500);
+  background: rgba(var(--brand-rgb), 0.08);
+  border-color: rgba(var(--brand-rgb), 0.18);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .selection-answer-popup .sap-turn-answer {
   min-width: 0;
 }
@@ -11323,6 +11437,42 @@ body {
   white-space: nowrap;
 }
 
+/* 加载/思考条最右侧的中断按钮 */
+.selection-answer-popup .sap-loading-stop {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  margin-left: auto;
+  padding: 0;
+  border: none;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--danger-500);
+  cursor: pointer;
+  flex-shrink: 0;
+  opacity: 0.7;
+  transition: background 0.15s ease, opacity 0.15s ease;
+}
+
+.selection-answer-popup .sap-loading-stop:hover {
+  background: rgba(var(--danger-rgb), 0.1);
+  opacity: 1;
+}
+
+.selection-answer-popup .sap-loading-stop svg {
+  display: block;
+  width: 12px;
+  height: 12px;
+}
+
+.selection-answer-popup .sap-stopped {
+  color: var(--text-tertiary);
+  font-size: 12px;
+  line-height: 1.6;
+}
+
 /* 加载/执行中动态图标：轻量旋转圆环，与文字基线居中对齐 */
 .selection-answer-popup .sap-loading-spinner {
   width: 12px;
@@ -11412,7 +11562,8 @@ body {
 
 /* 自定义问答输入框的 / 指令选择器、$ 工作目录文件选择器：悬浮在输入区上方的弹层，不占文档流、不把输入框顶下去 */
 .selection-answer-popup .sap-prompt-selector,
-.selection-answer-popup .sap-file-selector {
+.selection-answer-popup .sap-file-selector,
+.selection-answer-popup .sap-at-selector {
   display: none;
   position: absolute;
   left: 8px;
@@ -11429,8 +11580,86 @@ body {
 }
 
 .selection-answer-popup .sap-prompt-selector.show,
-.selection-answer-popup .sap-file-selector.show {
+.selection-answer-popup .sap-file-selector.show,
+.selection-answer-popup .sap-at-selector.show {
   display: block;
+}
+
+/* @ / / 选择器 Tab 栏：复用主会话 Tab 样式（单行不折行、可滚轮横向滚动），小窗下更紧凑 */
+.selection-answer-popup .sap-at-tabs,
+.selection-answer-popup .sap-slash-tabs {
+  position: static;
+  padding: 0 4px;
+  border-radius: 10px 10px 0 0;
+}
+.selection-answer-popup .sap-at-tabs .prompt-tab,
+.selection-answer-popup .sap-slash-tabs .prompt-tab {
+  flex: 1 0 auto;
+  padding: 6px 6px;
+  font-size: 12px;
+  line-height: 16px;
+  white-space: nowrap;
+  text-align: center;
+}
+.selection-answer-popup .sap-at-tabs.merged-mode,
+.selection-answer-popup .sap-slash-tabs.merged-mode {
+  display: none;
+}
+
+/* 技能 / MCP 多选已选标记 */
+.selection-answer-popup .prompt-item.sap-slash-picked {
+  box-shadow: inset 2px 0 0 0 var(--brand-violet-600);
+}
+.selection-answer-popup .prompt-item.sap-slash-picked::after {
+  content: '✓';
+  margin-left: auto;
+  color: var(--brand-violet-600);
+  font-weight: 700;
+  flex-shrink: 0;
+}
+
+/* 已选 @ 项 chips（助手/模型/网页/知识库），可单个移除 */
+.selection-answer-popup .sap-at-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.selection-answer-popup .sap-at-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  max-width: 100%;
+  padding: 2px 4px 2px 8px;
+  border-radius: 10px;
+  font-size: 11px;
+  line-height: 1.5;
+  background: rgba(var(--brand-rgb), 0.12);
+  color: var(--brand-500);
+}
+.selection-answer-popup .sap-at-chip-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 180px;
+}
+.selection-answer-popup .sap-at-chip-close {
+  border: none;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+  width: 15px;
+  height: 15px;
+  border-radius: 50%;
+  padding: 0;
+  font-size: 12px;
+  line-height: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+.selection-answer-popup .sap-at-chip-close:hover {
+  background: rgba(var(--brand-rgb), 0.18);
 }
 
 .selection-answer-popup .sap-file-search {
@@ -11750,6 +11979,16 @@ body {
 
 .selection-answer-popup .sap-send:hover:not(:disabled) {
   background: rgba(var(--brand-violet-rgb), 0.22);
+}
+
+/* 执行中主按钮切换为终止态 */
+.selection-answer-popup .sap-send.is-stop {
+  color: var(--danger-500);
+  background: rgba(var(--danger-rgb), 0.12);
+}
+
+.selection-answer-popup .sap-send.is-stop:hover:not(:disabled) {
+  background: rgba(var(--danger-rgb), 0.22);
 }
 
 .selection-answer-popup .sap-send:disabled {

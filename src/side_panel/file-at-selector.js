@@ -3,7 +3,7 @@ import state from './state.js';
 import { getWorkspaceRoot, listDirectory, searchFilesRemote, getFileIcon } from './workspace-manager.js';
 import { attachFilesForQuestion, openWorkspacePanel } from './workspace-panel.js';
 import { escapeHtml, adjustInputHeight, updateDropdownPosition } from './utils.js';
-import { resolveActiveTrigger, stripActiveTrigger } from './input-trigger.js';
+import { stripActiveTrigger } from './input-trigger.js';
 import logger from '../shared/logger.js';
 import { t, registerTranslations } from '../shared/i18n.js';
 
@@ -16,8 +16,6 @@ registerTranslations('zh', {
     noWorkspace: '暂无工作目录，请先连接 Agent',
     loadFailed: '加载失败: {error}',
     truncated: '仅显示前 {count} 条，请继续输入以缩小范围',
-    searchPlaceholder: '搜索文件或目录…',
-    clearSearch: '清除搜索',
   },
 });
 registerTranslations('en', {
@@ -29,8 +27,6 @@ registerTranslations('en', {
     noWorkspace: 'No workspace directory. Connect an Agent first.',
     loadFailed: 'Load failed: {error}',
     truncated: 'Showing top {count} results. Keep typing to narrow down.',
-    searchPlaceholder: 'Search files or directories…',
-    clearSearch: 'Clear search',
   },
 });
 
@@ -70,21 +66,12 @@ export function isFileAtSelectorVisible() {
 }
 
 /**
- * 同步搜索框一键清除按钮显隐（有输入才显示）
- */
-function syncSearchClear() {
-  const searchEl = document.getElementById('fileAtSearch');
-  const clearEl = document.getElementById('fileAtSearchClear');
-  if (clearEl && searchEl) clearEl.style.display = searchEl.value ? 'flex' : 'none';
-}
-
-/**
- * 搜索框 / 清除按钮 / ✚ 等一次性事件绑定（弹窗打开时调用，幂等）
+ * 提示栏 ✚ 等一次性事件绑定（弹窗打开时调用，幂等）
  */
 function bindOnceEvents() {
   const fileAtDropdown = document.getElementById('fileAtDropdown');
   if (fileAtDropdown && !fileAtDropdown.dataset.focusGuard) {
-    // 下拉层 mousedown 保焦：点击列表项时焦点不离开输入框，选中后可直接继续输入（搜索框可正常聚焦）
+    // 下拉层 mousedown 保焦：点击列表项时焦点不离开输入框，选中后可直接继续输入
     fileAtDropdown.dataset.focusGuard = '1';
     fileAtDropdown.addEventListener('mousedown', (e) => {
       if (e.target.closest('.prompt-item')) {
@@ -103,33 +90,6 @@ function bindOnceEvents() {
       await openWorkspacePanel();
     });
   }
-
-  // 搜索过滤框：输入即防抖搜索（本地/远端搜索逻辑与 $ 触发文本一致）
-  const searchEl = document.getElementById('fileAtSearch');
-  if (searchEl && !searchEl.dataset.bound) {
-    searchEl.dataset.bound = '1';
-    searchEl.addEventListener('input', () => {
-      syncSearchClear();
-      renderFileAtList(searchEl.value);
-    });
-    searchEl.addEventListener('keydown', (e) => {
-      handleFileAtSelectorKeydown(e);
-    });
-  }
-
-  // 一键清除：清空搜索词并恢复全量 + 回焦搜索框
-  const clearEl = document.getElementById('fileAtSearchClear');
-  if (clearEl && !clearEl.dataset.bound) {
-    clearEl.dataset.bound = '1';
-    clearEl.addEventListener('click', () => {
-      if (searchEl) {
-        searchEl.value = '';
-        searchEl.focus();
-      }
-      syncSearchClear();
-      renderFileAtList('');
-    });
-  }
 }
 
 /**
@@ -143,26 +103,11 @@ export async function showFileAtSelector(filterText = '') {
 
   bindOnceEvents();
 
-  // 搜索框镜像 $ 触发文本：从 "+" 菜单等无触发符入口打开时，搜索框为空可直接输入过滤
-  const searchEl = document.getElementById('fileAtSearch');
-  if (searchEl) searchEl.value = filterText || '';
-  syncSearchClear();
-
   // 动态计算下拉框位置，确保紧贴在输入框上方
   updateDropdownPosition();
 
   fileAtSelector.style.display = 'block';
   fileAtDropdown.classList.add('show');
-
-  // 非 $ 触发打开（菜单/面板入口）时把焦点交给搜索框，输入即可过滤；
-  // $ 触发打开时焦点留在主输入框，继续输入即可过滤并同步到搜索框
-  const userInput = document.getElementById('userInput');
-  const trig = userInput
-    ? resolveActiveTrigger({ value: userInput.value, caret: userInput.selectionStart })
-    : null;
-  if (searchEl && (!trig || trig.key !== 'dollar')) {
-    searchEl.focus();
-  }
 
   await renderFileAtList(filterText);
 }
@@ -175,9 +120,6 @@ export function hideFileAtSelector() {
   const fileAtDropdown = document.getElementById('fileAtDropdown');
   if (fileAtSelector) fileAtSelector.style.display = 'none';
   if (fileAtDropdown) fileAtDropdown.classList.remove('show');
-  const searchEl = document.getElementById('fileAtSearch');
-  if (searchEl) searchEl.value = '';
-  syncSearchClear();
   state.selectedFileAtIndex = -1;
   if (searchTimer) {
     clearTimeout(searchTimer);
@@ -188,7 +130,7 @@ export function hideFileAtSelector() {
 }
 
 /**
- * $ 选择器键盘处理：方向键切换、Enter 选中、Esc 收起（主输入框与搜索框共用）
+ * $ 选择器键盘处理：方向键切换、Enter 选中、Esc 收起
  * @returns {boolean} 是否已处理该按键
  */
 export function handleFileAtSelectorKeydown(e) {

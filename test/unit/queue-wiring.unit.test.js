@@ -359,6 +359,14 @@ describe('上下文（图片/文件/引用）不能丢', () => {
     expect(runnerSrc()).toContain('export function currentInputHasContext');
     expect(read('src/side_panel/queue-panel.js')).toContain('else if (currentInputHasContext())');
   });
+
+  test('仅挂临时助手/模型时入队也要从输入区清掉，避免下一条手动消息重复生效', () => {
+    const src = runnerSrc();
+    const detachSrc = src.slice(src.indexOf('function detachContextFromInput'), src.indexOf('function restoreContextToInput'));
+    expect(detachSrc).toContain('hasTurnOverride');
+    expect(detachSrc).toContain('if (!hasContext(snapshot) && !hasTurnOverride) return snapshot;');
+    expect(detachSrc).toContain('resetInputContext()');
+  });
 });
 
 describe('指示器 UI 必须跟着队列同步', () => {

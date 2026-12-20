@@ -1,14 +1,18 @@
-// side_panel/agent-at-selector.js - @ 选择器（输入 @ 快速切换 Agent / 选择网页 / 选择代理）
+// side_panel/agent-at-selector.js - @ 选择器（输入 @ 临时指定助手/模型、选择网页/代理/知识库）
 //
-// 选择函数（selectKnowledgeByAt / selectAgentByAt / selectProxyByAt）同时服务于
+// 助手 / 模型为「单轮临时指定」：选中后挂 chip，仅下一次发送生效，不切换会话助手/模型；
+// 会话级切换助手走顶部助手下拉，会话级切换模型走输入区右下模型设置。
+// 选择函数（selectKnowledgeByAt / selectAgentByAt / selectModelByAt / selectProxyByAt）同时服务于
 // "+" 菜单二级面板（input-add-menu-panel.js）：面板入口传 { clearTrigger: false }，
 // 不截断输入框中的 "@" 正文（面板是独立于 @ 触发的入口，@ 可能属于正文）；
 // 弹窗入口默认截断，行为不变。
 import state from './state.js';
-import { getAllAgents } from './agent-store.js';
-import { switchAgent, openAgentEditor, deleteAgentWithConfirm } from './agent-manager.js';
+import { getAllAgents, getAgent } from './agent-store.js';
+import { openAgentEditor, deleteAgentWithConfirm } from './agent-manager.js';
 import { escapeHtml, updateDropdownPosition } from './utils.js';
-import { adjustInputHeight } from './utils.js';
+import { adjustInputHeight, syncDropdownTabsHeight } from './utils.js';
+import { setTurnOverrideAgent, setTurnOverrideModel, normalizeTurnOverrides, normalizeModelOverride } from './turn-override.js';
+import { getState as getModelProfilesState, normalizeModels, deriveProfileName, compareByName } from '../shared/model-profiles.js';
 import { getOpenTabs, renderPageList, updatePageSelection, selectPage, handlePageAction } from './page-selector.js';
 import { stripActiveTrigger, resolveActiveTrigger } from './input-trigger.js';
 import logger from '../shared/logger.js';
@@ -73,8 +77,95 @@ registerTranslations('en', {
   },
 });
 
-// 当前 @ 弹出框激活的 Tab：'pages' | 'knowledge' | 'agents' | 'proxies'
+// 当前 @ 弹出框激活的 Tab：'pages' | 'knowledge' | 'agents' | 'models' | 'proxies'
 export let activeAtTab = 'pages';
+
+/**
+ * 读取所有已配置厂商下的可用模型列表（跨厂商）。
+ * 每条带厂商信息，用于 @ 模型列表展示与临时模型选择（可跨厂商切换）。
+ * 兼容旧数据 / 测试环境：当 modelProfiles 尚未迁移时回退读取当前扁平键（customModels + modelName）。
+ * @returns {Promise<Array<{name: string, profileId: string, providerName: string, apiBase: string, isActiveProfile: boolean, contextWindow: number}>>}
+ */
+export async function getAvailableModels() {
+  try {
+    const [profilesState, flat] = await Promise.all([
+      getModelProfilesState(),
+      chrome.storage.local.get(['customModels', 'modelName', 'apiBase']),
+    ]);
+    const entries = [];
+    const seen = new Set();
+    const pushModel = (profile, modelName, contextWindow = 0) => {
+      if (!modelName) return;
+      const profileId = profile?.id || '';
+      const key = `${profileId}::${modelName}`;
+      if (seen.has(key)) return;
+      seen.add(key);
+      entries.push({
+        name: modelName,
+        profileId,
+        providerName: profile?.name || '',
+        apiBase: profile?.apiBase || '',
+        isActiveProfile: !!profile && profile.id === profilesState.activeProfileId,
+        contextWindow: contextWindow || 0,
+      });
+    };
+
+    const sortedProfiles = [...profilesState.profiles].sort((a, b) => compareByName(a.name, b.name));
+    for (const profile of sortedProfiles) {
+      for (const model of normalizeModels(profile.models)) {
+        pushModel(profile, model.name, model.contextWindow);
+      }
+      // 当前选中模型不一定在模型列表里，补一条避免漏掉
+      pushModel(profile, profile.modelName, 0);
+    }
+
+    // 兼容：未迁移出 modelProfiles 的环境仍按旧扁平键给出当前厂商的模型
+    if (entries.length === 0) {
+      const apiBase = flat.apiBase || '';
+      const fallbackProfile = {
+        id: profilesState.activeProfileId || '',
+        name: deriveProfileName(apiBase),
+        apiBase,
+      };
+      for (const model of normalizeModels(flat.customModels)) {
+        pushModel(fallbackProfile, model.name, model.contextWindow);
+      }
+      pushModel(fallbackProfile, flat.modelName, 0);
+      entries.forEach((e) => { e.isActiveProfile = true; });
+    }
+
+    return entries.sort((a, b) => (
+      compareByName(a.providerName, b.providerName) || compareByName(a.name, b.name)
+    ));
+  } catch {
+    return [];
+  }
+}
+
+/** 模型条目是否即本轮临时选中的模型（厂商 + 模型名共同判定，跨厂商同名不串） */
+function isTempPickedModel(entry, tempModel) {
+  if (!entry || !tempModel) return false;
+  return tempModel.name === entry.name && (tempModel.profileId || '') === (entry.profileId || '');
+}
+
+/** 渲染模型列表项（模型名 + 厂商标签；临时指定已选 ✓ / 当前会话模型标记） */
+function modelPromptItemHtml(m, index, { selected = false, tempModel = null } = {}) {
+  const isTempPicked = isTempPickedModel(m, tempModel);
+  const isCurrent = m.isActiveProfile && m.name === state.currentModel;
+  const providerTag = m.providerName
+    ? `<span class="model-provider-tag" title="${escapeHtml(m.providerName)}">${escapeHtml(m.providerName)}</span>`
+    : '';
+  return `
+    <div class="prompt-item prompt-item-model${selected ? ' selected' : ''}${isTempPicked ? ' picked' : ''}"
+         data-index="${index}" data-type="model" data-model-name="${escapeHtml(m.name)}"
+         data-profile-id="${escapeHtml(m.profileId || '')}" data-provider-name="${escapeHtml(m.providerName || '')}">
+      <span class="prompt-item-index">${index + 1}</span>
+      <span class="agent-at-icon">⚡</span>
+      <span class="prompt-item-content">${escapeHtml(m.name)}</span>
+      ${providerTag}
+      ${isCurrent ? `<span class="model-item-tag">${escapeHtml(t('promptSelector.currentSessionModel'))}</span>` : ''}
+    </div>`;
+}
 
 export async function getPairedAgents() {
   try {
@@ -119,6 +210,8 @@ export async function showAgentAtSelector(filterText = '', targetTab = null) {
     await renderActiveAtList(filterText);
   }
 
+  // 先按当前 DOM 同步一次 Tab 栏高度（避免首帧吸顶 header 偏移错误）
+  syncDropdownTabsHeight('agentAtTabs');
   // 异步更新 Tab 标题的选项数量（不阻塞弹窗显示）
   updateAtTabCounts();
 }
@@ -128,28 +221,71 @@ export async function showAgentAtSelector(filterText = '', targetTab = null) {
  */
 async function updateAtTabCounts() {
   try {
-    const [allAgents, allTabs, allProxies, kbState] = await Promise.all([getAllAgents(), getOpenTabs(), getPairedAgents(), fetchKnowledgeCollections()]);
+    const [allAgents, allTabs, allProxies, kbState, allModels] = await Promise.all([getAllAgents(), getOpenTabs(), getPairedAgents(), fetchKnowledgeCollections(), getAvailableModels()]);
     const agentsTab = document.querySelector('#agentAtTabs .prompt-tab[data-tab="agents"]');
     const pagesTab = document.querySelector('#agentAtTabs .prompt-tab[data-tab="pages"]');
+    const modelsTab = document.querySelector('#agentAtTabs .prompt-tab[data-tab="models"]');
     const proxiesTab = document.querySelector('#agentAtTabs .prompt-tab[data-tab="proxies"]');
     const knowledgeTab = document.querySelector('#agentAtTabs .prompt-tab[data-tab="knowledge"]');
-    if (agentsTab) agentsTab.textContent = t('promptSelector.agentsCount', { count: allAgents.length });
+
+    // 切换类 Tab（助手/模型/代理）只有 0 或 1 个选项时无「可切换项」，直接隐藏，
+    // 既减少窄面板下的 Tab 占宽，也避免展示无意义的选择列表
+    const showAgentsTab = allAgents.length > 1;
+    const showModelsTab = allModels.length > 1;
+    const showProxiesTab = allProxies.length > 1;
+    const showKnowledgeTab = kbState.ok;
+
+    // Tab 标题保留数量（括号格式）；Tab 栏已改为可横向滚动 + 自动滚入激活项，
+    // 窄面板 / 英文长标签 / 动态位数变化都不会再被挤到换行或截断
+    if (agentsTab) {
+      agentsTab.textContent = t('promptSelector.agentsCount', { count: allAgents.length });
+      agentsTab.style.display = showAgentsTab ? '' : 'none';
+    }
     if (pagesTab) pagesTab.textContent = t('promptSelector.pagesCount', { count: allTabs.length });
+    if (modelsTab) {
+      modelsTab.textContent = t('promptSelector.modelsCount', { count: allModels.length });
+      modelsTab.style.display = showModelsTab ? '' : 'none';
+    }
     if (proxiesTab) {
       proxiesTab.textContent = t('promptSelector.proxiesCount', { count: allProxies.length });
-      proxiesTab.style.display = allProxies.length > 0 ? '' : 'none';
+      proxiesTab.style.display = showProxiesTab ? '' : 'none';
     }
     if (knowledgeTab) {
       // 总开关未开启或 RAG 不可用时隐藏知识库 Tab
       knowledgeTab.textContent = t('promptSelector.knowledgeCount', { count: kbState.collections.length });
-      knowledgeTab.style.display = kbState.ok ? '' : 'none';
-      // 当前停留在已隐藏的知识库 Tab 时，回退到默认「网页」Tab（避免无 Tab 可依的悬空状态）
-      if (!kbState.ok && activeAtTab === 'knowledge') {
-        switchAtTab('pages');
-      }
+      knowledgeTab.style.display = showKnowledgeTab ? '' : 'none';
     }
+
+    // 当前停留在已隐藏的 Tab 时，回退到默认「网页」Tab（避免无 Tab 可依的悬空状态）
+    const activeHidden = (activeAtTab === 'agents' && !showAgentsTab)
+      || (activeAtTab === 'models' && !showModelsTab)
+      || (activeAtTab === 'proxies' && !showProxiesTab)
+      || (activeAtTab === 'knowledge' && !showKnowledgeTab);
+    if (activeHidden) {
+      await switchAtTab('pages');
+    }
+    // Tab 显隐 / 文案位数变化后，确保当前激活 Tab 仍在可视区域内
+    scrollActiveTabIntoView(activeAtTab);
+    syncDropdownTabsHeight('agentAtTabs');
   } catch {
     // 获取失败则保持默认标题
+  }
+}
+
+/** 仅横向滚动 Tab 栏，让当前激活的 Tab 完整可见（不触发外层面板滚动） */
+function scrollActiveTabIntoView(tab) {
+  if (!tab) return;
+  const container = document.getElementById('agentAtTabs');
+  if (!container) return;
+  const el = container.querySelector(`.prompt-tab[data-tab="${tab}"]`);
+  if (!el || el.style.display === 'none') return;
+  const cRect = container.getBoundingClientRect();
+  const tRect = el.getBoundingClientRect();
+  if (!cRect.width || !tRect.width) return;
+  if (tRect.left < cRect.left) {
+    container.scrollLeft -= (cRect.left - tRect.left) + 8;
+  } else if (tRect.right > cRect.right) {
+    container.scrollLeft += (tRect.right - cRect.right) + 8;
   }
 }
 
@@ -179,6 +315,7 @@ export function hideAgentAtSelector() {
   state.selectedPageIndex = -1;
   state.selectedProxyAtIndex = -1;
   state.selectedKnowledgeAtIndex = -1;
+  state.selectedModelAtIndex = -1;
 }
 
 /**
@@ -278,16 +415,20 @@ export async function switchAtTab(tab) {
     tabsContainer.querySelectorAll('.prompt-tab').forEach(t => {
       t.classList.toggle('active', t.dataset.tab === tab);
     });
+    syncDropdownTabsHeight(tabsContainer);
+    scrollActiveTabIntoView(tab);
   }
 
   const agentAtList = document.getElementById('agentAtList');
   const agentPageList = document.getElementById('agentPageList');
   const agentProxyList = document.getElementById('agentProxyList');
   const agentKnowledgeList = document.getElementById('agentKnowledgeList');
+  const agentModelList = document.getElementById('agentModelList');
   if (agentAtList) agentAtList.style.display = tab === 'agents' ? '' : 'none';
   if (agentPageList) agentPageList.style.display = tab === 'pages' ? '' : 'none';
   if (agentProxyList) agentProxyList.style.display = tab === 'proxies' ? '' : 'none';
   if (agentKnowledgeList) agentKnowledgeList.style.display = tab === 'knowledge' ? '' : 'none';
+  if (agentModelList) agentModelList.style.display = tab === 'models' ? '' : 'none';
 
   // 通过 CSS 类控制 ✚ 按钮显示（各 Tab 显示对应的 ✚ 按钮）
   const dropdown = document.getElementById('agentAtDropdown');
@@ -310,6 +451,7 @@ async function renderActiveAtList(filterText = '') {
   const agentAtList = document.getElementById('agentAtList');
   const agentProxyList = document.getElementById('agentProxyList');
   const agentKnowledgeList = document.getElementById('agentKnowledgeList');
+  const agentModelList = document.getElementById('agentModelList');
 
   if (filterText) {
     // 搜索模式：隐藏 Tab 按钮（显示聚合搜索标题），合并展示
@@ -319,6 +461,7 @@ async function renderActiveAtList(filterText = '') {
     if (agentPageList) agentPageList.style.display = 'none';
     if (agentProxyList) agentProxyList.style.display = 'none';
     if (agentKnowledgeList) agentKnowledgeList.style.display = 'none';
+    if (agentModelList) agentModelList.style.display = 'none';
     if (agentAtList) agentAtList.style.display = '';
     await renderMergedAtList(filterText);
     // ✚ 按钮在搜索模式下也隐藏
@@ -339,6 +482,7 @@ async function renderActiveAtList(filterText = '') {
     if (agentAtList) agentAtList.style.display = activeAtTab === 'agents' ? '' : 'none';
     if (agentProxyList) agentProxyList.style.display = activeAtTab === 'proxies' ? '' : 'none';
     if (agentKnowledgeList) agentKnowledgeList.style.display = activeAtTab === 'knowledge' ? '' : 'none';
+    if (agentModelList) agentModelList.style.display = activeAtTab === 'models' ? '' : 'none';
 
     const dropdown = document.getElementById('agentAtDropdown');
     if (dropdown) dropdown.setAttribute('data-active-tab', activeAtTab);
@@ -349,6 +493,8 @@ async function renderActiveAtList(filterText = '') {
       await renderProxyAtList('');
     } else if (activeAtTab === 'knowledge') {
       await renderKnowledgeAtList('');
+    } else if (activeAtTab === 'models') {
+      await renderModelAtList('');
     } else {
       await renderAgentAtList('');
     }
@@ -409,21 +555,24 @@ async function renderAgentAtList(filterText = '') {
   }
 
   state.selectedAgentAtIndex = 0;
+  const tempAgentId = normalizeTurnOverrides(state.turnOverrides)?.agent?.id || null;
 
   agentAtList.innerHTML = filteredAgents.map((agent, index) => {
     const isActive = agent.id === state.activeAgentId || (!state.activeAgentId && agent.id === 'default');
+    const isTempPicked = agent.id === tempAgentId;
     const toolCount = agent.toolIds ? agent.toolIds.length : (agent.toolIds === null ? null : 0);
     const toolLabel = toolCount === null ? t('promptSelector.inheritGlobal') : t('promptSelector.toolCount', { count: toolCount });
     const displayName = getAgentDisplayName(agent);
     const displayDesc = getAgentDisplayDesc(agent);
     return `
-      <div class="prompt-item ${index === 0 ? 'selected' : ''} ${isActive ? 'agent-at-active' : ''}"
+      <div class="prompt-item ${index === 0 ? 'selected' : ''} ${isActive ? 'agent-at-active' : ''}${isTempPicked ? ' agent-at-temp-picked' : ''}"
            data-index="${index}" data-agent-id="${escapeHtml(agent.id)}">
         <span class="prompt-item-index">${index + 1}</span>
         <span class="agent-at-icon">${escapeHtml(agent.icon)}</span>
         <span class="prompt-item-content">${escapeHtml(displayName)}</span>
         <span class="prompt-item-code">${escapeHtml(displayDesc || toolLabel)}</span>
         <span class="agent-item-actions">
+          ${isTempPicked ? `<span class="agent-temp-mark" title="${escapeHtml(t('turnOverride.agentLabel'))}">⚡</span>` : ''}
           <span class="agent-active-mark" style="${isActive ? '' : 'display:none'}">✓</span>
           <span class="agent-edit-btn" data-agent-id="${escapeHtml(agent.id)}" title="${t('promptSelector.editAgentTitle')}">✎</span>
           ${!agent.isBuiltin ? `<span class="agent-delete-btn" data-agent-id="${escapeHtml(agent.id)}" title="${t('promptSelector.deleteAgentTitle')}">✕</span>` : ''}
@@ -437,6 +586,44 @@ async function renderAgentAtList(filterText = '') {
       if (e.target.closest('.agent-edit-btn')) return;
       if (e.target.closest('.agent-delete-btn')) return;
       await selectAgentByAt(item.dataset.agentId);
+    });
+  });
+}
+
+/**
+ * 渲染模型列表（单独 Tab）：列出所有已配置厂商下的模型，展示厂商 + 模型信息
+ */
+async function renderModelAtList(filterText = '') {
+  const modelList = document.getElementById('agentModelList');
+  if (!modelList) return;
+
+  const allModels = await getAvailableModels();
+  const filterLower = (filterText || '').toLowerCase();
+  const filteredModels = filterLower
+    ? allModels.filter(m => (
+      m.name.toLowerCase().includes(filterLower)
+      || (m.providerName || '').toLowerCase().includes(filterLower)
+    ))
+    : allModels;
+
+  if (filteredModels.length === 0) {
+    modelList.innerHTML = `<div class="prompt-empty">${t('promptSelector.noMatchModel')}</div>`;
+    state.selectedModelAtIndex = -1;
+    return;
+  }
+
+  state.selectedModelAtIndex = 0;
+  const tempModel = normalizeTurnOverrides(state.turnOverrides)?.model || null;
+
+  modelList.innerHTML = filteredModels.map((m, index) => modelPromptItemHtml(m, index, {
+    selected: index === 0,
+    tempModel,
+  })).join('');
+
+  modelList.querySelectorAll('.prompt-item').forEach(item => {
+    item.addEventListener('click', () => {
+      const m = filteredModels[Number(item.dataset.index)];
+      if (m) selectModelByAt(m);
     });
   });
 }
@@ -586,14 +773,24 @@ async function renderMergedAtList(filterText = '') {
 
   const filterLower = filterText.toLowerCase();
 
-  const [allAgents, allTabs, allProxies, kbState] = await Promise.all([getAllAgents(), getOpenTabs(), getPairedAgents(), fetchKnowledgeCollections()]);
+  const [allAgents, allTabs, allProxies, kbState, allModels] = await Promise.all([getAllAgents(), getOpenTabs(), getPairedAgents(), fetchKnowledgeCollections(), getAvailableModels()]);
 
-  const filteredAgents = allAgents.filter(agent => {
+  // 切换类条目（助手/模型/代理）不足 2 个选择时同样不进入聚合搜索（与隐藏 Tab 保持一致）
+  const hasAgentChoices = allAgents.length > 1;
+  const hasModelChoices = allModels.length > 1;
+  const hasProxyChoices = allProxies.length > 1;
+
+  const filteredAgents = !hasAgentChoices ? [] : allAgents.filter(agent => {
     const name = getAgentDisplayName(agent);
     const desc = getAgentDisplayDesc(agent);
     return (name && name.toLowerCase().includes(filterLower)) ||
            (desc && desc.toLowerCase().includes(filterLower));
   });
+
+  const filteredModels = !hasModelChoices ? [] : allModels.filter(m => (
+    m.name.toLowerCase().includes(filterLower)
+    || (m.providerName || '').toLowerCase().includes(filterLower)
+  ));
 
   const filteredTabs = allTabs.filter(tab => {
     if (!tab.url) return false;
@@ -602,7 +799,7 @@ async function renderMergedAtList(filterText = '') {
     return titleMatch || urlMatch;
   });
 
-  const filteredProxies = allProxies.filter(proxy => {
+  const filteredProxies = !hasProxyChoices ? [] : allProxies.filter(proxy => {
     return proxy.name.toLowerCase().includes(filterLower) ||
            (proxy.url && proxy.url.toLowerCase().includes(filterLower));
   });
@@ -612,7 +809,7 @@ async function renderMergedAtList(filterText = '') {
            (kb.description && kb.description.toLowerCase().includes(filterLower));
   }) : [];
 
-  const totalCount = filteredAgents.length + filteredTabs.length + filteredProxies.length + filteredKbs.length;
+  const totalCount = filteredAgents.length + filteredModels.length + filteredTabs.length + filteredProxies.length + filteredKbs.length;
   // 更新聚合搜索标题，附上结果数量
   const mergedTitle = document.getElementById('agentAtMergedTitle');
   if (mergedTitle) mergedTitle.textContent = t('promptSelector.mergedTitleCount', { count: totalCount });
@@ -627,26 +824,39 @@ async function renderMergedAtList(filterText = '') {
 
   let html = '';
   let globalIndex = 0;
+  const tempOverride = normalizeTurnOverrides(state.turnOverrides);
+  const tempAgentId = tempOverride?.agent?.id || null;
+  const tempModel = tempOverride?.model || null;
 
   filteredAgents.forEach((agent) => {
     const isActive = agent.id === state.activeAgentId || (!state.activeAgentId && agent.id === 'default');
+    const isTempPicked = agent.id === tempAgentId;
     const toolCount = agent.toolIds ? agent.toolIds.length : (agent.toolIds === null ? null : 0);
     const toolLabel = toolCount === null ? t('promptSelector.inheritGlobal') : t('promptSelector.toolCount', { count: toolCount });
     const displayName = getAgentDisplayName(agent);
     const displayDesc = getAgentDisplayDesc(agent);
     html += `
-      <div class="prompt-item${globalIndex === 0 ? ' selected' : ''}${isActive ? ' agent-at-active' : ''}"
+      <div class="prompt-item${globalIndex === 0 ? ' selected' : ''}${isActive ? ' agent-at-active' : ''}${isTempPicked ? ' agent-at-temp-picked' : ''}"
            data-index="${globalIndex}" data-type="agent" data-agent-id="${escapeHtml(agent.id)}">
         <span class="prompt-item-index">${globalIndex + 1}</span>
         <span class="agent-at-icon">${escapeHtml(agent.icon)}</span>
         <span class="prompt-item-content">${escapeHtml(displayName)}</span>
         <span class="prompt-item-code">${escapeHtml(displayDesc || toolLabel)}</span>
         <span class="agent-item-actions">
+          ${isTempPicked ? `<span class="agent-temp-mark" title="${escapeHtml(t('turnOverride.agentLabel'))}">⚡</span>` : ''}
           <span class="agent-active-mark" style="${isActive ? '' : 'display:none'}">✓</span>
           <span class="agent-edit-btn" data-agent-id="${escapeHtml(agent.id)}" title="${t('promptSelector.editAgentTitle')}">✎</span>
           ${!agent.isBuiltin ? `<span class="agent-delete-btn" data-agent-id="${escapeHtml(agent.id)}" title="${t('promptSelector.deleteAgentTitle')}">✕</span>` : ''}
         </span>
       </div>`;
+    globalIndex++;
+  });
+
+  filteredModels.forEach((m) => {
+    html += modelPromptItemHtml(m, globalIndex, {
+      selected: globalIndex === 0,
+      tempModel,
+    });
     globalIndex++;
   });
 
@@ -757,6 +967,15 @@ async function renderMergedAtList(filterText = '') {
       const type = item.dataset.type;
       if (type === 'agent') {
         await selectAgentByAt(item.dataset.agentId);
+      } else if (type === 'model') {
+        const matched = filteredModels.find(m => (
+          m.name === item.dataset.modelName && (m.profileId || '') === (item.dataset.profileId || '')
+        ));
+        selectModelByAt(matched || {
+          name: item.dataset.modelName,
+          profileId: item.dataset.profileId || '',
+          providerName: item.dataset.providerName || '',
+        });
       } else if (type === 'page') {
         selectPageByAt(parseInt(item.dataset.tabId));
       } else if (type === 'knowledge') {
@@ -781,6 +1000,8 @@ export function updateAgentAtSelection(items) {
     selectedIndex = state.selectedProxyAtIndex;
   } else if (activeAtTab === 'knowledge') {
     selectedIndex = state.selectedKnowledgeAtIndex;
+  } else if (activeAtTab === 'models') {
+    selectedIndex = state.selectedModelAtIndex;
   } else {
     selectedIndex = state.selectedAgentAtIndex;
   }
@@ -822,7 +1043,7 @@ function refocusUserInputOnly() {
 }
 
 /**
- * 选择 Agent（弹窗 @ 入口与菜单面板入口复用）
+ * 临时指定本轮助手（弹窗 @ 入口与菜单面板入口复用）：仅下一次发送生效，不切换会话助手。
  * @param {string} agentId
  * @param {{clearTrigger?: boolean}} [options] - clearTrigger=false 时不清除输入框中的 @ 触发文本（菜单面板场景）
  */
@@ -830,7 +1051,36 @@ export async function selectAgentByAt(agentId, { clearTrigger = true } = {}) {
   if (clearTrigger) focusUserInputAfterSelect();
   else refocusUserInputOnly();
   hideAgentAtSelector();
-  await switchAgent(agentId);
+  const agent = await getAgent(agentId);
+  if (!agent) {
+    adjustInputHeight();
+    return;
+  }
+  setTurnOverrideAgent({
+    id: agent.id,
+    name: getAgentDisplayName(agent),
+    icon: agent.icon || '🤖',
+  });
+  const userInput = document.getElementById('userInput');
+  if (userInput) userInput.focus();
+  adjustInputHeight();
+}
+
+/**
+ * 临时指定本轮模型（@ 模型 Tab / 聚合搜索）：仅下一次发送生效，不切换会话模型。
+ * 支持跨厂商：模型项携带所属厂商 profileId/providerName，发送时按该厂商连接请求。
+ * @param {{name: string, profileId?: string, providerName?: string}|string} model
+ * @param {{clearTrigger?: boolean}} [options] - clearTrigger=false 时不清除输入框中的 @ 触发文本（菜单面板场景）
+ */
+export function selectModelByAt(model, { clearTrigger = true } = {}) {
+  const normalized = normalizeModelOverride(model);
+  if (!normalized) return;
+  if (clearTrigger) focusUserInputAfterSelect();
+  else refocusUserInputOnly();
+  hideAgentAtSelector();
+  setTurnOverrideModel(normalized);
+  const userInput = document.getElementById('userInput');
+  if (userInput) userInput.focus();
   adjustInputHeight();
 }
 

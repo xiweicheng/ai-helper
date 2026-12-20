@@ -189,6 +189,10 @@ export async function performExport() {
           wasRevised: msg.wasRevised || false,
           messageId: msg.messageId || '',
           timestamp: msg.timestamp || '',
+          usedAgent: msg.usedAgent || undefined,
+          usedModel: msg.usedModel || undefined,
+          usedProvider: msg.usedProvider || undefined,
+          usedProviderId: msg.usedProviderId || undefined,
         })),
       })),
     };

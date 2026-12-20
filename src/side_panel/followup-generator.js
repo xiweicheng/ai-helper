@@ -6,6 +6,7 @@
 
 import { callChatCompletion, readStreamEnabledFromStorage } from '../shared/chat-client.js';
 import { decodeSecret } from '../shared/secret.js';
+import { getState as getModelProfilesState } from '../shared/model-profiles.js';
 import logger from '../shared/logger.js';
 
 const MAX_QUESTION_CHARS = 1000;
@@ -142,14 +143,29 @@ async function readModelConfig() {
 
 /**
  * 生成推荐追问
- * @param {{ question?: string, answer?: string, exclude?: string[], model?: string, signal?: AbortSignal, fetchImpl?: Function }} options
+ * @param {{ question?: string, answer?: string, exclude?: string[], model?: string, providerProfileId?: string, signal?: AbortSignal, fetchImpl?: Function }} options
+ *   providerProfileId：本轮回答来自跨厂商临时模型时，沿用该厂商的 apiBase/apiKey 生成追问
  * @returns {Promise<string[]>} 失败或为空时返回 []
  */
-export async function generateFollowups({ question = '', answer = '', exclude = [], model = '', signal, fetchImpl } = {}) {
+export async function generateFollowups({ question = '', answer = '', exclude = [], model = '', providerProfileId = '', signal, fetchImpl } = {}) {
   if (!String(question || '').trim() || !String(answer || '').trim()) return [];
   if (signal?.aborted) return [];
 
-  const { apiBase, apiKey, model: storedModel } = await readModelConfig();
+  const cfg = await readModelConfig();
+  let apiBase = cfg.apiBase;
+  let apiKey = cfg.apiKey;
+  const storedModel = cfg.model;
+  // 跟随本轮临时模型所属厂商：按 profileId 读取该厂商的端点与密钥，读不到则回落当前激活配置
+  if (providerProfileId) {
+    try {
+      const profilesState = await getModelProfilesState();
+      const profile = profilesState.profiles.find(p => p.id === providerProfileId);
+      if (profile && profile.apiBase) {
+        apiBase = String(profile.apiBase).trim().replace(/\/+$/, '');
+        apiKey = profile.apiKey || '';
+      }
+    } catch { /* 读取失败回落当前激活配置 */ }
+  }
   const useModel = String(model || storedModel || '').trim();
   if (!apiBase || !useModel) return [];
 

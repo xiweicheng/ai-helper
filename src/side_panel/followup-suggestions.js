@@ -302,14 +302,20 @@ async function regenerateFollowups(messageEl, refreshBtn) {
   if (entry.resumable) return;
 
   let question = '';
+  let userEntry = null;
   for (let i = msgIndex - 1; i >= 0; i--) {
     if (history[i]?.role === 'user') {
+      userEntry = history[i];
       question = extractPlainText(history[i].content).trim();
       break;
     }
   }
   const answer = extractPlainText(entry.content).trim();
   if (!question || !answer) return;
+
+  // 推荐追问跟随该轮回答实际使用的模型（含单轮临时模型 / 跨厂商临时模型）
+  const followupModel = (userEntry && userEntry.usedModel) || state.currentModel;
+  const followupProviderId = (userEntry && userEntry.usedProviderId) || '';
 
   // 取消可能仍在途的生成（含上一批），但不先移除当前块，失败时保留旧追问
   cancelPendingFollowups();
@@ -328,7 +334,8 @@ async function regenerateFollowups(messageEl, refreshBtn) {
       question,
       answer,
       exclude: Array.isArray(entry.followups) ? entry.followups : [],
-      model: state.currentModel,
+      model: followupModel,
+      providerProfileId: followupProviderId,
       signal: controller.signal,
     });
     clearTimeout(timeoutId);
@@ -424,14 +431,20 @@ export function handleAnswerCompleted(detail = {}) {
   if (msgIndex !== history.length - 1) return;
 
   let question = '';
+  let userEntry = null;
   for (let i = msgIndex - 1; i >= 0; i--) {
     if (history[i]?.role === 'user') {
+      userEntry = history[i];
       question = extractPlainText(history[i].content).trim();
       break;
     }
   }
   const answer = extractPlainText(entry.content).trim();
   if (!question || !answer) return;
+
+  // 推荐追问跟随该轮回答实际使用的模型（含单轮临时模型 / 跨厂商临时模型）
+  const followupModel = (userEntry && userEntry.usedModel) || state.currentModel;
+  const followupProviderId = (userEntry && userEntry.usedProviderId) || '';
 
   cancelPendingFollowups({ removeBlocks: true });
   const token = ++tokenSeq;
@@ -441,7 +454,13 @@ export function handleAnswerCompleted(detail = {}) {
   }, FOLLOWUP_TIMEOUT_MS);
   pending = { controller, timeoutId, sessionId, messageId, token };
 
-  generateFollowups({ question, answer, model: state.currentModel, signal: controller.signal })
+  generateFollowups({
+    question,
+    answer,
+    model: followupModel,
+    providerProfileId: followupProviderId,
+    signal: controller.signal,
+  })
     .then((items) => {
       clearTimeout(timeoutId);
       if (!pending || pending.token !== token) return;

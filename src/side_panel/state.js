@@ -39,6 +39,9 @@ export let lastActiveDropdownTab = 'prompts'; // 上次激活的 Tab（用于记
 export let showMergedList = false;   // 是否显示合并列表（搜索模式）
 export let selectedAgentAtIndex = -1; // @ Agent 选择器当前选中索引
 export let selectedProxyAtIndex = -1; // @ 代理选择器当前选中索引
+export let selectedModelAtIndex = -1; // @ 模型选择器当前选中索引
+// 单轮临时指定（仅下一次发送生效，不持久化）：{ agent: {id,name,icon}|null, model: string|null } | null
+export let turnOverrides = null;
 export let selectedFileAtIndex = -1;  // $ 工作目录文件选择器当前选中索引
 export let draggedItemIndex = null;
 export let systemPrompt = '';
@@ -253,6 +256,10 @@ export default {
   set selectedAgentAtIndex(v) { selectedAgentAtIndex = v; },
   get selectedProxyAtIndex() { return selectedProxyAtIndex; },
   set selectedProxyAtIndex(v) { selectedProxyAtIndex = v; },
+  get selectedModelAtIndex() { return selectedModelAtIndex; },
+  set selectedModelAtIndex(v) { selectedModelAtIndex = v; },
+  get turnOverrides() { return turnOverrides; },
+  set turnOverrides(v) { turnOverrides = v; },
   get selectedFileAtIndex() { return selectedFileAtIndex; },
   set selectedFileAtIndex(v) { selectedFileAtIndex = v; },
   get draggedItemIndex() { return draggedItemIndex; },

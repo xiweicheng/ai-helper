@@ -203,6 +203,10 @@ function historySignature(history) {
       msg.resumable ? 1 : 0,
       msg.resumed ? 1 : 0,
       msg.followups ? `${msg.followups.length}:${msg.followups.join('\u0001').length}` : 0,
+      msg.usedModel ? `m:${msg.usedModel}` : '',
+      msg.usedProvider ? `p:${msg.usedProvider}` : '',
+      msg.usedProviderId ? `i:${msg.usedProviderId}` : '',
+      msg.usedAgent && msg.usedAgent.id ? `a:${msg.usedAgent.id}` : '',
     ].join(':'));
   }
   return parts.join('|');
@@ -346,6 +350,10 @@ function samePersistedHistory(a, b) {
     if (!!p.resumable !== !!q.resumable) return false;
     if (!!p.resumed !== !!q.resumed) return false;
     if (JSON.stringify(p.followups || null) !== JSON.stringify(q.followups || null)) return false;
+    if (JSON.stringify(p.usedAgent || null) !== JSON.stringify(q.usedAgent || null)) return false;
+    if ((p.usedModel || '') !== (q.usedModel || '')) return false;
+    if ((p.usedProvider || '') !== (q.usedProvider || '')) return false;
+    if ((p.usedProviderId || '') !== (q.usedProviderId || '')) return false;
     const pe = p.executionLog || [];
     const qe = q.executionLog || [];
     if (pe.length !== qe.length) return false;
@@ -379,6 +387,11 @@ export function serializeMessageHistory(list) {
     resumed: msg.resumed || undefined,
     // 推荐追问：生成晚于回答落盘，挂在消息上并随会话持久化（仅最后一条回答会展示）
     followups: Array.isArray(msg.followups) && msg.followups.length ? msg.followups : undefined,
+    // 单轮临时指定标注：仅临时换助手/模型的那一轮用户消息才有值
+    usedAgent: msg.usedAgent || undefined,
+    usedModel: msg.usedModel || undefined,
+    usedProvider: msg.usedProvider || undefined,
+    usedProviderId: msg.usedProviderId || undefined,
   }));
 }
 
@@ -517,6 +530,10 @@ export async function importSessions(sessionsData) {
         messageId: msg.messageId || undefined,
         timestamp: msg.timestamp || undefined,
         followups: Array.isArray(msg.followups) && msg.followups.length ? msg.followups : undefined,
+        usedAgent: msg.usedAgent || undefined,
+        usedModel: msg.usedModel || undefined,
+        usedProvider: msg.usedProvider || undefined,
+        usedProviderId: msg.usedProviderId || undefined,
       })),
       scrollPosition: 0,
       createdAt: sessionData.createdAt || new Date().toISOString(),
@@ -570,6 +587,10 @@ export async function appendMessageToSession(sessionId, message) {
     resumed: message.resumed || undefined,
     resumable: message.resumable !== undefined ? message.resumable : undefined,
     followups: Array.isArray(message.followups) && message.followups.length ? message.followups : undefined,
+    usedAgent: message.usedAgent || undefined,
+    usedModel: message.usedModel || undefined,
+    usedProvider: message.usedProvider || undefined,
+    usedProviderId: message.usedProviderId || undefined,
   };
 
   // 同一 callId 已有记录 → 原地合并，不新增重复消息。
@@ -598,6 +619,10 @@ export async function appendMessageToSession(sessionId, message) {
       resumed: entry.resumed || prev.resumed,
       resumable: entry.resumable !== undefined ? entry.resumable : prev.resumable,
       followups: entry.followups || prev.followups,
+      usedAgent: entry.usedAgent || prev.usedAgent,
+      usedModel: entry.usedModel || prev.usedModel,
+      usedProvider: entry.usedProvider || prev.usedProvider,
+      usedProviderId: entry.usedProviderId || prev.usedProviderId,
     };
     // 两侧都没有 id（老数据交叉写入）时补一个，避免合并结果仍然不可定位
     if (!session.messageHistory[idx].messageId) {

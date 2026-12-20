@@ -86,6 +86,19 @@ describe('chip 刷新必须丢弃陈旧结果', () => {
   });
 });
 
+describe('工作目录 / Git 分支 chip 不依赖具体工具开关', () => {
+  test('显隐只看代理连接与目录解析，不读 enabledTools / agent_exec', () => {
+    expect(updateBody).not.toContain('enabledTools');
+    expect(updateBody).not.toContain('agent_exec');
+    expect(updateBody).toContain('state.agentPlatform?.connected !== true');
+    expect(updateBody).toContain('resolveWorkdirForSession(sid)');
+  });
+
+  test('不再监听工具勾选变化事件', () => {
+    expect(initBody).not.toContain("addEventListener('agent-tools-changed'");
+  });
+});
+
 describe('新建/删除后重建会话只派发 session-switched（chip 靠它兜底）', () => {
   const uiCode = readCode(SESSION_UI);
 

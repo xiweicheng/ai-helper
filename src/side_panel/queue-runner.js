@@ -20,6 +20,7 @@ import { QUEUE_STATUS, MAX_DISPATCH_ATTEMPTS, INJECT_DEADLINE_MS } from './queue
 import { onGenerationEnded } from './generation-lifecycle.js';
 import { evaluateAutoCarry, peakIteration, commitAutoCarry } from './queue-auto-carry.js';
 import * as attachmentStore from './queue-attachment-store.js';
+import { snapshotTurnOverrides } from './turn-override.js';
 import { loadSessions } from './session-manager.js';
 import { abortVoiceInput } from './voice-input.js';
 import { isEphemeralSessionId } from '../shared/session-id.js';
@@ -77,6 +78,7 @@ function captureContext() {
     selectedPage: state.selectedPage ? { ...state.selectedPage } : null,
     attachedImages: (state.attachedImages || []).slice(),
     attachedFiles: (state.attachedFiles || []).slice(),
+    turnOverrides: snapshotTurnOverrides(),
   };
 }
 
@@ -87,6 +89,8 @@ export function hasContext(snapshot) {
   if (snapshot.attachmentSummary) return true;
   if ((snapshot.attachedImages || []).length) return true;
   if ((snapshot.attachedFiles || []).length) return true;
+  // 注意：turnOverrides 不算「输入区上下文」——只选了临时助手/模型、没写正文时
+  // 不应把发送按钮切成入队态（入队会因空内容失败）；队列派发仍按 contextSnapshot 携带它
   return !!(
     (snapshot.quotedContextText && snapshot.quotedContextText.trim()) ||
     (snapshot.selectedContextText && snapshot.selectedContextText.trim()) ||
@@ -131,7 +135,11 @@ export function resolveDefaultPrompt(snapshot) {
 /** 入队时把上下文从输入区取走（清空 state 与对应指示器），避免下一条消息重复携带 */
 function detachContextFromInput() {
   const snapshot = captureContext();
-  if (!hasContext(snapshot)) return snapshot;
+  // turnOverrides 虽不算「输入区上下文」标记，但已随快照入队，同样必须从输入区清掉，
+  // 否则队列用掉一次后，输入区还留着同一份临时助手/模型，下一条手动消息会再次生效
+  const hasTurnOverride = !!(snapshot.turnOverrides
+    && (snapshot.turnOverrides.agent || snapshot.turnOverrides.model));
+  if (!hasContext(snapshot) && !hasTurnOverride) return snapshot;
   resetInputContext();
   return snapshot;
 }
@@ -150,6 +158,14 @@ function restoreContextToInput(snapshot) {
   if (snapshot.selectedPage) state.selectedPage = { ...snapshot.selectedPage };
   if ((snapshot.attachedImages || []).length) state.attachedImages = snapshot.attachedImages.slice();
   if ((snapshot.attachedFiles || []).length) state.attachedFiles = snapshot.attachedFiles.slice();
+  if (snapshot.turnOverrides && (snapshot.turnOverrides.agent || snapshot.turnOverrides.model)) {
+    state.turnOverrides = {
+      agent: snapshot.turnOverrides.agent ? { ...snapshot.turnOverrides.agent } : null,
+      model: snapshot.turnOverrides.model && typeof snapshot.turnOverrides.model === 'object'
+        ? { ...snapshot.turnOverrides.model }
+        : snapshot.turnOverrides.model || null,
+    };
+  }
 }
 
 /**
@@ -168,6 +184,7 @@ function resetInputContext() {
   state.selectedPage = null;
   state.attachedImages = [];
   state.attachedFiles = [];
+  state.turnOverrides = null;
 
   if (hadImages) {
     const previewBar = document.getElementById('imagePreviewBar');
@@ -449,6 +466,7 @@ async function drainOnce(sid) {
     selectedMcpServices: [],
     knowledgeRefs: [],
     selectedPage: null,
+    turnOverrides: null,
     ...(item.contextSnapshot || {}),
     attachedImages: (heavy && heavy.images) || [],
     attachedFiles: (heavy && heavy.files) || [],

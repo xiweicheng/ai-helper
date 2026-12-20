@@ -209,7 +209,9 @@ describe('单轮 Token 消耗展示', () => {
   it('浮层操作条产出 token 标签，DONE 时按 message.usage 渲染', () => {
     const actionsBody = modSrc.slice(modSrc.indexOf('function createTurnActions'), modSrc.indexOf('\n}\n', modSrc.indexOf('function createTurnActions')));
     expect(actionsBody).toContain('token-usage-tag sap-turn-token');
-    expect(actionsBody).toContain('showTokenPopup(turnData.tokenUsage, tokenTag)');
+    expect(actionsBody).toContain('showTokenPopup(turnData.tokenUsage, tokenTag,');
+    expect(actionsBody).toContain('providerProfileId: turnData.providerProfileId || \'\'');
+    expect(actionsBody).toContain('model: turnData.modelName || \'\'');
     const doneIdx = modSrc.indexOf("message.type === 'SIDEPANEL_POPUP_STREAM_DONE'");
     expect(doneIdx).toBeGreaterThan(-1);
     expect(modSrc.slice(doneIdx, doneIdx + 900)).toContain('renderTurnTokenUsage(currentTurnData, message.usage)');
@@ -336,7 +338,12 @@ describe('自定义问答：先输入再发送（接线守卫）', () => {
     expect(regenBody).toContain('sendRequest({ regenerate: true });');
     expect(regenBody).not.toContain('popupTurns.slice(0, index)');
     const sendBody = fnBody(modSrc, 'function sendRequest');
-    expect(sendBody).toContain('{ images: imagesSnapshot, files: filesSnapshot }');
+    expect(sendBody).toContain('{ images: imagesSnapshot, files: filesSnapshot, refs: turnRefs }');
+    expect(sendBody).toContain('sidePanel.popupAtAssistantChip');
+    expect(sendBody).toContain('sidePanel.popupSkillChip');
+    expect(sendBody).toContain('sidePanel.popupMcpChip');
+    expect(appendBody).toContain('sap-turn-refs');
+    expect(appendBody).toContain('sap-turn-ref');
     expect(sendBody).toContain('currentTurnData.userContent = userContent;');
     expect(modSrc).toContain('rebuildPopupHistory();');
     expect(modSrc).toContain('showTurnActions();');
@@ -472,14 +479,21 @@ describe('自定义问答：先输入再发送（接线守卫）', () => {
     expect(body).toContain("input.value = ''");
   });
 
-  it('自定义问答输入框支持 / 选择自定义提示词（/ 仅提示词；$ 另用于工作目录文件）', () => {
+  it('自定义问答输入框支持 / 选择指令、技能与 MCP（$ 另用于工作目录文件）', () => {
     const body = fnBody(modSrc, 'function initAskInput');
     expect(modSrc).toContain("from './input-trigger.js'");
     expect(modSrc).toContain('resolveActiveTrigger, replaceActiveTrigger, stripActiveTrigger');
     expect(modSrc).toContain('class="sap-prompt-selector"');
+    expect(modSrc).toContain('class="sap-slash-tabs prompt-dropdown-tabs"');
     expect(body).toContain('updatePopupPromptSelector()');
-    expect(fnBody(modSrc, 'function renderPopupPromptList')).toContain('state.customPrompts');
-    expect(fnBody(modSrc, 'function renderPopupPromptList')).toContain('prompt-item');
+    expect(fnBody(modSrc, 'function renderPopupPromptSelector')).toContain('state.customPrompts');
+    expect(fnBody(modSrc, 'function renderPopupPromptSelector')).toContain('skillEntries');
+    expect(fnBody(modSrc, 'function renderPopupPromptSelector')).toContain('mcpEntries');
+    expect(fnBody(modSrc, 'function renderPopupPromptSelector')).toContain('popupPromptEntryHtml');
+    expect(fnBody(modSrc, 'function loadPopupPromptData')).toContain('getVisibleSkills');
+    expect(fnBody(modSrc, 'function loadPopupPromptData')).toContain('getMcpServices');
+    expect(fnBody(modSrc, 'function loadPopupPromptData')).toContain('showSkills');
+    expect(fnBody(modSrc, 'function loadPopupPromptData')).toContain('showMcp');
     expect(fnBody(modSrc, 'function applyPopupPrompt')).toContain("replaceActiveTrigger(value, caret, 'slash', prompt.content)");
     expect(fnBody(modSrc, 'function updatePopupPromptSelector')).toContain("if (trigger && trigger.key === 'slash')");
     expect(cssSrc).toContain('.selection-answer-popup .sap-prompt-selector.show');
@@ -596,7 +610,7 @@ describe('自定义问答：允许使用工具（接线守卫）', () => {
     const start = bgSrc.indexOf("message.type === 'SIDEPANEL_POPUP_TOOL_ASK'");
     expect(start).toBeGreaterThan(-1);
     const body = bgSrc.slice(start, start + 3600);
-    expect(body).toContain('getTools(agentToolIds, agentId, agentSkillIds, null, agentMcpExcludedServerIds)');
+    expect(body).toContain('getTools(agentToolIds, agentId, agentSkillIds, forcedMcpServerIds || null, agentMcpExcludedServerIds)');
     expect(body).toContain('reactLoop(');
     expect(body).toContain("type: 'SIDEPANEL_POPUP_STREAM_DONE'");
     expect(body).toContain('tools.length === 0');
@@ -662,10 +676,78 @@ describe('自定义问答：多轮上下文记忆（接线守卫）', () => {
     expect(fnBody(modSrc, 'function openSelectionAnswerPopup')).toContain('resetPopupHistory()');
   });
 
+  it('任务执行中关闭浮层先确认，确认后中断任务并关闭', () => {
+    const closeBody = fnBody(modSrc, 'function closePopup');
+    expect(closeBody).toContain('if (isStreaming && !options?.skipConfirm)');
+    expect(closeBody).toContain('window.showCustomConfirm');
+    expect(closeBody).toContain("t('sidePanel.popupCloseRunningTitle')");
+    expect(closeBody).toContain("t('sidePanel.popupCloseRunningMessage')");
+    expect(closeBody).toContain('closePopup({ skipConfirm: true })');
+    expect(closeBody).toContain("type: 'CANCEL_REACT'");
+    expect(modSrc).toContain("popupCloseRunningTitle: '任务执行中'");
+    expect(modSrc).toContain("popupCloseRunningTitle: 'Task in progress'");
+  });
+
   it('面板关闭时取消仍在跑的浮层任务，避免后台幽灵执行工具', () => {
     const init = fnBody(modSrc, 'function initSelectionAnswerPopup');
     expect(init).toContain("addEventListener('pagehide'");
     expect(init).toContain('isEphemeralSessionId(currentSessionId)');
     expect(init).toContain("type: 'CANCEL_REACT'");
+  });
+
+  it('浮层执行中支持中断：思考条最右侧中断按钮 + 发送按钮切换为终止按钮', () => {
+    const appendBody = fnBody(modSrc, 'function appendPopupTurn');
+    expect(appendBody).toContain('class="sap-loading-stop"');
+    expect(appendBody).toContain("querySelector('.sap-loading-stop')");
+    expect(appendBody).toContain('stopPopupTask');
+    expect(appendBody).toContain('isActive: true');
+    const sendStateBody = fnBody(modSrc, 'function updateSendState');
+    expect(sendStateBody).toContain("classList.toggle('is-stop', isStreaming)");
+    expect(sendStateBody).toContain("t('sidePanel.popupStopTask')");
+    expect(sendStateBody).toContain("t('sidePanel.popupSend')");
+    expect(sendStateBody).toContain("t('sidePanel.popupSendHint')");
+    expect(sendStateBody).not.toContain('sendBtn.disabled = isStreaming');
+    const clickIdx = modSrc.indexOf("sendBtn.addEventListener('click'");
+    expect(clickIdx).toBeGreaterThan(-1);
+    const clickMatch = modSrc.slice(clickIdx, clickIdx + 260);
+    expect(clickMatch).toContain('if (isStreaming)');
+    expect(clickMatch).toContain('stopPopupTask()');
+    const stopBody = fnBody(modSrc, 'function stopPopupTask');
+    expect(stopBody).toContain("type: 'CANCEL_REACT'");
+    expect(stopBody).toContain('isStreaming = false');
+    expect(stopBody).toContain('currentSessionId = null');
+    expect(stopBody).toContain("t('sidePanel.popupStopped')");
+    expect(stopBody).toContain('updateSendState()');
+    expect(modSrc).toContain("popupStopTask: '停止生成'");
+    expect(modSrc).toContain("popupStopped: '已中断'");
+    expect(modSrc).toContain("popupStopTask: 'Stop generating'");
+    expect(cssSrc).toContain('.selection-answer-popup .sap-loading-stop');
+    expect(cssSrc).toContain('.selection-answer-popup .sap-send.is-stop');
+    expect(cssSrc).toContain('.selection-answer-popup .sap-stopped');
+  });
+
+  it('长回答完成后回顶到最新回答顶部，用户主动上滚时不抢视口', () => {
+    const doneIdx = modSrc.indexOf("message.type === 'SIDEPANEL_POPUP_STREAM_DONE'");
+    expect(doneIdx).toBeGreaterThan(-1);
+    const tail = modSrc.slice(doneIdx, doneIdx + 1800);
+    expect(tail).toContain('scrollPopupAnswerToTop()');
+    const scrollBody = fnBody(modSrc, 'function scrollPopupAnswerToTop');
+    expect(scrollBody).toContain('popupUserScrolledUp');
+    expect(scrollBody).toContain('answerEl.offsetHeight <= body.clientHeight * 0.6');
+    expect(scrollBody).toContain("behavior: 'smooth'");
+    expect(fnBody(modSrc, 'function initPopupScrollTracking')).toContain('popupUserScrolledUp = true');
+    expect(fnBody(modSrc, 'function sendRequest')).toContain('popupUserScrolledUp = false');
+  });
+
+  it('浮层请求在真正进入后台执行前被中断时，后台直接退出不继续跑（含 AbortController 尚未登记的窗口）', () => {
+    const askStart = bgSrc.indexOf("message.type === 'SIDEPANEL_POPUP_ASK'");
+    const askEnd = bgSrc.indexOf("message.type === 'SIDEPANEL_POPUP_TOOL_ASK'");
+    const askBody = bgSrc.slice(askStart, askEnd);
+    expect(askBody).toContain('if (isCancelled(sessionId)) return;');
+    expect(askBody).toContain('releaseEphemeralSessionState(sessionId)');
+    const toolBody = bgSrc.slice(askEnd, askEnd + 5000);
+    expect(toolBody).toContain('if (isCancelled(sessionId)) return;');
+    expect(reactSrc).toContain('isEphemeralSessionId(sessionId) && isCancelled(sessionId)');
+    expect(reactSrc).toContain("abortErr.name = 'AbortError';");
   });
 });

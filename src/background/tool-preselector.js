@@ -1,6 +1,7 @@
 // background/tool-preselector.js - 工具预筛选：通过前置规划调用减少工具传递
 
 import { getStoredConfig } from './config.js';
+import { applyProviderOverride } from '../shared/model-profiles.js';
 import { PRESELECT_MIN_TOOL_COUNT, TOOL_CATEGORY_MAP } from './constants.js';
 import { fetchWithRetry } from './tool-executor.js';
 import { callChatCompletion, resolveUseStream } from '../shared/chat-client.js';
@@ -507,6 +508,8 @@ export async function preselectTools(messages, model, tools, apiParams = {}, cal
 
   // 预筛选阈值为固定常量（非配置项），所有消费点统一引用 PRESELECT_MIN_TOOL_COUNT
   const config = await getStoredConfig();
+  // 单轮临时模型跨厂商：预筛选请求也必须走模型所属厂商的端点与密钥
+  await applyProviderOverride(config, apiParams);
   const preselectMinToolCount = PRESELECT_MIN_TOOL_COUNT;
 
   // 如果工具数量未超过阈值，不需要筛选

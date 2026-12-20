@@ -6,6 +6,9 @@ import { showClarifyDialog, handleClarifyTimeout, handleClarifyExtended } from '
 import { showConfirmDialog, dismissConfirmDialog } from './confirm-dialog.js';
 import { showToast, adjustInputHeight, getSystemPrompt, getApiParams, ensureChatConfigLoaded, copyToClipboard, escapeHtml, escapeAttr, formatDuration, formatTokenCount, aggregateTokenUsage, showTokenPopup, getReactConfig, formatChatTime, formatChatTimeFull } from './utils.js';
 import { getCurrentAgentPrompt, getCurrentAgentToolIds } from './agent-manager.js';
+import { getAgent } from './agent-store.js';
+import { normalizeTurnOverrides, snapshotTurnOverrides, consumeTurnOverrides, clearTurnOverrideAgent, clearTurnOverrideModel, appendTurnOverrideTags } from './turn-override.js';
+import { getState as getModelProfilesState } from '../shared/model-profiles.js';
 import { addToInputHistory } from './input-history.js';
 import { formatMessageContent, addCodeCopyButtons, renderMessageMermaid, renderMermaidCharts, addTableToolbarEvents, applyFilePathLinks, bindFileLinkDelegate, stripArtifactMarkers } from './markdown-render.js';
 import { loadSessions, saveCurrentSession, createSession, archiveCurrentSession, appendMessageToSession, importSessions, markSessionCompleted, persistSessionState, hydrateSessionWorkdir } from './session-manager.js';
@@ -316,6 +319,13 @@ function extractTextContent(content) {
   return content;
 }
 
+/** 提示条最右侧「关闭划词」按钮：仅当划词总开关开启时展示，手动挂载的临时选中不显示 */
+export function syncSelectionDisableVisibility() {
+  const disableBtn = document.getElementById('selectionDisable');
+  if (!disableBtn) return;
+  disableBtn.style.display = state.enableSelectionQuery ? '' : 'none';
+}
+
 export function setQuoteContext(content) {
   const textContent = extractTextContent(content);
   state.quotedContextText = textContent;
@@ -333,6 +343,7 @@ export function setQuoteContext(content) {
       displayText = textContent;
     }
     selectionText.textContent = t('chat.quotedPrefix', { text: displayText });
+    syncSelectionDisableVisibility();
     indicator.classList.add('show');
   }
 }
@@ -345,6 +356,7 @@ export function refreshSelectionIndicatorFromState() {
   const indicator = document.getElementById('selectionIndicator');
   const selectionText = document.getElementById('selectionText');
   if (!indicator || !selectionText) return;
+  syncSelectionDisableVisibility();
 
   const quoted = (state.quotedContextText || '').trim();
   const selected = (state.selectedContextText || '').trim();
@@ -561,7 +573,7 @@ async function _loadChatHistoryImpl() {
           size: b.size || 0,
           type: b.fileType || ''
         }));
-        addMessage(msg.role, msg.content, false, msg.executionLog || [], msg.reflectionScore, wasRevised, null, msg.messageId, attachedFiles, msg.resumable, msg.timestamp ?? null);
+        addMessage(msg.role, msg.content, false, msg.executionLog || [], msg.reflectionScore, wasRevised, null, msg.messageId, attachedFiles, msg.resumable, msg.timestamp ?? null, (msg.usedAgent || msg.usedModel) ? { usedAgent: msg.usedAgent, usedModel: msg.usedModel, usedProvider: msg.usedProvider || '', usedProviderId: msg.usedProviderId || '' } : null);
       }
     });
 
@@ -1160,6 +1172,7 @@ const EMPTY_INPUT_CONTEXT = Object.freeze({
   selectedPage: null,
   attachedFiles: [],
   attachedImages: [],
+  turnOverrides: null,
 });
 
 /**
@@ -1176,6 +1189,7 @@ function readInputContextSnapshot() {
     selectedPage: state.selectedPage || null,
     attachedFiles: (state.attachedFiles || []).slice(),
     attachedImages: (state.attachedImages || []).slice(),
+    turnOverrides: snapshotTurnOverrides(),
   };
 }
 
@@ -1247,10 +1261,71 @@ export async function sendMessage(opts = {}) {
     if (runningInBackground) return { ok: false, reason: 'generating' };
   } catch { /* 查询失败按原逻辑继续发送 */ }
 
+  // 单轮临时指定（仅本轮生效）：来自输入区快照或队列载荷，不回写会话状态
+  const turnOverride = normalizeTurnOverrides(inputCtx ? inputCtx.turnOverrides : null);
+  let tempAgent = null;
+  if (turnOverride && turnOverride.agent) {
+    try {
+      tempAgent = await getAgent(turnOverride.agent.id);
+    } catch { tempAgent = null; }
+    if (!tempAgent) {
+      // 临时助手已被删除：提示并回退会话助手（同时移除输入区失效 chip，避免反复报错）
+      showToast(t('turnOverride.agentMissing', { name: turnOverride.agent.name || turnOverride.agent.id }), 'warning');
+      if (isActive && state.turnOverrides && state.turnOverrides.agent
+        && state.turnOverrides.agent.id === turnOverride.agent.id) {
+        clearTurnOverrideAgent();
+      }
+    }
+  }
+  // 临时模型可来自任意已配置厂商：按 profileId 解析厂商连接信息（不存在则提示并回退会话模型）
+  let tempModel = turnOverride && turnOverride.model ? turnOverride.model : null;
+  let tempProviderProfileId = null;
+  let tempProviderName = tempModel ? (tempModel.providerName || '') : '';
+  let tempProviderApiKey = '';
+  // 临时助手绑定模型（没有临时模型）时请求仍走当前激活厂商，也需要记下发送时的厂商快照，
+  // 供该轮 Token 余额判断与推荐追问沿用，避免用户之后切厂商后误用新配置
+  let activeProviderProfileId = '';
+  let activeProviderName = '';
+  if (tempModel || (tempAgent && tempAgent.model)) {
+    try {
+      const profilesState = await getModelProfilesState();
+      const activeProfile = profilesState.profiles.find(p => p.id === profilesState.activeProfileId) || null;
+      activeProviderProfileId = activeProfile ? (activeProfile.id || '') : '';
+      activeProviderName = activeProfile ? (activeProfile.name || '') : '';
+      if (tempModel) {
+        const profile = tempModel.profileId
+          ? profilesState.profiles.find(p => p.id === tempModel.profileId)
+          : activeProfile;
+        if (profile) {
+          tempProviderProfileId = profile.id;
+          tempProviderName = profile.name || tempProviderName;
+          tempProviderApiKey = profile.apiKey || '';
+        } else if (tempModel.profileId) {
+          showToast(t('turnOverride.providerMissing', { name: tempModel.providerName || tempModel.name }), 'warning');
+          if (isActive && state.turnOverrides && state.turnOverrides.model
+            && (state.turnOverrides.model.profileId || '') === tempModel.profileId) {
+            clearTurnOverrideModel();
+          }
+          tempModel = null;
+          tempProviderName = '';
+        }
+      }
+    } catch { /* 读取厂商配置失败：保留模型名，按当前厂商配置尝试 */ }
+  }
+  // 模型优先级：临时模型 > 临时助手绑定模型 > 会话模型
+  let modelForSend = currentModelForSend;
+  if (tempAgent && tempAgent.model) modelForSend = tempAgent.model;
+  if (tempModel && tempModel.name) modelForSend = tempModel.name;
+
   // 未配置模型时不发请求：直接唤起配置向导，避免新用户只看到一条 401。
   // 放在生成中/后台运行态早退之后，保持既有「生成中」返回值优先级，且仍在任何状态变更与请求之前。
+  // 临时模型来自独立厂商时按该厂商的配置校验，避免被当前厂商空白配置误拦。
   const cfgSnapshot = await chrome.storage.local.get(['apiKey', 'modelName']);
-  if (!isModelConfigured({ apiKey: decodeSecret(cfgSnapshot.apiKey), modelName: cfgSnapshot.modelName })) {
+  const cfgApiKey = tempProviderProfileId
+    ? tempProviderApiKey
+    : decodeSecret(cfgSnapshot.apiKey);
+  const cfgModelName = tempProviderProfileId ? tempModel.name : cfgSnapshot.modelName;
+  if (!isModelConfigured({ apiKey: cfgApiKey, modelName: cfgModelName })) {
     const { openOnboardingWizard } = await import('./onboarding-wizard.js');
     openOnboardingWizard();
     return { ok: false, reason: 'no_model_config' };
@@ -1439,13 +1514,50 @@ export async function sendMessage(opts = {}) {
   // 用户消息：激活会话走 DOM + 内存历史；非激活只登记到目标会话的独立历史（由 finally 统一落盘）
   const userMsgId = 'msg_' + Date.now().toString(36) + '_' + Math.random().toString(36).substring(2, 8);
   const userMsgTimestamp = new Date().toISOString();
+  // 本轮临时指定标注：只在临时指定实际生效时记录（历史回看可辨识哪一轮换过助手/模型）
+  const usedAgentMeta = tempAgent
+    ? {
+      id: tempAgent.id,
+      name: tempAgent.id === 'default' ? t('agentMgr.defaultAgentName') : (tempAgent.name || tempAgent.id),
+      icon: tempAgent.icon || '🤖',
+    }
+    : null;
+  // 实际生效的模型：临时模型 > 临时助手绑定模型（都未指定则沿用会话模型，不记录）
+  const effectiveTempModelName = tempModel && tempModel.name
+    ? tempModel.name
+    : (tempAgent && tempAgent.model ? tempAgent.model : null);
+  const usedModelMeta = effectiveTempModelName;
+  const fromTempModel = !!(tempModel && tempModel.name);
+  const fromTempAgentModel = !fromTempModel && !!(tempAgent && tempAgent.model);
+  const usedProviderMeta = fromTempModel
+    ? (tempProviderName || '')
+    : (fromTempAgentModel ? activeProviderName : '');
+  const usedProviderIdMeta = fromTempModel
+    ? (tempProviderProfileId || '')
+    : (fromTempAgentModel ? activeProviderProfileId : '');
+  const usedTurnMeta = (usedAgentMeta || usedModelMeta) ? {
+    usedAgent: usedAgentMeta,
+    usedModel: usedModelMeta,
+    usedProvider: usedProviderMeta,
+    usedProviderId: usedProviderIdMeta || '',
+  } : null;
   // 消息历史存的是拼接后的完整上下文内容（附带上下文气泡信息）
-  const userMsgEntry = { role: 'user', content: buildUserContent(finalText, inputCtx.attachedImages), messageId: userMsgId, timestamp: userMsgTimestamp, contextBubbles };
+  const userMsgEntry = {
+    role: 'user',
+    content: buildUserContent(finalText, inputCtx.attachedImages),
+    messageId: userMsgId,
+    timestamp: userMsgTimestamp,
+    contextBubbles,
+    usedAgent: usedAgentMeta || undefined,
+    usedModel: usedModelMeta || undefined,
+    usedProvider: usedProviderMeta || undefined,
+    usedProviderId: usedProviderIdMeta || undefined,
+  };
   if (isActive) {
     // 显示用户消息（仅展示用户输入的文字+文件标签，上下文内容已通过上方独立气泡展示）
     // rawTextContent 参数传入完整上下文格式，供编辑时恢复
     // attachedFilesSnapshot 用于渲染文件标签
-    addMessage('user', buildUserContent(text, inputCtx.attachedImages), true, [], null, false, finalText, userMsgId, attachedFilesSnapshot, false, userMsgTimestamp);
+    addMessage('user', buildUserContent(text, inputCtx.attachedImages), true, [], null, false, finalText, userMsgId, attachedFilesSnapshot, false, userMsgTimestamp, usedTurnMeta);
     state.messageHistory.push(userMsgEntry);
     saveChatHistory();
     // 默认提示词是系统补的，不进输入历史（否则按 ↑ 会翻出一句用户没写过的话）
@@ -1455,6 +1567,10 @@ export async function sendMessage(opts = {}) {
     history.push(userMsgEntry);
   }
   delivered = true;
+  // 单轮临时指定消费：仅当本条取自输入区时才清 state；只清与本次快照一致的值
+  if (isActive && ctxFromInput && turnOverride) {
+    consumeTurnOverrides(inputCtx.turnOverrides);
+  }
 
   if (isActive && !opts.fromQueue) {
     // 队列派发时输入框里可能还有用户新写的草稿，不能清掉
@@ -1480,9 +1596,11 @@ export async function sendMessage(opts = {}) {
 
   const loadingId = isActive ? addLoadingMessage() : null;
 
-  const model = state.enableImageInput && (inputCtx.attachedImages || []).length > 0
-    ? (state.imageModelName || currentModelForSend)
-    : currentModelForSend;
+  // 单轮临时模型是用户本轮明确指定的模型，优先于图片识别默认模型
+  const tempModelSelected = !!(tempModel && tempModel.name);
+  const model = !tempModelSelected && state.enableImageInput && (inputCtx.attachedImages || []).length > 0
+    ? (state.imageModelName || modelForSend)
+    : modelForSend;
 
   // 图片已包含在本条 userContent 快照中：只移除"本条那批"并重绘预览栏。
   // 发送期间用户新挂的图片属于下一条消息，绝不能被这次清理带走（旧实现对整栏无差别清空）
@@ -1525,11 +1643,13 @@ export async function sendMessage(opts = {}) {
   try {
     await ensureChatConfigLoaded();
 
-    // 获取当前 Agent 及其工具/技能配置（跨会话取目标会话自己的助手）
-    const currentAgent = await getCurrentAgentPrompt(isActive ? state.activeAgentId : (sess.agentId || null));
+    // 获取当前 Agent 及其工具/技能配置（跨会话取目标会话自己的助手；临时助手优先）
+    const sessionAgentIdForSend = isActive ? state.activeAgentId : (sess.agentId || null);
+    const currentAgent = await getCurrentAgentPrompt(tempAgent ? tempAgent.id : sessionAgentIdForSend);
     const agentToolIds = getCurrentAgentToolIds(currentAgent);
     const agentSkillIds = currentAgent?.skillIds ?? null;
-    if (isActive) {
+    // 临时助手只作用于本轮请求，不能把它的工具/技能配置写回会话级 state
+    if (isActive && !tempAgent) {
       state.activeAgentToolIds = agentToolIds;
       state.activeAgentSkillIds = agentSkillIds;
       // 同步当前助手的 MCP 服务排除列表（随请求下发给 background 做服务级过滤）
@@ -1545,6 +1665,8 @@ export async function sendMessage(opts = {}) {
       agentSkillIds,
       agentMcpExcludedServerIds: currentAgent ? (currentAgent.mcpExcludedServerIds ?? null) : null,
     };
+    // 临时助手覆盖本轮下发的 agentId（提示词/工具/技能已按它取，这里保持一致）
+    if (tempAgent) agentForSend.agentId = tempAgent.id;
 
     logger.debug('[SidePanel] sendmessagedebuginfo:');
     logger.debug('  - agent:', currentAgent ? currentAgent.name : 'default assistant');
@@ -1599,7 +1721,20 @@ export async function sendMessage(opts = {}) {
       messages.push({ role: 'user', content: userContent });
     }
 
+    // 临时助手的温度/topP 若已定义则覆盖本轮采样参数（不改会话设置）
+    const tempAgentTemp = tempAgent && tempAgent.temperature !== null && tempAgent.temperature !== undefined
+      ? tempAgent.temperature
+      : undefined;
+    const tempAgentTopP = tempAgent && tempAgent.topP !== null && tempAgent.topP !== undefined
+      ? tempAgent.topP
+      : undefined;
     const apiParams = await getApiParams(isActive ? null : { temperature: sess.temperature, topP: sess.topP });
+    if (tempAgentTemp !== undefined) apiParams.temperature = parseFloat(tempAgentTemp.toFixed(2));
+    if (tempAgentTopP !== undefined) apiParams.top_p = parseFloat(tempAgentTopP.toFixed(2));
+    // 临时模型跨厂商：请求级指定厂商配置（后台按 profileId 取该厂商 apiBase/apiKey，不改当前激活配置）
+    if (tempProviderProfileId && tempModel && tempModel.name) {
+      apiParams.providerProfileId = tempProviderProfileId;
+    }
     if (isActive) apiParams._loadingId = loadingId;  // 用于 STREAM_START 时准确定位当前会话的 loading 消息
 
     // 目标模式：把本轮用户输入交给后台换成权威 goal 快照随 CALL_API 下发。
@@ -2035,7 +2170,7 @@ function stripMcpContext(text) {
 // 预算软着陆终态判定：resumable 标记为 'budget' 时「继续执行」按钮与弹窗使用专属文案
 const _isBudgetResume = (el) => !!el && el.dataset.resumable === 'budget';
 
-export function addMessage(role, content, scroll = true, executionLog = [], reflectionScore = null, wasRevised = false, rawTextContent = null, existingMessageId = null, attachedFiles = [], resumable = false, existingTimestamp = undefined) {
+export function addMessage(role, content, scroll = true, executionLog = [], reflectionScore = null, wasRevised = false, rawTextContent = null, existingMessageId = null, attachedFiles = [], resumable = false, existingTimestamp = undefined, turnMeta = null) {
   const chatContainer = document.getElementById('chatContainer');
   const messageDiv = document.createElement('div');
   messageDiv.className = `message ${role}`;
@@ -2532,6 +2667,15 @@ export function addMessage(role, content, scroll = true, executionLog = [], refl
         filesContainer.appendChild(tag);
       });
       messageDiv.appendChild(filesContainer);
+    }
+
+    // 本轮临时指定标注：仅临时换助手/模型的那一轮才有值，作为气泡内独立一行展示
+    if (turnMeta) {
+      appendTurnOverrideTags(messageDiv, turnMeta.usedAgent, turnMeta.usedModel, turnMeta.usedProvider || '');
+      // 记录本轮实际使用的模型/厂商，供 Token 明细弹窗判断是否展示对应官方 DeepSeek 余额
+      if (turnMeta.usedModel) messageDiv.dataset.usedModel = turnMeta.usedModel;
+      if (turnMeta.usedProviderId) messageDiv.dataset.usedProviderId = turnMeta.usedProviderId;
+      if (turnMeta.usedProvider) messageDiv.dataset.usedProvider = turnMeta.usedProvider;
     }
     
     const toolbar = document.createElement('div');
@@ -4887,6 +5031,7 @@ export function editAndResendMessage(messageDiv) {
           state.quotedContextText = existingQuotedContext;
           selectionTextEl.textContent = t('chatMsg.selectedContextLabel', { text: displayText });
         }
+        syncSelectionDisableVisibility();
         indicator.classList.add('show');
       }
       

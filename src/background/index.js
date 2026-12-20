@@ -1113,6 +1113,7 @@ chrome.commands?.onCommand?.addListener((command) => {
 // | SIDEPANEL_POPUP_ASK           | side_panel  | 划词浮层解答（单次轻量调用，不进会话）        | 否 |
 // | SIDEPANEL_POPUP_TOOL_ASK      | side_panel  | 划词浮层问答（带工具 ReAct）               | 否   |
 // | FILL_SIDEPANEL_INPUT          | content     | 追问：填充输入框             | 否   |
+// | ADD_SELECTION_TO_CONVERSATION | content     | 划词「添加到对话」：挂到输入框引用（不发送）| 否 |
 // | DIRECT_SEND                   | content     | 追问：直接发送文本           | 否   |
 // | GENERATE_PDF                  | content     | CDP 生成 PDF               | 是   |
 // | TRIGGER_AGENT_HEALTH_CHECK    | side_panel  | 手动触发 Agent 健康检查      | 否   |
@@ -2240,6 +2241,8 @@ chrome.runtime?.onMessage?.addListener?.((message, sender, sendResponse) => {
     resetDialogApiCallCount();
 
     getStoredConfig().then(async (config) => {
+      // 浮层在请求真正发出前已被中断：直接结束，避免后台继续发起无消费者的请求
+      if (isCancelled(sessionId)) return;
       try {
         const useStream = config.streamConfig?.streamEnabled !== false;
         const popupModel = model || config.modelName;
@@ -2286,6 +2289,9 @@ chrome.runtime?.onMessage?.addListener?.((message, sender, sendResponse) => {
           error: error.message || t('bg.apiCallFailed')
         }).catch(() => {});
       }
+    }).finally(() => {
+      // 释放临时会话的取消标志与 AbortController，避免每次浮层提问都残留登记
+      releaseEphemeralSessionState(sessionId);
     });
 
     return false;
@@ -2305,7 +2311,8 @@ chrome.runtime?.onMessage?.addListener?.((message, sender, sendResponse) => {
       agentId,
       agentToolIds,
       agentSkillIds,
-      agentMcpExcludedServerIds
+      agentMcpExcludedServerIds,
+      forcedMcpServerIds
     } = message;
     if (!sessionId || !Array.isArray(popupMessages) || popupMessages.length === 0) {
       return false;
@@ -2329,7 +2336,9 @@ chrome.runtime?.onMessage?.addListener?.((message, sender, sendResponse) => {
       };
 
       try {
-        const tools = await getTools(agentToolIds, agentId, agentSkillIds, null, agentMcpExcludedServerIds);
+        const tools = await getTools(agentToolIds, agentId, agentSkillIds, forcedMcpServerIds || null, agentMcpExcludedServerIds);
+        // 工具准备期间用户可能已中断：此时直接退出，避免进入 reactLoop 后重置取消标志导致任务继续执行
+        if (isCancelled(sessionId)) return;
 
         // 没有可用工具：降级为普通轻量问答，用户仍能拿到答案
         if (tools.length === 0) {
@@ -2437,6 +2446,39 @@ chrome.runtime?.onMessage?.addListener?.((message, sender, sendResponse) => {
     return false;
   }
   
+  // 网页划词工具栏「添加到对话」：把选中内容挂到侧边栏输入框上方做引用（不发送）
+  if (message.type === 'ADD_SELECTION_TO_CONVERSATION') {
+    const tabId = sender.tab?.id;
+    const text = message.text;
+    if (!text) return false;
+    logger.debug('[Background] received add-to-conversation requested:', text?.substring(0, 50));
+
+    // 打开侧边栏
+    if (tabId) {
+      bindSidePanelToTab(tabId);
+      chrome.sidePanel.open({ tabId }).catch(err => {
+        logger.warn('[Background] open Side Panel failed:', err?.message || err);
+      });
+    }
+
+    // 侧边栏尚未打开时先落恢复副本；Side Panel 收到实时消息后会清除
+    chrome.storage.session.set({
+      pendingSelectionAttach: {
+        text: text,
+        timestamp: Date.now()
+      }
+    }).catch(() => {});
+
+    chrome.runtime.sendMessage({
+      type: 'ADD_SELECTION_TO_CONVERSATION',
+      text: text
+    }).catch(() => {
+      logger.debug('[Background] Side Panel not open, selection attach stored, waiting Side Panel load');
+    });
+
+    return false;
+  }
+
   // 选中文本工具栏追问：直接发送到侧边栏
   if (message.type === 'DIRECT_SEND') {
     const tabId = sender.tab?.id;

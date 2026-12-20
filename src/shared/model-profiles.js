@@ -140,6 +140,31 @@ export async function getActiveProfile(state) {
 }
 
 /**
+ * 按请求应用厂商配置覆盖（单轮临时模型可跨厂商）。
+ * apiParams.providerProfileId 指向 modelProfiles 中的某条已配置厂商，
+ * 请求级使用该厂商的 apiBase / apiKey，不改动当前激活配置与存储。
+ * 覆盖失败（厂商已删除/读取异常）时保持原 config 不变。
+ * @param {Object} config 请求配置对象（会被原地修改并返回）
+ * @param {Object|null} apiParams
+ * @returns {Promise<Object>}
+ */
+export async function applyProviderOverride(config, apiParams) {
+  const profileId = apiParams && apiParams.providerProfileId;
+  if (!profileId || !config) return config;
+  try {
+    const state = await getState();
+    const profile = state.profiles.find(p => p.id === profileId);
+    if (profile) {
+      config.apiBase = profile.apiBase || DEFAULT_API_BASE;
+      config.apiKey = profile.apiKey || '';
+    }
+  } catch (e) {
+    // 读取失败时回落当前激活配置，避免阻断本次请求
+  }
+  return config;
+}
+
+/**
  * 校验模型名是否属于指定配置的可用模型（选中的模型名或模型列表内）
  * 用于「历史模型名 + 当前厂商连接」错配场景的运行时一致性校验（如定时任务
  * 执行时宿主会话/Agent 携带的可能仍是旧厂商的模型名）。

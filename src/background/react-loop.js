@@ -1,6 +1,7 @@
 // background/react-loop.js - ReAct 推理循环与 API 调用
 import { cancelReactLoop, resetReactCancel, isCancelled, getOrCreateAbortController, getOrCreateToolAbortController, clearToolAbortController, getCurrentReactTabId, setCurrentReactTabId, incrementDialogApiCallCount, getDialogApiCallCount, getKeepalivePort, getSessionAncestry, getLastOperatedTab } from './state.js';
 import { getStoredConfig, getChatConfig } from './config.js';
+import { applyProviderOverride } from '../shared/model-profiles.js';
 import { getTools, executeTool, fetchWithRetry, getSessionForcedMcpServers } from './tool-executor.js';
 import { decideNetworkAccess, classifyUrlTarget, toCleanHostList } from '../shared/network-scope.js';
 import { CONFIRMATION_REQUIRED_TOOLS, CONFIRMATION_ACTION_MAP, isToolCallParallelizable, TOOL_TIMEOUT_MS, INTERACTION_CONFIRM_TIMEOUT_MS, INTERACTION_PANEL_POLL_MS, PRESELECT_MIN_TOOL_COUNT, DEFAULT_REACT_CONFIG } from './constants.js';
@@ -1877,6 +1878,8 @@ async function reactLoopImpl(messages, model, tools, tabId, apiParams = {}, sess
   if (apiParams && apiParams.imageApiKey) {
     config.apiKey = apiParams.imageApiKey;
   }
+  // 单轮临时模型跨厂商：按指定厂商覆盖本次请求的端点与密钥（优先级高于图片识别配置）
+  await applyProviderOverride(config, apiParams);
   
   const reactConfig = config.reactConfig;
   // 轮次上限只承担"防单个循环无限执行"职责：子任务与主任务沿用同一份设置页配置，
@@ -4832,7 +4835,7 @@ export function callApiNonStream(messages, model, apiParams = {}, sessionId = nu
     if (trackActiveCall) clearActiveCall(sessionId, callId);
   };
 
-  return getStoredConfig().then(config => {
+  return getStoredConfig().then(async (config) => {
     // 如果传入了图片识别独立配置，则覆盖默认配置
     if (apiParams.imageApiBase) {
       config.apiBase = apiParams.imageApiBase;
@@ -4840,7 +4843,17 @@ export function callApiNonStream(messages, model, apiParams = {}, sessionId = nu
     if (apiParams.imageApiKey) {
       config.apiKey = apiParams.imageApiKey;
     }
-    
+    // 单轮临时模型跨厂商：按指定厂商覆盖本次请求的端点与密钥（优先级高于图片识别配置）
+    await applyProviderOverride(config, apiParams);
+
+    // 临时会话（如划词浮层）在 AbortController 尚未登记前就被取消：
+    // 直接按 AbortError 结束，避免没有控制器可中断、后台继续发起请求
+    if (isEphemeralSessionId(sessionId) && isCancelled(sessionId)) {
+      const abortErr = new Error('Request cancelled');
+      abortErr.name = 'AbortError';
+      throw abortErr;
+    }
+
     // 获取 AbortController 以支持用户取消
     const abortController = sessionId ? getOrCreateAbortController(sessionId) : null;
     const abortSignal = abortController?.signal;

@@ -939,6 +939,8 @@
     </div>
     <!-- 知识库引用指示器（支持多库，chip 形式） -->
     <div class="knowledge-indicator" id="knowledgeIndicator" style="display: none;"></div>
+    <!-- 单轮临时指定指示器（临时助手 / 临时模型，仅下一次发送生效） -->
+    <div class="turn-override-indicator" id="turnOverrideIndicator" style="display: none;"></div>
     <!-- MCP 服务选中指示器（支持多服务，chip 形式，由 renderMcpIndicator 渲染） -->
     <div class="mcp-indicator" id="mcpIndicator" style="display: none;"></div>
     <!-- 技能选中指示器（支持多技能，chip 形式，由 renderSkillIndicator 渲染） -->
@@ -967,6 +969,7 @@
           <button class="prompt-tab active" data-tab="pages" data-i18n="promptSelector.pages">网页</button>
           <button class="prompt-tab" data-tab="knowledge" data-i18n="promptSelector.knowledge">知识库</button>
           <button class="prompt-tab" data-tab="agents" data-i18n="promptSelector.agents">助手</button>
+          <button class="prompt-tab" data-tab="models" data-i18n="promptSelector.models">模型</button>
           <button class="prompt-tab" data-tab="proxies" data-i18n="promptSelector.proxies">代理</button>
           <div class="prompt-merged-title" id="agentAtMergedTitle" data-i18n="promptSelector.mergedTitle">聚合搜索</div>
         </div>
@@ -975,6 +978,7 @@
         <div id="agentPageList" style="display: none;"></div>
         <div id="agentProxyList" style="display: none;"></div>
         <div id="agentKnowledgeList" style="display: none;"></div>
+        <div id="agentModelList" style="display: none;"></div>
       </div>
     </div>
     <!-- $ 工作目录文件选择器 -->
@@ -983,11 +987,6 @@
         <div class="file-at-title">
           <span class="file-at-title-label" data-i18n="fileSelector.workspaceTitle">工作目录</span>
           <span class="file-at-title-path" id="fileAtTitlePath"></span>
-        </div>
-        <div class="file-at-search-wrap" id="fileAtSearchWrap">
-          <svg class="file-at-search-icon" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="8"/><path d="M21 21l-4.35-4.35"/></svg>
-          <input class="file-at-search" id="fileAtSearch" type="text" autocomplete="off" spellcheck="false" data-i18n-placeholder="fileSelector.searchPlaceholder" placeholder="搜索文件或目录…">
-          <button class="file-at-search-clear" id="fileAtSearchClear" type="button" data-i18n-aria-label="fileSelector.clearSearch" aria-label="清除搜索" style="display:none;">✕</button>
         </div>
         <div class="prompt-dropdown-header"><span class="prompt-dropdown-header-text" data-i18n="fileSelector.switchHint">方向键切换 · Enter添加到文件问答 · Esc取消</span><span class="agent-add-btn" id="fileAtWorkspaceOpenBtn" data-i18n-title="workspace.openPanel" title="打开工作目录面板">✚</span></div>
         <div id="fileAtList"></div>

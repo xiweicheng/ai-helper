@@ -135,12 +135,25 @@ describe('@ 搜索合并列表：默认选中全局第一项', () => {
   });
 
   test('命中代理为首类：代理项默认选中', async () => {
+    // 代理 Tab 需要至少 2 个可切换代理才展示（单代理无切换意义会隐藏）
+    storeData.pairedAgents = [
+      { id: 'px-1', name: '本地代理一', url: 'http://127.0.0.1:8001' },
+      { id: 'px-2', name: '远端代理二', url: 'http://127.0.0.1:8002' },
+    ];
     await selector.showAgentAtSelector('本地代理');
     const items = mergedItems();
     expect(items).toHaveLength(1);
     expect(items[0].dataset.type).toBe('proxy');
     expect(items[0].classList.contains('selected')).toBe(true);
     expect(state.selectedAgentAtIndex).toBe(0);
+  });
+
+  test('仅 1 个代理（无切换项）时不出现在聚合搜索结果中', async () => {
+    // beforeEach 中只有 1 个配对代理
+    storeData.pairedAgents = [{ id: 'px-1', name: '本地代理一', url: 'http://127.0.0.1:8001' }];
+    await selector.showAgentAtSelector('本地代理');
+    expect(mergedItems()).toHaveLength(0);
+    expect(state.selectedAgentAtIndex).toBe(-1);
   });
 
   test('多类命中：仅全局第一项选中，不会每类各选一个', async () => {
@@ -216,5 +229,53 @@ describe('getAtFilterText：只取 @ 到光标之间、不含空白的过滤词'
   test('caret 非法时回退到文末：@ag → ag', () => {
     expect(selector.getAtFilterText('@ag', undefined)).toBe('ag');
     expect(selector.getAtFilterText('@ag', 999)).toBe('ag');
+  });
+});
+
+describe('@ 模型列表：列出全部已配置厂商并支持跨厂商临时指定', () => {
+  const seedProfiles = () => {
+    storeData.modelProfiles = [
+      {
+        id: 'p-ds', name: 'DeepSeek', apiBase: 'https://api.deepseek.com', apiKey: 'k1',
+        modelName: 'deepseek-v4-pro', models: [{ name: 'deepseek-v4-pro', contextWindow: 0 }],
+      },
+      {
+        id: 'p-or', name: 'OpenRouter', apiBase: 'https://openrouter.ai/api', apiKey: 'k2',
+        modelName: 'claude-sonnet', models: [{ name: 'claude-sonnet', contextWindow: 0 }, { name: 'gpt-4o', contextWindow: 0 }],
+      },
+    ];
+    storeData.activeProfileId = 'p-ds';
+    storeData.customModels = [{ name: 'deepseek-v4-pro', contextWindow: 0 }];
+    state.currentModel = 'deepseek-v4-pro';
+  };
+
+  test('getAvailableModels 汇总所有厂商的模型并携带厂商信息', async () => {
+    seedProfiles();
+    const models = await selector.getAvailableModels();
+    expect(models.map(m => `${m.providerName}/${m.name}`)).toEqual([
+      'DeepSeek/deepseek-v4-pro',
+      'OpenRouter/claude-sonnet',
+      'OpenRouter/gpt-4o',
+    ]);
+    expect(models.find(m => m.name === 'deepseek-v4-pro').isActiveProfile).toBe(true);
+    expect(models.find(m => m.name === 'claude-sonnet').profileId).toBe('p-or');
+  });
+
+  test('聚合搜索可按厂商名命中模型，选中后临时指定携带厂商信息', async () => {
+    seedProfiles();
+    state.turnOverrides = null;
+    await selector.showAgentAtSelector('OpenRouter');
+    const item = mergedItems().find(i => i.dataset.type === 'model');
+    expect(item).toBeTruthy();
+    expect(item.dataset.profileId).toBe('p-or');
+    expect(item.dataset.modelName).toBe('claude-sonnet');
+    item.click();
+    expect(state.turnOverrides).toEqual({
+      agent: null,
+      model: { name: 'claude-sonnet', profileId: 'p-or', providerName: 'OpenRouter' },
+    });
+    state.turnOverrides = null;
+    delete storeData.modelProfiles;
+    delete storeData.activeProfileId;
   });
 });
