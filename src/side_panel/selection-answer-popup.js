@@ -125,7 +125,7 @@ registerTranslations('zh', {
     popupAtKnowledgeEmpty: '暂无知识库',
     popupAtKnowledgeUnavailable: '知识库不可用',
     popupAtAssistantChip: '👤 助手：{name}',
-    popupAtModelChip: '⚡ 模型：{model}',
+    popupAtModelChip: '模型：{model}',
     popupAtPageChip: '🌐 网页：{title}',
     popupAtKnowledgeChip: '📚 知识库：{name}',
     popupAtRemove: '移除',
@@ -206,7 +206,7 @@ registerTranslations('en', {
     popupAtKnowledgeEmpty: 'No knowledge base',
     popupAtKnowledgeUnavailable: 'Knowledge unavailable',
     popupAtAssistantChip: '👤 Assistant: {name}',
-    popupAtModelChip: '⚡ Model: {model}',
+    popupAtModelChip: 'Model: {model}',
     popupAtPageChip: '🌐 Page: {title}',
     popupAtKnowledgeChip: '📚 Knowledge: {name}',
     popupAtRemove: 'Remove',
@@ -1046,7 +1046,7 @@ function popupAtItemHtml(entry, index) {
     return `
       <div class="prompt-item prompt-item-model${selectedCls}${isPicked ? ' picked' : ''}" data-popup-at-index="${index}">
         ${indexHtml}
-        <span class="agent-at-icon">⚡</span>
+        <span class="agent-at-icon agent-at-icon-model" aria-hidden="true"><svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M9 2v3M15 2v3M9 19v3M15 19v3M2 9h3M2 15h3M19 9h3M19 15h3"/></svg></span>
         <span class="prompt-item-content">${escapeHtml(m.name)}</span>
         ${providerTag}
       </div>`;
@@ -1247,7 +1247,7 @@ function renderPopupAtChips() {
     const modelLabel = popupSelectedModel.providerName
       ? `${popupSelectedModel.providerName} · ${popupSelectedModel.name}`
       : popupSelectedModel.name;
-    chips.push({ key: 'model', text: t('sidePanel.popupAtModelChip', { model: modelLabel }) });
+    chips.push({ key: 'model', text: t('sidePanel.popupAtModelChip', { model: modelLabel }), isModel: true });
   }
   if (popupSelectedPage) {
     chips.push({ key: 'page', text: t('sidePanel.popupAtPageChip', { title: popupSelectedPage.title || popupSelectedPage.url || '' }) });
@@ -1268,6 +1268,7 @@ function renderPopupAtChips() {
   }
   box.innerHTML = chips.map(c => `
     <span class="sap-at-chip">
+      ${c.isModel ? '<span class="sap-at-chip-icon" aria-hidden="true"><svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M9 2v3M15 2v3M9 19v3M15 19v3M2 9h3M2 15h3M19 9h3M19 15h3"/></svg></span>' : ''}
       <span class="sap-at-chip-text">${escapeHtml(c.text)}</span>
       <button type="button" class="sap-at-chip-close" data-at-remove="${escapeHtml(c.key)}" title="${escapeHtml(t('sidePanel.popupAtRemove'))}">×</button>
     </span>

@@ -16,7 +16,7 @@ registerTranslations('zh', {
     agentLabel: '临时助手',
     modelLabel: '临时模型',
     agentChip: '{icon} {label}：{name}',
-    modelChip: '⚡ {label}：{model}',
+    modelChip: '{label}：{model}',
     agentChipTitle: '本轮临时助手（仅下一次发送生效）',
     modelChipTitle: '本轮临时模型（仅下一次发送生效）',
     removeAgent: '取消临时助手',
@@ -37,7 +37,7 @@ registerTranslations('en', {
     agentLabel: 'Temp assistant',
     modelLabel: 'Temp model',
     agentChip: '{icon} {label}: {name}',
-    modelChip: '⚡ {label}: {model}',
+    modelChip: '{label}: {model}',
     agentChipTitle: 'Temporary assistant for this turn (applies to the next send only)',
     modelChipTitle: 'Temporary model for this turn (applies to the next send only)',
     removeAgent: 'Remove temporary assistant',
@@ -215,7 +215,7 @@ export function renderTurnOverrideIndicator() {
     });
     chips.push(`
       <span class="ref-chip turn-override-chip turn-override-model" title="${escapeAttr(t('turnOverride.modelChipTitle'))}">
-        <span class="ref-chip-name">${escapeHtml(modelChipText)}</span>
+        <span class="ref-chip-name"><span class="chip-model-icon" aria-hidden="true"><svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M9 2v3M15 2v3M9 19v3M15 19v3M2 9h3M2 15h3M19 9h3M19 15h3"/></svg></span>${escapeHtml(modelChipText)}</span>
         <button type="button" class="ref-chip-close" data-override-remove="model" title="${escapeAttr(t('turnOverride.removeModel'))}">✕</button>
       </span>`);
   }
@@ -238,7 +238,7 @@ export function buildTurnOverrideTagsHtml(usedAgent, usedModel, usedProvider = '
   }
   if (usedModel) {
     const modelLabel = usedProvider ? `${usedProvider} · ${usedModel}` : usedModel;
-    parts.push(`<span class="message-turn-override-tag is-model" title="${escapeAttr(t('turnOverride.tagTitle'))}">⚡ ${escapeHtml(t('turnOverride.tagModel', { model: modelLabel }))}</span>`);
+    parts.push(`<span class="message-turn-override-tag is-model" title="${escapeAttr(t('turnOverride.tagTitle'))}"><span class="message-turn-override-tag-icon" aria-hidden="true"><svg viewBox="0 0 24 24" width="11" height="11" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M9 2v3M15 2v3M9 19v3M15 19v3M2 9h3M2 15h3M19 9h3M19 15h3"/></svg></span>${escapeHtml(t('turnOverride.tagModel', { model: modelLabel }))}</span>`);
   }
   return parts.join('');
 }

@@ -160,7 +160,7 @@ function modelPromptItemHtml(m, index, { selected = false, tempModel = null } = 
          data-index="${index}" data-type="model" data-model-name="${escapeHtml(m.name)}"
          data-profile-id="${escapeHtml(m.profileId || '')}" data-provider-name="${escapeHtml(m.providerName || '')}">
       <span class="prompt-item-index">${index + 1}</span>
-      <span class="agent-at-icon">⚡</span>
+      <span class="agent-at-icon agent-at-icon-model" aria-hidden="true"><svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M9 2v3M15 2v3M9 19v3M15 19v3M2 9h3M2 15h3M19 9h3M19 15h3"/></svg></span>
       <span class="prompt-item-content">${escapeHtml(m.name)}</span>
       ${providerTag}
       ${isCurrent ? `<span class="model-item-tag">${escapeHtml(t('promptSelector.currentSessionModel'))}</span>` : ''}

@@ -4173,6 +4173,11 @@ body {
   background: var(--warning-soft-bg);
   color: var(--warning-strong);
 }
+.message-turn-override-tag-icon {
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
+}
 
 /* 基础配置关闭"显示消息时间戳"：隐藏时间行并收回占位间距 */
 .chat-container.timestamps-hidden .message.user.has-time {
@@ -9503,6 +9508,12 @@ body {
   margin-right: 0;
   flex-shrink: 0;
 }
+/* 模型项使用芯片图标（沿用条目文字色，选中时随主色高亮） */
+.agent-at-icon-model {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
 .agent-at-active .prompt-item-code {
   color: var(--brand-500);
 }
@@ -10044,6 +10055,12 @@ body {
 }
 .turn-override-chip .ref-chip-name {
   max-width: 200px;
+}
+.chip-model-icon {
+  display: inline-flex;
+  align-items: center;
+  vertical-align: -2px;
+  margin-right: 4px;
 }
 /* 停用知识库的手动引用模式：chip 橙色（与技能 .skill-ref-chip-manual 一致） */
 .knowledge-chip-manual {
@@ -11677,6 +11694,11 @@ body {
   line-height: 1.5;
   background: rgba(var(--brand-rgb), 0.12);
   color: var(--brand-500);
+}
+.selection-answer-popup .sap-at-chip-icon {
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
 }
 .selection-answer-popup .sap-at-chip-text {
   overflow: hidden;
