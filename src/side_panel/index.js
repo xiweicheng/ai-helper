@@ -1207,7 +1207,7 @@ function showFloatingMenu(selection, text, mouseX = 0, mouseY = 0) {
     const item = document.createElement('div');
     item.className = 'menu-item';
     item.innerHTML = `
-      <span>${displayContent}</span>
+      <span class="menu-item-label">${displayContent}</span>
       <span class="menu-item-actions">
         <span class="menu-item-code">/${prompt.code}</span>
         <button class="menu-item-chat-btn" title="${t('sidePanel.sendToChatTooltip')}">

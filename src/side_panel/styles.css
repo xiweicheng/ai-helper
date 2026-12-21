@@ -3244,6 +3244,22 @@ body {
   gap: 10px;
 }
 
+/* 主对话滚动条：细浅色常显，悬停滑块时加深，
+   避免与右缘功能入口轨道（side-rail）按钮重叠时视觉混杂 */
+.chat-container::-webkit-scrollbar {
+  width: 5px;
+}
+.chat-container::-webkit-scrollbar-track {
+  background: transparent;
+}
+.chat-container::-webkit-scrollbar-thumb {
+  background: rgba(var(--overlay-rgb), 0.18);
+  border-radius: 3px;
+}
+.chat-container::-webkit-scrollbar-thumb:hover {
+  background: rgba(var(--overlay-rgb), 0.32);
+}
+
 /* ========== 会话标签栏样式 ========== */
 .session-tabs {
   display: flex;
@@ -3977,12 +3993,10 @@ body {
 }
 .message.user {
   align-self: flex-end;
-  /* 用户气泡是「正文 + 白字」，底得取撑得住 AA 的品牌实底：
-   * 旧的 --brand-500 上白字只有亮 3.66 / 暗 2.45（该 token 在门禁里是按非文本图形 3:1 定的）。
-   * 换 --brand-fill 后亮 5.59 / 暗 4.77，且白字不变 —— 气泡内的文件标签（rgba 白底白字）
-   * 与工具条以白字为前提的配色都不用跟着改。 */
-  background: var(--brand-fill);
-  color: var(--text-on-brand);
+  /* 浅色气泡 + 正文色：比深色品牌实底更柔和，亮暗主题下正文对比度都远高于 AA */
+  background: var(--brand-violet-soft-bg);
+  color: var(--text-primary);
+  border: 1px solid var(--brand-violet-soft-border);
   border-bottom-right-radius: 4px;
   position: relative;
   white-space: pre-wrap;
@@ -7422,19 +7436,19 @@ body {
   text-overflow: ellipsis;
 }
 .message.user .user-message-file-tag {
-  background: rgba(255, 255, 255, 0.2);
-  border: 1px solid rgba(255, 255, 255, 0.3);
-  color: rgba(255, 255, 255, 0.95);
+  background: rgba(var(--brand-violet-rgb), 0.1);
+  border: 1px solid var(--brand-violet-soft-border);
+  color: var(--brand-violet-600);
 }
 .message.user .user-message-file-tag.error {
-  background: rgba(var(--danger-rgb), 0.25);
-  border-color: rgba(var(--danger-rgb), 0.4);
-  color: var(--text-inverse);
+  background: var(--danger-soft-bg);
+  border-color: var(--danger-soft-border);
+  color: var(--danger-strong);
 }
 .message.user .user-message-file-tag.extracting {
-  background: rgba(var(--warning-rgb), 0.25);
-  border-color: rgba(var(--warning-rgb), 0.4);
-  color: var(--text-inverse);
+  background: var(--warning-soft-bg);
+  border-color: var(--warning-soft-border);
+  color: var(--warning-strong);
 }
 
 /* ========== 文件预览栏 ========== */
@@ -10869,6 +10883,14 @@ body {
   position: relative;
 }
 
+.selection-floating-menu .menu-item-label {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .selection-floating-menu .menu-item::before {
   content: '';
   position: absolute;
@@ -11163,7 +11185,6 @@ body {
   flex-shrink: 0;
 }
 
-.selection-answer-popup .sap-lock,
 .selection-answer-popup .sap-fs-btn {
   display: inline-flex;
   align-items: center;
@@ -11179,24 +11200,15 @@ body {
   transition: all 0.15s ease;
 }
 
-.selection-answer-popup .sap-lock svg,
 .selection-answer-popup .sap-fs-btn svg {
   width: 12px;
   height: 12px;
   display: block;
 }
 
-.selection-answer-popup .sap-lock:hover,
 .selection-answer-popup .sap-fs-btn:hover {
   background: rgba(var(--overlay-rgb), 0.08);
   color: var(--text-primary);
-}
-
-/* 锁定态：高亮保持，与未锁定形成可辨差异 */
-.selection-answer-popup .sap-lock.locked {
-  color: var(--brand-violet-600);
-  background: rgba(var(--brand-violet-rgb), 0.12);
-  border-color: rgba(var(--brand-violet-rgb), 0.35);
 }
 
 .selection-answer-popup .sap-close {
@@ -15007,14 +15019,14 @@ body {
 }
 
 .message-toc-toggle {
-  background: rgba(var(--brand-rgb), 0.14);
-  color: var(--brand-600);
+  background: rgba(var(--brand-rgb), 0.12);
+  color: rgba(var(--brand-rgb), 0.8);
   border: none;
   border-radius: 6px 0 0 6px;
   padding: 8px 6px;
   cursor: pointer;
   font-size: 14px;
-  box-shadow: -1px 1px 4px rgba(var(--overlay-rgb), 0.12);
+  box-shadow: -1px 1px 4px rgba(var(--overlay-rgb), 0.06);
   transition: all 0.3s ease;
   display: flex;
   align-items: center;
@@ -15022,8 +15034,9 @@ body {
 }
 
 .message-toc-toggle:hover {
-  background: rgba(var(--brand-rgb), 0.24);
-  box-shadow: -2px 2px 8px rgba(var(--brand-rgb), 0.2);
+  background: rgba(var(--brand-rgb), 0.22);
+  color: var(--brand-600);
+  box-shadow: -2px 2px 8px rgba(var(--brand-rgb), 0.18);
 }
 
 .message-toc-panel {
@@ -15661,14 +15674,14 @@ body {
 
 /* 收藏入口按钮 */
 .bookmark-panel-toggle {
-  background: rgba(var(--brand-rgb), 0.14);
-  color: var(--brand-600);
+  background: rgba(var(--brand-rgb), 0.12);
+  color: rgba(var(--brand-rgb), 0.8);
   border: none;
   border-radius: 6px 0 0 6px;
   padding: 8px 4px;
   cursor: pointer;
   font-size: 14px;
-  box-shadow: -1px 1px 4px rgba(var(--overlay-rgb), 0.12);
+  box-shadow: -1px 1px 4px rgba(var(--overlay-rgb), 0.06);
   transition: all 0.3s ease;
   display: flex;
   align-items: center;
@@ -15676,8 +15689,9 @@ body {
 }
 
 .bookmark-panel-toggle:hover {
-  background: rgba(var(--brand-rgb), 0.24);
-  box-shadow: -2px 2px 8px rgba(var(--brand-rgb), 0.2);
+  background: rgba(var(--brand-rgb), 0.22);
+  color: var(--brand-600);
+  box-shadow: -2px 2px 8px rgba(var(--brand-rgb), 0.18);
 }
 
 .bookmark-panel-toggle svg {
@@ -16011,8 +16025,8 @@ body {
   z-index: 1;
 }
 
-/* 用户气泡是「白字 + 品牌实底」，不能沿用上面那条带 inset 内铺晕光的脉冲：
- * 琥珀内光会把底提亮，实测把正文对比度从 5.59 打到 4.54（暗色 4.77 → 3.62），瞬时掉出 AA。
+/* 用户气泡是正文承载区，不能沿用上面那条带 inset 内铺晕光的脉冲：
+ * 琥珀内光会改变气泡底色，削弱正文对比度。
  * 换成「外扩涟漪 + 描边」：反馈仍在（外圈 + ::before 描边都动），但正文底下那层颜色一律不动。 */
 .message.user.bookmark-highlight {
   animation: messageFadeIn 0.3s ease-out, bookmarkHighlightPulseOnBrand 2s ease;
@@ -16080,14 +16094,14 @@ body {
 
 /* 搜索入口按钮 */
 .search-panel-toggle {
-  background: rgba(var(--brand-rgb), 0.14);
-  color: var(--brand-600);
+  background: rgba(var(--brand-rgb), 0.12);
+  color: rgba(var(--brand-rgb), 0.8);
   border: none;
   border-radius: 6px 0 0 6px;
   padding: 8px 4px;
   cursor: pointer;
   font-size: 14px;
-  box-shadow: -1px 1px 4px rgba(var(--overlay-rgb), 0.12);
+  box-shadow: -1px 1px 4px rgba(var(--overlay-rgb), 0.06);
   transition: all 0.3s ease;
   display: flex;
   align-items: center;
@@ -16095,8 +16109,9 @@ body {
 }
 
 .search-panel-toggle:hover {
-  background: rgba(var(--brand-rgb), 0.24);
-  box-shadow: -2px 2px 8px rgba(var(--brand-rgb), 0.2);
+  background: rgba(var(--brand-rgb), 0.22);
+  color: var(--brand-600);
+  box-shadow: -2px 2px 8px rgba(var(--brand-rgb), 0.18);
 }
 
 .search-panel-toggle svg {
@@ -16425,14 +16440,14 @@ body {
 
 /* 入口按钮 */
 .workspace-panel-toggle {
-  background: rgba(var(--brand-rgb), 0.14);
-  color: var(--brand-600);
+  background: rgba(var(--brand-rgb), 0.12);
+  color: rgba(var(--brand-rgb), 0.8);
   border: none;
   border-radius: 6px 0 0 6px;
   padding: 8px 4px;
   cursor: pointer;
   font-size: 14px;
-  box-shadow: -1px 1px 4px rgba(var(--overlay-rgb), 0.12);
+  box-shadow: -1px 1px 4px rgba(var(--overlay-rgb), 0.06);
   transition: all 0.3s ease;
   display: flex;
   align-items: center;
@@ -16440,8 +16455,9 @@ body {
 }
 
 .workspace-panel-toggle:hover {
-  background: rgba(var(--brand-rgb), 0.24);
-  box-shadow: -2px 2px 8px rgba(var(--brand-rgb), 0.2);
+  background: rgba(var(--brand-rgb), 0.22);
+  color: var(--brand-600);
+  box-shadow: -2px 2px 8px rgba(var(--brand-rgb), 0.18);
 }
 
 .workspace-panel-toggle svg {
@@ -22304,13 +22320,13 @@ body.voice-recording-active .input-container {
 
 .todo-panel-toggle {
   position: relative;
-  background: rgba(var(--brand-rgb), 0.14);
-  color: var(--brand-600);
+  background: rgba(var(--brand-rgb), 0.12);
+  color: rgba(var(--brand-rgb), 0.8);
   border: none;
   border-radius: 6px 0 0 6px;
   padding: 8px 4px;
   cursor: pointer;
-  box-shadow: -1px 1px 4px rgba(var(--overlay-rgb), 0.12);
+  box-shadow: -1px 1px 4px rgba(var(--overlay-rgb), 0.06);
   transition: background 0.2s ease, box-shadow 0.2s ease;
   display: flex;
   align-items: center;
@@ -22319,8 +22335,9 @@ body.voice-recording-active .input-container {
 
 .todo-panel-toggle:hover,
 .todo-panel-toggle:focus-visible {
-  background: rgba(var(--brand-rgb), 0.24);
-  box-shadow: -2px 2px 8px rgba(var(--brand-rgb), 0.2);
+  background: rgba(var(--brand-rgb), 0.22);
+  color: var(--brand-600);
+  box-shadow: -2px 2px 8px rgba(var(--brand-rgb), 0.18);
   outline: none;
 }
 
@@ -26672,14 +26689,14 @@ mark.session-find-match.is-current {
 
 /* 入口按钮（与其余轨道入口同规格：品牌色 tinted + 右侧圆角） */
 .terminal-panel-toggle {
-  background: rgba(var(--brand-rgb), 0.14);
-  color: var(--brand-600);
+  background: rgba(var(--brand-rgb), 0.12);
+  color: rgba(var(--brand-rgb), 0.8);
   border: none;
   border-radius: 6px 0 0 6px;
   padding: 8px 4px;
   cursor: pointer;
   font-size: 14px;
-  box-shadow: -1px 1px 4px rgba(var(--overlay-rgb), 0.12);
+  box-shadow: -1px 1px 4px rgba(var(--overlay-rgb), 0.06);
   transition: all 0.3s ease;
   display: flex;
   align-items: center;
@@ -26687,8 +26704,9 @@ mark.session-find-match.is-current {
 }
 
 .terminal-panel-toggle:hover {
-  background: rgba(var(--brand-rgb), 0.24);
-  box-shadow: -2px 2px 8px rgba(var(--brand-rgb), 0.2);
+  background: rgba(var(--brand-rgb), 0.22);
+  color: var(--brand-600);
+  box-shadow: -2px 2px 8px rgba(var(--brand-rgb), 0.18);
 }
 
 .terminal-panel-toggle svg {

@@ -51,13 +51,15 @@ it('theme.css 亮色 --brand-fill 已不再是 --brand-500 的副本', () => {
   expect(value('--brand-fill')).not.toBe(value('--brand-500'));
 });
 
-it('用户气泡（正文量级的白字底）不得再用 --brand-500，必须用品牌实底 token', () => {
+it('用户气泡使用浅色气泡底 + 正文色，不再使用深色品牌实底', () => {
   const css = readFileSync(SIDE_STYLES, 'utf-8');
   const start = css.indexOf('.message.user {');
   expect(start).toBeGreaterThan(-1);
   const block = css.slice(start, css.indexOf('}', start));
-  expect(block).toMatch(/background:\s*var\(--brand-fill\)/);
-  expect(block).not.toMatch(/background:\s*var\(--brand-500\)/);
+  expect(block).toMatch(/background:\s*var\(--brand-violet-soft-bg\)/);
+  expect(block).toMatch(/color:\s*var\(--text-primary\)/);
+  expect(block).not.toMatch(/background:\s*var\(--brand-fill\)/);
+  expect(block).not.toMatch(/color:\s*var\(--text-on-brand\)/);
 });
 
 it('注入一个不达标暗色文本值时脚本报 AA FAIL 并非零退出', () => {

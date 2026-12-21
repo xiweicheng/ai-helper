@@ -84,8 +84,6 @@ registerTranslations('zh', {
     popupClose: '关闭',
     popupCloseRunningTitle: '任务执行中',
     popupCloseRunningMessage: '当前任务仍在执行中，关闭后任务将中断，且无法再查看执行结果。确定要关闭吗？',
-    popupLock: '锁定（不随 Esc 关闭）',
-    popupUnlock: '解锁（可按 Esc 关闭）',
     popupRequestFailed: '请求失败',
     popupContextLabel: '上下文',
     popupContextTruncated: '（已截断）',
@@ -165,8 +163,6 @@ registerTranslations('en', {
     popupClose: 'Close',
     popupCloseRunningTitle: 'Task in progress',
     popupCloseRunningMessage: 'The task is still running. Closing will interrupt it and you will not be able to view the result. Close anyway?',
-    popupLock: 'Lock (do not close with Esc)',
-    popupUnlock: 'Unlock (close with Esc)',
     popupRequestFailed: 'Request failed',
     popupContextLabel: 'Context',
     popupContextTruncated: '(truncated)',
@@ -247,7 +243,6 @@ let currentSelectedText = '';
 let currentContextText = '';
 let currentTruncated = false;
 let isStreaming = false;
-let isLocked = false;
 // 自定义问答是否允许调用工具：默认关闭，仅自定义模式生效
 let useTools = false;
 // 本轮已发送的用户消息（DONE 时与答案一起写入多轮历史）
@@ -481,7 +476,6 @@ function ensurePopupEl() {
       <span class="sap-title"></span>
       <div class="sap-header-actions">
         <button class="sap-fs-btn" type="button"></button>
-        <button class="sap-lock" title=""></button>
         <button class="sap-close" title="">&times;</button>
       </div>
     </div>
@@ -562,10 +556,8 @@ function ensurePopupEl() {
     }).observe(popupEl);
   }
 
-  // 关闭（叉号始终可关，不受锁定影响）
+  // 关闭（叉号）
   popupEl.querySelector('.sap-close').addEventListener('click', closePopup);
-  // 锁定切换
-  popupEl.querySelector('.sap-lock').addEventListener('click', toggleLock);
   // 复制 / 转入对话 / 重新生成按钮已按轮次附着在每条回答下方（由 appendPopupTurn 创建并绑定）
   // 自定义提问/连续追问：输入后 Enter 或点发送
   initAskInput();
@@ -2360,24 +2352,6 @@ function applyPopupLabels() {
   renderPopupAtChips();
   syncInputPlaceholder();
   updateSendState();
-  updateLockUI();
-}
-
-// 锁定图标：锁上/打开两态，图标随状态切换，title 动态取词
-function updateLockUI() {
-  if (!popupEl) return;
-  const lockBtn = popupEl.querySelector('.sap-lock');
-  if (!lockBtn) return;
-  lockBtn.classList.toggle('locked', isLocked);
-  lockBtn.title = isLocked ? t('sidePanel.popupUnlock') : t('sidePanel.popupLock');
-  lockBtn.innerHTML = isLocked
-    ? `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>`
-    : `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 9.9-1"/></svg>`;
-}
-
-function toggleLock() {
-  isLocked = !isLocked;
-  updateLockUI();
 }
 
 function positionPopup(mouseX, mouseY) {
@@ -2744,7 +2718,6 @@ function closePopup(options = {}) {
   currentQuestion = '';
   isCustomMode = false;
   isStreaming = false;
-  isLocked = false;
   inputHistoryIndex = -1;
   hidePopupPromptSelector();
   hidePopupFileSelector();
@@ -2762,12 +2735,12 @@ function isModalOverlayOpen() {
     .some((el) => getComputedStyle(el).display !== 'none');
 }
 
-// Esc 关闭：锁定时不响应（浮层不再因点击外部关闭，由用户通过叉号或 Esc 主动关闭）
+// Esc 关闭：浮层不因点击外部关闭，由用户通过叉号或 Esc 主动关闭
 function handleEscapeKey(e) {
   if (e.key !== 'Escape') return;
   // 已被更早的处理者消费（如语音录音中 Esc 取消录音）时不再关闭浮层
   if (e.defaultPrevented) return;
-  if (!isPopupVisible() || isLocked) return;
+  if (!isPopupVisible()) return;
   // 有其他模态弹窗压在上面时不响应，避免把等待用户作答的任务取消掉
   if (isModalOverlayOpen()) return;
   closePopup();
@@ -3470,8 +3443,6 @@ export function openSelectionAnswerPopup(prompt, selectedText, mouseX, mouseY, r
 
   ensureStreamListener();
   positionPopup(mouseX, mouseY);
-  // 新打开重置锁定态（先于 showPopup，applyPopupLabels 会刷出图标）
-  isLocked = false;
   isCustomMode = false;
   inputHistoryIndex = -1;
   hidePopupPromptSelector();
@@ -3496,7 +3467,6 @@ export function openSelectionCustomAskPopup(selectedText, mouseX, mouseY, range)
 
   ensureStreamListener();
   positionPopup(mouseX, mouseY);
-  isLocked = false;
   isCustomMode = true;
   openCustomAsk(selectedText, range || state.currentSelectionRange);
 }

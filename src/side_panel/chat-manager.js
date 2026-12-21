@@ -18,7 +18,7 @@ import { ICON_COPY_16, ICON_IMAGE_24, ICON_CLOCK_24, ICON_QUOTE_1024, ICON_EXPOR
 import { loadAndShowPrototype } from './ui-prototype.js';
 import { estimateTokens, estimateMessagesTokens, assessContextPressure, getContextWindow, trimMessagesByBudget, compressQuotedContext, pickApiFields } from '../shared/token-counter.js';
 import { selectHistoryForSend, applyCompactionInjection, normalizeCompaction } from '../shared/context-usage.js';
-import { renderCompactionDivider, runCompaction, computeCurrentUsage } from './context-indicator.js';
+import { renderCompactionDivider, runCompaction, computeCurrentUsage, updateContextIndicator } from './context-indicator.js';
 import { runAutoCompactionBeforeSend } from './auto-compaction.js';
 import { playCompletionFeedback, playFailureFeedback } from './completion-feedback.js';
 import { markSessionHostTab, getPanelWindowId, setSessionHostTab } from './panel-context.js';
@@ -666,6 +666,8 @@ export function clearChatHistory() {
       }
       chrome.storage.local.remove('scrollPosition_' + (state.activeSessionId || 'default'));
       renderSessionTabs();
+      // 历史消息已清空、压缩记录已移除，立即重算上下文占用百分比
+      updateContextIndicator();
     });
   }
 }
