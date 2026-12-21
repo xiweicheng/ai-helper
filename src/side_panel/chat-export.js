@@ -561,6 +561,286 @@ function safeCanvasToDataUrl(canvas) {
   }
 }
 
+// 浏览器 Canvas 单边 / 总面积上限：超过后 canvas 会静默失效（drawImage 无输出、导出空白）
+const MAX_CANVAS_SIDE = 32767;
+const MAX_CANVAS_AREA = 268435456;
+// 单次 html2canvas 调用最多渲染的设备像素高度：分片渲染避免一次分配超大画布卡死主线程
+const MAX_SLICE_DEVICE_PX = 12288;
+
+/** 让出主线程一轮，保证分片渲染期间 loading 动画与界面交互不被整段阻塞 */
+function yieldToMainThread() {
+  return new Promise((resolve) => setTimeout(resolve, 0));
+}
+
+/** 释放已用完的画布内存 */
+function disposeCanvas(canvas) {
+  if (!canvas) return;
+  canvas.width = 0;
+  canvas.height = 0;
+}
+
+/**
+ * 创建仅含导出内容的隔离文档（隐藏 iframe），并把主文档样式表复制进去。
+ * html2canvas 会克隆目标元素所在的整个 document：直接在主文档渲染时，
+ * 会话里的历史消息、侧边栏等全部 DOM 都会被深拷贝并重新布局，
+ * 会话越长导出越慢甚至卡死界面。把容器移进隔离文档后只克隆导出内容本身。
+ * @returns {Promise<{iframe: HTMLIFrameElement, doc: Document}>}
+ */
+async function createIsolatedExportDocument() {
+  const iframe = document.createElement('iframe');
+  iframe.setAttribute('aria-hidden', 'true');
+  iframe.tabIndex = -1;
+  // 视口尺寸与会话面板保持一致，避免媒体查询命中不同分支导致排版差异
+  iframe.style.cssText = `position: fixed; left: -10000px; top: 0; width: ${Math.max(320, window.innerWidth)}px; height: ${Math.max(320, window.innerHeight)}px; border: 0; pointer-events: none;`;
+  document.body.appendChild(iframe);
+
+  const doc = iframe.contentDocument;
+  if (!doc) {
+    iframe.remove();
+    throw new Error('Failed to create export document');
+  }
+
+  // iframe 初始文档可能没有 doctype（quirks 模式）：这种模式下含 <img> 的段落行高/基线
+  // 与主文档（标准模式）不一致，会导致实时测量出的切片高度比 html2canvas 克隆渲染时矮，
+  // 尾部内容被裁掉。切到标准模式后再复制样式。
+  if (doc.compatMode !== 'CSS1Compat') {
+    doc.open();
+    doc.write('<!DOCTYPE html><html><head></head><body></body></html>');
+    doc.close();
+  }
+
+  // 只保留导出所需样式，不继承主题与页面其它 DOM（导出恒为亮色纸张语义）
+  doc.head.innerHTML = '';
+  doc.body.innerHTML = '';
+  doc.body.style.margin = '0';
+  doc.documentElement.removeAttribute('data-theme');
+
+  const base = doc.createElement('base');
+  base.href = document.baseURI;
+  doc.head.appendChild(base);
+
+  const waits = [];
+  document.querySelectorAll('style, link[rel="stylesheet"]').forEach((el) => {
+    if (el.tagName === 'STYLE') {
+      const style = doc.createElement('style');
+      style.textContent = el.textContent || '';
+      doc.head.appendChild(style);
+    } else if (el.getAttribute('href')) {
+      const link = doc.createElement('link');
+      link.rel = 'stylesheet';
+      link.href = el.href;
+      if (el.media) link.media = el.media;
+      waits.push(new Promise((resolve) => {
+        link.addEventListener('load', resolve, { once: true });
+        link.addEventListener('error', resolve, { once: true });
+      }));
+      doc.head.appendChild(link);
+    }
+  });
+  if (waits.length > 0) {
+    await Promise.race([Promise.all(waits), new Promise((resolve) => setTimeout(resolve, 2000))]);
+  }
+
+  // html2canvas 1.4.1 无法正确绘制跨行的行内盒子：背景色块会错位并吞掉周围文字。
+  // 行内 code 等带背景的小标签允许在单词中间换行，最容易跨行触发该问题；
+  // 导出时把它们改成 inline-block 原子盒子（过长时在自身盒子内继续换行），
+  // 既保留原有标签样式，又避免包含它们的段落出现文字缺失。
+  const exportStyle = doc.createElement('style');
+  exportStyle.textContent = `
+    .markdown-body :not(pre) > code,
+    .markdown-body :not(pre) > tt {
+      display: inline-block;
+      /* inline-block 的上下内边距会撑高所在行，用等量负外边距抵消，保持与行内盒一致的行高 */
+      margin-top: -0.2em;
+      margin-bottom: -0.2em;
+    }
+    .markdown-body :not(pre) > kbd,
+    .markdown-body :not(pre) > mark {
+      display: inline-block;
+    }
+  `;
+  doc.head.appendChild(exportStyle);
+
+  return { iframe, doc };
+}
+
+/** 将导出容器移入隔离文档：从文档原点开始布局，避免依赖负坐标定位 */
+function mountContainerToExportDocument(doc, container) {
+  doc.body.appendChild(container);
+  container.style.position = 'absolute';
+  container.style.left = '0';
+  container.style.top = '0';
+}
+
+/**
+ * 等待导出容器内所有图片完成加载/解码。
+ * mermaid 图会先转成 <img src="data:...">；图片未解码时布局高度还是 0，
+ * 此时测量到的块坐标/容器高度会偏小，而 html2canvas 渲染时会等图片加载后再按真实高度布局，
+ * 导致后续内容（比如表格体和结尾段落）超出切片裁剪范围被截掉。导出前必须等图片就绪。
+ */
+async function waitForExportImages(container) {
+  const images = Array.from(container.querySelectorAll('img'));
+  await Promise.all(images.map((img) => new Promise((resolve) => {
+    if (img.complete && img.naturalWidth > 0) {
+      resolve();
+      return;
+    }
+    let settleTimer = null;
+    const done = () => {
+      if (settleTimer) clearTimeout(settleTimer);
+      resolve();
+    };
+    img.addEventListener('load', done, { once: true });
+    img.addEventListener('error', done, { once: true });
+    // 兜底：坏图或一直不触发事件时不能卡死导出
+    settleTimer = setTimeout(done, 3000);
+    if (typeof img.decode === 'function') {
+      img.decode().then(done).catch(done);
+    }
+  })));
+  // 让图片高度进入布局，确保后续读取到的都是含图片后的最终坐标
+  container.getBoundingClientRect();
+}
+
+/**
+ * 清理 html2canvas 克隆 DOM 时插入的空伪元素占位节点。
+ * html2canvas 会把 ::before/::after 克隆成真实的 <html2canvaspseudoelement> 子节点塞进元素首尾；
+ * 像 .markdown-body::before/::after（display:table; content:""）这类空占位会让原来的首/末子块
+ * 不再命中 `.markdown-body > :first-child { margin-top:0 }` 等规则，导致克隆后的排版相对实时 DOM
+ * 整体下移、高度变大，按实时坐标裁剪切片时就会把每片底部内容裁掉。空的伪元素本来就不绘制任何内容，
+ * 直接移除即可让克隆布局与实时布局一致。
+ */
+function removeEmptyPseudoElements(clonedDoc) {
+  const view = clonedDoc.defaultView;
+  clonedDoc.querySelectorAll('html2canvaspseudoelement').forEach((el) => {
+    if (el.textContent.trim() !== '') return;
+    if (el.querySelector('img, svg, canvas, video')) return;
+    const cs = view.getComputedStyle(el);
+    if ((cs.backgroundImage && cs.backgroundImage !== 'none')
+      || (cs.maskImage && cs.maskImage !== 'none')
+      || (cs.webkitMaskImage && cs.webkitMaskImage !== 'none')) return;
+    if (parseFloat(cs.borderTopWidth) > 0 || parseFloat(cs.borderLeftWidth) > 0) return;
+    el.remove();
+  });
+}
+
+/**
+ * 渲染导出内容的一块纵向切片。
+ * html2canvas 的 y/height 为克隆文档坐标系中的裁剪区域；切片容器挂在隔离文档原点 (0,0)，
+ * 因此实时布局坐标可直接作为裁剪坐标使用，且只分配切片大小的画布。
+ */
+function renderExportSlice(html2canvasFunc, container, { scale, top, height }) {
+  return html2canvasFunc(container, {
+    scale,
+    y: top,
+    height,
+    useCORS: true,
+    logging: false,
+    backgroundColor: '#ffffff',
+    willReadFrequently: true,
+    onclone: removeEmptyPseudoElements
+  });
+}
+
+/**
+ * 把导出内容按顶层块装箱成若干切片并逐片渲染。
+ * 每片只把该片涉及的顶层块克隆到一个临时容器里交给 html2canvas：
+ * - 画布只分配切片大小，不会触碰浏览器画布尺寸上限（超限会静默变空白）；
+ * - html2canvas 每次遍历的 DOM 与切片大小成正比，长回答不会越导越慢；
+ * - 片内仍是连续的原始兄弟节点，排版与整篇渲染一致。
+ * 回调参数 globalTop / sliceHeight 为相对导出容器左上角的原始 CSS 像素坐标，
+ * 便于调用方按全局坐标拼接图片或切分 PDF 页。
+ * @param {Function} html2canvasFunc
+ * @param {Document} doc - 隔离导出文档
+ * @param {HTMLElement} container - 已挂载在隔离文档里的完整导出容器
+ * @param {{scale: number, maxSliceCssHeight: number}} options
+ * @param {(canvas: HTMLCanvasElement, globalTop: number, sliceHeight: number) => void} onSlice
+ */
+async function renderExportSlices(html2canvasFunc, doc, container, { scale, maxSliceCssHeight }, onSlice) {
+  const containerRect = container.getBoundingClientRect();
+  const content = container.querySelector(':scope > .markdown-body') || container.firstElementChild;
+  if (!content) return;
+
+  const blocks = Array.from(content.children)
+    .map((el) => {
+      const rect = el.getBoundingClientRect();
+      return { el, top: rect.top - containerRect.top, bottom: rect.bottom - containerRect.top };
+    })
+    .filter((block) => block.bottom - block.top > 0.05);
+
+  if (blocks.length === 0) return;
+
+  // 先摘掉完整容器：html2canvas 每次都会克隆整个隔离文档，
+  // 完整容器还挂着的话每片都要白克隆并布局一遍全文
+  if (container.parentNode) {
+    container.parentNode.removeChild(container);
+  }
+
+  // 连续的顶层块按高度装箱；单个超高块单独成片，渲染时再按片高裁切
+  const groups = [];
+  let i = 0;
+  while (i < blocks.length) {
+    const startTop = blocks[i].top;
+    let j = i;
+    let bottom = blocks[i].bottom;
+    while (j + 1 < blocks.length
+      && Math.max(bottom, blocks[j + 1].bottom) - startTop <= maxSliceCssHeight) {
+      j++;
+      bottom = Math.max(bottom, blocks[j].bottom);
+    }
+    groups.push({ start: i, end: j });
+    i = j + 1;
+  }
+
+  for (const group of groups) {
+    // 克隆容器外壳与 .markdown-body 层级，保持原有层级选择器与继承样式
+    const subset = container.cloneNode(false);
+    const subContent = content.cloneNode(false);
+    for (let k = group.start; k <= group.end; k++) {
+      subContent.appendChild(blocks[k].el.cloneNode(true));
+    }
+    subset.appendChild(subContent);
+    doc.body.appendChild(subset);
+
+    try {
+      // 切片是克隆出来的新节点，其中的 <img> 需要重新解码后才能得到真实高度；
+      // 不等它解码就测量，切片的裁剪高度会比 html2canvas 克隆渲染时矮，尾部内容会被裁掉
+      await waitForExportImages(subset);
+      const subRect = subset.getBoundingClientRect();
+      const firstChild = subContent.children[0];
+      const lastChild = subContent.children[subContent.children.length - 1];
+      const firstRect = firstChild.getBoundingClientRect();
+      const lastRect = lastChild.getBoundingClientRect();
+      // 忽略容器内边距与首块外边距，只渲染首块顶部到末块底部的真实内容区
+      const localTop = firstRect.top - subRect.top;
+      const sliceHeight = lastRect.bottom - firstRect.top;
+      const globalTop = blocks[group.start].top;
+
+      if (sliceHeight <= maxSliceCssHeight) {
+        const canvas = await renderExportSlice(html2canvasFunc, subset, { scale, top: localTop, height: sliceHeight });
+        onSlice(canvas, globalTop, sliceHeight);
+        disposeCanvas(canvas);
+        await yieldToMainThread();
+      } else {
+        // 单个块本身超过一片高度：按片高继续裁切，遍历范围仍只限这一块
+        for (let offset = 0; offset < sliceHeight; offset += maxSliceCssHeight) {
+          const height = Math.min(maxSliceCssHeight, sliceHeight - offset);
+          const canvas = await renderExportSlice(html2canvasFunc, subset, {
+            scale,
+            top: localTop + offset,
+            height
+          });
+          onSlice(canvas, globalTop + offset, height);
+          disposeCanvas(canvas);
+          await yieldToMainThread();
+        }
+      }
+    } finally {
+      if (subset.parentNode) subset.parentNode.removeChild(subset);
+    }
+  }
+}
+
 /**
  * 在容器中渲染所有 mermaid 图表（异步）
  * @param {HTMLElement} container - 包含 .mermaid 元素的容器
@@ -1028,123 +1308,180 @@ export function exportAssistantMessageToPdf(messageDiv, exportBtn, exportDropdow
 
   requestAnimationFrame(() => {
     requestAnimationFrame(async () => {
-  try {
-    const { jsPDF, html2canvas: html2canvasFunc } = await loadPdfExportLibs();
+      let container = null;
+      let iframe = null;
+      try {
+        const { jsPDF, html2canvas: html2canvasFunc } = await loadPdfExportLibs();
 
-    if (!jsPDF || !html2canvasFunc) {
-      showToast(t('chatExport.pdfLibNotLoaded'), 'error');
-      resetExportButton(exportBtn);
-      return;
-    }
-
-    let markdownContent = messageDiv.dataset.rawMarkdown || getMessageRawContent(messageDiv) || '';
-
-    if (!markdownContent) {
-      const markdownBody = messageDiv.querySelector('.markdown-body');
-      if (markdownBody) {
-        markdownContent = markdownBody.innerText;
-      } else {
-        markdownContent = messageDiv.innerText;
-      }
-    }
-
-    const fileName = resolveExportFileName(markdownContent, { kind: 'pdf', ext: 'pdf' });
-
-    const PDF_WIDTH = 595;
-    const PDF_HEIGHT = 842;
-    const PADDING = 40;
-    const CONTENT_WIDTH = PDF_WIDTH - PADDING * 2;
-
-    const container = document.createElement('div');
-    container.style.cssText = `
-      position: fixed;
-      left: -9999px;
-      top: -9999px;
-      width: ${CONTENT_WIDTH}px;
-      padding: ${PADDING}px;
-      background: white;
-      font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif;
-      font-size: 12px;
-      line-height: 1.6;
-      color: #333;
-      box-sizing: border-box;
-    `;
-
-    const content = document.createElement('div');
-    content.className = 'markdown-body';
-    content.innerHTML = formatMarkdown(markdownContent);
-    container.appendChild(content);
-
-    document.body.appendChild(container);
-
-    await renderMermaidInContainer(container);
-    await convertSvgsToImages(container);
-
-    const containerHeight = container.scrollHeight;
-    const pageContentHeight = PDF_HEIGHT - PADDING * 2;
-    const totalPages = Math.ceil(containerHeight / pageContentHeight);
-
-    html2canvasFunc(container, {
-      scale: 2,
-      useCORS: true,
-      logging: false,
-      backgroundColor: '#ffffff',
-      willReadFrequently: true
-    }).then(canvas => {
-      const pdf = new jsPDF({
-        orientation: 'portrait',
-        unit: 'px',
-        format: [PDF_WIDTH, PDF_HEIGHT],
-        compress: true
-      });
-
-      const canvasWidth = canvas.width;
-      const canvasHeight = canvas.height;
-      const scaleRatio = canvasHeight / containerHeight;
-      const pageCanvasHeight = pageContentHeight * scaleRatio;
-
-      for (let page = 0; page < totalPages; page++) {
-        if (page > 0) {
-          pdf.addPage();
+        if (!jsPDF || !html2canvasFunc) {
+          showToast(t('chatExport.pdfLibNotLoaded'), 'error');
+          resetExportButton(exportBtn);
+          return;
         }
 
-        const startY = page * pageCanvasHeight;
-        const endY = Math.min(startY + pageCanvasHeight, canvasHeight);
-        const pageHeight = endY - startY;
+        let markdownContent = messageDiv.dataset.rawMarkdown || getMessageRawContent(messageDiv) || '';
 
-        const tempCanvas = document.createElement('canvas');
-        tempCanvas.width = canvasWidth;
-        tempCanvas.height = pageHeight;
-        const tempCtx = tempCanvas.getContext('2d', { willReadFrequently: true });
-        // 填充白色背景，避免 JPEG 透明区域变黑
-        tempCtx.fillStyle = '#ffffff';
-        tempCtx.fillRect(0, 0, tempCanvas.width, tempCanvas.height);
-        tempCtx.drawImage(canvas, 0, startY, canvasWidth, pageHeight, 0, 0, canvasWidth, pageHeight);
+        if (!markdownContent) {
+          const markdownBody = messageDiv.querySelector('.markdown-body');
+          if (markdownBody) {
+            markdownContent = markdownBody.innerText;
+          } else {
+            markdownContent = messageDiv.innerText;
+          }
+        }
 
-        const { dataUrl: tempImgData, format: tempFormat } = safeCanvasToDataUrl(tempCanvas);
-        
-        const imgHeight = pageHeight / scaleRatio;
-        pdf.addImage(tempImgData, tempFormat, 0, 0, PDF_WIDTH, imgHeight, undefined, 'FAST');
+        const fileName = resolveExportFileName(markdownContent, { kind: 'pdf', ext: 'pdf' });
+
+        const PDF_WIDTH = 595;
+        const PDF_HEIGHT = 842;
+        const PADDING = 40;
+        const CONTENT_WIDTH = PDF_WIDTH - PADDING * 2;
+        const RENDER_SCALE = 2;
+        const pageContentHeight = PDF_HEIGHT - PADDING * 2;
+        // 每片最多覆盖 8 页，同时受单次渲染画布高度上限约束
+        const PAGES_PER_SLICE = 8;
+        const maxSliceCssHeight = Math.min(
+          pageContentHeight * PAGES_PER_SLICE,
+          Math.floor(MAX_SLICE_DEVICE_PX / RENDER_SCALE)
+        );
+
+        container = document.createElement('div');
+        container.style.cssText = `
+          position: fixed;
+          left: -9999px;
+          top: -9999px;
+          width: ${CONTENT_WIDTH}px;
+          padding: ${PADDING}px;
+          background: white;
+          font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif;
+          font-size: 12px;
+          line-height: 1.6;
+          color: #333;
+          box-sizing: border-box;
+        `;
+
+        const content = document.createElement('div');
+        content.className = 'markdown-body';
+        content.innerHTML = formatMarkdown(markdownContent);
+        container.appendChild(content);
+
+        document.body.appendChild(container);
+
+        await renderMermaidInContainer(container);
+        await convertSvgsToImages(container);
+
+        // 移入隔离文档再渲染：html2canvas 只克隆导出内容，不再深拷贝整个会话 DOM
+        const isolated = await createIsolatedExportDocument();
+        iframe = isolated.iframe;
+        mountContainerToExportDocument(isolated.doc, container);
+        await waitForExportImages(container);
+
+        const containerRect = container.getBoundingClientRect();
+        const containerHeight = Math.ceil(containerRect.height);
+        const containerWidth = Math.ceil(containerRect.width);
+        const canvasWidth = Math.max(1, Math.round(containerWidth * RENDER_SCALE));
+        const pageCanvasHeight = Math.max(1, Math.round(pageContentHeight * RENDER_SCALE));
+        const totalPages = Math.max(1, Math.ceil(containerHeight / pageContentHeight));
+
+        const pdf = new jsPDF({
+          orientation: 'portrait',
+          unit: 'px',
+          format: [PDF_WIDTH, PDF_HEIGHT],
+          compress: true
+        });
+
+        // 页画布按全局坐标流式拼接：切片可跨多页，一页也可由多个切片拼成
+        let currentPageIdx = 0;
+        let pageCanvas = null;
+        let pageCtx = null;
+
+        const createPageCanvas = () => {
+          pageCanvas = document.createElement('canvas');
+          pageCanvas.width = canvasWidth;
+          pageCanvas.height = pageCanvasHeight;
+          pageCtx = pageCanvas.getContext('2d', { willReadFrequently: true });
+          // 填充白色背景，避免 JPEG 透明区域变黑
+          pageCtx.fillStyle = '#ffffff';
+          pageCtx.fillRect(0, 0, pageCanvas.width, pageCanvas.height);
+        };
+
+        const flushPage = () => {
+          if (currentPageIdx > 0) {
+            pdf.addPage();
+          }
+          if (pageCanvas) {
+            const { dataUrl, format } = safeCanvasToDataUrl(pageCanvas);
+            pdf.addImage(dataUrl, format, 0, 0, PDF_WIDTH, pageContentHeight, undefined, 'FAST');
+            disposeCanvas(pageCanvas);
+            pageCanvas = null;
+            pageCtx = null;
+          }
+        };
+
+        const drawSlice = (canvas, globalTop, sliceHeight) => {
+          const scaleRatio = canvas.height / sliceHeight;
+          let offset = 0;
+          while (offset < sliceHeight - 0.001) {
+            const globalY = globalTop + offset;
+            const pageIdx = Math.min(totalPages - 1, Math.floor(globalY / pageContentHeight));
+            // 跳过的页补成空白页，保证页码与整篇分页一致
+            while (currentPageIdx < pageIdx) {
+              if (!pageCanvas) createPageCanvas();
+              flushPage();
+              currentPageIdx++;
+            }
+            if (!pageCanvas) createPageCanvas();
+
+            const pageY = globalY - currentPageIdx * pageContentHeight;
+            const chunkCss = Math.min(sliceHeight - offset, pageContentHeight - pageY);
+            if (!(chunkCss > 0)) break;
+            const srcY = Math.round(offset * scaleRatio);
+            const srcHeight = Math.max(0, Math.min(Math.round(chunkCss * scaleRatio), canvas.height - srcY));
+            const destY = Math.round(pageY * RENDER_SCALE);
+            const drawHeight = Math.min(srcHeight, pageCanvas.height - destY);
+            if (drawHeight > 0) {
+              pageCtx.drawImage(
+                canvas,
+                0, srcY, canvas.width, drawHeight,
+                0, destY, pageCanvas.width, drawHeight
+              );
+            }
+            offset += chunkCss;
+
+            if (pageY + chunkCss >= pageContentHeight - 0.001) {
+              flushPage();
+              currentPageIdx++;
+            }
+          }
+        };
+
+        await renderExportSlices(
+          html2canvasFunc,
+          isolated.doc,
+          container,
+          { scale: RENDER_SCALE, maxSliceCssHeight },
+          drawSlice
+        );
+
+        // 补齐末尾未落盘的页（如仅有底部内边距的尾页）
+        while (currentPageIdx < totalPages) {
+          if (!pageCanvas) createPageCanvas();
+          flushPage();
+          currentPageIdx++;
+        }
+
+        pdf.save(fileName);
+        setExportButtonSuccess(exportBtn, 'pdf');
+        logger.debug('[SidePanel] PDF export successful:', fileName);
+      } catch (error) {
+        logger.error('[SidePanel] export PDF failed:', error);
+        showToast(t('chatExport.exportFailed', { message: error.message }), 'error');
+        resetExportButton(exportBtn);
+      } finally {
+        if (container && container.parentNode) container.parentNode.removeChild(container);
+        if (iframe && iframe.parentNode) iframe.parentNode.removeChild(iframe);
       }
-
-      pdf.save(fileName);
-
-      setExportButtonSuccess(exportBtn, 'pdf');
-
-      document.body.removeChild(container);
-      logger.debug('[SidePanel] PDF export successful:', fileName);
-    }).catch(error => {
-      logger.error('[SidePanel] PDF export failed:', error);
-      showToast(t('chatExport.exportFailed', { message: error.message }), 'error');
-      document.body.removeChild(container);
-      resetExportButton(exportBtn);
     });
-  } catch (error) {
-    logger.error('[SidePanel] export PDF failed:', error);
-    showToast(t('chatExport.exportFailed', { message: error.message }), 'error');
-    resetExportButton(exportBtn);
-  }
-  });
   });
 }
 
@@ -1207,6 +1544,8 @@ export function exportAssistantMessageToImage(messageDiv, exportBtn, exportDropd
   requestAnimationFrame(() => {
     requestAnimationFrame(async () => {
       let tempContainer = null;
+      let iframe = null;
+      let finalCanvas = null;
       try {
         const html2canvasFunc = await loadHtml2Canvas();
 
@@ -1257,17 +1596,37 @@ export function exportAssistantMessageToImage(messageDiv, exportBtn, exportDropd
         await renderMermaidInContainer(tempContainer);
         await convertSvgsToImages(tempContainer);
 
-        await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
+        // 移入隔离文档再渲染：html2canvas 只克隆导出内容，不再深拷贝整个会话 DOM
+        const isolated = await createIsolatedExportDocument();
+        iframe = isolated.iframe;
+        mountContainerToExportDocument(isolated.doc, tempContainer);
+        await waitForExportImages(tempContainer);
 
-        const canvas = await html2canvasFunc(tempContainer, {
-          scale: 2,
+        const containerRect = tempContainer.getBoundingClientRect();
+        const containerHeight = Math.ceil(containerRect.height);
+        const containerWidth = Math.ceil(containerRect.width) || exportWidth;
+
+        // 图片导出受浏览器 canvas 单边/总面积上限约束：超长内容按上限等比降采样，整张一次渲染。
+        // 不再分片拼接，避免切片边界/克隆布局误差导致下半部分内容缺失。
+        // 预留约 1024px 单边和 16M 像素余量：html2canvas 克隆后的布局高度可能与实时 DOM 有细微差异。
+        const MAX_IMAGE_SIDE = Math.max(1, MAX_CANVAS_SIDE - 1024);
+        const MAX_IMAGE_AREA = Math.max(1, MAX_CANVAS_AREA - 16 * 1024 * 1024);
+        const scale = Math.min(
+          2,
+          MAX_IMAGE_SIDE / Math.max(1, containerHeight),
+          Math.sqrt(MAX_IMAGE_AREA / Math.max(1, containerWidth * containerHeight))
+        );
+
+        finalCanvas = await html2canvasFunc(tempContainer, {
+          scale,
           useCORS: true,
           logging: false,
           backgroundColor: '#ffffff',
-          willReadFrequently: true
+          willReadFrequently: true,
+          onclone: removeEmptyPseudoElements
         });
 
-        const imgData = canvas.toDataURL('image/jpeg', 0.92);
+        const imgData = finalCanvas.toDataURL('image/jpeg', 0.92);
         const link = document.createElement('a');
         link.href = imgData;
         link.download = fileName;
@@ -1276,16 +1635,15 @@ export function exportAssistantMessageToImage(messageDiv, exportBtn, exportDropd
         document.body.removeChild(link);
 
         setExportButtonSuccess(exportBtn, 'image');
-        document.body.removeChild(tempContainer);
-        tempContainer = null;
         logger.debug('[SidePanel] image export successful:', fileName);
       } catch (error) {
         logger.error('[SidePanel] export image failed:', error);
         showToast(t('chatExport.exportFailed', { message: error.message }), 'error');
-        if (tempContainer && tempContainer.parentNode) {
-          document.body.removeChild(tempContainer);
-        }
         resetExportButton(exportBtn);
+      } finally {
+        disposeCanvas(finalCanvas);
+        if (tempContainer && tempContainer.parentNode) tempContainer.parentNode.removeChild(tempContainer);
+        if (iframe && iframe.parentNode) iframe.parentNode.removeChild(iframe);
       }
     });
   });
