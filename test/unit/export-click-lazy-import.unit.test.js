@@ -387,6 +387,8 @@ describe('源码接线（AST）：导出回调不得在任何 await 之后读事
       'chat-manager.js',
       'chat-streaming.js',
       'message-fullscreen.js',
+      // 划词浮层的按轮导出（Word / PDF / 图片 / Markdown）同样走按需 import
+      'selection-answer-popup.js',
       'workspace-panel.js',
     ]);
   });

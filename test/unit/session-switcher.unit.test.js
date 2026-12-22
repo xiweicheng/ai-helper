@@ -7,10 +7,24 @@ import { describe, test, expect, beforeAll, beforeEach, vi } from 'vitest';
 
 const switchCalls = vi.hoisted(() => []);
 const newSessionCalls = vi.hoisted(() => []);
+const duplicateCalls = vi.hoisted(() => []);
+const archiveCalls = vi.hoisted(() => []);
+const deleteCalls = vi.hoisted(() => []);
 const storageWrites = vi.hoisted(() => []);
 vi.mock('../../src/side_panel/session-manager-ui.js', () => ({
   handleSessionSwitch: vi.fn(async (id) => { switchCalls.push(id); }),
   newSession: vi.fn(async () => { newSessionCalls.push(true); }),
+  handleDuplicateSession: vi.fn(async (id) => { duplicateCalls.push(id); }),
+  archiveSessionFlow: vi.fn(async (id) => { archiveCalls.push(id); }),
+  deleteSessionFlow: vi.fn(async (session) => { deleteCalls.push(session.id); }),
+  // 时间格式化的真实实现依赖 i18n，这里只验证「条目确实拿到了 updatedAt」
+  formatSessionTime: vi.fn((iso) => (iso ? '12:00' : '')),
+}));
+
+// 目录回填：未绑定会话回落到代理默认目录
+vi.mock('../../src/shared/workdir-scope.js', () => ({
+  getProxyAgentConfig: vi.fn(async () => ({ id: 'agent-x', url: 'http://localhost', token: 't' })),
+  getAgentDefaultWorkdir: vi.fn(async () => '/Users/demo/default-workdir'),
 }));
 
 // 模拟 chrome.storage.local：持久化 MRU 会写到 sessionSwitcherMru
@@ -55,6 +69,9 @@ beforeAll(async () => {
 beforeEach(() => {
   switchCalls.length = 0;
   newSessionCalls.length = 0;
+  duplicateCalls.length = 0;
+  archiveCalls.length = 0;
+  deleteCalls.length = 0;
   storageWrites.length = 0;
   sessionStorage.clear();
 });
@@ -194,5 +211,88 @@ describe('session-switcher', () => {
     await Promise.resolve();
     expect(switchCalls).toEqual(['c5']);
     expect(overlay.classList.contains('show')).toBe(false);
+  });
+
+  test('条目悬停工具条提供复制/归档/删除，点击不触发会话切换', async () => {
+    state.sessions = [
+      { id: 'f1', title: 'F' },
+      { id: 'g1', title: 'G' },
+    ];
+    state.activeSessionId = 'f1';
+
+    const overlay = document.querySelector('.session-switcher-overlay');
+    const itemOf = (id) => overlay.querySelector(`.session-switcher-item[data-session-id="${id}"]`);
+    const actionOf = (id, index) => itemOf(id).querySelectorAll('.session-switcher-action')[index];
+
+    pressSwitch();
+    const actions = itemOf('f1').querySelectorAll('.session-switcher-action');
+    expect(actions.length).toBe(3);
+    // 文案由 session-manager-ui 注册（本测试 mock 了该模块），这里校验按钮与 i18n key 的映射
+    expect(actions[0].title).toBe('session.duplicate');
+    expect(actions[1].title).toBe('session.archive');
+    expect(actions[2].title).toBe('session.closeSession');
+
+    actionOf('f1', 0).dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
+    await Promise.resolve();
+    expect(duplicateCalls).toEqual(['f1']);
+
+    pressSwitch();
+    actionOf('g1', 1).dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
+    await Promise.resolve();
+    expect(archiveCalls).toEqual(['g1']);
+
+    pressSwitch();
+    actionOf('f1', 2).dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
+    await Promise.resolve();
+    expect(deleteCalls).toEqual(['f1']);
+
+    // 行操作一律不切换会话，且执行后浮层收起
+    expect(switchCalls).toEqual([]);
+    expect(overlay.classList.contains('show')).toBe(false);
+  });
+
+  test('右上角关闭按钮取消切换并保持当前会话', async () => {
+    state.sessions = [
+      { id: 'k1', title: 'K' },
+      { id: 'k2', title: 'K2' },
+    ];
+    state.activeSessionId = 'k1';
+
+    pressSwitch();
+    const overlay = document.querySelector('.session-switcher-overlay');
+    const closeBtn = overlay.querySelector('.session-switcher-close');
+    expect(closeBtn).toBeTruthy();
+
+    closeBtn.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
+    // 松开 Alt 也不应再确认切换
+    releaseAlt();
+    await Promise.resolve();
+    expect(overlay.classList.contains('show')).toBe(false);
+    expect(switchCalls).toEqual([]);
+  });
+
+  test('目录行统一回填：未绑定显示代理默认目录，已绑定显示绑定目录，并展示时间', async () => {
+    state.sessions = [
+      { id: 'm1', title: 'M', updatedAt: '2026-01-01T00:00:00.000Z' },
+      { id: 'm2', title: 'M2' },
+      { id: 'm3', title: 'M3', workdir: '/Users/demo/bound', workdirAgentId: 'agent-x' },
+    ];
+    state.activeSessionId = 'm1';
+
+    pressSwitch();
+    const overlay = document.querySelector('.session-switcher-overlay');
+    // 默认目录是异步取的：等一拍让回填完成
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    const metas = overlay.querySelectorAll('.session-switcher-item .session-switcher-meta');
+    expect(metas[0].textContent).toBe('/Users/demo/default-workdir');
+    expect(metas[1].textContent).toBe('/Users/demo/default-workdir');
+    expect(metas[2].textContent).toBe('/Users/demo/bound');
+
+    const times = overlay.querySelectorAll('.session-switcher-item .session-switcher-time');
+    expect(times[0].textContent).toBe('12:00');
+    expect(times[1].textContent).toBe('');
+
+    keydown({ key: 'Escape' });
   });
 });

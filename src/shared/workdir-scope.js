@@ -218,14 +218,20 @@ export async function resolveWorkdirForSession(sessionId) {
  * 冻结本轮执行目录（任务派发 / ReAct 循环入口调用）
  * 支持嵌套（主子任务共用同一 sessionId）：按引用计数，最外层才真正取值与释放。
  * @param {string|null} sessionId
+ * @param {string|null} [workdirOverride] 显式目录（如划词浮层沿用来源会话目录，
+ *   浮层用的是临时 sessionId，本身没有目录绑定）
  * @returns {Promise<string|null>} 冻结后的目录
  */
-export async function beginSessionRun(sessionId) {
+export async function beginSessionRun(sessionId, workdirOverride = null) {
   if (!sessionId) return null;
   const current = _runState.get(sessionId);
   if (current) {
     current.depth += 1;
     return current.workdir;
+  }
+  if (workdirOverride) {
+    _runState.set(sessionId, { workdir: workdirOverride, depth: 1 });
+    return workdirOverride;
   }
   const { workdir } = await resolveWorkdirForSession(sessionId);
   _runState.set(sessionId, { workdir, depth: 1 });

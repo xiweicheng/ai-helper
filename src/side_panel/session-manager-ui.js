@@ -34,6 +34,8 @@ import {
   loadArchivedSessions,
   restoreSession,
   deleteArchivedSession,
+  loadFavoriteSessions,
+  setSessionFavorite,
   trashSession,
   loadTrashedSessions,
   restoreTrashedSession,
@@ -42,8 +44,10 @@ import {
   TRASH_RETENTION_DAYS
 } from './session-manager.js';
 import { getQueuedCount, getRecent } from './queue-store.js';
+import { getSession } from '../storage/db.js';
+import { generateSessionTitle, buildConversationDigest } from './session-title-generator.js';
 import logger from '../shared/logger.js';
-import { t, registerTranslations } from '../shared/i18n.js';
+import { t, registerTranslations, getLanguage } from '../shared/i18n.js';
 
 registerTranslations('zh', {
   session: {
@@ -72,8 +76,22 @@ registerTranslations('zh', {
     daysAgo: '{count} 天前',
     archive: '归档会话',
     archiveEntry: '收纳箱',
-    archiveEntryTitle: '查看归档与回收站',
+    archiveEntryTitle: '查看收藏、归档与回收站',
     archivePanelTitle: '收纳箱',
+    favorite: '收藏会话',
+    unfavorite: '取消收藏',
+    favoriteOnlyTitle: '只看收藏的会话',
+    favoriteOnlyEmpty: '暂无收藏的会话',
+    favoriteOnlyNoMatch: '未找到匹配的收藏会话',
+    favorited: '已收藏会话「{title}」',
+    unfavorited: '已取消收藏「{title}」',
+    storageTabFavorite: '收藏',
+    favoriteSearchPlaceholder: '搜索收藏会话...',
+    favoriteEmpty: '暂无收藏会话',
+    favoriteNoMatch: '未找到匹配的收藏会话',
+    favoriteHint: '收藏只是标记，会话仍留在会话列表里',
+    favoritedAt: '收藏于 {time}',
+    moreActions: '更多操作',
     archiveSearchPlaceholder: '搜索归档会话...',
     archiveEmpty: '暂无归档会话',
     archiveNoMatch: '未找到匹配的归档会话',
@@ -142,8 +160,22 @@ registerTranslations('en', {
     daysAgo: '{count}d ago',
     archive: 'Archive session',
     archiveEntry: 'Storage',
-    archiveEntryTitle: 'View archived sessions and trash',
+    archiveEntryTitle: 'View favorites, archived sessions and trash',
     archivePanelTitle: 'Storage',
+    favorite: 'Favorite session',
+    unfavorite: 'Remove from favorites',
+    favoriteOnlyTitle: 'Show favorited sessions only',
+    favoriteOnlyEmpty: 'No favorite sessions yet',
+    favoriteOnlyNoMatch: 'No matching favorite sessions',
+    favorited: 'Session "{title}" added to favorites',
+    unfavorited: 'Session "{title}" removed from favorites',
+    storageTabFavorite: 'Favorites',
+    favoriteSearchPlaceholder: 'Search favorite sessions...',
+    favoriteEmpty: 'No favorite sessions',
+    favoriteNoMatch: 'No matching favorite sessions',
+    favoriteHint: 'Favoriting only marks a session — it stays in the session list',
+    favoritedAt: 'Favorited {time}',
+    moreActions: 'More actions',
     archiveSearchPlaceholder: 'Search archived sessions...',
     archiveEmpty: 'No archived sessions',
     archiveNoMatch: 'No archived sessions found',
@@ -199,6 +231,12 @@ let dragState = {
   sourceType: null, // 'tab' | 'dropdown'
 };
 
+/**
+ * 「只看收藏」过滤开关：左栏与全屏列表共用同一状态。
+ * 两处是同一批会话的两个视图，共用一份状态才不会出现"左栏开着过滤、列表却是全量"。
+ */
+let favoriteOnlyFilter = false;
+
 // ==================== 时间分组折叠状态 ====================
 const STORAGE_GROUP_COLLAPSED = 'sessionGroupCollapsed';
 let collapsedGroups = new Set();
@@ -243,7 +281,7 @@ function getVisibleSessions(sessions, grouped) {
  * 将会话 updatedAt 格式化为友好的时间标签
  * 今天 → "HH:mm"（不加「今天」二字，默认就是今天），昨天 → "昨天 HH:mm"（分组模式下只显示时间），7天内 → "X天前"，更早 → 日期
  */
-function formatSessionTime(isoString, { grouped = false } = {}) {
+export function formatSessionTime(isoString, { grouped = false } = {}) {
   if (!isoString) return '';
   const date = new Date(isoString);
   const now = new Date();
@@ -648,7 +686,11 @@ async function openDropdown() {
   state.sessions = sessionsData.list;
   state.activeSessionId = sessionsData.activeSessionId;
 
-  dropdownState.filteredSessions = sortByUpdatedAt([...sessionsData.list]);
+  // 「只看收藏」是跨视图的持久开关：打开面板时也要按它过滤，否则列表会闪回全量
+  const baseSessions = favoriteOnlyFilter
+    ? sessionsData.list.filter((s) => !!s.favoritedAt)
+    : sessionsData.list;
+  dropdownState.filteredSessions = sortByUpdatedAt([...baseSessions]);
   dropdownState.highlightIndex = -1;
   dropdownState.visible = true;
 
@@ -709,6 +751,8 @@ async function openDropdown() {
 function closeDropdown() {
   const moreBtn = document.getElementById('sessionTabsMore');
   const dropdown = document.getElementById('sessionDropdown');
+  // 行内「更多」菜单挂在 body 上，面板收起时不会跟着消失，必须显式收起
+  closeSessionRowMenu();
   if (dropdown) {
     dropdown.classList.remove('show');
   }
@@ -739,13 +783,24 @@ function updateSearchClearVisibility() {
 }
 
 function renderDropdownList() {
+  const keyword = document.getElementById('sessionDropdownSearch')?.value || '';
   renderSessionListView({
     listEl: document.getElementById('sessionDropdownList'),
     filteredSessions: dropdownState.filteredSessions,
     highlightIndex: dropdownState.highlightIndex,
     onSelect: (sessionId) => handleDropdownSelectSession(sessionId),
-    ignoreCollapsed: !!(document.getElementById('sessionDropdownSearch')?.value || '').trim(),
+    ignoreCollapsed: !!keyword.trim(),
+    emptyText: emptyListText(keyword),
   });
+}
+
+/**
+ * 空列表文案：收藏过滤下没有结果时要说清"是没收藏"还是"收藏里没匹配上"，
+ * 否则用户会误以为搜索坏了。
+ */
+function emptyListText(keyword = '') {
+  if (!favoriteOnlyFilter) return '';
+  return keyword.trim() ? t('session.favoriteOnlyNoMatch') : t('session.favoriteOnlyEmpty');
 }
 
 /** 时间分组标题：折叠开关 + 分组名与数量 + 分组批量关闭 */
@@ -784,16 +839,19 @@ function createGroupHeader(groupKey, groupLabel, count, { ignoreCollapsed = fals
  * @param {boolean} [options.grouped=true] - 是否渲染「今天/昨天」时间分组标题（含折叠与分组批量关闭）
  * @param {boolean} [options.draggable=false] - 是否允许拖拽调整顺序（仅左栏的「手动排序」模式）
  * @param {boolean} [options.ignoreCollapsed=false] - 搜索时忽略折叠态，直接展示匹配项
+ * @param {string} [options.emptyText=''] - 空列表文案（收藏过滤态与普通搜索的空态语义不同）
  */
-function renderSessionListView({ listEl, filteredSessions, highlightIndex, onSelect, grouped = true, draggable = false, ignoreCollapsed = false }) {
+function renderSessionListView({ listEl, filteredSessions, highlightIndex, onSelect, grouped = true, draggable = false, ignoreCollapsed = false, emptyText = '' }) {
   if (!listEl) return;
 
+  // 列表重绘会丢弃菜单所依附的行：先收起行内「更多」菜单，避免浮空菜单指向已不存在的行
+  closeSessionRowMenu();
   listEl.innerHTML = '';
 
   if (filteredSessions.length === 0) {
     const emptyEl = document.createElement('div');
     emptyEl.className = 'session-dropdown-empty';
-    emptyEl.textContent = t('session.noMatch');
+    emptyEl.textContent = emptyText || t('session.noMatch');
     listEl.appendChild(emptyEl);
     return;
   }
@@ -898,8 +956,9 @@ async function handleSidebarDrop(draggedId, targetId) {
 }
 
 /**
- * 会话列表行：图标 + 标题 + 状态徽标 + 时间 + 行操作（重命名/复制/归档/关闭）。
+ * 会话列表行：图标 + 标题 + 状态徽标 + 时间 + 行操作（收藏/更多/关闭）。
  * 点选整行的行为由 onSelect 决定：全屏列表切走并关闭自身，左栏切走但常驻不收起。
+ * 重命名 / 分叉 / 归档收进「更多」菜单：行内按钮只留 3 个，窄栏下不挤占标题。
  * 行操作后的刷新：数据变化最终都会走 renderSessionTabs → refreshSidebarView 同步左栏，
  * 这里顺带刷新全屏列表的过滤态即可（面板隐藏时调用无副作用）。
  */
@@ -950,6 +1009,15 @@ function createSessionListItem(session, { index, highlightIndex, onSelect, group
     queueDot.title = t('queue.badgeTitle', { count: queuedCount });
     iconSpan.appendChild(queueDot);
   }
+  // 已收藏标记：叠在图标槽右下角的迷你星标（绝对定位，不占布局）。
+  // 曾经放在标题与时间之间，会让收藏行的时间列整体左移一个图标位，列表看着参差不齐。
+  if (session.favoritedAt) {
+    const favMark = document.createElement('span');
+    favMark.className = 'session-dropdown-item-fav';
+    favMark.title = t('session.favoritedAt', { time: formatSessionTime(session.favoritedAt) });
+    favMark.innerHTML = favoriteStarSvg(true, 9);
+    iconSpan.appendChild(favMark);
+  }
   item.appendChild(iconSpan);
 
   // 标题
@@ -973,51 +1041,36 @@ function createSessionListItem(session, { index, highlightIndex, onSelect, group
   timeSpan.textContent = formatSessionTime(session.updatedAt, { grouped });
   item.appendChild(timeSpan);
 
-  // 操作按钮容器（重命名 + 分叉 + 归档 + 关闭）
+  // 操作按钮容器：收藏 + 更多 + 关闭。
+  // 重命名 / 分叉 / 归档收进「更多」菜单 —— 行内按钮控制在 3 个，
+  // 窄栏（200px）下才不会把标题挤成一小截。
   const actionsWrapper = document.createElement('span');
   actionsWrapper.className = 'session-dropdown-item-actions';
 
-  // 重命名按钮
-  const renameBtn = document.createElement('span');
-  renameBtn.className = 'session-dropdown-item-rename';
-  renameBtn.title = t('session.rename');
-  renameBtn.innerHTML = `<svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/><path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"/></svg>`;
-  renameBtn.addEventListener('click', (e) => {
+  // 收藏 / 取消收藏
+  const isFavorited = !!session.favoritedAt;
+  const favoriteBtn = document.createElement('span');
+  favoriteBtn.className = 'session-dropdown-item-favorite' + (isFavorited ? ' active' : '');
+  favoriteBtn.title = isFavorited ? t('session.unfavorite') : t('session.favorite');
+  favoriteBtn.innerHTML = favoriteStarSvg(isFavorited);
+  favoriteBtn.addEventListener('click', async (e) => {
     e.stopPropagation();
     e.preventDefault();
-    showRenameModal(session);
+    await toggleFavoriteFlow(session);
   });
-  actionsWrapper.appendChild(renameBtn);
+  actionsWrapper.appendChild(favoriteBtn);
 
-  // 会话分叉按钮
-  const duplicateBtn = document.createElement('span');
-  duplicateBtn.className = 'session-dropdown-item-duplicate';
-  duplicateBtn.title = t('session.duplicate');
-  duplicateBtn.innerHTML = `<svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="6" cy="6" r="2.5"/><circle cx="6" cy="18" r="2.5"/><circle cx="18" cy="6" r="2.5"/><path d="M6 8.5v7"/><path d="M18 8.5c0 4-6 3.5-6 3.5"/></svg>`;
-  duplicateBtn.addEventListener('click', async (e) => {
+  // 更多：低频操作收进菜单（重命名 / 分叉 / 归档）
+  const moreBtn = document.createElement('span');
+  moreBtn.className = 'session-dropdown-item-more';
+  moreBtn.title = t('session.moreActions');
+  moreBtn.innerHTML = '<svg viewBox="0 0 24 24" width="12" height="12" fill="currentColor"><circle cx="12" cy="5" r="1.7"/><circle cx="12" cy="12" r="1.7"/><circle cx="12" cy="19" r="1.7"/></svg>';
+  moreBtn.addEventListener('click', (e) => {
     e.stopPropagation();
     e.preventDefault();
-    await handleDuplicateSession(session.id);
-    // 刷新列表
-    const sessionsData = await loadSessions({ withActiveHistory: false });
-    state.sessions = sessionsData.list;
-    state.activeSessionId = sessionsData.activeSessionId;
-    filterDropdownSessions(document.getElementById('sessionDropdownSearch')?.value || '');
+    toggleSessionRowMenu(moreBtn, () => sessionRowMenuItems(session));
   });
-  actionsWrapper.appendChild(duplicateBtn);
-
-  // 归档按钮（移出视野、随时可恢复；执行中/排队中的会话会被拦下并提示）
-  const archiveBtn = document.createElement('span');
-  archiveBtn.className = 'session-dropdown-item-archive';
-  archiveBtn.title = t('session.archive');
-  archiveBtn.innerHTML = `<svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 8v13H3V8"/><rect x="1" y="3" width="22" height="5"/><line x1="10" y1="12" x2="14" y2="12"/></svg>`;
-  archiveBtn.addEventListener('click', async (e) => {
-    e.stopPropagation();
-    e.preventDefault();
-    await archiveSessionFlow(session.id);
-    filterDropdownSessions(document.getElementById('sessionDropdownSearch')?.value || '');
-  });
-  actionsWrapper.appendChild(archiveBtn);
+  actionsWrapper.appendChild(moreBtn);
 
   // 关闭按钮
   const closeBtn = document.createElement('span');
@@ -1042,14 +1095,195 @@ function createSessionListItem(session, { index, highlightIndex, onSelect, group
   return item;
 }
 
+// ==================== 收藏与行内「更多」菜单 ====================
+
+/**
+ * 星标图标：filled=true 为已收藏（实心）
+ * @param {boolean} filled
+ * @param {number} [size=12] 图标边长（行内按钮 12，菜单项 14）
+ */
+function favoriteStarSvg(filled, size = 12) {
+  return `<svg viewBox="0 0 24 24" width="${size}" height="${size}" fill="${filled ? 'currentColor' : 'none'}" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>`;
+}
+
+/** 行内「更多」菜单的图标（与右键菜单同一套） */
+const ROW_MENU_ICONS = {
+  rename: '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/><path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"/></svg>',
+  duplicate: '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="6" cy="6" r="2.5"/><circle cx="6" cy="18" r="2.5"/><circle cx="18" cy="6" r="2.5"/><path d="M6 8.5v7"/><path d="M18 8.5c0 4-6 3.5-6 3.5"/></svg>',
+  archive: '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 8v13H3V8"/><rect x="1" y="3" width="22" height="5"/><line x1="10" y1="12" x2="14" y2="12"/></svg>',
+  delete: '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg>',
+};
+
+/** 收藏状态变化后刷新两个会话列表（各自保留搜索词与收藏过滤态） */
+function refreshSessionLists() {
+  filterDropdownSessions(document.getElementById('sessionDropdownSearch')?.value || '');
+  filterSidebarSessions(document.getElementById('sessionSidebarSearch')?.value || '');
+}
+
+/**
+ * 开关「只看收藏」过滤。
+ * 两个视图共用一份状态，两个开关按钮的选中态同步刷新。
+ * @param {boolean} enabled
+ */
+function setFavoriteOnlyFilter(enabled) {
+  favoriteOnlyFilter = !!enabled;
+  document.querySelectorAll('.session-dropdown-search-fav').forEach((btn) => {
+    btn.classList.toggle('active', favoriteOnlyFilter);
+    btn.setAttribute('aria-pressed', favoriteOnlyFilter ? 'true' : 'false');
+    btn.title = t('session.favoriteOnlyTitle');
+  });
+  refreshSessionLists();
+}
+
+/**
+ * 收藏 / 取消收藏（会话列表行按钮与收藏 Tab 共用）。
+ * 只改标记位：会话仍留在会话列表原位置，不重排、不移动。
+ * @param {Object} session 行对应的会话（摘要即可）
+ * @param {{favorited?: boolean}} [options] 省略时按当前状态取反
+ */
+export async function toggleFavoriteFlow(session, { favorited } = {}) {
+  const sessionId = session?.id;
+  if (!sessionId) return;
+  const next = favorited === undefined ? !session.favoritedAt : !!favorited;
+  const ok = await setSessionFavorite(sessionId, next);
+  if (!ok) {
+    showToast(t('session.operationFailed', { message: 'favorite' }), 'error');
+    return;
+  }
+  // 就地同步内存态：两个列表都读同一份 state.sessions，不必回库重读
+  const target = (state.sessions || []).find((s) => s.id === sessionId);
+  if (target) {
+    if (next) target.favoritedAt = new Date().toISOString();
+    else delete target.favoritedAt;
+  }
+  const title = session.title || target?.title || t('session.newSession');
+  refreshSessionLists();
+  document.dispatchEvent(new CustomEvent('session-favorite-changed', { detail: { sessionId, favorited: next } }));
+  showToast(
+    next ? t('session.favorited', { title }) : t('session.unfavorited', { title }),
+    'info'
+  );
+}
+
+/** 会话列表行「更多」菜单项：重命名 / 分叉 / 归档 */
+function sessionRowMenuItems(session) {
+  return [
+    {
+      label: t('session.rename'),
+      icon: ROW_MENU_ICONS.rename,
+      run: () => showRenameModal(session),
+    },
+    {
+      label: t('session.duplicate'),
+      icon: ROW_MENU_ICONS.duplicate,
+      run: async () => {
+        await handleDuplicateSession(session.id);
+        const sessionsData = await loadSessions({ withActiveHistory: false });
+        state.sessions = sessionsData.list;
+        state.activeSessionId = sessionsData.activeSessionId;
+        refreshSessionLists();
+      },
+    },
+    {
+      label: t('session.archive'),
+      icon: ROW_MENU_ICONS.archive,
+      className: 'session-row-menu-archive',
+      run: async () => {
+        await archiveSessionFlow(session.id);
+        refreshSessionLists();
+      },
+    },
+  ];
+}
+
+/** 当前打开的行内「更多」菜单（同一时刻只允许一个） */
+let rowMenuEl = null;
+let rowMenuAnchor = null;
+let rowMenuDetach = null;
+
+/** 收起行内「更多」菜单（可重复调用） */
+function closeSessionRowMenu() {
+  if (rowMenuDetach) {
+    rowMenuDetach();
+    rowMenuDetach = null;
+  }
+  if (rowMenuEl) {
+    rowMenuEl.remove();
+    rowMenuEl = null;
+  }
+  if (rowMenuAnchor) {
+    rowMenuAnchor.classList.remove('menu-open');
+    rowMenuAnchor = null;
+  }
+}
+
+/**
+ * 展开 / 收起会话行的「更多」菜单。
+ * 菜单挂在 body 上（列表容器有 overflow 裁切），右缘对齐触发按钮；
+ * 底部空间不足时向上翻，避免在小面板里被截断。
+ * @param {HTMLElement} anchor 触发按钮
+ * @param {() => Array<{label: string, icon?: string, className?: string, danger?: boolean, run: Function}>} buildItems
+ */
+function toggleSessionRowMenu(anchor, buildItems) {
+  if (rowMenuEl && rowMenuAnchor === anchor) {
+    closeSessionRowMenu();
+    return;
+  }
+  closeSessionRowMenu();
+
+  const menu = document.createElement('div');
+  menu.className = 'session-context-menu session-row-menu';
+  buildItems().forEach(({ label, icon = '', className = '', danger = false, run }) => {
+    const item = createMenuItem(label, icon, async () => {
+      closeSessionRowMenu();
+      await run();
+    }, [className, danger ? 'danger' : ''].filter(Boolean).join(' '));
+    menu.appendChild(item);
+  });
+  document.body.appendChild(menu);
+
+  const rect = anchor.getBoundingClientRect();
+  const menuRect = menu.getBoundingClientRect();
+  const left = Math.max(8, Math.min(rect.right - menuRect.width, window.innerWidth - menuRect.width - 8));
+  const below = rect.bottom + 4;
+  const flipUp = below + menuRect.height > window.innerHeight - 8 && rect.top - menuRect.height - 4 > 8;
+  menu.style.left = `${left}px`;
+  menu.style.top = `${flipUp ? rect.top - menuRect.height - 4 : below}px`;
+
+  anchor.classList.add('menu-open');
+  rowMenuEl = menu;
+  rowMenuAnchor = anchor;
+
+  const onDocClick = (e) => {
+    if (!menu.contains(e.target)) closeSessionRowMenu();
+  };
+  const onKeydown = (e) => {
+    if (e.key === 'Escape') closeSessionRowMenu();
+  };
+  // 捕获阶段监听，且延到本次点击之后再挂：否则打开菜单的这次点击会立刻把它关掉
+  setTimeout(() => {
+    if (!rowMenuEl) return;
+    document.addEventListener('click', onDocClick, true);
+    document.addEventListener('keydown', onKeydown, true);
+  }, 0);
+  rowMenuDetach = () => {
+    document.removeEventListener('click', onDocClick, true);
+    document.removeEventListener('keydown', onKeydown, true);
+  };
+}
+
 function filterDropdownSessions(searchText) {
   const allSessions = state.sessions || [];
+  // 收藏过滤先于关键词：两者是叠加关系，不是二选一
+  const base = favoriteOnlyFilter
+    ? allSessions.filter((s) => !!s.favoritedAt)
+    : allSessions;
   let filtered;
   if (!searchText.trim()) {
-    filtered = [...allSessions];
+    filtered = [...base];
   } else {
     const lower = searchText.trim().toLowerCase();
-    filtered = allSessions.filter(s =>
+    filtered = base.filter(s =>
       (s.title || t('session.newSession')).toLowerCase().includes(lower)
     );
   }
@@ -1128,6 +1362,23 @@ async function handleDropdownCloseSession(sessionId) {
   filterDropdownSessions(document.getElementById('sessionDropdownSearch')?.value || '');
 }
 
+/**
+ * 删除会话（会话切换浮层的行操作入口）
+ * 与标签栏关闭按钮同一套语义：空会话无回收价值直接物理删除，有内容进回收站并二次确认
+ * @param {{id: string, title?: string, messageCount?: number}|null} session
+ */
+export async function deleteSessionFlow(session) {
+  if (!session?.id) return;
+  if (isSessionEmpty(session)) {
+    notifyDroppedJobs(await deleteSessionCountingJobs(session.id));
+    await reloadAfterDelete();
+    return;
+  }
+  showDeleteModal(session, async () => {
+    await reloadAfterDelete();
+  });
+}
+
 async function handleCloseAllSessions() {
   const sessions = state.sessions || [];
   if (sessions.length === 0) return;
@@ -1190,6 +1441,17 @@ function bindDropdownEvents() {
     newCloseAll.addEventListener('click', async (e) => {
       e.stopPropagation();
       await handleCloseAllSessions();
+    });
+  }
+
+  // 「只看收藏」开关：与左栏那个共用一份状态
+  const favBtn = document.getElementById('sessionDropdownSearchFav');
+  if (favBtn) {
+    const newFavBtn = favBtn.cloneNode(true);
+    favBtn.parentNode.replaceChild(newFavBtn, favBtn);
+    newFavBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      setFavoriteOnlyFilter(!favoriteOnlyFilter);
     });
   }
 
@@ -1385,9 +1647,10 @@ function toggleSidebarOrOverlay() {
 function renderSidebarList() {
   const listEl = document.getElementById('sessionSidebarList');
   const isRecent = sidebarState.sortMode === SIDEBAR_SORT_RECENT;
+  const keyword = document.getElementById('sessionSidebarSearch')?.value || '';
   // 搜索中不开放拖拽：列表只是全量的子集，落点顺序与真实 order 对不上，
-  // 拖赢的结果会让另一批会话位置莫名变化，所以宁可先禁用
-  const hasSearch = !!(document.getElementById('sessionSidebarSearch')?.value || '').trim();
+  // 拖赢的结果会让另一批会话位置莫名变化，所以宁可先禁用（只看收藏同理）
+  const hasSearch = !!keyword.trim() || favoriteOnlyFilter;
   renderSessionListView({
     listEl,
     filteredSessions: sidebarState.filteredSessions,
@@ -1395,7 +1658,8 @@ function renderSidebarList() {
     onSelect: (sessionId) => handleSidebarSelectSession(sessionId),
     grouped: isRecent,
     draggable: !isRecent && !hasSearch,
-    ignoreCollapsed: hasSearch,
+    ignoreCollapsed: !!keyword.trim(),
+    emptyText: emptyListText(keyword),
   });
   // 激活会话联动：激活项变化时滚动进可视区（block:'nearest'，已在可视区则不跳动）；
   // 仅变化时滚一次，用户手动滚动浏览期间不会被标题刷新等重渲染拽回去
@@ -1408,12 +1672,16 @@ function renderSidebarList() {
 
 function filterSidebarSessions(searchText) {
   const allSessions = state.sessions || [];
+  // 收藏过滤与关键词叠加；过滤结果参与拖拽禁用判断
+  const base = favoriteOnlyFilter
+    ? allSessions.filter((s) => !!s.favoritedAt)
+    : allSessions;
   let filtered;
   if (!searchText.trim()) {
-    filtered = [...allSessions];
+    filtered = [...base];
   } else {
     const lower = searchText.trim().toLowerCase();
-    filtered = allSessions.filter(s =>
+    filtered = base.filter(s =>
       (s.title || t('session.newSession')).toLowerCase().includes(lower)
     );
   }
@@ -1629,6 +1897,10 @@ async function initSessionSidebar() {
 
   const searchInput = document.getElementById('sessionSidebarSearch');
   const clearBtn = document.getElementById('sessionSidebarSearchClear');
+  const favBtn = document.getElementById('sessionSidebarSearchFav');
+  if (favBtn) {
+    favBtn.addEventListener('click', () => setFavoriteOnlyFilter(!favoriteOnlyFilter));
+  }
   if (searchInput) {
     searchInput.addEventListener('input', () => {
       updateSidebarSearchClear();
@@ -1897,18 +2169,21 @@ function showCustomConfirm(message, title) {
   });
 }
 
-// ==================== 收纳箱（归档区 + 回收站） ====================
+// ==================== 收纳箱（收藏 + 归档区 + 回收站） ====================
 //
-// 归档 = 打 archivedAt，永久保留、随时恢复；回收站 = 打 deletedAt，保留 30 天后自动清理。
-// 两者都是“移出视野”的会话，共用一个面板的两个 Tab，避免底部入口越堆越多。
+// 收藏 = 打 favoritedAt（会话仍留在列表里）；归档 = 打 archivedAt，永久保留、随时恢复；
+// 回收站 = 打 deletedAt，保留 30 天后自动清理。
+// 三者都是「会话的一个集合视图」，共用一个面板的 Tab，避免底部入口越堆越多。
 
-/** 当前 Tab：'archive' | 'trash' */
+/** 当前 Tab：'favorite' | 'archive' | 'trash' */
 let storageTab = 'archive';
 /** 归档面板列表缓存（仅用于计数徽标与测试断言） */
 let archivedListCache = [];
 /** 回收站列表缓存 */
 let trashedListCache = [];
-/** 收纳箱搜索词（两个 Tab 共用输入框） */
+/** 收藏列表缓存 */
+let favoriteListCache = [];
+/** 收纳箱搜索词（各 Tab 共用输入框） */
 let archiveSearchText = '';
 /** 收纳箱面板与入口是否已绑事件（renderSessionTabs 反复调用，只能绑一次） */
 let archivePanelInited = false;
@@ -1918,7 +2193,7 @@ let archivePanelInited = false;
  * 当前会话被归档后必须切走 —— 标签栏与会话列表都已过滤归档会话，
  * 停在归档会话上等于把用户困在一个列表里看不见的会话上。
  */
-async function archiveSessionFlow(sessionId) {
+export async function archiveSessionFlow(sessionId) {
   if (!sessionId) return;
   const check = isSessionArchivable(sessionId);
   if (!check.ok) {
@@ -2008,28 +2283,31 @@ async function openArchivePanel() {
   closeDropdown();
 }
 
-/** 切换「归档 / 回收站」Tab，并同步搜索框占位、空态与底部提示 */
+/** 切换「收藏 / 归档 / 回收站」Tab，并同步搜索框占位、空态与底部提示 */
 function setStorageTab(tab) {
-  storageTab = tab === 'trash' ? 'trash' : 'archive';
+  storageTab = tab === 'trash' ? 'trash' : (tab === 'favorite' ? 'favorite' : 'archive');
   const isTrash = storageTab === 'trash';
+  const isFavorite = storageTab === 'favorite';
 
+  const favoriteTabBtn = document.getElementById('sessionStorageTabFavorite');
   const archiveTabBtn = document.getElementById('sessionStorageTabArchive');
   const trashTabBtn = document.getElementById('sessionStorageTabTrash');
-  if (archiveTabBtn) archiveTabBtn.classList.toggle('active', !isTrash);
+  if (favoriteTabBtn) favoriteTabBtn.classList.toggle('active', isFavorite);
+  if (archiveTabBtn) archiveTabBtn.classList.toggle('active', !isFavorite && !isTrash);
   if (trashTabBtn) trashTabBtn.classList.toggle('active', isTrash);
 
   const searchInput = document.getElementById('sessionArchiveSearch');
   if (searchInput) {
     searchInput.placeholder = isTrash
       ? t('session.trashSearchPlaceholder')
-      : t('session.archiveSearchPlaceholder');
+      : (isFavorite ? t('session.favoriteSearchPlaceholder') : t('session.archiveSearchPlaceholder'));
   }
 
   const hintEl = document.getElementById('sessionStorageHint');
   if (hintEl) {
     hintEl.textContent = isTrash
       ? t('session.trashHint', { days: TRASH_RETENTION_DAYS })
-      : t('session.archiveHint');
+      : (isFavorite ? t('session.favoriteHint') : t('session.archiveHint'));
   }
 
   const clearBtn = document.getElementById('sessionTrashClearBtn');
@@ -2037,6 +2315,7 @@ function setStorageTab(tab) {
 }
 
 function closeArchivePanel() {
+  closeSessionRowMenu();
   const panel = document.getElementById('sessionArchivePanel');
   if (panel) panel.classList.remove('show');
 }
@@ -2046,15 +2325,120 @@ function updateArchiveSearchClear() {
   if (clearBtn) clearBtn.style.display = archiveSearchText ? 'flex' : 'none';
 }
 
-/** 按当前 Tab 渲染收纳箱列表（输入框搜索两个 Tab 共用） */
+/** 按当前 Tab 渲染收纳箱列表（输入框搜索各 Tab 共用） */
 async function renderArchiveList() {
+  const favoriteListEl = document.getElementById('sessionFavoritesList');
   const archiveListEl = document.getElementById('sessionArchiveList');
   const trashListEl = document.getElementById('sessionTrashList');
   const isTrash = storageTab === 'trash';
-  if (archiveListEl) archiveListEl.style.display = isTrash ? 'none' : '';
+  const isFavorite = storageTab === 'favorite';
+  if (favoriteListEl) favoriteListEl.style.display = isFavorite ? '' : 'none';
+  if (archiveListEl) archiveListEl.style.display = (!isFavorite && !isTrash) ? '' : 'none';
   if (trashListEl) trashListEl.style.display = isTrash ? '' : 'none';
   if (isTrash) return renderTrashList();
+  if (isFavorite) return renderFavoriteList();
   return renderArchivedList();
+}
+
+/**
+ * 渲染收藏列表（按收藏时间倒序，平铺不分组）。
+ * 收藏的会话仍在会话列表里，这里只是同一批会话的另一个入口。
+ */
+async function renderFavoriteList() {
+  const listEl = document.getElementById('sessionFavoritesList');
+  if (!listEl) return;
+  const all = await loadFavoriteSessions();
+  favoriteListCache = all;
+
+  const keyword = archiveSearchText.trim().toLowerCase();
+  const filtered = keyword
+    ? all.filter((s) => (s.title || '').toLowerCase().includes(keyword))
+    : all;
+
+  listEl.innerHTML = '';
+
+  if (filtered.length === 0) {
+    const emptyEl = document.createElement('div');
+    emptyEl.className = 'session-dropdown-empty';
+    emptyEl.textContent = keyword ? t('session.favoriteNoMatch') : t('session.favoriteEmpty');
+    listEl.appendChild(emptyEl);
+    return;
+  }
+
+  filtered.forEach((session) => listEl.appendChild(createFavoriteItem(session)));
+}
+
+/** 收藏行：点行 = 进入会话；右侧两个按钮 = 取消收藏 / 更多（归档、删除） */
+function createFavoriteItem(session) {
+  const item = document.createElement('div');
+  item.className = 'session-dropdown-item session-archive-item';
+  item.dataset.sessionId = session.id;
+  item.title = session.title || t('session.newSession');
+
+  const iconSpan = document.createElement('span');
+  iconSpan.className = 'session-dropdown-item-icon session-favorite-item-icon';
+  iconSpan.innerHTML = favoriteStarSvg(true);
+  item.appendChild(iconSpan);
+
+  const titleSpan = document.createElement('span');
+  titleSpan.className = 'session-dropdown-item-title';
+  titleSpan.textContent = session.title || t('session.newSession');
+  item.appendChild(titleSpan);
+
+  const timeSpan = document.createElement('span');
+  timeSpan.className = 'session-dropdown-item-time';
+  timeSpan.textContent = t('session.favoritedAt', { time: formatSessionTime(session.favoritedAt) });
+  item.appendChild(timeSpan);
+
+  const actionsWrapper = document.createElement('span');
+  actionsWrapper.className = 'session-dropdown-item-actions';
+
+  const unfavoriteBtn = document.createElement('span');
+  unfavoriteBtn.className = 'session-dropdown-item-unfavorite';
+  unfavoriteBtn.title = t('session.unfavorite');
+  unfavoriteBtn.innerHTML = favoriteStarSvg(true);
+  unfavoriteBtn.addEventListener('click', async (e) => {
+    e.stopPropagation();
+    await toggleFavoriteFlow(session, { favorited: false });
+  });
+  actionsWrapper.appendChild(unfavoriteBtn);
+
+  // 与主列表一致：低频操作（归档 / 删除）收进「更多」菜单
+  const moreBtn = document.createElement('span');
+  moreBtn.className = 'session-dropdown-item-more';
+  moreBtn.title = t('session.moreActions');
+  moreBtn.innerHTML = '<svg viewBox="0 0 24 24" width="12" height="12" fill="currentColor"><circle cx="12" cy="5" r="1.7"/><circle cx="12" cy="12" r="1.7"/><circle cx="12" cy="19" r="1.7"/></svg>';
+  moreBtn.addEventListener('click', (e) => {
+    e.stopPropagation();
+    toggleSessionRowMenu(moreBtn, () => favoriteRowMenuItems(session));
+  });
+  actionsWrapper.appendChild(moreBtn);
+
+  item.appendChild(actionsWrapper);
+
+  item.addEventListener('click', async () => {
+    closeArchivePanel();
+    if (session.id === state.activeSessionId) return;
+    await handleSessionSwitch(session.id);
+  });
+  return item;
+}
+
+/** 收藏 Tab 行「更多」菜单项：归档 / 移入回收站 */
+function favoriteRowMenuItems(session) {
+  return [
+    {
+      label: t('session.archive'),
+      icon: ROW_MENU_ICONS.archive,
+      run: () => archiveSessionFlow(session.id),
+    },
+    {
+      label: t('session.closeSession'),
+      icon: ROW_MENU_ICONS.delete,
+      danger: true,
+      run: () => deleteSessionFlow(session),
+    },
+  ];
 }
 
 /** 渲染归档列表（按归档时间分组，复用会话列表的时间分组键） */
@@ -2374,9 +2758,21 @@ function initArchivePanel() {
   const closeBtn = document.getElementById('sessionArchiveCloseBtn');
   if (closeBtn) closeBtn.addEventListener('click', () => closeArchivePanel());
 
-  // 「归档 / 回收站」两个 Tab
+  // 「收藏 / 归档 / 回收站」三个 Tab
+  const favoriteTabBtn = document.getElementById('sessionStorageTabFavorite');
   const archiveTabBtn = document.getElementById('sessionStorageTabArchive');
   const trashTabBtn = document.getElementById('sessionStorageTabTrash');
+  if (favoriteTabBtn) {
+    favoriteTabBtn.addEventListener('click', () => {
+      if (storageTab === 'favorite') return;
+      archiveSearchText = '';
+      const input = document.getElementById('sessionArchiveSearch');
+      if (input) input.value = '';
+      updateArchiveSearchClear();
+      setStorageTab('favorite');
+      void renderArchiveList();
+    });
+  }
   if (archiveTabBtn) {
     archiveTabBtn.addEventListener('click', () => {
       if (storageTab === 'archive') return;
@@ -2443,6 +2839,10 @@ function initArchivePanel() {
   });
   document.addEventListener('session-restored', () => {
     if (panel.classList.contains('show')) void renderArchiveList();
+  });
+  // 收藏状态在别处变化（会话列表行按钮）时，收藏 Tab 开着就同步刷新
+  document.addEventListener('session-favorite-changed', () => {
+    if (panel.classList.contains('show') && storageTab === 'favorite') void renderArchiveList();
   });
 }
 
@@ -2653,12 +3053,16 @@ function bindWheelScroll(el) {
 
 // ==================== 自定义弹窗 ====================
 
+/** AI 生成会话标题的单次超时：慢网关下也不能让弹窗一直转圈 */
+const AI_TITLE_TIMEOUT_MS = 20000;
+
 /**
  * 显示会话重命名弹窗
  */
 function showRenameModal(session) {
   const modal = document.getElementById('sessionRenameModal');
   const input = document.getElementById('sessionRenameInput');
+  const aiBtn = document.getElementById('sessionRenameAiBtn');
   const confirmBtn = document.getElementById('sessionRenameConfirmBtn');
   const cancelBtn = document.getElementById('sessionRenameCancelBtn');
   const closeBtn = document.getElementById('sessionRenameCloseBtn');
@@ -2667,11 +3071,90 @@ function showRenameModal(session) {
 
   input.value = session.title;
 
+  // AI 生成标题：每次点击都重新请求，不满意可反复点
+  let aiAbort = null;
+  let aiToken = 0;
+  const stopAi = () => {
+    aiToken += 1;
+    if (aiAbort) {
+      try { aiAbort.abort(); } catch { /* 已结束 */ }
+      aiAbort = null;
+    }
+    if (aiBtn) {
+      aiBtn.classList.remove('loading');
+      aiBtn.disabled = false;
+    }
+  };
+
+  const onGenerateTitle = async () => {
+    if (!aiBtn || aiBtn.classList.contains('loading')) return;
+    const token = ++aiToken;
+    const controller = new AbortController();
+    aiAbort = controller;
+    aiBtn.classList.add('loading');
+    aiBtn.disabled = true;
+    const timeoutId = setTimeout(() => {
+      try { controller.abort(); } catch { /* 已结束 */ }
+    }, AI_TITLE_TIMEOUT_MS);
+
+    try {
+      // 当前会话直接读内存历史，其它会话读库（列表摘要里没有消息）
+      const record = session.id === state.activeSessionId
+        ? { messageHistory: state.messageHistory, model: state.currentModel }
+        : await getSession(session.id);
+      const history = record?.messageHistory || [];
+      const digest = buildConversationDigest(history);
+      if (!digest) {
+        showToast(t('session.aiTitleEmpty'), 'info');
+        return;
+      }
+      // 跟随最后一轮用户消息实际使用的模型/厂商，与该会话的对话保持一致
+      let usedModel = '';
+      let usedProviderId = '';
+      for (let i = history.length - 1; i >= 0; i--) {
+        const entry = history[i];
+        if (entry?.role !== 'user') continue;
+        usedModel = entry.usedModel || '';
+        usedProviderId = entry.usedProviderId || '';
+        break;
+      }
+      const title = await generateSessionTitle({
+        digest,
+        // 已经生成过一次时，避免再给一个一模一样的建议
+        avoid: input.value.trim(),
+        // 标题跟随界面语言：中文界面出中文标题，英文界面出英文标题
+        language: getLanguage(),
+        model: usedModel || record?.model || state.currentModel,
+        providerProfileId: usedProviderId,
+        signal: controller.signal,
+      });
+      if (token !== aiToken) return;
+      if (!title) {
+        showToast(t('session.aiTitleFailed'), 'error');
+        return;
+      }
+      input.value = title;
+      input.focus();
+    } catch (err) {
+      logger.debug('[SessionUI] generate title failed:', err?.message || err);
+      if (token === aiToken) showToast(t('session.aiTitleFailed'), 'error');
+    } finally {
+      clearTimeout(timeoutId);
+      if (aiAbort === controller) aiAbort = null;
+      if (token === aiToken && aiBtn) {
+        aiBtn.classList.remove('loading');
+        aiBtn.disabled = false;
+      }
+    }
+  };
+
   const cleanup = () => {
     modal.classList.remove('show');
+    stopAi();
     confirmBtn.removeEventListener('click', onConfirm);
     cancelBtn.removeEventListener('click', onCancel);
     closeBtn.removeEventListener('click', onCancel);
+    aiBtn?.removeEventListener('click', onGenerateTitle);
   };
 
   const onConfirm = async () => {
@@ -2695,6 +3178,7 @@ function showRenameModal(session) {
   confirmBtn.addEventListener('click', onConfirm);
   cancelBtn.addEventListener('click', onCancel);
   closeBtn.addEventListener('click', onCancel);
+  aiBtn?.addEventListener('click', onGenerateTitle);
 
   // 回车键确认
   input.onkeydown = (e) => {
@@ -2770,6 +3254,18 @@ function showTabContextMenu(event, session) {
   menu.className = 'session-context-menu';
   menu.style.left = event.clientX + 'px';
   menu.style.top = event.clientY + 'px';
+
+  // 收藏 / 取消收藏（与会话列表行内星标同一套语义：只切标记位，不移动会话）
+  const favorited = !!session.favoritedAt;
+  const favoriteItem = createMenuItem(
+    favorited ? t('session.unfavorite') : t('session.favorite'),
+    favoriteStarSvg(favorited, 14),
+    async () => {
+      menu.remove();
+      await toggleFavoriteFlow(session);
+    }
+  );
+  menu.appendChild(favoriteItem);
 
   // 重命名
   const renameItem = createMenuItem(t('session.rename'), '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/><path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"/></svg>', () => {
@@ -2879,15 +3375,7 @@ export async function closeCurrentSession() {
   if (!sid) return;
   const session = state.sessions?.find(s => s.id === sid);
   if (!session) return;
-  // 与 Tab 关闭按钮一致：空会话直接物理删除，非空会话弹确认后进回收站
-  if (isSessionEmpty(session)) {
-    notifyDroppedJobs(await deleteSessionCountingJobs(sid));
-    await reloadAfterDelete();
-    return;
-  }
-  showDeleteModal(session, async () => {
-    await reloadAfterDelete();
-  });
+  await deleteSessionFlow(session);
 }
 
 // ==================== 初始化 ====================

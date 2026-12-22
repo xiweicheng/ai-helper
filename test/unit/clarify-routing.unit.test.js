@@ -455,7 +455,8 @@ describe('超时兜底：按推荐项结算，而不是「没有答案」', () =
     );
     await vi.advanceTimersByTimeAsync(0);
 
-    // 面板消失 → 后台轮询（5s 一次）发现 SIDE_PANEL 上下文为空，提前终止等待
+    // 面板消失 = 端口断开 + 无面板页上下文；后台轮询（5s 一次）据此提前终止等待
+    bgState.unregisterKeepalivePort('s-closed');
     const snapshot = globalThis.chrome.runtime.getContexts;
     globalThis.chrome.runtime.getContexts = () => Promise.resolve([]);
     try {
@@ -463,11 +464,70 @@ describe('超时兜底：按推荐项结算，而不是「没有答案」', () =
       const result = await p;
       expect(result.success).toBe(false);
       expect(result.error).toMatch(/Side Panel/);
-      const timeoutMsg = port.postMessage.mock.calls.map((c) => c[0]).find((m) => m.type === 'CLARIFY_TIMEOUT');
+      // 端口已断开 → 超时通知回退广播通道
+      const timeoutMsg = sentMessages.find((m) => m.type === 'CLARIFY_TIMEOUT');
       expect(timeoutMsg).toMatchObject({ reason: 'panel_closed', defaultOption: null });
     } finally {
       globalThis.chrome.runtime.getContexts = snapshot;
       bgState.unregisterKeepalivePort('s-closed');
+    }
+  });
+
+  test('脱离为独立窗口（无 SIDE_PANEL 上下文，端口在线）：不得判面板关闭，继续等作答', async () => {
+    // 脱离窗口是 popup 窗口里的普通扩展页：getContexts 查 SIDE_PANEL 必然为空
+    const original = globalThis.chrome.runtime.getContexts;
+    globalThis.chrome.runtime.getContexts = () => Promise.resolve([]);
+    const port = makePort();
+    bgState.registerKeepalivePort('s-popup', port);
+
+    try {
+      const p = executeClarifyQuestion({ question: 'q?', options: ['甲', '乙'] }, 'tc-popup', 's-popup');
+      await vi.advanceTimersByTimeAsync(0);
+      markDisplayed('tc-popup');
+
+      // 旧判据会在 5s 轮询里把刚呈现的弹窗结算掉；新判据认出端口在线 → 继续等待
+      let settled = false;
+      p.then(() => { settled = true; });
+      await vi.advanceTimersByTimeAsync(20000);
+      expect(settled).toBe(false);
+      expect(port.postMessage.mock.calls.some((c) => c[0].type === 'CLARIFY_TIMEOUT')).toBe(false);
+
+      // 用户在独立窗口里作答：按 toolCallId 正常结算
+      for (const l of [...messageListeners]) {
+        l({ type: 'CLARIFY_RESPONSE', toolCallId: 'tc-popup', selectedOption: 1, customInput: '', additionalInfo: '' }, {}, noop);
+      }
+      const result = await p;
+      expect(result.success).toBe(true);
+      expect(result.content).toContain('乙');
+    } finally {
+      globalThis.chrome.runtime.getContexts = original;
+      bgState.unregisterKeepalivePort('s-popup');
+    }
+  });
+
+  test('无端口（定时任务广播到独立窗口）：按面板页 documentUrl 认存活，不误判关闭', async () => {
+    // 无 keepalive 端口时退回上下文枚举：POPUP 类型 + 面板页 URL 也算面板在线
+    const original = globalThis.chrome.runtime.getContexts;
+    globalThis.chrome.runtime.getContexts = () => Promise.resolve([
+      { contextType: 'POPUP', documentUrl: 'side_panel.html?popup=1' },
+    ]);
+
+    try {
+      const p = executeClarifyQuestion({ question: 'q?', options: ['甲'] }, 'tc-bg-popup', 's-bg-popup');
+      await vi.advanceTimersByTimeAsync(0);
+      markDisplayed('tc-bg-popup');
+
+      let settled = false;
+      p.then(() => { settled = true; });
+      await vi.advanceTimersByTimeAsync(20000);
+      expect(settled).toBe(false);
+
+      for (const l of [...messageListeners]) {
+        l({ type: 'CLARIFY_RESPONSE', toolCallId: 'tc-bg-popup', selectedOption: 0, customInput: '', additionalInfo: '' }, {}, noop);
+      }
+      expect((await p).success).toBe(true);
+    } finally {
+      globalThis.chrome.runtime.getContexts = original;
     }
   });
 });

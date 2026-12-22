@@ -21,10 +21,41 @@ const cssSrc = readFileSync(resolve(process.cwd(), 'src/side_panel/styles.css'),
 const htmlSrc = readFileSync(resolve(process.cwd(), 'side_panel.html'), 'utf8');
 const previewSrc = readFileSync(resolve(process.cwd(), 'src/side_panel/image-preview.js'), 'utf8');
 const reactSrc = readFileSync(resolve(process.cwd(), 'src/background/react-loop.js'), 'utf8');
+const copySrc = readFileSync(resolve(process.cwd(), 'src/side_panel/chat-copy.js'), 'utf8');
 
+// 取函数体：按花括号配对截取（浮层函数已收进实例工厂，缩进不再从 0 列开始，
+// 旧的「找到 \n}\n 就截止」会一路截到下一个顶层函数，导致断言误判）
 function fnBody(src, name) {
   const start = src.indexOf(name);
-  return src.slice(start, src.indexOf('\n}\n', start));
+  if (start < 0) return '';
+  // 跳过形参列表（默认值里的 {} 不能被当成函数体起始），再定位函数体左花括号
+  let paren = 0;
+  let opened = false;
+  let i = start;
+  for (; i < src.length; i++) {
+    const ch = src[i];
+    if (ch === '(') { paren++; opened = true; }
+    else if (ch === ')') { paren--; if (opened && paren === 0) { i++; break; } }
+  }
+  const open = src.indexOf('{', i);
+  if (open < 0) return '';
+  let depth = 0;
+  let quote = '';
+  for (let j = open; j < src.length; j++) {
+    const ch = src[j];
+    if (quote) {
+      if (ch === '\\') { j++; continue; }
+      if (ch === quote) quote = '';
+      continue;
+    }
+    if (ch === '"' || ch === '\'' || ch === '`') { quote = ch; continue; }
+    if (ch === '{') depth++;
+    else if (ch === '}') {
+      depth--;
+      if (depth === 0) return src.slice(start, j + 1);
+    }
+  }
+  return src.slice(start);
 }
 
 function makeRangeWithMessage(messageText, selectedText) {
@@ -207,11 +238,15 @@ describe('单轮 Token 消耗展示', () => {
   });
 
   it('浮层操作条产出 token 标签，DONE 时按 message.usage 渲染', () => {
-    const actionsBody = modSrc.slice(modSrc.indexOf('function createTurnActions'), modSrc.indexOf('\n}\n', modSrc.indexOf('function createTurnActions')));
+    const actionsBody = fnBody(modSrc, 'function createTurnActions');
     expect(actionsBody).toContain('token-usage-tag sap-turn-token');
     expect(actionsBody).toContain('showTokenPopup(turnData.tokenUsage, tokenTag,');
     expect(actionsBody).toContain('providerProfileId: turnData.providerProfileId || \'\'');
     expect(actionsBody).toContain('model: turnData.modelName || \'\'');
+    // Token 标签靠工具条右侧展示
+    const tokenCssAt = cssSrc.indexOf('.selection-answer-popup .sap-turn-token {');
+    expect(tokenCssAt).toBeGreaterThan(-1);
+    expect(cssSrc.slice(tokenCssAt, tokenCssAt + 220)).toContain('margin-left: auto;');
     const doneIdx = modSrc.indexOf("message.type === 'SIDEPANEL_POPUP_STREAM_DONE'");
     expect(doneIdx).toBeGreaterThan(-1);
     expect(modSrc.slice(doneIdx, doneIdx + 900)).toContain('renderTurnTokenUsage(currentTurnData, message.usage)');
@@ -230,25 +265,23 @@ describe('单轮 Token 消耗展示', () => {
 });
 
 describe('转入对话：全屏阅读下先退出全屏（接线守卫）', () => {
-  const fnStart = modSrc.indexOf('function handleTransferToChat');
-  const fnBody = modSrc.slice(fnStart, modSrc.indexOf('\n}\n', fnStart));
+  const transferBody = fnBody(modSrc, 'function handleTransferToChat');
 
   it('模块静态引入全屏开关与退出（message-fullscreen 只依 logger/i18n，不成环）', () => {
     expect(modSrc).toContain("import { isFullscreenActive, closeMessageFullscreen } from './message-fullscreen.js';");
   });
 
   it('退出全屏在结果早退之后、写入对话流之前', () => {
-    expect(fnStart).toBeGreaterThan(-1);
-    expect(fnBody).toContain('if (isFullscreenActive()) {');
-    expect(fnBody).toContain('if (!answerText || !questionText) return;');
-    expect(fnBody.indexOf('if (!answerText || !questionText) return;')).toBeLessThan(fnBody.indexOf('if (isFullscreenActive())'));
-    expect(fnBody.indexOf('if (isFullscreenActive())')).toBeLessThan(fnBody.indexOf("import('./chat-manager.js')"));
+    expect(transferBody).not.toBe('');
+    expect(transferBody).toContain('if (isFullscreenActive()) {');
+    expect(transferBody).toContain('if (!answerText || !questionText) return;');
+    expect(transferBody.indexOf('if (!answerText || !questionText) return;')).toBeLessThan(transferBody.indexOf('if (isFullscreenActive())'));
+    expect(transferBody.indexOf('if (isFullscreenActive())')).toBeLessThan(transferBody.indexOf("import('./chat-manager.js')"));
   });
 
   it('只在转入真正发生时才退全屏：复制/重新生成/关闭三条路径不引入退出', () => {
     for (const name of ['function handleCopy', 'function closePopup', 'function sendRequest']) {
-      const start = modSrc.indexOf(name);
-      const body = modSrc.slice(start, modSrc.indexOf('\n}\n', start));
+      const body = fnBody(modSrc, name);
       expect(body, `${name} 不应退全屏`).not.toContain('closeMessageFullscreen');
     }
   });
@@ -257,16 +290,14 @@ describe('转入对话：全屏阅读下先退出全屏（接线守卫）', () =
 describe('自定义问答：先输入再发送（接线守卫）', () => {
   it('导出自定义问答入口，且打开时不立即发起请求（只准备上下文）', () => {
     expect(modSrc).toContain('export function openSelectionCustomAskPopup');
-    const start = modSrc.indexOf('function openCustomAsk');
-    const body = modSrc.slice(start, modSrc.indexOf('\n}\n', start));
+    const body = fnBody(modSrc, 'function openCustomAsk');
     expect(body).toContain('extractSelectionContext');
     expect(body).not.toContain('chrome.runtime.sendMessage');
     expect(body).toContain('focusInput()');
   });
 
   it('Enter 发送 / Shift+Enter 换行，并对中文输入法组词回车兜底', () => {
-    const start = modSrc.indexOf('function initAskInput');
-    const body = modSrc.slice(start, modSrc.indexOf('\n}\n', start));
+    const body = fnBody(modSrc, 'function initAskInput');
     expect(body).toContain("e.key !== 'Enter' || e.shiftKey");
     expect(body).toContain('composing');
     expect(body).toContain('submitQuestion');
@@ -275,8 +306,7 @@ describe('自定义问答：先输入再发送（接线守卫）', () => {
   });
 
   it('预置提问与自定义提问共用同一条请求链路（buildPopupMessages 取 currentQuestion）', () => {
-    const start = modSrc.indexOf('function sendRequest');
-    const body = modSrc.slice(start, modSrc.indexOf('\n}\n', start));
+    const body = fnBody(modSrc, 'async function sendRequest');
     expect(body).toContain('buildPopupMessages(currentSelectedText, currentContextText, currentQuestion, currentTruncated)');
     expect(modSrc).not.toContain('currentPrompt');
   });
@@ -322,6 +352,7 @@ describe('自定义问答：先输入再发送（接线守卫）', () => {
     expect(modSrc).not.toContain('class="sap-actions"');
     expect(modSrc).toContain("actions.className = 'sap-turn-actions'");
     expect(modSrc).toContain('sap-turn-action sap-turn-copy');
+    expect(modSrc).toContain('sap-turn-action sap-turn-export');
     expect(modSrc).toContain('sap-turn-action sap-turn-transfer');
     expect(modSrc).toContain('sap-turn-action sap-turn-regen');
     expect(fnBody(modSrc, 'function createTurnActions')).toContain("actions.className = 'sap-turn-actions'");
@@ -347,8 +378,9 @@ describe('自定义问答：先输入再发送（接线守卫）', () => {
     expect(sendBody).toContain('currentTurnData.userContent = userContent;');
     expect(modSrc).toContain('rebuildPopupHistory();');
     expect(modSrc).toContain('showTurnActions();');
-    // 加载/执行中提示带动态旋转图标
-    expect(appendBody).toContain('class="sap-loading-spinner"');
+    // 执行中提示带动态旋转图标（状态条固定在窗口上方，回答区只承载最终结果）
+    expect(modSrc).toContain('class="sap-loading-spinner sap-status-spinner"');
+    expect(appendBody).toContain("ans.classList.add('is-pending')");
     expect(cssSrc).toContain('.selection-answer-popup .sap-loading-spinner');
     expect(cssSrc).toContain('animation: sapSpin 0.8s linear infinite;');
     expect(cssSrc).toContain('@keyframes sapSpin');
@@ -359,6 +391,19 @@ describe('自定义问答：先输入再发送（接线守卫）', () => {
     expect(cssSrc).toContain('.selection-answer-popup .sap-turn-file');
     expect(cssSrc).toContain('.selection-answer-popup .sap-turn-actions');
     expect(cssSrc).toContain('.selection-answer-popup .sap-turn:last-child');
+  });
+
+  it('拖拽浮层时始终保留可抓取区域：标题栏不会被整个拖出视口', () => {
+    const dragBody = fnBody(modSrc, 'function initDrag');
+    // 抓取区常量与上下界必须存在，否则窗口能被拖到点在视口外、再也抓不回来
+    expect(dragBody).toContain('POPUP_DRAG_KEEP_X');
+    expect(dragBody).toContain('POPUP_DRAG_KEEP_Y');
+    expect(dragBody).toContain('const minLeft = keepX - popupWidth');
+    expect(dragBody).toContain('const minTop = keepY - headerHeight');
+    expect(dragBody).toContain('const maxTop = Math.max(minTop, vh - keepY)');
+    // 落点必须经过 clamp 后才写入样式
+    expect(dragBody).toContain('const left = Math.min(Math.max(origLeft + dx, minLeft), maxLeft)');
+    expect(dragBody).toContain('const top = Math.min(Math.max(origTop + dy, minTop), maxTop)');
   });
 
   it('语音录音条锚定在输入框上方悬浮遮挡附件区；已发送历史图片预览不显示编辑按钮', () => {
@@ -395,11 +440,12 @@ describe('自定义问答：先输入再发送（接线守卫）', () => {
     expect(resizeBody).toContain("dir.includes('s')");
     expect(resizeBody).toContain("dir.includes('n')");
     expect(resizeBody).toContain('if (isPanelFullscreen(popupEl)) return;');
-    expect(resizeBody).toContain("document.addEventListener('mouseup', stopResize)");
+    expect(resizeBody).toContain("document.addEventListener('mouseup', stopResize");
     const closeBody = fnBody(modSrc, 'function closePopup');
     expect(closeBody).toContain("popupEl.classList.remove('show', 'sap-resized', 'resizing')");
-    expect(closeBody).toContain("popupEl.style.width = ''");
-    expect(closeBody).toContain("popupEl.style.height = ''");
+    // 窗口是一次性实例：关闭即销毁并摘除 DOM（不再留隐藏节点复用）
+    expect(closeBody).toContain('el.remove()');
+    expect(closeBody).toContain('unregisterPopupInstance(api)');
     // 样式：缩放热区、内容区随高度撑开、全屏隐藏热区并用 inset 撑满（不保留内联高度）
     expect(cssSrc).toContain('.selection-answer-popup .sap-resize-handle');
     expect(cssSrc).toContain('.selection-answer-popup .sap-resize-se');
@@ -413,27 +459,43 @@ describe('自定义问答：先输入再发送（接线守卫）', () => {
     // react-loop：仅通过可选 onStep 回调通知步骤，不影响主会话执行日志
     expect(reactSrc).toContain('function notifyStep(step)');
     expect(reactSrc).toContain("notifyStep({ kind: 'thinking' });");
-    expect(reactSrc).toContain("notifyStep({ kind: 'tool', toolName });");
+    expect(reactSrc).toContain("notifyStep({ kind: 'tool', toolName, toolArgs });");
     expect(reactSrc).toContain("if (isSubtask || typeof options?.onStep !== 'function') return;");
-    // 后台浮层工具请求：透传步骤并广播 SIDEPANEL_POPUP_STREAM_STEP
+    // 后台浮层工具请求：透传步骤与工具参数并广播 SIDEPANEL_POPUP_STREAM_STEP
     expect(bgSrc).toContain('onStep: (step) => {');
     expect(bgSrc).toContain("type: 'SIDEPANEL_POPUP_STREAM_STEP'");
     expect(bgSrc).toContain('kind: step.kind');
-    // 浮层：收到步骤后仅更新当前加载行文案，不影响最终答案
+    expect(bgSrc).toContain('toolArgs: step.toolArgs || null');
+    // 浮层：收到步骤后只更新窗口上方固定状态条，不影响最终答案
     expect(modSrc).toContain("message.type === 'SIDEPANEL_POPUP_STREAM_STEP'");
     const stepBody = fnBody(modSrc, 'function updatePopupStep');
     expect(stepBody).toContain("message.kind === 'tool' && message.toolName");
     expect(stepBody).toContain("message.kind === 'thinking'");
-    expect(stepBody).toContain("loading.querySelector('.sap-loading-text')");
+    expect(stepBody).toContain('formatPopupToolParams(message.toolName, message.toolArgs)');
     expect(stepBody).not.toContain('popupExecutingLabel');
-    expect(stepBody).toContain("text = t('sidePanel.popupStepTool', { name: message.toolName });");
-    expect(stepBody).toContain("text = t('sidePanel.popupStepThinking');");
+    expect(stepBody).toContain("setPopupStatusText(t('sidePanel.popupStepTool', { name: message.toolName }), params.summary, params.title)");
+    expect(stepBody).toContain("setPopupStatusText(t('sidePanel.popupStepThinking'))");
+    const paramsBody = fnBody(modSrc, 'function formatPopupToolParams');
+    // 工具参数摘要与主会话工具卡片同口径：命令 / 文件路径 / URL / 查询词
+    expect(paramsBody).toContain("pick('command', 'cmd')");
+    expect(paramsBody).toContain("pick('file_path', 'filePath', 'path', 'filename', 'fileName', 'url')");
+    expect(paramsBody).toContain("pick('query', 'keyword', 'text')");
     expect(modSrc).toContain("popupStepThinking: '思考中...'");
     expect(modSrc).toContain("popupStepTool: '正在调用 {name}'");
     // 初始加载文案兜底：步骤事件到达前仍显示“执行中.../思考中...”，不会只有光秃秃的图标
     expect(modSrc).toContain("withTools ? t('sidePanel.popupExecuting') : null");
     expect(modSrc).toContain("loadingText || t('sidePanel.popupLoading')");
-    expect(cssSrc).toContain('.selection-answer-popup .sap-loading-text');
+    // 状态条固定在输入框上方（内容区之下、输入区之上），不随内容区滚动
+    expect(modSrc).toContain('class="sap-status"');
+    const statusIdx = modSrc.indexOf('class="sap-status"');
+    expect(statusIdx).toBeGreaterThan(modSrc.indexOf('class="sap-body"'));
+    expect(statusIdx).toBeLessThan(modSrc.indexOf('class="sap-input-area"'));
+    expect(modSrc).toContain("popupEl.querySelector('.sap-status-stop')");
+    expect(cssSrc).toContain('.selection-answer-popup .sap-status {\n  display: flex;');
+    expect(cssSrc).toContain('border-top: 1px solid rgba(var(--overlay-rgb), 0.1);');
+    expect(cssSrc).toContain('.selection-answer-popup .sap-status[hidden] {\n  display: none;');
+    const showBody = fnBody(modSrc, 'function showPopup');
+    expect(showBody).toContain('showPopupStatus(loadingText || t(\'sidePanel.popupLoading\'))');
   });
 
   it('自定义问答复制复用主会话助手消息复制：默认 Markdown，Ctrl/Cmd 点击复制富文本', () => {
@@ -563,7 +625,7 @@ describe('自定义问答：允许使用工具（接线守卫）', () => {
     expect(modSrc).toContain('class="sap-input-toolbar"');
     expect(modSrc).toContain('class="sap-input-toolbar-left"');
     expect(modSrc).not.toContain('class="sap-tools-row"');
-    expect(modSrc).toContain('let useTools = false;');
+    expect(modSrc).toContain('let useTools = popupUseToolsPref;');
     expect(modSrc).toContain('toolsCheckbox.checked = useTools');
     expect(cssSrc).toContain('.selection-answer-popup .sap-input-toolbar');
     expect(cssSrc).toContain('.selection-answer-popup .sap-tools-checkbox:checked + .sap-switch-track');
@@ -576,7 +638,7 @@ describe('自定义问答：允许使用工具（接线守卫）', () => {
     expect(body).toContain("type: withTools ? 'SIDEPANEL_POPUP_TOOL_ASK' : 'SIDEPANEL_POPUP_ASK'");
     expect(body).toContain('payload.agentToolIds');
     expect(body).toContain('payload.tabId');
-    expect(body).toContain('getApiParams()');
+    expect(body).toContain('const apiParams = await getApiParams(');
     expect(body).toContain("t('sidePanel.popupExecuting')");
   });
 
@@ -667,7 +729,8 @@ describe('自定义问答：多轮上下文记忆（接线守卫）', () => {
     expect(modSrc).toContain('sendRequest({ regenerate: true })');
     expect(fnBody(modSrc, 'function closePopup')).toContain('resetPopupHistory()');
     expect(fnBody(modSrc, 'function openCustomAsk')).toContain('resetPopupHistory()');
-    expect(fnBody(modSrc, 'function openSelectionAnswerPopup')).toContain('resetPopupHistory()');
+    // 每次打开都是新窗口：预置提问入口同样从干净状态开始
+    expect(fnBody(modSrc, 'function openPrompt')).toContain('resetPopupHistory()');
   });
 
   it('任务执行中关闭浮层先确认，确认后中断任务并关闭', () => {
@@ -685,16 +748,20 @@ describe('自定义问答：多轮上下文记忆（接线守卫）', () => {
   it('面板关闭时取消仍在跑的浮层任务，避免后台幽灵执行工具', () => {
     const init = fnBody(modSrc, 'function initSelectionAnswerPopup');
     expect(init).toContain("addEventListener('pagehide'");
-    expect(init).toContain('isEphemeralSessionId(currentSessionId)');
-    expect(init).toContain("type: 'CANCEL_REACT'");
+    // 多窗口：逐个实例取消在途任务
+    expect(init).toContain('cancelOnPageHide');
+    const cancelBody = fnBody(modSrc, 'function cancelOnPageHide');
+    expect(cancelBody).toContain('isEphemeralSessionId(currentSessionId)');
+    expect(cancelBody).toContain("type: 'CANCEL_REACT'");
   });
 
-  it('浮层执行中支持中断：思考条最右侧中断按钮 + 发送按钮切换为终止按钮', () => {
+  it('浮层执行中支持中断：状态条最右侧中断按钮 + 发送按钮切换为终止按钮', () => {
     const appendBody = fnBody(modSrc, 'function appendPopupTurn');
-    expect(appendBody).toContain('class="sap-loading-stop"');
-    expect(appendBody).toContain("querySelector('.sap-loading-stop')");
-    expect(appendBody).toContain('stopPopupTask');
     expect(appendBody).toContain('isActive: true');
+    // 中断按钮固定在窗口上方的状态条里，不随内容区滚动消失
+    expect(modSrc).toContain('class="sap-status-stop sap-loading-stop"');
+    const ensureBody = fnBody(modSrc, 'function ensurePopupEl');
+    expect(ensureBody).toContain("popupEl.querySelector('.sap-status-stop')?.addEventListener('click', stopPopupTask)");
     const sendStateBody = fnBody(modSrc, 'function updateSendState');
     expect(sendStateBody).toContain("classList.toggle('is-stop', isStreaming)");
     expect(sendStateBody).toContain("t('sidePanel.popupStopTask')");
@@ -743,5 +810,165 @@ describe('自定义问答：多轮上下文记忆（接线守卫）', () => {
     expect(toolBody).toContain('if (isCancelled(sessionId)) return;');
     expect(reactSrc).toContain('isEphemeralSessionId(sessionId) && isCancelled(sessionId)');
     expect(reactSrc).toContain("abortErr.name = 'AbortError';");
+  });
+});
+
+describe('自定义问答：多窗口与执行状态（接线守卫）', () => {
+  it('每个窗口一个独立实例：打开即新建、关闭即销毁，前台顺序决定层级', () => {
+    expect(modSrc).toContain('const popupInstances = new Set();');
+    expect(modSrc).toContain('const popupFrontOrder = [];');
+    expect(modSrc).toContain('const POPUP_BASE_Z_INDEX = 10009;');
+    expect(fnBody(modSrc, 'function bringPopupToFront')).toContain('item.style.zIndex = String(POPUP_BASE_Z_INDEX + i)');
+    const openBody = fnBody(modSrc, 'export function openSelectionCustomAskPopup');
+    expect(openBody).toContain('const instance = createPopupInstance();');
+    expect(openBody).toContain('popupInstances.add(instance);');
+    expect(openBody).toContain('instance.openCustom(');
+    // 点击窗口任意位置置顶；Esc 只关最前面的窗口
+    expect(fnBody(modSrc, 'function ensurePopupEl')).toContain("popupEl.addEventListener('pointerdown', () => bringPopupToFront(popupEl)");
+    expect(fnBody(modSrc, 'function handleEscapeKey')).toContain('[...popupFrontOrder].reverse()');
+    // 流式消息按 sessionId 路由到对应窗口，多窗口并发互不串流
+    expect(fnBody(modSrc, 'function ensureStreamListener')).toContain('inst.handleStreamMessage?.(message)');
+    expect(fnBody(modSrc, 'function handleStreamMessage')).toContain('if (message.sessionId !== currentSessionId) return false;');
+    // 新窗口按前台顺序级联错开，避免完全覆盖已有窗口
+    expect(fnBody(modSrc, 'function positionPopup')).toContain('popupFrontOrder.length - 1');
+  });
+
+  it('自定义问答复用主会话系统提示词（含工作目录 / 执行环境 / 工具规则）', () => {
+    const body = fnBody(modSrc, 'async function sendRequest');
+    expect(body).toContain('getCurrentAgentPrompt(sourceAgentId)');
+    expect(body).toContain('getSystemPrompt(promptAgent, {');
+    expect(body).toContain('sessionId: sourceSessionId');
+    expect(body).toContain('useTools: withTools');
+    expect(body).toContain("${mainSystemPrompt}\\n\\n${t('sidePanel.popupSystemPrompt')}");
+    // 提示词的工具段落按解析后的 useTools 判定：调用方传了就以调用方为准（浮层独立开关），
+    // 未传才回退面板 state.useTools（主会话等既有调用方不传该参数）
+    const promptSrc = readFileSync(resolve(process.cwd(), 'src/side_panel/utils.js'), 'utf8');
+    const promptBody = fnBody(promptSrc, 'export async function getSystemPrompt');
+    expect(promptBody).toContain('const useTools = options.useTools !== undefined');
+    // 只允许出现在「未传参数时的兜底」上；各工具段落不得再各自直接读面板开关
+    expect(promptBody).not.toContain('state.useTools &&');
+  });
+
+  it('来源会话在打开时锁定：中途切走会话不得改变目录 / 助手 / 模型', () => {
+    // 打开即快照（自定义问答可能很久之后才输入发送）
+    expect(fnBody(modSrc, 'function openPrompt')).toContain('captureSourceContext();');
+    // 注意带左括号：'function openCustom' 会先命中 openCustomAsk
+    expect(fnBody(modSrc, 'function openCustom(')).toContain('captureSourceContext();');
+    const captureBody = fnBody(modSrc, 'function captureSourceContext');
+    expect(captureBody).toContain('sourceSessionId = state.activeSessionId');
+    expect(captureBody).toContain('sourceAgentId = state.activeAgentId');
+    expect(captureBody).toContain('sourceModel = state.currentModel');
+    expect(captureBody).toContain('sourceTemperature = ');
+    expect(captureBody).toContain('sourceTopP = ');
+    // 发送时一律用快照，不得再读实时活跃会话
+    const body = fnBody(modSrc, 'async function sendRequest');
+    expect(body).toContain('parentSessionId: sourceSessionId');
+    expect(body).toContain('payload.agentId = sourceAgentId');
+    expect(body).toContain('payload.agentToolIds = sourceAgentToolIds');
+    expect(body).not.toContain('state.activeSessionId');
+    expect(body).not.toContain('state.activeAgentId');
+    expect(body).not.toContain('state.currentModel');
+    expect(body).toContain('getApiParams(');
+    expect(body).toContain('temperature: sourceTemperature, topP: sourceTopP');
+  });
+
+  it('浮层 Markdown 复制/表格/Mermaid 与主会话同源（此前委托未绑定导致按钮失效）', () => {
+    const body = fnBody(modSrc, 'function enhancePopupMarkdown');
+    expect(body).toContain('addCodeCopyButtons();');
+    expect(body).toContain('addTableToolbarEvents();');
+    // 流式期间每个 chunk 都重建 innerHTML，Mermaid 只在输出结束后渲染
+    expect(body).toContain('if (!isStreaming)');
+    expect(body).toContain('renderPopupMermaid(root)');
+    const mermaidBody = fnBody(modSrc, 'async function renderPopupMermaid');
+    // 必须先加载库：主会话是按需加载的，浮层直接调 renderSingleMermaid 会因 mermaid 未定义而失败
+    expect(mermaidBody).toContain('await loadMermaid()');
+    expect(mermaidBody).toContain('renderSingleMermaid(container)');
+    expect(mermaidBody).toContain('addMermaidControls(container)');
+    expect(modSrc).toContain("import { loadMermaid } from './libs-loader.js';");
+    expect(fnBody(modSrc, 'function updatePopupContent')).toContain('enhancePopupMarkdown(target)');
+  });
+
+  it('推荐追问对齐主会话：带入输入框按钮 + 关闭叉 + 共享同一配置开关', () => {
+    expect(modSrc).toContain("import { generateFollowups } from './followup-generator.js';");
+    const body = fnBody(modSrc, 'async function renderPopupFollowups');
+    expect(body).toContain('generateFollowups({');
+    expect(body).toContain('enableFollowupSuggestions === false');
+    expect(body).toContain('mountPopupFollowups(turnData, items.slice(0, 3))');
+    const mountBody = fnBody(modSrc, 'function mountPopupFollowups');
+    expect(mountBody).toContain("wrap.className = 'followup-suggestions sap-followups'");
+    // 复用主会话的样式类与文案 key，保证两处交互/提示一致
+    expect(mountBody).toContain("t('followupSuggestions.title')");
+    expect(mountBody).toContain("closeBtn.className = 'followup-close-btn'");
+    expect(mountBody).toContain("importBtn.className = 'followup-import-btn'");
+    expect(mountBody).toContain('insertFollowupToPopupInput(text)');
+    expect(mountBody).toContain('submitQuestion()');
+    // 回归：追问块是回答结束后异步挂载的，挂载时不能再把内容区滚到底，
+    // 否则会把「完成后把最新回答顶部滚入视野」的结果顶掉，用户又被弹到最下面
+    expect(mountBody).not.toContain('body.scrollTop = body.scrollHeight');
+    expect(modSrc).toContain('requestAnimationFrame(() => scrollPopupAnswerToTop());');
+    // 关闭：确认后写入与主会话同一个配置开关 enableFollowupSuggestions
+    const dismissBody = fnBody(modSrc, 'async function dismissPopupFollowups');
+    expect(dismissBody).toContain("t('followupSuggestions.closeConfirmTitle')");
+    expect(dismissBody).toContain("t('followupSuggestions.closeConfirmMessage')");
+    expect(dismissBody).toContain('state.chatConfig.enableFollowupSuggestions = false');
+    expect(dismissBody).toContain('chrome.storage.local.set({ enableFollowupSuggestions: false })');
+    expect(dismissBody).toContain('clearPopupFollowups()');
+    // 带入输入框：空框填入、有草稿换行追加，不覆盖原草稿
+    const insertBody = fnBody(modSrc, 'function insertFollowupToPopupInput');
+    expect(insertBody).toContain("current.endsWith('\\n') ? '' : '\\n'");
+    expect(insertBody).toContain('autoResizeInput()');
+    expect(modSrc).toContain('renderPopupFollowups(currentTurnData);');
+    expect(cssSrc).toContain('.selection-answer-popup .sap-followups');
+  });
+});
+
+describe('操作条：图标化 + 导出（Word/PDF/图片/Markdown）+ 复制反馈', () => {
+  it('操作条只渲染图标，文案放 title/aria-label（不再做文案/图标自适应切换）', () => {
+    const body = fnBody(modSrc, 'function createTurnActions');
+    expect(body).not.toContain('sap-turn-action-label');
+    expect(body).toContain('class="sap-turn-action-icon"');
+    expect(body).toContain('btn.title = t(def.labelKey);');
+    expect(body).toContain('btn.setAttribute(\'aria-label\', t(def.labelKey));');
+    // 图标尺寸对齐主会话消息页脚（14px）
+    expect(cssSrc).toContain('.selection-answer-popup .sap-turn-action-icon svg {\n  width: 14px;');
+    // 旧的「放不下就隐藏文案」逻辑整体移除
+    expect(modSrc).not.toContain('function fitTurnActions');
+    expect(modSrc).not.toContain('sap-actions-icons-only');
+  });
+
+  it('导出复用主会话四种格式：构造临时消息节点，不改动浮层 DOM', () => {
+    const body = fnBody(modSrc, 'async function exportTurnAnswer');
+    expect(body).toContain('messageDiv.dataset.rawMarkdown = text');
+    expect(body).toContain("finalAnswer.className = 'final-answer'");
+    expect(body).toContain('markdownBody.cloneNode(true)');
+    expect(body).toContain("await import('./chat-export.js')");
+    expect(body).toContain('mod.exportAssistantMessageToDocx(messageDiv, btn, null)');
+    expect(body).toContain('mod.exportAssistantMessageToPdf(messageDiv, btn, null)');
+    expect(body).toContain('mod.exportAssistantMessageToImage(messageDiv, btn, null)');
+    expect(body).toContain('mod.exportAssistantMessageToMarkdown(messageDiv, btn, null)');
+    // 触发按钮挂在 turnData 上，复用主会话的 loading/success 状态
+    expect(fnBody(modSrc, 'function createTurnActions')).toContain('turnData.exportBtn = btn');
+  });
+
+  it('导出菜单：挂窗口绝对定位、点击外部/滚动收起、新一轮与关窗时清理', () => {
+    const body = fnBody(modSrc, 'function toggleTurnExportMenu');
+    expect(body).toContain("menu.className = 'sap-export-menu'");
+    expect(body).toContain('popupEl.appendChild(menu)');
+    expect(body).toContain("document.addEventListener('pointerdown'");
+    expect(body).toContain("popupEl.querySelector('.sap-body')?.addEventListener('scroll', closeTurnExportMenu");
+    expect(cssSrc).toContain('.selection-answer-popup .sap-export-menu {\n  position: absolute;');
+    expect(fnBody(modSrc, 'function showPopup')).toContain('closeTurnExportMenu();');
+    expect(fnBody(modSrc, 'function closePopup')).toContain('closeTurnExportMenu();');
+  });
+
+  it('复制反馈：Toast + 勾选图标弹跳后恢复，不再把按钮换成文字', () => {
+    const body = fnBody(copySrc, 'function showCopySuccess');
+    expect(body).toContain("copyBtn.classList.contains('sap-turn-copy')");
+    expect(body).toContain('iconEl.innerHTML = originalIcon');
+    expect(body).toContain("copyBtn.classList.add('copied')");
+    expect(body).toContain('showToast(isRichText ? t(\'chatCopy.copiedRich\') : t(\'chatCopy.copiedMarkdown\'))');
+    expect(body).not.toContain('copyBtn.textContent');
+    expect(cssSrc).toContain('@keyframes sapCopyPop');
+    expect(cssSrc).toContain('.selection-answer-popup .sap-turn-copy.copied .sap-turn-action-icon');
   });
 });

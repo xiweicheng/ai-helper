@@ -302,17 +302,48 @@
     <div class="form-group">
       <label for="systemPrompt"><span data-i18n="settings.systemPrompt">系统提示词</span> <span class="hint" data-i18n="settings.systemPromptHint">（可选，留空则使用默认值）</span></label>
       <div class="system-prompt-wrapper">
-        <button type="button" id="resetSystemPromptBtn" class="reset-system-prompt-btn" data-i18n-title="settings.resetToDefault" title="重置为默认值">
-          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-            <polyline points="1 4 1 10 7 10"></polyline>
-            <path d="M3.51 15a9 9 0 1 0 2.13-9.36L1 10"></path>
-          </svg>
-        </button>
-        <textarea id="systemPrompt" rows="15" style="padding-right: 40px;"></textarea>
+        <div class="system-prompt-actions">
+          <button type="button" id="aiWritePromptBtn" class="prompt-action-btn ai-writer-btn" data-i18n-title="settings.aiWritePrompt" title="AI 帮写">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M15 4l1.6 3.4L20 9l-3.4 1.6L15 14l-1.6-3.4L10 9l3.4-1.6L15 4z"></path>
+              <path d="M6 13l.9 1.9L9 16l-2.1.9L6 19l-.9-2.1L3 16l2.1-1.1L6 13z"></path>
+              <path d="M16 16l.7 1.5L18 18l-1.3.5L16 20l-.7-1.5L14 18l1.3-.5L16 16z"></path>
+            </svg>
+          </button>
+          <button type="button" id="resetSystemPromptBtn" class="prompt-action-btn reset-system-prompt-btn" data-i18n-title="settings.resetToDefault" title="重置为默认值">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <polyline points="1 4 1 10 7 10"></polyline>
+              <path d="M3.51 15a9 9 0 1 0 2.13-9.36L1 10"></path>
+            </svg>
+          </button>
+        </div>
+        <textarea id="systemPrompt" rows="15" style="padding-right: 88px;"></textarea>
       </div>
       <p style="font-size: 12px; color: var(--text-tertiary); margin-top: 5px;" data-i18n="settings.systemPromptTip">
         💡 提示：系统提示词用于定义 AI 助手的行为和角色。
       </p>
+    </div>
+
+    <div class="modal-overlay" id="aiWriterModal" style="display: none;">
+      <div class="modal-content ai-writer-modal">
+        <div class="modal-header">
+          <h3 data-i18n="settings.promptWriterTitle">AI 帮写系统提示词</h3>
+          <button class="modal-close-btn" id="aiWriterCloseBtn" data-i18n-title="common.close" title="关闭">✕</button>
+        </div>
+        <div class="ai-writer-body">
+          <label for="aiWriterDesc" class="ai-writer-label" data-i18n="settings.promptWriterDescLabel">描述你想让这个助手做什么</label>
+          <textarea id="aiWriterDesc" rows="4" data-i18n-placeholder="settings.promptWriterDescPlaceholder" placeholder="例如：帮我做 Java 后端代码审查，回答要简短，指出问题时给出修改示例"></textarea>
+          <div class="ai-writer-error" id="aiWriterError" hidden></div>
+          <div class="ai-writer-preview" id="aiWriterPreviewWrap" hidden>
+            <div class="ai-writer-preview-label" data-i18n="settings.promptWriterPreviewLabel">生成结果</div>
+            <pre id="aiWriterPreview"></pre>
+          </div>
+        </div>
+        <div class="modal-actions ai-writer-actions">
+          <button type="button" class="btn btn-secondary" id="aiWriterGenerateBtn" data-i18n="settings.promptWriterGenerate">生成</button>
+          <button type="button" class="btn btn-primary" id="aiWriterApplyBtn" data-i18n="settings.promptWriterApply" disabled>应用到输入框</button>
+        </div>
+      </div>
     </div>
 
     <div class="form-group">

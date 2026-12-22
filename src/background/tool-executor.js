@@ -27,6 +27,7 @@ import { RAG_TOOLS } from './tools/rag-tools.js';
 import { executeSnapshotQuery, shouldRouteRefTool, routeSingleRefTool, routeFillForm } from './tools/snapshot-orchestrator.js';
 import { executeManageTodo, executeManageSchedule } from './tools/productivity-actions.js';
 import { notifyInteractionRequired, clearInteractionNotification } from './notifier.js';
+import { hasInteractivePanel } from './panel-visibility.js';
 import { requestToolConfirmation, hasLoopApproval, hasGoalUnattended, consumeNetworkAccessGrant } from './react-loop.js';
 
 // 注册 toolExecutor 命名空间翻译
@@ -1202,16 +1203,24 @@ async function checkAgentConnectivity() {
  * @param {string[]|null} agentSkillIds - Agent 绑定的技能名称列表，非空时自动包含 skill 工具
  * @param {string[]|null} forcedMcpServerIds - 手动指定（/ 触发器）强制下发的 MCP 服务 ID 列表
  * @param {string[]|null} agentMcpExcludedServerIds - Agent 编辑器排除的 MCP 服务 ID 列表
+ * @param {{assumeAgentConnected?: boolean}} [options] - assumeAgentConnected：跳过连通性探测，
+ *   按「代理可用」下发工具。只给子助手派发这类「父任务已经在用这些工具」的场景用：
+ *   探测一次超时就把整组 agent_* / knowledge_* 工具摘掉，会让子助手凭空变成无工具问答
  */
-export async function getTools(agentToolIds = null, agentId = null, agentSkillIds = null, forcedMcpServerIds = null, agentMcpExcludedServerIds = null) {
+export async function getTools(agentToolIds = null, agentId = null, agentSkillIds = null, forcedMcpServerIds = null, agentMcpExcludedServerIds = null, options = {}) {
   return new Promise((resolve) => {
     const agentToolsKey = `agentEnabledTools_${agentId || 'default'}`;
     const agentMcpClosedKey = `agentMcpClosedServers_${agentId || 'default'}`;
     chrome.storage.local.get([agentToolsKey, 'enabledTools', 'enableImageInput', 'pairedAgents', 'enableToolPreselect', 'completionVerificationConfig', agentMcpClosedKey, 'webSearchConfig'], async (result) => {
-      // 优先读取 agent-specific key，降级到旧的全局 enabledTools
+      // 优先读取 agent-specific key。
+      // 旧的全局 enabledTools 只是 default 助手的历史基线，只有「当前就是 default 作用域」
+      // 时才可以拿它兜底：指定了具体助手（尤其子助手）却没有自己的键时，用别的助手的
+      // 关闭项去取交集，会把本助手已勾选的工具整组清零 —— 现场表现就是子助手明明
+      // 配了工具，执行时却报「没有工具」（随后降级成无工具的普通问答）。
+      const isDefaultAgentScope = !agentId || agentId === 'default';
       let enabledTools = result[agentToolsKey];
-      if (!Array.isArray(enabledTools)) enabledTools = result.enabledTools;
-      
+      if (!Array.isArray(enabledTools) && isDefaultAgentScope) enabledTools = result.enabledTools;
+
       // 配置缺失（从未保存过）或数据非法时，使用默认值（全部启用）；
       // 空数组是用户显式保存的「全部禁用」，必须尊重，不能回落为全启用
       if (!Array.isArray(enabledTools)) {
@@ -1265,6 +1274,11 @@ export async function getTools(agentToolIds = null, agentId = null, agentSkillId
       const finalToolIds = migratedAgentToolIds ? enabledTools.filter(id => migratedAgentToolIds.includes(id)) : enabledTools;
       if (agentToolIds) {
         console.log(`[Background] tool filter: ${enabledTools.length} global → ${finalToolIds.length} final`);
+        // 助手显式配了工具却被交集清空：这种静默降级会让子助手退化成无工具问答，
+        // 表面现象是「明明有工具却说没有工具」，必须留一条可排查的痕迹
+        if (finalToolIds.length === 0 && Array.isArray(migratedAgentToolIds) && migratedAgentToolIds.length > 0) {
+          console.warn(`[Background] tool filter emptied agent tools: agentId=${agentId || 'default'}, configured=${migratedAgentToolIds.join(',')}, baseEnabled=${enabledTools.join(',')}`);
+        }
       }
 
       // 如果 Agent 绑定了技能，自动加入技能工具（agent_skill）
@@ -1307,7 +1321,11 @@ export async function getTools(agentToolIds = null, agentId = null, agentSkillId
       const completionVerificationEnabled = result.completionVerificationConfig && result.completionVerificationConfig.enabled === true;
       
       // 检测 Agent 是否真正连通（不仅检查凭据，还要确认服务可达）
-      const agentConnected = await checkAgentConnectivity();
+      // 子助手派发路径跳过这次探测：父任务此刻正在使用同一批工具，一次 5s 超时
+      // （长任务把代理压满时很容易超时）不该把子助手的工具整组摘掉
+      const agentConnected = options.assumeAgentConnected === true
+        ? true
+        : await checkAgentConnectivity();
       
       // 配对代理数量：小于 2 个时，隐藏代理管理工具（无需切换/查询）
       const pairedCount = (result.pairedAgents || []).length;
@@ -3211,31 +3229,29 @@ export async function executeClarifyQuestion(args, toolCallId, sessionId = null)
 
       // 定期检测 Side Panel 是否关闭，避免监听器和计时器泄漏
       // 若 Side Panel 已关闭，提前终止等待（无需等到超时，也不依赖呈现回执）
+      // 判据必须同时认「脱离为独立窗口」的面板实例（见 hasInteractivePanel）：
+      // 只查 SIDE_PANEL 上下文会把弹窗刚呈现的澄清当成面板已关闭，几秒内结算掉
       if (typeof chrome?.runtime?.getContexts === 'function') {
         sidePanelCheckId = setInterval(async () => {
           try {
-            const contexts = await chrome.runtime.getContexts({
-              contextTypes: ['SIDE_PANEL']
+            if (await hasInteractivePanel(sessionId)) return;
+            console.warn('[Background] Side Panel closed,early terminateclarificationwaiting');
+            cleanup();
+            // 面板已关闭、无人处理 → 清除交互提醒
+            clearInteractionNotification(sessionId);
+            sendToInitiator({
+              type: 'CLARIFY_TIMEOUT',
+              toolCallId: toolCallId,
+              sessionId,
+              // 面板被主动关掉不算「等满时限」：不代选，任务按未澄清中止
+              reason: 'panel_closed',
+              defaultOption: null
             });
-            if (!contexts || contexts.length === 0) {
-              console.warn('[Background] Side Panel closed,early terminateclarificationwaiting');
-              cleanup();
-              // 面板已关闭、无人处理 → 清除交互提醒
-              clearInteractionNotification(sessionId);
-              sendToInitiator({
-                type: 'CLARIFY_TIMEOUT',
-                toolCallId: toolCallId,
-                sessionId,
-                // 面板被主动关掉不算「等满时限」：不代选，任务按未澄清中止
-                reason: 'panel_closed',
-                defaultOption: null
-              });
-              resolve({
-                success: false,
-                error: t('toolExec.clarifyPanelClosed'),
-                tool_call_id: toolCallId
-              });
-            }
+            resolve({
+              success: false,
+              error: t('toolExec.clarifyPanelClosed'),
+              tool_call_id: toolCallId
+            });
           } catch {
             // getContexts 不可用时静默忽略（回退到超时机制）
           }

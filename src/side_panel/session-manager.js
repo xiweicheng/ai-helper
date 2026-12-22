@@ -286,6 +286,21 @@ export async function deleteArchivedSession(sessionId) {
   return deleteSession(sessionId);
 }
 
+// ==================== 会话收藏 ====================
+//
+// 收藏是会话对象上的 favoritedAt 标记：不移动会话、不改变排序，
+// 收藏列表是普通会话列表的过滤视图，收藏 Tab 也只读这一份数据。
+
+/** 收藏列表（按收藏时间倒序） */
+export async function loadFavoriteSessions() {
+  return store.listFavoriteSessions();
+}
+
+/** 收藏 / 取消收藏 */
+export async function setSessionFavorite(sessionId, favorited = true) {
+  return store.setSessionFavorite(sessionId, favorited);
+}
+
 // ==================== 回收站 ====================
 //
 // 删除 = 打 deletedAt（软删除，默认保留 30 天）；恢复 = 清标记回列表末尾；

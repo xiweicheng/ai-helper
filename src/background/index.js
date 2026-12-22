@@ -18,7 +18,7 @@ import { initPanelVisibility, isPanelVisibleToUser } from './panel-visibility.js
 import { enqueueInjection } from './injection.js';
 import * as AgentClient from './local-agent-client.js';
 import { getAsrStatus, clearAsrStatusCache, transcribeWavBase64, openAsrSession, base64ToUint8 } from './asr-client.js';
-import { getReactCheckpoint, deleteReactCheckpoint, cleanupExpiredReactCheckpoints, getAllReactCheckpoints, saveReactCheckpoint } from '../storage/db.js';
+import { getReactCheckpoint, checkReactCheckpointExists, deleteReactCheckpoint, cleanupExpiredReactCheckpoints, getAllReactCheckpoints, saveReactCheckpoint } from '../storage/db.js';
 import { getGoal, applyGoalCommand, removeGoal } from './goal-store.js';
 import { registerAutoResumeAlarmHandler, decideAutoResume, AUTO_RESUME_MAX_ATTEMPTS, createAutoResumeCallId } from './auto-resume.js';
 // 会话级活跃 callId 登记：面板重启/重开后 reattach 需要它才能接上实时流
@@ -29,6 +29,8 @@ import { persistCompletionWithoutPanel } from './panel-absent-persist.js';
 import { finalizeAutoResume } from './auto-resume-finalize.js';
 import { generateCompactionSummary } from './context-compactor.js';
 import { persistCompactionSummary } from './compaction-memory.js';
+// 划词浮层工具执行复用来源会话的工作目录（临时 sessionId 无目录绑定）
+import { beginSessionRun, endSessionRun, resolveWorkdirForSession } from '../shared/workdir-scope.js';
 import logger from '../shared/logger.js';
 import { initI18n, t, registerTranslations } from '../shared/i18n.js';
 import { wrapUntrusted, ensureUntrustedContract, getContractText, sanitizeFakeTags } from '../shared/untrusted-content.js';
@@ -1232,6 +1234,16 @@ chrome.runtime?.onMessage?.addListener?.((message, sender, sendResponse) => {
     // running=true 表示会话此刻真在跑（面板发起的调用 / 自动续跑 / 定时任务）。
     // 面板自己只认本地发起的调用，后台/别的实例发起的只能由后台统一判定，
     // 否则执行期间打开会话会被误判成「任务被中断」并弹出「继续执行」卡片。
+    // existsOnly：调用方只问「在不在」（如每条 resumable 消息的按钮校验），
+    // 不能为一句布尔值把 MB 级现场读进内存 —— 长任务期间反复切会话会把 SW 顶爆
+    if (message.existsOnly === true) {
+      checkReactCheckpointExists(sessionId).then((exists) => {
+        sendResponse({ exists, running: false });
+      }).catch(() => {
+        sendResponse({ exists: false, running: false });
+      });
+      return;
+    }
     isScheduledSessionRunning(sessionId).then(async (scheduledRunning) => {
       const running = scheduledRunning
         || activeReactLoops.has(sessionId)
@@ -2302,6 +2314,7 @@ chrome.runtime?.onMessage?.addListener?.((message, sender, sendResponse) => {
   if (message.type === 'SIDEPANEL_POPUP_TOOL_ASK') {
     const {
       sessionId,
+      parentSessionId,
       messages: popupMessages,
       model,
       tabId,
@@ -2362,6 +2375,18 @@ chrome.runtime?.onMessage?.addListener?.((message, sender, sendResponse) => {
           return;
         }
 
+        // 浮层工具执行沿用来源会话的工作目录：临时 sessionId 本身没有目录绑定，
+        // 不冻结的话会落到代理默认目录，与系统提示词里展示的目录不一致。
+        if (parentSessionId) {
+          try {
+            const { workdir } = await resolveWorkdirForSession(parentSessionId);
+            if (isCancelled(sessionId)) return;
+            if (workdir) await beginSessionRun(sessionId, workdir);
+          } catch (err) {
+            logger.warn('[Background] resolve popup workdir failed:', err?.message || err);
+          }
+        }
+
         const result = await reactLoop(
           popupMessages,
           popupModel,
@@ -2383,7 +2408,8 @@ chrome.runtime?.onMessage?.addListener?.((message, sender, sendResponse) => {
                 type: 'SIDEPANEL_POPUP_STREAM_STEP',
                 sessionId,
                 kind: step.kind,
-                toolName: step.toolName || ''
+                toolName: step.toolName || '',
+                toolArgs: step.toolArgs || null
               }).catch(() => {});
             }
           }
@@ -2407,6 +2433,8 @@ chrome.runtime?.onMessage?.addListener?.((message, sender, sendResponse) => {
         // 避免 SW 重启后被自动续跑成没人接收的幽灵任务；临时会话的运行期登记也一并释放
         deleteReactCheckpoint(sessionId).catch(() => {});
         releaseEphemeralSessionState(sessionId);
+        // 与前面为浮层显式冻结的目录成对释放（reactLoop 内部的冻结已自行释放）
+        endSessionRun(sessionId);
       }
     });
 

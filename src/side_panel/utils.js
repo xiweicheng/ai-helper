@@ -903,14 +903,18 @@ function agentHasTool(toolId, agentToolIds) {
  * 获取系统提示词
  * 优先级：Agent 自定义 > 全局自定义 > 默认
  * @param {Object} [agent] - 可选，当前使用的 Agent 对象
- * @param {{ sessionId?: string|null, workdir?: string }} [options]
+ * @param {{ sessionId?: string|null, workdir?: string, useTools?: boolean }} [options]
  *   sessionId：本次提示词服务的目标会话（队列接力时必须传队列所属会话，
  *   不能默认用 state.activeSessionId）；未传时回落面板当前会话。
  *   workdir：已解析好的目录（任务派发时已冻结）；不传则内部按 sessionId 解析。
+ *   useTools：是否启用工具（浮层等独立入口按自己的工具开关覆盖面板开关）；不传则取 state.useTools。
  */
 export async function getSystemPrompt(agent = null, options = {}) {
   const currentTime = new Date().toLocaleString('zh-CN');
   const browserOS = getBrowserOS();
+  // 工具相关段落（任务拆解/产物声明/完成汇报/记忆）按调用方的工具开关注入，
+  // 浮层问答的工具开关与主面板相互独立，不能读 useTools 判断
+  const useTools = options.useTools !== undefined ? !!options.useTools : !!state.useTools;
   // 注入即对齐：提示词里的目录必须是「目标会话」的目录，不是某个全局单例
   const targetSessionId = options.sessionId !== undefined ? options.sessionId : state.activeSessionId;
   let workdir = options.workdir || '';
@@ -1000,19 +1004,19 @@ ${terms}`;
   }
 
   // 任务拆解相关规则——仅在启用工具且当前 Agent 拥有 plan_task 时注入
-  const taskPlanningRules = (state.useTools && agentHasTool('plan_task', agent?.toolIds)) ? `
+  const taskPlanningRules = (useTools && agentHasTool('plan_task', agent?.toolIds)) ? `
 
 ${t('util.taskPlanningTitle')}
 ${t('util.taskPlanningDesc')}` : '';
 
   // 文件产物声明指引——仅在启用工具时注入（无工具则无法产生脚本文件）
-  const artifactDeclSection = (state.useTools && state.agentPlatform?.connected) ? `
+  const artifactDeclSection = (useTools && state.agentPlatform?.connected) ? `
 
 ${t('util.artifactDeclTitle')}
 ${t('util.artifactDeclDesc')}` : '';
 
   // 完成情况汇报规范——仅在启用工具时注入（无工具则不存在执行动作）
-  const completionReportSection = state.useTools ? `
+  const completionReportSection = useTools ? `
 
 ${t('util.completionReportTitle')}
 ${t('util.completionReportDesc')}` : '';
@@ -1021,8 +1025,8 @@ ${t('util.completionReportDesc')}` : '';
   const memoryTools = ['agent_memory'];
   const hasAnyMemoryTool = memoryTools.some(t => agentHasTool(t, agent?.toolIds));
   // 按需召回能力：记忆工具可用时才能引导 recall，否则提示会指向不存在的工具
-  const canRecallMemory = state.useTools && hasAnyMemoryTool;
-  const memoryRules = (state.useTools && state.agentPlatform?.connected && hasAnyMemoryTool) ? `
+  const canRecallMemory = useTools && hasAnyMemoryTool;
+  const memoryRules = (useTools && state.agentPlatform?.connected && hasAnyMemoryTool) ? `
 
 ${t('util.memoryTitle')}
 ${t('util.memoryRules')}` : '';
@@ -1095,7 +1099,7 @@ ${t('util.currentEnvTitle')}
   let defaultPrompt = `${t('util.defaultPromptIntro')}${terminologySection}${permanentNotesSection}
 
 ${t('util.capabilityTitle')}
-${t('util.capabilityDesc')}${(state.useTools && agentHasTool('plan_task', agent?.toolIds)) ? t('util.taskPlanningJoin') : ''}
+${t('util.capabilityDesc')}${(useTools && agentHasTool('plan_task', agent?.toolIds)) ? t('util.taskPlanningJoin') : ''}
 
 ${t('util.requirementTitle')}
 ${t('util.requirementDesc')}${taskPlanningRules}${dispatchToolRule}${memoryRules}${artifactDeclSection}${completionReportSection}

@@ -180,11 +180,24 @@ export function copyAssistantMessage(messageDiv, copyBtn, event) {
 }
 
 export function showCopySuccess(copyBtn, isRichText = false) {
-  // 浮层工具条空间有限：不替换按钮内容（文案变长会把工具条挤到折行），改用 Toast + 短暂高亮反馈
+  // 浮层工具条只展示图标：成功时把图标短暂换成勾选并做一次弹跳，文案交给 Toast，
+  // 避免按钮内容变长把操作条挤到折行
   if (copyBtn && copyBtn.classList.contains('sap-turn-copy')) {
-    copyBtn.classList.add('copied');
+    const iconEl = copyBtn.querySelector('.sap-turn-action-icon');
+    if (iconEl) {
+      const originalIcon = iconEl.innerHTML;
+      iconEl.innerHTML = `
+        <svg viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
+          <path d="M13.78 4.22a.75.75 0 0 1 0 1.06l-7.25 7.25a.75.75 0 0 1-1.06 0L2.22 9.28a.75.75 0 0 1 1.06-1.06L6 10.94l6.72-6.72a.75.75 0 0 1 1.06 0z"/>
+        </svg>
+      `;
+      copyBtn.classList.add('copied');
+      setTimeout(() => {
+        iconEl.innerHTML = originalIcon;
+        copyBtn.classList.remove('copied');
+      }, 1400);
+    }
     showToast(isRichText ? t('chatCopy.copiedRich') : t('chatCopy.copiedMarkdown'));
-    setTimeout(() => copyBtn.classList.remove('copied'), 2000);
     return;
   }
   const originalHTML = copyBtn.innerHTML;

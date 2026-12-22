@@ -1134,10 +1134,18 @@ textarea {
   position: relative;
 }
 
-.reset-system-prompt-btn {
+/* 系统提示词右上角操作：AI 帮写 + 重置为默认值 */
+.system-prompt-actions {
   position: absolute;
   top: 8px;
   right: 8px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  z-index: 10;
+}
+
+.prompt-action-btn {
   background: rgba(var(--brand-rgb), 0.1);
   border: none;
   cursor: pointer;
@@ -1148,11 +1156,104 @@ textarea {
   display: flex;
   align-items: center;
   justify-content: center;
-  z-index: 10;
 }
 
-.reset-system-prompt-btn:hover {
+.prompt-action-btn:hover:not(:disabled) {
   background: rgba(var(--brand-rgb), 0.2);
+}
+
+.prompt-action-btn:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+/* 重置反馈：图标转一圈 + 输入框背景闪一下，避免"点了跟没点一样" */
+@keyframes systemPromptResetSpin {
+  from { transform: rotate(0deg); }
+  to { transform: rotate(-360deg); }
+}
+
+@keyframes systemPromptResetFlash {
+  0% { background-color: transparent; }
+  30% { background-color: rgba(var(--brand-rgb), 0.1); }
+  100% { background-color: transparent; }
+}
+
+.reset-system-prompt-btn.is-resetting svg {
+  animation: systemPromptResetSpin 0.6s ease;
+}
+
+#systemPrompt.is-resetting {
+  animation: systemPromptResetFlash 0.7s ease;
+}
+
+/* ===== AI 帮写系统提示词弹窗 ===== */
+.ai-writer-modal {
+  max-width: 560px;
+  width: calc(100% - 40px);
+}
+
+.ai-writer-body {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.ai-writer-label {
+  font-size: 13px;
+  color: var(--text-secondary);
+}
+
+.ai-writer-body textarea {
+  width: 100%;
+  padding: 8px 10px;
+  border: 1px solid var(--border-default);
+  border-radius: 6px;
+  background: var(--bg-surface);
+  color: var(--text-primary);
+  font-size: 13px;
+  resize: vertical;
+}
+
+.ai-writer-body textarea:focus {
+  outline: none;
+  border-color: var(--brand-500);
+}
+
+.ai-writer-error {
+  font-size: 12px;
+  color: var(--danger-500);
+}
+
+.ai-writer-preview {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.ai-writer-preview-label {
+  font-size: 12px;
+  color: var(--text-tertiary);
+}
+
+.ai-writer-preview pre {
+  max-height: 240px;
+  overflow: auto;
+  margin: 0;
+  padding: 10px;
+  border-radius: 6px;
+  background: var(--bg-subtle);
+  color: var(--text-primary);
+  font-size: 12px;
+  line-height: 1.6;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.ai-writer-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
 }
 
 /* ReAct 配置样式 */

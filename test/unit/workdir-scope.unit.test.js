@@ -194,6 +194,15 @@ describe('执行期冻结 - 并行会话与会话切换隔离', () => {
     expect(getSessionRunWorkdir(null)).toBe(null);
   });
 
+  test('显式目录覆盖：临时会话（如划词浮层）沿用来源会话目录', async () => {
+    // 临时 sessionId 没有目录绑定：不传覆盖值会落到代理默认目录
+    await beginSessionRun('popup_tools_1', '/proj/a');
+    expect(getSessionRunWorkdir('popup_tools_1')).toBe('/proj/a');
+    expect(await getEffectiveWorkdir('popup_tools_1')).toBe('/proj/a');
+    endSessionRun('popup_tools_1');
+    expect(getSessionRunWorkdir('popup_tools_1')).toBe(null);
+  });
+
   test('buildAgentScope(null) 返回 null（无会话不拼会话头）', async () => {
     expect(await buildAgentScope(null)).toBe(null);
   });

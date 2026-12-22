@@ -45,6 +45,12 @@
   --brand-soft-border: #c9d4f5;
   --brand-violet-soft-bg: #f3f1ff;
   --brand-violet-soft-border: #d4cfff;
+  /* 用户问题气泡专用：面板底是 --bg-subtle(#f5f7fa)，--brand-violet-soft-bg 只比它亮一丝，
+     气泡几乎糊在背景里。这里单独取深一档的浅底 + 更实的描边，保证气泡轮廓可辨；
+     色相取主品牌蓝紫(--brand-500)同族，与页头渐变、发送按钮统一，不用紫罗兰；
+     正文仍用 --text-primary（在 #cfdaff 上约 10.4:1）。 */
+  --user-bubble-bg: #cfdaff;
+  --user-bubble-border: #b3c4fa;
   --brand-rgb: 102, 126, 234;
   --brand-violet-rgb: 139, 92, 246;
   --brand-accent-rgb: 118, 75, 162;
@@ -163,6 +169,10 @@ html[data-theme="dark"] {
   --brand-soft-border: #3d4c6e;
   --brand-violet-soft-bg: #2b2440;
   --brand-violet-soft-border: #46386b;
+  /* 同亮色：暗色面板底 #22262e 与 --brand-violet-soft-bg(#2b2440) 明度几乎相同，
+     气泡需抬一档并用品牌蓝紫相，才看得出边界 */
+  --user-bubble-bg: #2b3654;
+  --user-bubble-border: #46557f;
   --brand-rgb: 141, 162, 242;
   --brand-violet-rgb: 167, 139, 250;
   --brand-accent-rgb: 111, 75, 153;

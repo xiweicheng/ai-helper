@@ -397,6 +397,30 @@ describe('工具确认弹框定向路由（多 Tab 侧边栏防串台）', () =>
       globalThis.chrome.runtime.getContexts = original;
     }
   });
+
+  test('脱离为独立窗口（无 SIDE_PANEL 上下文）：不得当拍判面板关闭，继续等用户应答', async () => {
+    // 脱离窗口是 popup 窗口里的普通扩展页：只查 SIDE_PANEL 会得到空列表，
+    // 旧判据会据此当拍默认拒绝；新判据按面板页 documentUrl 认出它还活着
+    const original = globalThis.chrome.runtime.getContexts;
+    globalThis.chrome.runtime.getContexts = () => Promise.resolve([
+      { contextType: 'POPUP', documentUrl: 'side_panel.html?popup=1' },
+    ]);
+
+    try {
+      const p = requestToolConfirmation('agent_exec', { command: 'a' }, null, 'TASKP_subtask_0', 'call-P0');
+      let settled = false;
+      p.then(() => { settled = true; });
+
+      await vi.advanceTimersByTimeAsync(15000);
+      expect(settled).toBe(false);
+      expect(sentMessages.some((m) => m.type === 'DISMISS_CONFIRM_DIALOG')).toBe(false);
+
+      dispatch({ type: 'TOOL_CONFIRMATION_RESPONSE', toolCallId: 'call-P0', confirmed: true, scope: 'single', sessionId: 'TASKP_subtask_0' });
+      expect(await p).toBe(true);
+    } finally {
+      globalThis.chrome.runtime.getContexts = original;
+    }
+  });
 });
 
 describe('keepalive port 注册表：断开清理防误删', () => {

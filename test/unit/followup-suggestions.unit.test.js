@@ -122,6 +122,48 @@ describe('followup-generator 解析与提示词', () => {
   });
 });
 
+describe('清理范围：主会话不得误删划词浮层的追问块', () => {
+  function addPopupBlock() {
+    const el = document.createElement('div');
+    el.className = 'followup-suggestions sap-followups';
+    document.body.appendChild(el);
+    return el;
+  }
+
+  test('主会话开始生成只清主会话块，浮层块保留', () => {
+    const el = makeAssistantMessage('msg_scope_1');
+    suggestions.mountFollowups(el, ['继续追问 A？']);
+    const popupBlock = addPopupBlock();
+    state.isGenerating = true;
+    try {
+      document.dispatchEvent(new CustomEvent('generating-state-changed'));
+    } finally {
+      state.isGenerating = false;
+    }
+    expect(el.querySelector('.followup-suggestions')).toBeNull();
+    expect(popupBlock.isConnected).toBe(true);
+  });
+
+  test('历史重渲染只清主会话块，浮层块保留', () => {
+    const el = makeAssistantMessage('msg_scope_2');
+    suggestions.mountFollowups(el, ['继续追问 B？']);
+    const popupBlock = addPopupBlock();
+    suggestions.restoreFollowupsForActiveSession();
+    expect(el.querySelector('.followup-suggestions')).toBeNull();
+    expect(popupBlock.isConnected).toBe(true);
+  });
+
+  test('整体关闭功能时连浮层块一起清', () => {
+    const el = makeAssistantMessage('msg_scope_3');
+    suggestions.mountFollowups(el, ['继续追问 C？']);
+    const popupBlock = addPopupBlock();
+    state.chatConfig.enableFollowupSuggestions = false;
+    suggestions.syncFollowupSettingFromConfig();
+    expect(el.querySelector('.followup-suggestions')).toBeNull();
+    expect(popupBlock.isConnected).toBe(false);
+  });
+});
+
 describe('followup-suggestions DOM 与交互', () => {
   test('挂载在 footer 之后，文本按纯文本写入', () => {
     const el = makeAssistantMessage('msg_1');

@@ -70,6 +70,19 @@ describe('Ctrl+单击复制代码：document 委托覆盖全屏 body', () => {
     expect(writeText).not.toHaveBeenCalled();
   });
 
+  test('划词浮层（.selection-answer-popup）的代码块 Ctrl+单击仍能复制', async () => {
+    document.body.innerHTML = `
+      <div id="chatContainer"></div>
+      <div class="selection-answer-popup">
+        <div class="sap-answer"><div class="sap-content markdown-body">
+          <div class="code-block-container"><pre><code>POPUP_CODE</code></pre><button class="code-copy-btn"></button></div>
+        </div></div>
+      </div>`;
+    ctrlClick(document.querySelector('.selection-answer-popup .code-block-container code'));
+    await Promise.resolve();
+    expect(writeText).toHaveBeenCalledWith('POPUP_CODE');
+  });
+
   test('未按住 Ctrl/⌘ 的普通点击不触发复制', async () => {
     document.body.innerHTML = `
       <div id="chatContainer">

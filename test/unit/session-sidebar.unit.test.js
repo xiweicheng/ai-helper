@@ -172,7 +172,7 @@ describe('左栏列表复用与联动（源码守卫）', () => {
   it('全屏列表与左栏共用同一套行渲染（renderSessionListView / createSessionListItem）', () => {
     const dropdown = sliceFrom('function renderDropdownList', 400);
     expect(dropdown).toContain('renderSessionListView({');
-    const sidebar = sliceFrom('function renderSidebarList', 400);
+    const sidebar = sliceFrom('function renderSidebarList', 700);
     expect(sidebar).toContain('renderSessionListView({');
     expect(src).toContain('function createSessionListItem(session, { index, highlightIndex, onSelect, grouped = false })');
   });
@@ -226,7 +226,7 @@ describe('左栏列表复用与联动（源码守卫）', () => {
     expect(ret).toContain('expandSidebar()');
     // 返回按钮与归档搜索框 Escape 都走这条分流
     expect(src).toMatch(/sessionArchiveBackBtn[\s\S]{0,300}returnToSessionListView\(\)/);
-    const panel = sliceFrom('function initArchivePanel', 2400);
+    const panel = sliceFrom('function initArchivePanel', 3200);
     expect(panel.match(/returnToSessionListView\(\)/g)?.length ?? 0).toBeGreaterThanOrEqual(2);
   });
 
@@ -268,7 +268,7 @@ describe('左栏列表复用与联动（源码守卫）', () => {
 
 describe('左栏排序规则（手动 / 最近更新）', () => {
   it('默认手动排序：不按时间重排，只把共用的一份 order 倒序展示', () => {
-    const filter = sliceFrom('function filterSidebarSessions', 700);
+    const filter = sliceFrom('function filterSidebarSessions', 900);
     expect(filter).toContain('sidebarState.sortMode === SIDEBAR_SORT_RECENT');
     expect(filter).toContain('? sortByUpdatedAt(filtered)');
     expect(filter).toContain(': filtered.reverse();');
@@ -301,7 +301,8 @@ describe('左栏排序规则（手动 / 最近更新）', () => {
     expect(drop).toContain('await reorderSessions(reordered.map(s => s.id));');
     expect(drop).toContain('await renderSessionTabs();');
     // 搜索中禁用拖拽：子集顺序与真实 order 对不上，拖拽会让别的会话位置乱跳
-    expect(src).toContain("const hasSearch = !!(document.getElementById('sessionSidebarSearch')?.value || '').trim();");
+    // （「只看收藏」同样是子集视图，一并禁用）
+    expect(src).toContain('const hasSearch = !!keyword.trim() || favoriteOnlyFilter;');
   });
 
   it('切换模式后重置滚动基准，把当前会话带回可视区', () => {

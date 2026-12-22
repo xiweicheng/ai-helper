@@ -10,7 +10,11 @@
 // 快照使判定与 keepalive 身份生命周期解耦：任务完成时端口先断、身份先删，而通知
 // 消息后发（跨通道 IPC 无顺序保证）——只依赖身份会让同一操作“有时弹有时不弹”。
 // 信息缺失、陈旧或未接线时一律按“不可见”处理（宁可多弹不漏弹）。
-import { getKeepaliveIdentity } from './state.js';
+import { getKeepaliveIdentity, hasLivePanel } from './state.js';
+
+// 面板页文件名：脱离独立窗口（chrome.windows.create({type:'popup'}) 打开的 side_panel.html?popup=1）
+// 与侧边栏是同一个页面，只是运行时上下文类型不同
+const PANEL_PAGE_PATH = 'side_panel.html';
 
 // 环境读取器：由 index.js 模块初始化时注入（避免循环导入：index → panel-visibility）
 let _isBrowserFocused = null; // () => boolean
@@ -52,4 +56,34 @@ export function isPanelVisibleToUser(sessionId, snapshot = null) {
   // tab 绑定模式：实例宿主 tab 必须仍是该窗口的活跃 tab（切到别的 tab 后面板被隐藏）
   const hostTabId = data.hostTabId;
   return hostTabId != null && hostTabId === _getActiveTabId(data.windowId);
+}
+
+/**
+ * 是否还有可交互的面板实例（澄清/确认弹窗的「面板还在不在」判据）
+ *
+ * 旧判据只查 getContexts({contextTypes:['SIDE_PANEL']})，把「脱离为独立窗口」当成面板已关闭：
+ * 脱离窗口是 chrome.windows.create({type:'popup'}) 打开的普通扩展页，上下文类型不是
+ * SIDE_PANEL，于是存活性轮询必然拿到空列表 → 弹窗刚呈现就被判「面板已关闭」结算
+ * （表现为澄清/确认几秒内莫名消失，且与是否切换会话无关）。
+ *
+ * 现在的判据（任一成立即认为面板还在）：
+ *   ① 会话的 keepalive / observer 端口仍在线 —— 发起实例或接管实例就活着，这条通道
+ *      本来就是弹窗与响应的投递路径；
+ *   ② 存在任一侧边栏或面板页上下文 —— 覆盖无端口的广播场景（定时任务发起），
+ *      按 documentUrl 识别面板页，不依赖上下文类型（POPUP / TAB / SIDE_PANEL 均可）。
+ *
+ * @param {string|null} [sessionId]
+ * @returns {Promise<boolean>} 无法检测（API 不可用 / 枚举异常）时返回 true，交回超时机制收敛
+ */
+export async function hasInteractivePanel(sessionId = null) {
+  if (sessionId && hasLivePanel(sessionId)) return true;
+  if (typeof chrome?.runtime?.getContexts !== 'function') return true;
+  try {
+    const panelUrl = chrome.runtime.getURL(PANEL_PAGE_PATH);
+    const contexts = await chrome.runtime.getContexts({});
+    return (contexts || []).some((ctx) =>
+      ctx?.contextType === 'SIDE_PANEL' || String(ctx?.documentUrl || '').startsWith(panelUrl));
+  } catch {
+    return true;
+  }
 }

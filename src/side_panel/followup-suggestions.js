@@ -126,17 +126,25 @@ function findMessageElement(messageId) {
   return null;
 }
 
-function removeAllFollowupBlocks() {
-  document.querySelectorAll('.followup-suggestions').forEach((el) => el.remove());
+/**
+ * 移除推荐追问块。
+ * 默认只清主会话里的块：划词浮层（.sap-followups）自己管理生命周期，
+ * 主会话发新消息/重渲染历史时不该把它已经展示的追问一起清掉。
+ * 只有整体关闭该功能（includePopup）时才连浮层一起清。
+ * @param {{ includePopup?: boolean }} [options]
+ */
+function removeAllFollowupBlocks({ includePopup = false } = {}) {
+  const selector = includePopup ? '.followup-suggestions' : '.followup-suggestions:not(.sap-followups)';
+  document.querySelectorAll(selector).forEach((el) => el.remove());
 }
 
-function cancelPendingFollowups({ removeBlocks = false } = {}) {
+function cancelPendingFollowups({ removeBlocks = false, includePopup = false } = {}) {
   if (pending) {
     clearTimeout(pending.timeoutId);
     try { pending.controller.abort(); } catch { /* 已结束 */ }
     pending = null;
   }
-  if (removeBlocks) removeAllFollowupBlocks();
+  if (removeBlocks) removeAllFollowupBlocks({ includePopup });
 }
 
 /**
@@ -277,7 +285,8 @@ async function confirmAndDisableFollowups() {
     if (!confirmed) return;
 
     state.chatConfig.enableFollowupSuggestions = false;
-    cancelPendingFollowups({ removeBlocks: true });
+    // 用户手动关闭推荐追问：主会话与划词浮层的块一起收起
+    cancelPendingFollowups({ removeBlocks: true, includePopup: true });
     try {
       chrome.storage.local.set({ enableFollowupSuggestions: false });
     } catch (err) {
@@ -516,7 +525,8 @@ export function restoreFollowupsForActiveSession() {
  */
 export function syncFollowupSettingFromConfig() {
   if (!isEnabled()) {
-    cancelPendingFollowups({ removeBlocks: true });
+    // 功能整体关闭：浮层里已展示的追问也要一起收起
+    cancelPendingFollowups({ removeBlocks: true, includePopup: true });
     return;
   }
   // 在途请求交给它自己收尾，避免把刚发起的生成误取消
@@ -528,7 +538,7 @@ function handleStorageChange(changes, areaName) {
   const enabled = changes.enableFollowupSuggestions.newValue !== false;
   if (state.chatConfig) state.chatConfig.enableFollowupSuggestions = enabled;
   if (!enabled) {
-    cancelPendingFollowups({ removeBlocks: true });
+    cancelPendingFollowups({ removeBlocks: true, includePopup: true });
   } else if (!pending) {
     restoreFollowupsForActiveSession();
   }

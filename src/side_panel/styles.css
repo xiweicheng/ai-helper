@@ -3586,6 +3586,37 @@ body {
   color: var(--text-secondary);
 }
 
+/* 搜索框内的「只看收藏」开关：与清除按钮同规格，激活时星标点亮 */
+.session-dropdown-search-fav {
+  width: 20px;
+  height: 20px;
+  border: none;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--text-disabled);
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  transition: all 0.15s ease;
+  padding: 0;
+}
+
+.session-dropdown-search-fav:hover {
+  background: var(--border-subtle);
+  color: var(--warning-500);
+}
+
+.session-dropdown-search-fav.active {
+  color: var(--warning-500);
+  background: rgba(var(--warning-rgb), 0.12);
+}
+
+.session-dropdown-search-fav.active svg {
+  fill: currentColor;
+}
+
 .session-dropdown-list {
   flex: 1;
   overflow-y: auto;
@@ -3993,10 +4024,12 @@ body {
 }
 .message.user {
   align-self: flex-end;
-  /* 浅色气泡 + 正文色：比深色品牌实底更柔和，亮暗主题下正文对比度都远高于 AA */
-  background: var(--brand-violet-soft-bg);
+  /* 浅色气泡 + 正文色：比深色品牌实底更柔和，亮暗主题下正文对比度都远高于 AA。
+     底色用专用 token —— 面板底是 --bg-subtle，通用的 --brand-violet-soft-bg 与它明度太接近，
+     气泡边界会糊掉，故取品牌蓝紫同族、深一档的底 + 更实的描边。 */
+  background: var(--user-bubble-bg);
   color: var(--text-primary);
-  border: 1px solid var(--brand-violet-soft-border);
+  border: 1px solid var(--user-bubble-border);
   border-bottom-right-radius: 4px;
   position: relative;
   white-space: pre-wrap;
@@ -8169,6 +8202,58 @@ body {
   box-shadow: 0 0 0 3px rgba(var(--brand-rgb), 0.15);
 }
 
+/* 输入框内的右侧图标按钮（重命名弹窗的 AI 生成标题）：
+   按钮贴在输入框内侧右边，作为后缀图标存在，不额外占用横向空间 */
+.modal-input-wrap {
+  position: relative;
+  margin-bottom: 20px;
+}
+
+.modal-input-wrap .modal-input {
+  /* 右侧留出图标位，长标题不会跑到图标下面 */
+  padding-right: 40px;
+  margin-bottom: 0;
+}
+
+.modal-input-action-btn {
+  position: absolute;
+  right: 6px;
+  top: 50%;
+  transform: translateY(-50%);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border: none;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--text-tertiary);
+  cursor: pointer;
+  transition: color 0.15s ease, background 0.15s ease, opacity 0.15s ease;
+}
+
+.modal-input-action-btn:hover {
+  color: var(--brand-500);
+  background: rgba(var(--brand-rgb), 0.12);
+}
+
+.modal-input-action-btn:focus-visible {
+  outline: 2px solid rgba(var(--brand-rgb), 0.45);
+  outline-offset: 1px;
+}
+
+.modal-input-action-btn:disabled {
+  cursor: default;
+  opacity: 0.6;
+}
+
+/* 生成中：图标旋转提示请求在途，按钮尺寸不变避免输入框内容跳动 */
+.modal-input-action-btn.loading svg {
+  animation: spin 0.9s linear infinite;
+}
+
 /* 弹窗内表单控件：部分为内联样式 / .sched-modal 规则，未声明 background，会落到 UA 默认灰底；
    统一取主题表面色，与配置页输入框（--bg-surface）对齐 */
 .sched-modal input,
@@ -11283,8 +11368,9 @@ body {
   align-self: flex-end;
   max-width: 86%;
   padding: 8px 11px;
-  background: rgba(var(--brand-violet-rgb), 0.1);
-  border: 1px solid rgba(var(--brand-violet-rgb), 0.16);
+  /* 与主会话 .message.user 同一套气泡 token：两处提问气泡必须同色，避免浮层里还是旧紫罗兰 */
+  background: var(--user-bubble-bg);
+  border: 1px solid var(--user-bubble-border);
   border-radius: 12px 12px 3px 12px;
   box-shadow: 0 1px 2px rgba(var(--overlay-rgb), 0.04);
 }
@@ -11447,20 +11533,82 @@ body {
   color: var(--success-500);
 }
 
+/* 复制成功：图标换成勾选并弹跳一次，随后恢复原图标（不替换按钮文字） */
+@keyframes sapCopyPop {
+  0% {
+    transform: scale(0.6);
+    opacity: 0.4;
+  }
+  60% {
+    transform: scale(1.15);
+  }
+  100% {
+    transform: scale(1);
+    opacity: 1;
+  }
+}
+
+.selection-answer-popup .sap-turn-copy.copied .sap-turn-action-icon {
+  animation: sapCopyPop 0.32s ease;
+}
+
+/* 导出菜单：绝对定位挂在窗口上（内容区可滚动，放进 .sap-body 会被裁剪） */
+.selection-answer-popup .sap-export-menu {
+  position: absolute;
+  z-index: 5;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 132px;
+  padding: 4px;
+  border: 1px solid rgba(var(--overlay-rgb), 0.12);
+  border-radius: 8px;
+  background: var(--bg-surface);
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.16);
+}
+
+.selection-answer-popup .sap-export-menu-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 6px 8px;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 12px;
+  line-height: 1.4;
+  text-align: left;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.selection-answer-popup .sap-export-menu-item:hover {
+  background: rgba(var(--overlay-rgb), 0.08);
+  color: var(--text-primary);
+}
+
+.selection-answer-popup .sap-export-menu-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  width: 14px;
+  height: 14px;
+  color: var(--text-tertiary);
+}
+
+.selection-answer-popup .sap-export-menu-icon svg {
+  width: 14px;
+  height: 14px;
+}
+
 .selection-answer-popup .sap-turn-action:active {
   background: rgba(var(--overlay-rgb), 0.12);
 }
 
-/* 一行放不下时（如英文文案 + 动态 Token 数字）仅显示图标，文案保留在 title / aria-label */
-.selection-answer-popup .sap-turn-actions.sap-actions-icons-only .sap-turn-action {
-  gap: 0;
-  padding: 4px 5px;
-}
-
-.selection-answer-popup .sap-turn-actions.sap-actions-icons-only .sap-turn-action-label {
-  display: none;
-}
-
+/* 操作条只展示图标：文案在 title / aria-label 里，避免小窗口下展示不全 */
 .selection-answer-popup .sap-turn-action-icon {
   display: inline-flex;
   align-items: center;
@@ -11469,15 +11617,15 @@ body {
 }
 
 .selection-answer-popup .sap-turn-action-icon svg {
-  width: 12px;
-  height: 12px;
+  width: 14px;
+  height: 14px;
   display: block;
 }
 
-/* 复制成功态（showCopySuccess）会直接把按钮内容替换为裸 <svg>，兜底尺寸避免撑爆操作栏 */
+/* 兜底：导出 loading 会把图标换成裸 <svg>，统一限制尺寸避免撑爆操作栏 */
 .selection-answer-popup .sap-turn-action > svg {
-  width: 12px;
-  height: 12px;
+  width: 14px;
+  height: 14px;
   flex-shrink: 0;
 }
 
@@ -11487,7 +11635,8 @@ body {
 
 /* 单轮 Token 消耗标签：复用主会话 .token-usage-tag，仅微调在浮层操作条中的间距 */
 .selection-answer-popup .sap-turn-token {
-  margin-left: 0;
+  /* 靠右展示：与左侧操作按钮拉开，不随按钮数量变化左右跳动 */
+  margin-left: auto;
   padding: 0 6px;
   flex-shrink: 0;
 }
@@ -11557,6 +11706,70 @@ body {
 
 @keyframes sapSpin {
   to { transform: rotate(360deg); }
+}
+
+/* ===== 执行中状态条：固定在输入框上方，不随内容区滚动条移动 ===== */
+.selection-answer-popup .sap-status {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+  padding: 6px 12px;
+  border-top: 1px solid rgba(var(--overlay-rgb), 0.1);
+  background: rgba(var(--surface-rgb), 0.92);
+  color: var(--text-tertiary);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+/* hidden 属性默认 display:none，会被上面的 display:flex 覆盖，需显式复位 */
+.selection-answer-popup .sap-status[hidden] {
+  display: none;
+}
+
+.selection-answer-popup .sap-status-main {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.selection-answer-popup .sap-status-text {
+  flex-shrink: 0;
+  color: var(--text-secondary);
+}
+
+.selection-answer-popup .sap-status-params {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text-tertiary);
+  font-family: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
+}
+
+.selection-answer-popup .sap-status-params[hidden] {
+  display: none;
+}
+
+/* 当前置顶窗口：只加深阴影，不额外加描边，避免多窗口并存时视觉过重 */
+.selection-answer-popup.sap-front {
+  box-shadow:
+    0 6px 20px rgba(var(--overlay-rgb), 0.16),
+    0 12px 40px rgba(var(--overlay-rgb), 0.12);
+}
+
+/* 浮层内推荐追问：复用主会话追问块视觉，按窗口宽度收紧间距 */
+.selection-answer-popup .sap-followups {
+  margin-top: 10px;
+  padding: 8px 10px 10px;
+  font-size: 12px;
+}
+
+/* 浮层里没有刷新按钮，关闭按钮补位到标题行最右侧，与主会话的右侧对齐保持一致 */
+.selection-answer-popup .sap-followups .followup-close-btn {
+  margin-left: auto;
 }
 
 .selection-answer-popup .sap-error {
@@ -23848,6 +24061,84 @@ body.voice-recording-active .input-container {
   background: rgba(var(--brand-rgb), 0.1);
 }
 
+/* 会话列表行新增按钮：收藏 / 更多（收藏 Tab 行内是「取消收藏」） */
+.session-dropdown-item-favorite,
+.session-dropdown-item-more,
+.session-dropdown-item-unfavorite {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  color: var(--text-disabled);
+  flex-shrink: 0;
+  cursor: pointer;
+  transition: all 0.15s ease;
+  opacity: 0;
+  visibility: hidden;
+}
+
+.session-dropdown-item:hover .session-dropdown-item-favorite,
+.session-dropdown-item:hover .session-dropdown-item-more,
+.session-archive-item:hover .session-dropdown-item-unfavorite {
+  opacity: 1;
+  visibility: visible;
+}
+
+/* 菜单展开期间触发按钮保持可见并高亮，否则菜单看起来是"悬空"的 */
+.session-dropdown-item-more.menu-open {
+  opacity: 1;
+  visibility: visible;
+  color: var(--brand-500);
+  background: rgba(var(--brand-rgb), 0.1);
+}
+
+.session-dropdown-item-favorite:hover {
+  color: var(--warning-500);
+  background: rgba(var(--warning-rgb), 0.1);
+}
+
+/* 已收藏：星标常驻点亮（不需要悬停才知道哪些会话被收藏） */
+.session-dropdown-item-favorite.active,
+.session-archive-item .session-dropdown-item-unfavorite {
+  color: var(--warning-500);
+}
+
+.session-dropdown-item-unfavorite:hover {
+  color: var(--warning-strong);
+  background: rgba(var(--warning-rgb), 0.1);
+}
+
+.session-dropdown-item-more:hover {
+  color: var(--brand-500);
+  background: rgba(var(--brand-rgb), 0.1);
+}
+
+/* 已收藏标记：叠在图标槽右下角的迷你星标。
+   绝对定位不参与布局 —— 否则收藏行的时间列会被顶掉一个图标位，整列看着参差不齐 */
+.session-dropdown-item-fav {
+  position: absolute;
+  right: -4px;
+  bottom: -4px;
+  display: flex;
+  align-items: center;
+  line-height: 0;
+  color: var(--warning-500);
+  /* 小尺寸下与行底色拉开一点对比，避免糊成一团 */
+  filter: drop-shadow(0 0 1px var(--bg-surface));
+}
+
+/* 收藏 Tab 行首的星标图标 */
+.session-favorite-item-icon {
+  color: var(--warning-500);
+}
+
+/* 行内「更多」菜单：与右键菜单同款，宽度收窄贴合行高 */
+.session-row-menu {
+  min-width: 132px;
+}
+
 /* 归档行的恢复 / 彻底删除按钮：只在 hover 时出现，避免静态列表过于嘈杂 */
 .session-dropdown-item-restore,
 .session-dropdown-item-delete {
@@ -25970,7 +26261,9 @@ mark.session-find-match.is-current {
 .session-dropdown-item-rename,
 .session-dropdown-item-duplicate,
 .session-dropdown-item-archive,
-.session-dropdown-item-close {
+.session-dropdown-item-close,
+.session-dropdown-item-favorite,
+.session-dropdown-item-more {
   color: var(--text-tertiary);
 }
 
@@ -27205,6 +27498,8 @@ mark.session-find-match.is-current {
   box-shadow: inset 0 0 0 1px transparent;
   cursor: pointer;
   transition: background 0.12s ease;
+  /* 行操作工具条绝对定位在行内 */
+  position: relative;
 }
 
 /* 鼠标悬停只给轻量 focus 色，不改变键盘选中项（选中项仍为更醒目的品牌底色） */
@@ -27294,6 +27589,93 @@ mark.session-find-match.is-current {
   background: rgba(var(--brand-rgb), 0.12);
   color: var(--brand-500);
   white-space: nowrap;
+  transition: opacity 0.12s ease;
+}
+
+/* 最近活跃时间：正常占位，悬停时淡出让位给行操作工具条（不产生布局位移） */
+.session-switcher-time {
+  flex-shrink: 0;
+  font-size: 11px;
+  color: var(--text-disabled);
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+  transition: opacity 0.12s ease;
+}
+
+.session-switcher-item:hover .session-switcher-time,
+.session-switcher-item:hover .session-switcher-tag {
+  opacity: 0;
+}
+
+/* 行操作工具条（复制 / 归档 / 删除）：覆盖在时间与标签之上，悬停不改变行布局 */
+.session-switcher-item-actions {
+  position: absolute;
+  right: 8px;
+  top: 50%;
+  transform: translateY(-50%);
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px;
+  border-radius: 8px;
+  background: var(--bg-elevated);
+  box-shadow: inset 0 0 0 1px var(--border-default);
+  opacity: 0;
+  visibility: hidden;
+  transition: opacity 0.12s ease, visibility 0.12s ease;
+}
+
+.session-switcher-item:hover .session-switcher-item-actions {
+  opacity: 1;
+  visibility: visible;
+}
+
+.session-switcher-action {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  color: var(--text-tertiary);
+  cursor: pointer;
+  transition: color 0.12s ease, background 0.12s ease;
+}
+
+.session-switcher-action:hover {
+  color: var(--brand-500);
+  background: rgba(var(--brand-rgb), 0.12);
+}
+
+.session-switcher-action.danger:hover {
+  color: var(--danger-500);
+  background: rgba(var(--danger-rgb), 0.12);
+}
+
+/* 右上角关闭按钮：取消切换并保持当前会话 */
+.session-switcher-close {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: none;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--text-tertiary);
+  cursor: pointer;
+  transition: color 0.12s ease, background 0.12s ease;
+}
+
+.session-switcher-close:hover {
+  color: var(--text-primary);
+  background: var(--bg-subtle);
+}
+
+.session-switcher-close:focus-visible {
+  outline: 2px solid rgba(var(--brand-rgb), 0.45);
+  outline-offset: 1px;
 }
 
 .session-switcher-footer {

@@ -142,7 +142,9 @@ export async function executeDispatchSubAgent(args, toolCallId, sessionId) {
   logger.debug('[AgentDispatcher] sub Agent:', agent.name);
 
   // 2. 获取子 Agent 的工具列表（MCP 服务级：传入子 Agent 的排除列表）
-  const agentTools = await getTools(agent.toolIds, agent.id, agent.skillIds, null, agent.mcpExcludedServerIds ?? null);
+  // assumeAgentConnected：父任务此刻正在用同一批代理工具，不能再让一次连通性探测超时
+  // 把子助手的 agent_* 工具整组摘掉（否则子助手会退化成无工具问答，报「没有工具」）
+  const agentTools = await getTools(agent.toolIds, agent.id, agent.skillIds, null, agent.mcpExcludedServerIds ?? null, { assumeAgentConnected: true });
   logger.debug('[AgentDispatcher] sub Agent tool count :', agentTools.length);
 
   // 3. 构建子 Agent 消息（目录继承主会话：子代理不单独建会话绑定）

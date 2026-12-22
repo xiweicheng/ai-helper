@@ -33,6 +33,7 @@ import { initWebSearchConfig, saveWebSearchConfig } from './web-search-config.js
 import { initProfileManager } from './profile-manager.js';
 import { ensureProfilesMigrated } from '../shared/model-profiles.js';
 import { SIDE_RAIL_STORAGE_KEY, normalizeSideRailEntries } from '../shared/side-rail-entries.js';
+import { initSystemPromptWriter } from './system-prompt-writer.js';
 import { initToolbox, refreshToolbox, refreshVoicePanel } from './toolbox-config.js';
 import { initKnowledgePanel, refreshKnowledgePanel } from './knowledge-panel.js';
 import { initMemoryPanel, refreshMemoryPanel, saveMemoryFromGlobalSave } from './memory-panel.js';
@@ -1031,9 +1032,26 @@ document.addEventListener('DOMContentLoaded', async function() {
   const resetSystemPromptBtn = document.getElementById('resetSystemPromptBtn');
   if (resetSystemPromptBtn) {
     resetSystemPromptBtn.addEventListener('click', function() {
-      document.getElementById('systemPrompt').value = getDefaultSystemPrompt();
+      const promptEl = document.getElementById('systemPrompt');
+      if (!promptEl) return;
+      promptEl.value = getDefaultSystemPrompt();
+      // 重置是瞬时操作：加动画 + Toast，让用户确认识别到内容已被替换
+      resetSystemPromptBtn.classList.remove('is-resetting');
+      promptEl.classList.remove('is-resetting');
+      // 强制重排以便重复点击时动画能重新播放
+      void resetSystemPromptBtn.offsetWidth;
+      resetSystemPromptBtn.classList.add('is-resetting');
+      promptEl.classList.add('is-resetting');
+      setTimeout(() => {
+        resetSystemPromptBtn.classList.remove('is-resetting');
+        promptEl.classList.remove('is-resetting');
+      }, 800);
+      showToast(t('settings.systemPromptReset'), 'success');
     });
   }
+
+  // AI 帮写系统提示词（未配置模型时入口置灰）
+  initSystemPromptWriter();
   
   // ==================== 工具栏配置事件 ====================
   

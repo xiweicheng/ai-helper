@@ -172,7 +172,9 @@ export function _clearResumableFlagsForSession(sessionId) {
 export async function _verifyCheckpointAndHideButton(messageDiv, sessionId) {
   if (!messageDiv || !sessionId) return;
   try {
-    const resp = await chrome.runtime.sendMessage({ type: 'GET_CHECKPOINT', sessionId });
+    // 只问「在不在」：这里只按存在与否决定按钮去留，不需要 checkpoint 现场。
+    // 带上 existsOnly 后后台走 getKey 判定，长任务期间反复切会话不会把 MB 级现场反复读回 SW
+    const resp = await chrome.runtime.sendMessage({ type: 'GET_CHECKPOINT', sessionId, existsOnly: true });
     if (!resp?.exists) {
       // checkpoint 不存在：移除按钮和标记
       messageDiv.removeAttribute('data-resumable');

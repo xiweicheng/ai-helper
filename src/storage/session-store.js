@@ -251,12 +251,16 @@ export async function saveCurrentSession() {
     currentSession.workdirAgentId = state.sessionWorkdir ? (state.workdirAgentId || null) : null;
   }
 
-  const newHistory = serializeMessageHistory(state.messageHistory);
   // 先做 O(n) 的轻量指纹比较；指纹相同才做逐字段深比较（纯切换才走深比较），
   // 避免「每次切换都把整段历史重写一遍」。
+  // 序列化推迟到确认有变化之后：历史里带有 htmlContent / 执行日志（MB 量级），
+  // 纯切换时无条件复制一份等于每次切会话都多一份整段副本，是长任务期
+  // 反复切会话时面板内存飙高的直接来源之一。
   const sigChanged = historySignature(state.messageHistory) !== sigBefore;
-  const historyChanged = sigChanged || !samePersistedHistory(currentSession.messageHistory, newHistory);
-  currentSession.messageHistory = newHistory;
+  const historyChanged = sigChanged || !samePersistedHistory(currentSession.messageHistory, state.messageHistory);
+  if (historyChanged) {
+    currentSession.messageHistory = serializeMessageHistory(state.messageHistory);
+  }
 
   // 更新标题（取第一条用户消息的前 50 个字符）
   // 分叉/复制的会话保留其自定义标题（含"- 分叉"/"- 副本"后缀），不自动覆盖
@@ -1017,6 +1021,53 @@ export async function listArchivedSessions() {
   return all
     .filter((s) => s.archivedAt)
     .sort((a, b) => new Date(b.archivedAt || 0) - new Date(a.archivedAt || 0));
+}
+
+// ==================== 会话收藏 ====================
+//
+// 收藏 = 在会话对象上打 favoritedAt（可逆标记），不移动会话、不改 order：
+// 收藏列表只是普通会话列表的一个过滤视图。
+// 归档 / 进回收站都不清该标记 —— 会话回到列表后自动重新出现在收藏里。
+
+/**
+ * 收藏 / 取消收藏一个会话
+ * @param {string} sessionId
+ * @param {boolean} [favorited=true]
+ * @returns {Promise<boolean>}
+ */
+export async function setSessionFavorite(sessionId, favorited = true) {
+  if (!sessionId) return false;
+  const session = await idb.getSession(sessionId);
+  if (!session) return false;
+  if (favorited) {
+    if (session.favoritedAt) return true;
+    session.favoritedAt = new Date().toISOString();
+  } else {
+    if (!session.favoritedAt) return true;
+    delete session.favoritedAt;
+  }
+  return idb.putSession(session);
+}
+
+/**
+ * 收藏列表（按收藏时间倒序）
+ *
+ * 归档 / 回收站里的会话不在此列：它们已从会话列表移出，由收纳箱对应 Tab 管理。
+ * 收藏标记本身保留，会话恢复后自动回到这里。
+ * @returns {Promise<Array>}
+ */
+export async function listFavoriteSessions() {
+  await init();
+  let summaries = null;
+  try {
+    summaries = await idb.getAllSessionSummaries();
+  } catch (e) {
+    logger.error('[SessionStore] read session summaries failed, fallback to full read:', e.message);
+  }
+  const all = summaries ?? await idb.getAllSessions();
+  return all
+    .filter((s) => s.favoritedAt && !s.archivedAt && !s.deletedAt)
+    .sort((a, b) => new Date(b.favoritedAt || 0) - new Date(a.favoritedAt || 0));
 }
 
 // ==================== 回收站（软删除，保留 30 天） ====================

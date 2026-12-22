@@ -93,7 +93,8 @@ describe('划词作用域判定覆盖聊天区与全屏覆盖层', () => {
 
   test('作用域选择器与 markdown-render 的 Ctrl+单击口径保持一致', () => {
     expect(SELECTION_HOST_SELECTOR).toBe('#chatContainer, .message-fullscreen-body');
-    expect(read('src/side_panel/markdown-render.js')).toContain("'#chatContainer, .message-fullscreen-body'");
+    // Ctrl+单击复制覆盖正文宿主之外，还包括知识库预览与划词浮层（同为 Markdown 渲染产物）
+    expect(read('src/side_panel/markdown-render.js')).toContain("'#chatContainer, .message-fullscreen-body, .kb-doc-markdown, .selection-answer-popup'");
   });
 });
 

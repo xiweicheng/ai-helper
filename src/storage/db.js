@@ -752,6 +752,49 @@ export async function getReactCheckpoint(sessionId) {
 }
 
 /**
+ * 判断指定会话是否存在 ReAct checkpoint（只读主键，不解码现场）。
+ *
+ * 为什么单独一条通道：`getReactCheckpoint` 会把整份现场（上下文消息 + 执行日志，
+ * MB 量级）结构化克隆进内存，而面板侧最高频的调用方只关心「在不在」——
+ * 每条 resumable 消息渲染都会问一次，切会话时全量重建还会再问 N 次。
+ * 长任务期间反复切会话，等于把 MB 级现场反复读进 SW，是内存飙高并连带
+ * 扩展被回收的直接来源之一。
+ *
+ * `getKey` 只返回主键，不反序列化值；身份校验仍可覆盖 chrome.storage.local 兜底
+ * （IDB 写失败时 checkpoint 只存在于 storage.local）。
+ * @param {string} sessionId
+ * @returns {Promise<boolean>}
+ */
+export async function checkReactCheckpointExists(sessionId) {
+  if (!sessionId) return false;
+
+  try {
+    const key = await withStore('reactCheckpoints', 'readonly', (store, resolve) => {
+      const request = store.getKey(sessionId);
+      request.onsuccess = () => resolve(request.result || null);
+      request.onerror = () => resolve(null);
+    });
+    if (key) return true;
+  } catch (e) {
+    // IndexedDB 不可用：继续用 storage.local 兜底判定
+  }
+
+  try {
+    const fallbackKey = CHECKPOINT_KEY_PREFIX + sessionId;
+    // getKeys 只取键名，不把兜底现场读进内存；老版本 Chrome 无此 API 时才退回 get
+    if (typeof chrome.storage.local.getKeys === 'function') {
+      const keys = await chrome.storage.local.getKeys();
+      return Array.isArray(keys) && keys.includes(fallbackKey);
+    }
+    const data = await chrome.storage.local.get(fallbackKey);
+    return !!data[fallbackKey];
+  } catch (e) {
+    logger.warn('[Storage] chrome.storage.local check checkpoint failed:', e.message);
+    return false;
+  }
+}
+
+/**
  * 删除指定会话的 ReAct checkpoint
  * 同时从 IndexedDB 和 chrome.storage.local 中删除
  * @param {string} sessionId

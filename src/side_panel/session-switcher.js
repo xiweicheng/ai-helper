@@ -5,7 +5,15 @@
 import state from './state.js';
 import logger from '../shared/logger.js';
 import { t } from '../shared/i18n.js';
-import { handleSessionSwitch, newSession } from './session-manager-ui.js';
+import {
+  handleSessionSwitch,
+  newSession,
+  handleDuplicateSession,
+  archiveSessionFlow,
+  deleteSessionFlow,
+  formatSessionTime,
+} from './session-manager-ui.js';
+import { getAgentDefaultWorkdir, getProxyAgentConfig } from '../shared/workdir-scope.js';
 
 const OVERLAY_CLASS = 'session-switcher-overlay';
 const MRU_STORAGE_KEY = 'aiHelper.sessionSwitcherMru';
@@ -19,11 +27,15 @@ let listEl = null;
 let headingEl = null;
 let counterEl = null;
 let newBtnEl = null;
+let closeBtnEl = null;
 let hintEl = null;
 let committing = false;
 let initialized = false;
 // 加载 chrome.storage.local 期间若已有新切换，避免被旧数据覆盖
 let mruDirty = false;
+// 未绑定工作目录的会话回落到代理默认目录，需要代理 id 与默认目录一起判定
+let proxyAgentId = null;
+let defaultWorkdir = '';
 
 const chromeStore = typeof chrome !== 'undefined' && chrome.storage?.local
   ? chrome.storage.local
@@ -109,6 +121,50 @@ function buildOrderedSessions() {
   return result;
 }
 
+/**
+ * 读取当前代理 id 与代理默认目录：未绑定工作目录的会话靠它回填目录行。
+ * 默认目录有 5s 缓存，重复打开浮层不会重复打网络。
+ */
+async function loadWorkdirDefaults() {
+  try {
+    const [cfg, workdir] = await Promise.all([getProxyAgentConfig(), getAgentDefaultWorkdir()]);
+    const nextAgentId = cfg?.id || null;
+    const nextWorkdir = workdir || '';
+    const changed = nextAgentId !== proxyAgentId || nextWorkdir !== defaultWorkdir;
+    proxyAgentId = nextAgentId;
+    defaultWorkdir = nextWorkdir;
+    return changed;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * 条目展示的目录：显式绑定且绑定时代理就是当前代理才生效，
+ * 其余回落到代理默认目录 —— 与 resolveWorkdirForSession 的口径一致，
+ * 避免出现「部分条目有目录、部分空白」。
+ */
+function resolveSessionWorkdir(session) {
+  const bound = session?.workdir || '';
+  const ownerAgentId = session?.workdirAgentId || '';
+  if (bound && ownerAgentId && proxyAgentId && ownerAgentId === proxyAgentId) return bound;
+  return defaultWorkdir;
+}
+
+/** 默认目录是异步拿到的：打开浮层后补齐此前留空的目录行 */
+function updateItemWorkdirs() {
+  if (!listEl) return;
+  Array.from(listEl.children).forEach((item, index) => {
+    const session = ordered[index];
+    const meta = item.querySelector('.session-switcher-meta');
+    if (!session || !meta) return;
+    const text = resolveSessionWorkdir(session);
+    meta.textContent = text;
+    meta.title = text;
+    meta.hidden = !text;
+  });
+}
+
 function ensureOverlay() {
   if (overlayEl) return;
   overlayEl = document.createElement('div');
@@ -142,9 +198,20 @@ function ensureOverlay() {
     });
   });
 
+  // 右上角关闭按钮：等同取消切换，保持当前会话不变
+  closeBtnEl = document.createElement('button');
+  closeBtnEl.type = 'button';
+  closeBtnEl.className = 'session-switcher-close';
+  closeBtnEl.innerHTML = '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6L6 18M6 6l12 12"/></svg>';
+  closeBtnEl.addEventListener('click', (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    cancel();
+  });
+
   const actions = document.createElement('div');
   actions.className = 'session-switcher-actions';
-  actions.append(counterEl, newBtnEl);
+  actions.append(counterEl, newBtnEl, closeBtnEl);
   header.append(headingEl, actions);
 
   listEl = document.createElement('div');
@@ -173,11 +240,35 @@ function updateSelection() {
   counterEl.textContent = ordered.length ? `${selectedIndex + 1} / ${ordered.length}` : '0 / 0';
 }
 
+/**
+ * 条目行操作按钮：点击先关浮层再执行，避免动作结果回来时浮层还挂在失效数据上；
+ * 同时阻止冒泡，避免顺带触发整行的「切换到该会话」。
+ */
+function createItemAction({ className, title, icon, danger = false, run }) {
+  const btn = document.createElement('span');
+  btn.className = `session-switcher-action ${className}${danger ? ' danger' : ''}`;
+  btn.title = title;
+  btn.setAttribute('role', 'button');
+  btn.innerHTML = icon;
+  btn.addEventListener('click', (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    if (!isOpen) return;
+    closeOverlay();
+    Promise.resolve().then(run).catch((err) => {
+      logger.warn('[SessionSwitcher] item action failed:', err?.message || err);
+    });
+  });
+  return btn;
+}
+
 function renderOverlay() {
   if (!listEl) return;
   headingEl.textContent = t('session.switcherTitle');
   hintEl.textContent = t('session.switcherHint');
   newBtnEl.querySelector('.session-switcher-new-label').textContent = t('session.newSession');
+  closeBtnEl.title = t('session.switcherClose');
+  closeBtnEl.setAttribute('aria-label', t('session.switcherClose'));
   listEl.innerHTML = '';
 
   if (ordered.length === 0) {
@@ -219,13 +310,14 @@ function renderOverlay() {
     title.textContent = session.title || t('session.newSession');
     title.title = title.textContent;
     titleWrap.appendChild(title);
-    if (session.workdir) {
-      const meta = document.createElement('span');
-      meta.className = 'session-switcher-meta';
-      meta.textContent = session.workdir;
-      meta.title = session.workdir;
-      titleWrap.appendChild(meta);
-    }
+    // 目录行常驻：绑定值优先，未绑定回落到代理默认目录（异步拿到前先留空）
+    const workdirText = resolveSessionWorkdir(session);
+    const meta = document.createElement('span');
+    meta.className = 'session-switcher-meta';
+    meta.textContent = workdirText;
+    meta.title = workdirText;
+    meta.hidden = !workdirText;
+    titleWrap.appendChild(meta);
     item.appendChild(titleWrap);
 
     if (session.id === state.activeSessionId) {
@@ -234,6 +326,40 @@ function renderOverlay() {
       tag.textContent = t('session.switcherCurrent');
       item.appendChild(tag);
     }
+
+    // 最近活跃时间：悬停时淡出，把右侧空间让给行操作工具条
+    const time = document.createElement('span');
+    time.className = 'session-switcher-time';
+    time.textContent = formatSessionTime(session.updatedAt);
+    item.appendChild(time);
+
+    // 行操作工具条（复制 / 归档 / 删除）：绝对定位覆盖在时间上，不参与布局、不产生悬停位移
+    const actionBar = document.createElement('div');
+    actionBar.className = 'session-switcher-item-actions';
+    actionBar.append(
+      createItemAction({
+        className: 'duplicate',
+        title: t('session.duplicate'),
+        icon: '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="6" cy="6" r="2.5"/><circle cx="6" cy="18" r="2.5"/><circle cx="18" cy="6" r="2.5"/><path d="M6 8.5v7"/><path d="M18 8.5c0 4-6 3.5-6 3.5"/></svg>',
+        run: () => handleDuplicateSession(session.id),
+      }),
+      createItemAction({
+        className: 'archive',
+        title: t('session.archive'),
+        icon: '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 8v13H3V8"/><rect x="1" y="3" width="22" height="5"/><line x1="10" y1="12" x2="14" y2="12"/></svg>',
+        run: () => archiveSessionFlow(session.id),
+      }),
+      createItemAction({
+        className: 'delete',
+        title: t('session.closeSession'),
+        danger: true,
+        icon: '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg>',
+        run: () => deleteSessionFlow(session),
+      })
+    );
+    item.appendChild(actionBar);
+    // 工具条自身的空白区域也不该被当成「切换会话」的点击
+    actionBar.addEventListener('click', (e) => e.stopPropagation());
 
     // 悬停只由 CSS 给 hover 色，不改键盘选中起点；单击直接切换到该项
     item.addEventListener('click', (e) => {
@@ -262,6 +388,10 @@ function openOverlay(direction) {
   isOpen = true;
   overlayEl.classList.add('show');
   renderOverlay();
+  // 默认目录是异步取的（首次打开 / 换过代理）：拿到后补齐此前留空的目录行
+  void loadWorkdirDefaults().then((changed) => {
+    if (changed && isOpen) updateItemWorkdirs();
+  });
   return true;
 }
 
@@ -342,6 +472,8 @@ export function initSessionSwitcher() {
   if (initialized) return;
   initialized = true;
   void loadMru();
+  // 提前取代理默认目录：打开浮层时未绑定会话的目录行能直接有值
+  void loadWorkdirDefaults();
 
   // 捕获阶段监听：优先于输入框等目标节点，避免 Esc/Alt+字母 被其他快捷键先消费
   document.addEventListener('keydown', onKeyDown, true);

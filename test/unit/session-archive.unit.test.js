@@ -286,10 +286,11 @@ describe('归档面板接线（源码守卫）', () => {
     expect(html).toContain('id="sessionArchiveBackBtn"');
   });
 
-  it('三个入口都接到同一个归档流程：列表行按钮、右键菜单、归档区入口', () => {
+  it('三个入口都接到同一个归档流程：列表行「更多」菜单、右键菜单、归档区入口', () => {
     const src = read('src/side_panel/session-manager-ui.js');
     expect(src).toContain('archiveSessionFlow');
-    expect(src).toContain('session-dropdown-item-archive');
+    // 行内低频操作收进「更多」菜单后，归档按钮从行内移到菜单项
+    expect(src).toContain('session-row-menu-archive');
     expect(src).toContain("t('session.archive')");
     expect(src).toContain('initArchivePanel()');
   });

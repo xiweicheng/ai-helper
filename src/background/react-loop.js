@@ -13,6 +13,7 @@ import logger from '../shared/logger.js';
 import { t, registerTranslations } from '../shared/i18n.js';
 import { wrapUntrusted, applyUntrustedContract, getContractText } from '../shared/untrusted-content.js';
 import { notifyInteractionRequired, clearInteractionNotification } from './notifier.js';
+import { hasInteractivePanel } from './panel-visibility.js';
 import { createLoopDetector } from './loop-detector.js';
 // 预算撞线软着陆的阶段决策（纯逻辑模块，可单测）：预警 / 宽限收尾轮 / 本地兜底报告
 import {
@@ -722,14 +723,14 @@ async function requestUserDecision(options) {
 
     // 未呈现 / 等待应答期间的兜底：面板已关闭则无人可应答，尽快 fail-closed，
     // 不让任务因等不到呈现回执而悬挂（旧行为是最长白等 5 分钟）
+    // 判据必须同时认「脱离为独立窗口」的面板实例（见 hasInteractivePanel）：
+    // 只查 SIDE_PANEL 上下文会把弹窗刚呈现的确认当成面板已关闭，几秒内默认拒绝
     if (typeof chrome?.runtime?.getContexts === 'function') {
       panelCheckId = setInterval(async () => {
         try {
-          const contexts = await chrome.runtime.getContexts({ contextTypes: ['SIDE_PANEL'] });
-          if (!contexts || contexts.length === 0) {
-            logger.debug(`[Background] confirm panel closed, default deny: ${toolName}`);
-            settle(false, { dismiss: true });
-          }
+          if (await hasInteractivePanel(sessionId)) return;
+          logger.debug(`[Background] confirm panel closed, default deny: ${toolName}`);
+          settle(false, { dismiss: true });
         } catch {
           // getContexts 异常时不以此判定面板已关闭，交回超时机制收敛
         }
@@ -3168,8 +3169,8 @@ async function reactLoopImpl(messages, model, tools, tabId, apiParams = {}, sess
             nodeName: t('reactLoop.toolExecStart', { name: toolName })
           });
           
-          // 发送工具执行状态
-          notifyStep({ kind: 'tool', toolName });
+          // 发送工具执行状态（toolArgs 供浮层状态条展示“正在执行什么”，与主会话工具卡片同口径）
+          notifyStep({ kind: 'tool', toolName, toolArgs });
           sendExecutionStatusUpdate(t('reactLoop.toolExecStart', { name: toolName }), 'processing');
           
           // 如果是澄清工具，暂停整体循环超时计时
