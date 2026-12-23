@@ -18,6 +18,7 @@ import {
   renderSingleMermaid,
 } from './markdown-render.js';
 import { copyAssistantMessage } from './chat-copy.js';
+import { compactCdCommandForDisplay } from './chat-streaming.js';
 import { getCurrentAgentPrompt } from './agent-manager.js';
 import { loadMermaid } from './libs-loader.js';
 import { generateFollowups } from './followup-generator.js';
@@ -2985,6 +2986,8 @@ function createPopupInstance() {
     el.style.display = '';
     // 执行中状态条固定在窗口上方（头部之下、内容区之外），长内容滚动时始终可见
     showPopupStatus(loadingText || t('sidePanel.popupLoading'));
+    // 状态条一出现就压缩滚动区高度：等它占位后再贴底，避免刚发出的问题被遮住一截
+    scrollPopupToBottom();
     updateSendState();
   }
 
@@ -3006,6 +3009,21 @@ function createPopupInstance() {
     if (!bar) return;
     bar.hidden = true;
     setPopupStatusText('');
+  }
+
+  /**
+   * 贴到滚动区底部。状态条显隐会改变 .sap-body 的可视高度，
+   * 必须在布局落定后再量一次，否则刚追加的问题会被状态条挤掉最后一段。
+   */
+  function scrollPopupToBottom() {
+    const body = popupEl?.querySelector('.sap-body');
+    if (!body) return;
+    body.scrollTop = body.scrollHeight;
+    if (typeof requestAnimationFrame === 'function') {
+      requestAnimationFrame(() => {
+        body.scrollTop = body.scrollHeight;
+      });
+    }
   }
 
   /**
@@ -3815,7 +3833,9 @@ function createPopupInstance() {
     let value = '';
     if (toolName === 'execute_command' || toolName === 'agent_exec') {
       const cmd = pick('command', 'cmd');
-      value = cmd ? `$ ${cmd}` : '';
+      // 与主会话工具卡片同口径：前置 cd 链按展示规则压缩，真实命令不受影响
+      const displayCmd = compactCdCommandForDisplay(cmd);
+      value = displayCmd ? `$ ${displayCmd}` : '';
     } else if (toolName === 'agent_file' || toolName === 'file_upload' || toolName === 'download_file') {
       value = pick('file_path', 'filePath', 'path', 'filename', 'fileName', 'url');
     } else if (['fetch_url', 'interact_element', 'fill_form', 'manage_tab', 'preview_ui'].includes(toolName)) {
