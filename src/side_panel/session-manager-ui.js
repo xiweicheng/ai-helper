@@ -45,6 +45,7 @@ import {
 } from './session-manager.js';
 import { getQueuedCount, getRecent } from './queue-store.js';
 import { getSession } from '../storage/db.js';
+import { listCustomQaSessions, deleteCustomQaSession } from '../storage/custom-qa-store.js';
 import { generateSessionTitle, buildConversationDigest } from './session-title-generator.js';
 import logger from '../shared/logger.js';
 import { t, registerTranslations, getLanguage } from '../shared/i18n.js';
@@ -76,7 +77,7 @@ registerTranslations('zh', {
     daysAgo: '{count} 天前',
     archive: '归档会话',
     archiveEntry: '收纳箱',
-    archiveEntryTitle: '查看收藏、归档与回收站',
+    archiveEntryTitle: '查看收藏、归档、自定义问答与回收站',
     archivePanelTitle: '收纳箱',
     favorite: '收藏会话',
     unfavorite: '取消收藏',
@@ -91,6 +92,19 @@ registerTranslations('zh', {
     favoriteNoMatch: '未找到匹配的收藏会话',
     favoriteHint: '收藏只是标记，会话仍留在会话列表里',
     favoritedAt: '收藏于 {time}',
+    storageTabCustomQa: '自定义问答',
+    customQaSearchPlaceholder: '搜索自定义问答...',
+    customQaEmpty: '暂无自定义问答',
+    customQaNoMatch: '未找到匹配的自定义问答',
+    customQaHint: '关闭的自定义问答会留存在这里，可重新打开继续问答',
+    customQaUpdatedAt: '更新于 {time}',
+    customQaTurnCount: '{count} 轮',
+    customQaParent: '来自「{title}」',
+    customQaOpenFailed: '自定义问答记录已不存在',
+    customQaDeleteTitle: '删除自定义问答',
+    customQaDeleteMessage: '确定要删除自定义问答「{title}」吗？删除后无法恢复。',
+    customQaDeleted: '已删除自定义问答「{title}」',
+    customQaDeleteFailed: '删除自定义问答失败，请重试',
     moreActions: '更多操作',
     archiveSearchPlaceholder: '搜索归档会话...',
     archiveEmpty: '暂无归档会话',
@@ -160,7 +174,7 @@ registerTranslations('en', {
     daysAgo: '{count}d ago',
     archive: 'Archive session',
     archiveEntry: 'Storage',
-    archiveEntryTitle: 'View favorites, archived sessions and trash',
+    archiveEntryTitle: 'View favorites, archived sessions, custom Q&A and trash',
     archivePanelTitle: 'Storage',
     favorite: 'Favorite session',
     unfavorite: 'Remove from favorites',
@@ -175,6 +189,19 @@ registerTranslations('en', {
     favoriteNoMatch: 'No matching favorite sessions',
     favoriteHint: 'Favoriting only marks a session — it stays in the session list',
     favoritedAt: 'Favorited {time}',
+    storageTabCustomQa: 'Q&A',
+    customQaSearchPlaceholder: 'Search custom Q&A...',
+    customQaEmpty: 'No custom Q&A yet',
+    customQaNoMatch: 'No matching custom Q&A',
+    customQaHint: 'Closed custom Q&A popups are kept here and can be reopened to continue',
+    customQaUpdatedAt: 'Updated {time}',
+    customQaTurnCount: '{count} turns',
+    customQaParent: 'From "{title}"',
+    customQaOpenFailed: 'This custom Q&A record no longer exists',
+    customQaDeleteTitle: 'Delete custom Q&A',
+    customQaDeleteMessage: 'Delete custom Q&A "{title}"? This cannot be undone.',
+    customQaDeleted: 'Custom Q&A "{title}" deleted',
+    customQaDeleteFailed: 'Failed to delete custom Q&A, please try again',
     moreActions: 'More actions',
     archiveSearchPlaceholder: 'Search archived sessions...',
     archiveEmpty: 'No archived sessions',
@@ -575,14 +602,20 @@ async function refreshMoreBtnArchivedState(scrollContainer) {
   const token = ++archivedCountToken;
   let archived;
   let trashed;
+  let customQa;
   try {
-    [archived, trashed] = await Promise.all([loadArchivedSessions(), loadTrashedSessions()]);
+    [archived, trashed, customQa] = await Promise.all([
+      loadArchivedSessions(),
+      loadTrashedSessions(),
+      listCustomQaSessions(),
+    ]);
   } catch {
     return;
   }
   if (token !== archivedCountToken) return;
-  // 收纳箱里只要有归档或回收站条目，就必须给三点按钮留入口
-  archivedCountForMoreBtn = archived.length + trashed.length;
+  // 收纳箱里只要有归档、回收站或自定义问答条目，就必须给三点按钮留入口。
+  // 自定义问答由浮层自动留存、不经过收纳箱，漏算会让窄屏下没有入口点进收纳箱。
+  archivedCountForMoreBtn = archived.length + trashed.length + customQa.length;
   checkOverflow(scrollContainer);
 }
 
@@ -2175,7 +2208,7 @@ function showCustomConfirm(message, title) {
 // 回收站 = 打 deletedAt，保留 30 天后自动清理。
 // 三者都是「会话的一个集合视图」，共用一个面板的 Tab，避免底部入口越堆越多。
 
-/** 当前 Tab：'favorite' | 'archive' | 'trash' */
+/** 当前 Tab：'favorite' | 'archive' | 'customqa' | 'trash' */
 let storageTab = 'archive';
 /** 归档面板列表缓存（仅用于计数徽标与测试断言） */
 let archivedListCache = [];
@@ -2249,16 +2282,21 @@ async function refreshArchiveEntryCount() {
   if (!labelEls.some(Boolean)) return;
   let archived = [];
   let trashed = [];
+  let customQa = [];
   try {
-    [archived, trashed] = await Promise.all([loadArchivedSessions(), loadTrashedSessions()]);
+    [archived, trashed, customQa] = await Promise.all([
+      loadArchivedSessions(),
+      loadTrashedSessions(),
+      listCustomQaSessions(),
+    ]);
   } catch (e) {
     logger.warn('[SessionManager] refresh storage entry failed:', e?.message || e);
     return;
   }
   archivedListCache = archived;
   trashedListCache = trashed;
-  // 归档 / 回收站条目数变化会改变三点按钮的显隐条件（溢出 ∥ 有归档 ∥ 有删除）
-  archivedCountForMoreBtn = archived.length + trashed.length;
+  // 归档 / 回收站 / 自定义问答条目数变化会改变三点按钮的显隐条件（溢出 ∥ 有归档 ∥ 有删除 ∥ 有留存问答）
+  archivedCountForMoreBtn = archived.length + trashed.length + customQa.length;
   const scrollContainer = document.getElementById('sessionTabsScroll');
   if (scrollContainer) checkOverflow(scrollContainer);
   const labelText = t('session.archiveEntry');
@@ -2283,32 +2321,41 @@ async function openArchivePanel() {
   closeDropdown();
 }
 
-/** 切换「收藏 / 归档 / 回收站」Tab，并同步搜索框占位、空态与底部提示 */
+/** 切换「收藏 / 归档 / 自定义问答 / 回收站」Tab，并同步搜索框占位、空态与底部提示 */
 function setStorageTab(tab) {
-  storageTab = tab === 'trash' ? 'trash' : (tab === 'favorite' ? 'favorite' : 'archive');
+  storageTab = tab === 'trash'
+    ? 'trash'
+    : (tab === 'favorite' ? 'favorite' : (tab === 'customqa' ? 'customqa' : 'archive'));
   const isTrash = storageTab === 'trash';
   const isFavorite = storageTab === 'favorite';
+  const isCustomQa = storageTab === 'customqa';
 
-  const favoriteTabBtn = document.getElementById('sessionStorageTabFavorite');
-  const archiveTabBtn = document.getElementById('sessionStorageTabArchive');
-  const trashTabBtn = document.getElementById('sessionStorageTabTrash');
-  if (favoriteTabBtn) favoriteTabBtn.classList.toggle('active', isFavorite);
-  if (archiveTabBtn) archiveTabBtn.classList.toggle('active', !isFavorite && !isTrash);
-  if (trashTabBtn) trashTabBtn.classList.toggle('active', isTrash);
+  // 四个 Tab 的激活态统一按 storageTab 对齐，避免逐个条件判断写漏
+  const tabButtons = {
+    favorite: document.getElementById('sessionStorageTabFavorite'),
+    archive: document.getElementById('sessionStorageTabArchive'),
+    customqa: document.getElementById('sessionStorageTabCustomQa'),
+    trash: document.getElementById('sessionStorageTabTrash'),
+  };
 
   const searchInput = document.getElementById('sessionArchiveSearch');
   if (searchInput) {
-    searchInput.placeholder = isTrash
-      ? t('session.trashSearchPlaceholder')
-      : (isFavorite ? t('session.favoriteSearchPlaceholder') : t('session.archiveSearchPlaceholder'));
+    searchInput.placeholder = isFavorite
+      ? t('session.favoriteSearchPlaceholder')
+      : (isTrash
+        ? t('session.trashSearchPlaceholder')
+        : (isCustomQa ? t('session.customQaSearchPlaceholder') : t('session.archiveSearchPlaceholder')));
   }
 
   const hintEl = document.getElementById('sessionStorageHint');
   if (hintEl) {
-    hintEl.textContent = isTrash
-      ? t('session.trashHint', { days: TRASH_RETENTION_DAYS })
-      : (isFavorite ? t('session.favoriteHint') : t('session.archiveHint'));
+    hintEl.textContent = isFavorite
+      ? t('session.favoriteHint')
+      : (isTrash
+        ? t('session.trashHint', { days: TRASH_RETENTION_DAYS })
+        : (isCustomQa ? t('session.customQaHint') : t('session.archiveHint')));
   }
+  Object.entries(tabButtons).forEach(([key, btn]) => btn?.classList.toggle('active', storageTab === key));
 
   const clearBtn = document.getElementById('sessionTrashClearBtn');
   if (clearBtn) clearBtn.style.display = isTrash ? 'inline-flex' : 'none';
@@ -2327,16 +2374,19 @@ function updateArchiveSearchClear() {
 
 /** 按当前 Tab 渲染收纳箱列表（输入框搜索各 Tab 共用） */
 async function renderArchiveList() {
-  const favoriteListEl = document.getElementById('sessionFavoritesList');
-  const archiveListEl = document.getElementById('sessionArchiveList');
-  const trashListEl = document.getElementById('sessionTrashList');
-  const isTrash = storageTab === 'trash';
-  const isFavorite = storageTab === 'favorite';
-  if (favoriteListEl) favoriteListEl.style.display = isFavorite ? '' : 'none';
-  if (archiveListEl) archiveListEl.style.display = (!isFavorite && !isTrash) ? '' : 'none';
-  if (trashListEl) trashListEl.style.display = isTrash ? '' : 'none';
-  if (isTrash) return renderTrashList();
-  if (isFavorite) return renderFavoriteList();
+  const listIds = {
+    favorite: 'sessionFavoritesList',
+    archive: 'sessionArchiveList',
+    customqa: 'sessionCustomQaList',
+    trash: 'sessionTrashList',
+  };
+  Object.entries(listIds).forEach(([key, id]) => {
+    const el = document.getElementById(id);
+    if (el) el.style.display = storageTab === key ? '' : 'none';
+  });
+  if (storageTab === 'trash') return renderTrashList();
+  if (storageTab === 'favorite') return renderFavoriteList();
+  if (storageTab === 'customqa') return renderCustomQaList();
   return renderArchivedList();
 }
 
@@ -2439,6 +2489,102 @@ function favoriteRowMenuItems(session) {
       run: () => deleteSessionFlow(session),
     },
   ];
+}
+
+/** 渲染自定义问答列表（按最近更新时间倒序，平铺不分组；只读摘要） */
+async function renderCustomQaList() {
+  const listEl = document.getElementById('sessionCustomQaList');
+  if (!listEl) return;
+  const all = await listCustomQaSessions();
+
+  const keyword = archiveSearchText.trim().toLowerCase();
+  const filtered = keyword
+    ? all.filter((s) => `${s.title || ''} ${s.parentSessionTitle || ''}`.toLowerCase().includes(keyword))
+    : all;
+
+  listEl.innerHTML = '';
+
+  if (filtered.length === 0) {
+    const emptyEl = document.createElement('div');
+    emptyEl.className = 'session-dropdown-empty';
+    emptyEl.textContent = keyword ? t('session.customQaNoMatch') : t('session.customQaEmpty');
+    listEl.appendChild(emptyEl);
+    return;
+  }
+
+  filtered.forEach((record) => listEl.appendChild(createCustomQaItem(record)));
+}
+
+/** 自定义问答行：点行 = 重新打开浮层继续问答；右侧按钮 = 删除记录 */
+function createCustomQaItem(record) {
+  const item = document.createElement('div');
+  item.className = 'session-dropdown-item session-archive-item session-customqa-item';
+  item.dataset.customQaId = record.id;
+  const parentLine = record.parentSessionTitle
+    ? `\n${t('session.customQaParent', { title: record.parentSessionTitle })}`
+    : '';
+  item.title = `${record.title || ''}${parentLine}`;
+
+  const iconSpan = document.createElement('span');
+  iconSpan.className = 'session-dropdown-item-icon';
+  iconSpan.innerHTML = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z"/></svg>';
+  item.appendChild(iconSpan);
+
+  const titleSpan = document.createElement('span');
+  titleSpan.className = 'session-dropdown-item-title';
+  titleSpan.textContent = record.title || t('session.newSession');
+  item.appendChild(titleSpan);
+
+  const timeSpan = document.createElement('span');
+  timeSpan.className = 'session-dropdown-item-time';
+  timeSpan.textContent = `${t('session.customQaTurnCount', { count: record.turnCount || 0 })} · ${
+    t('session.customQaUpdatedAt', { time: formatSessionTime(record.updatedAt) })}`;
+  item.appendChild(timeSpan);
+
+  const actionsWrapper = document.createElement('span');
+  actionsWrapper.className = 'session-dropdown-item-actions';
+
+  const deleteBtn = document.createElement('span');
+  deleteBtn.className = 'session-dropdown-item-delete';
+  deleteBtn.title = t('session.deleteForever');
+  deleteBtn.innerHTML = '&#10005;';
+  deleteBtn.addEventListener('click', async (e) => {
+    e.stopPropagation();
+    await deleteCustomQaFlow(record);
+  });
+  actionsWrapper.appendChild(deleteBtn);
+
+  item.appendChild(actionsWrapper);
+
+  item.addEventListener('click', async () => {
+    closeArchivePanel();
+    try {
+      const { openPersistedCustomAskPopup } = await import('./selection-answer-popup.js');
+      const instance = await openPersistedCustomAskPopup(record.id);
+      if (!instance) showToast(t('session.customQaOpenFailed'), 'warning');
+    } catch (e) {
+      logger.warn('[SessionManager] open custom qa failed:', e?.message || e);
+      showToast(t('session.customQaOpenFailed'), 'warning');
+    }
+  });
+  return item;
+}
+
+/** 删除一条自定义问答记录（二次确认，删除后不可恢复） */
+async function deleteCustomQaFlow(record) {
+  const title = record.title || t('session.newSession');
+  const confirmed = await showCustomConfirm(
+    t('session.customQaDeleteMessage', { title }),
+    t('session.customQaDeleteTitle')
+  );
+  if (!confirmed) return;
+  const ok = await deleteCustomQaSession(record.id);
+  await renderArchiveList();
+  if (!ok) {
+    showToast(t('session.customQaDeleteFailed'), 'error');
+    return;
+  }
+  showToast(t('session.customQaDeleted', { title }), 'success');
 }
 
 /** 渲染归档列表（按归档时间分组，复用会话列表的时间分组键） */
@@ -2844,6 +2990,20 @@ function initArchivePanel() {
   document.addEventListener('session-favorite-changed', () => {
     if (panel.classList.contains('show') && storageTab === 'favorite') void renderArchiveList();
   });
+
+  // 「自定义问答」Tab：低频入口放在监听绑定之后，避免拉长返回/搜索相关代码的阅读距离
+  const customQaTabBtn = document.getElementById('sessionStorageTabCustomQa');
+  if (customQaTabBtn) {
+    customQaTabBtn.addEventListener('click', () => {
+      if (storageTab === 'customqa') return;
+      archiveSearchText = '';
+      const input = document.getElementById('sessionArchiveSearch');
+      if (input) input.value = '';
+      updateArchiveSearchClear();
+      setStorageTab('customqa');
+      void renderArchiveList();
+    });
+  }
 }
 
 // ==================== 会话切换 ====================

@@ -259,6 +259,7 @@ window.showCustomConfirm = function(message, title = t('sidePanel.confirmAction'
 
     const cleanup = () => {
       overlay.style.display = 'none';
+      overlay.style.zIndex = '';
       okBtn.removeEventListener('click', onOk);
       cancelBtn.removeEventListener('click', onCancel);
       overlay.removeEventListener('click', onOverlayClick);
@@ -276,6 +277,11 @@ window.showCustomConfirm = function(message, title = t('sidePanel.confirmAction'
     titleEl.textContent = title;
     const escapedMsg = message.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
     messageEl.innerHTML = escapedMsg.replace(/\n/g, '<br>');
+    // 划词浮层（基础 z-index 10009）高于模态遮罩（10002）：确认框必须压在浮层之上，
+    // 否则「自定义问答执行中点关闭」的确认框会被浮层盖住，用户看不到也无从确认。
+    const topPopupZ = Array.from(document.querySelectorAll('.selection-answer-popup.show'))
+      .reduce((max, el) => Math.max(max, Number.parseFloat(el.style.zIndex) || 0), 0);
+    overlay.style.zIndex = topPopupZ ? String(topPopupZ + 1) : '';
     overlay.style.display = 'flex';
 
     okBtn.addEventListener('click', onOk);

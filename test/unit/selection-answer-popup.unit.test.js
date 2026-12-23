@@ -22,6 +22,7 @@ const htmlSrc = readFileSync(resolve(process.cwd(), 'side_panel.html'), 'utf8');
 const previewSrc = readFileSync(resolve(process.cwd(), 'src/side_panel/image-preview.js'), 'utf8');
 const reactSrc = readFileSync(resolve(process.cwd(), 'src/background/react-loop.js'), 'utf8');
 const copySrc = readFileSync(resolve(process.cwd(), 'src/side_panel/chat-copy.js'), 'utf8');
+const panelIndexSrc = readFileSync(resolve(process.cwd(), 'src/side_panel/index.js'), 'utf8');
 
 // 取函数体：按花括号配对截取（浮层函数已收进实例工厂，缩进不再从 0 列开始，
 // 旧的「找到 \n}\n 就截止」会一路截到下一个顶层函数，导致断言误判）
@@ -442,7 +443,7 @@ describe('自定义问答：先输入再发送（接线守卫）', () => {
     expect(resizeBody).toContain('if (isPanelFullscreen(popupEl)) return;');
     expect(resizeBody).toContain("document.addEventListener('mouseup', stopResize");
     const closeBody = fnBody(modSrc, 'function closePopup');
-    expect(closeBody).toContain("popupEl.classList.remove('show', 'sap-resized', 'resizing')");
+    expect(closeBody).toContain("popupEl.classList.remove('show', 'sap-resized', 'resizing', 'sap-minimized')");
     // 窗口是一次性实例：关闭即销毁并摘除 DOM（不再留隐藏节点复用）
     expect(closeBody).toContain('el.remove()');
     expect(closeBody).toContain('unregisterPopupInstance(api)');
@@ -453,6 +454,51 @@ describe('自定义问答：先输入再发送（接线守卫）', () => {
     expect(cssSrc).toContain('.selection-answer-popup.panel-fullscreen .sap-resize-handle');
     expect(cssSrc).toContain('.selection-answer-popup.panel-fullscreen {\n  inset: 8px !important;\n  width: auto !important;\n  height: auto !important;');
     expect(cssSrc).toContain('.selection-answer-popup.show {\n  display: flex;\n  flex-direction: column;\n}');
+  });
+
+  it('浮层可最小化为右上角状态胶囊：执行中/已完成跟随任务状态，点击即可恢复', () => {
+    expect(modSrc).toContain('<button class="sap-min-btn" type="button"></button>');
+    expect(modSrc).toContain('<span class="sap-mini-status" aria-hidden="true"></span>');
+    const ensureBody = fnBody(modSrc, 'function ensurePopupEl');
+    expect(ensureBody).toContain("popupEl.querySelector('.sap-min-btn').addEventListener('click'");
+    expect(ensureBody).toContain('setMinimized(!minimized)');
+    // 胶囊形态点击标题栏空白处即可展开
+    expect(ensureBody).toContain('setMinimized(false)');
+    const minBody = fnBody(modSrc, 'function setMinimized');
+    expect(minBody).toContain("popupEl.classList.toggle('sap-minimized', minimized)");
+    // 全屏 inset 会压掉胶囊定位：收起前先退出全屏
+    expect(minBody).toContain('exitPanelFullscreen(popupEl)');
+    // 状态图标：执行中转圈、完成后对勾；标题位展示「执行中 / 已完成」
+    const statusBody = fnBody(modSrc, 'function renderMiniStatus');
+    expect(statusBody).toContain("el.innerHTML = '<span class=\"sap-mini-spinner\"></span>'");
+    const titleBody = fnBody(modSrc, 'function renderPopupTitle');
+    expect(titleBody).toContain("t('sidePanel.popupStatusRunning')");
+    expect(titleBody).toContain("t('sidePanel.popupStatusDone')");
+    // 胶囊固定右上角，内容区/输入区/状态条全部隐藏
+    expect(cssSrc).toContain('.selection-answer-popup.sap-minimized {');
+    expect(cssSrc).toContain('  top: 8px !important;\n  right: 8px !important;');
+    expect(cssSrc).toContain('.selection-answer-popup.sap-minimized .sap-body,');
+    // 胶囊可拖到任意位置：拖动后脱离贴边定位，且拖动结束的那次 click 不误触展开
+    expect(cssSrc).toContain('.selection-answer-popup.sap-minimized:not(.sap-mini-detached)');
+    const dragBody = fnBody(modSrc, 'function initDrag');
+    expect(dragBody).toContain("popupEl.classList.add('sap-mini-detached')");
+    expect(dragBody).toContain('suppressMiniClickUntil = Date.now() + 300');
+  });
+
+  it('视口缩小后浮层自动夹回可视区；执行中关闭的确认框层级高于浮层', () => {
+    const ensureBody = fnBody(modSrc, 'function ensurePopupEl');
+    expect(ensureBody).toContain("window.addEventListener('resize', () => {");
+    expect(ensureBody).toContain('if (minimized) clampMiniToViewport();');
+    expect(ensureBody).toContain('else clampPopupToViewport();');
+    const clampBody = fnBody(modSrc, 'function clampPopupToViewport');
+    expect(clampBody).toContain("popupEl.classList.contains('sap-resized')");
+    expect(clampBody).toContain('Math.min(Math.max(gap, rect.left)');
+    // 拖动过的胶囊在视口缩小时同样要夹回可视区
+    expect(fnBody(modSrc, 'function clampMiniToViewport'))
+      .toContain("popupEl.classList.contains('sap-mini-detached')");
+    // 确认框此前被浮层（z-index 10009）盖住：打开时压到最前浮层之上
+    expect(panelIndexSrc).toContain("document.querySelectorAll('.selection-answer-popup.show')");
+    expect(panelIndexSrc).toContain('overlay.style.zIndex = topPopupZ ? String(topPopupZ + 1)');
   });
 
   it('工具执行阶段只向浮层推送“当前步骤”轻量文案（思考中 / 正在调用工具），不展示完整执行过程', () => {
@@ -970,5 +1016,126 @@ describe('操作条：图标化 + 导出（Word/PDF/图片/Markdown）+ 复制�
     expect(body).not.toContain('copyBtn.textContent');
     expect(cssSrc).toContain('@keyframes sapCopyPop');
     expect(cssSrc).toContain('.selection-answer-popup .sap-turn-copy.copied .sap-turn-action-icon');
+  });
+});
+
+describe('自定义问答留存、滚到底部与跳转主会话', () => {
+  const sessionUiSrc = readFileSync(resolve(process.cwd(), 'src/side_panel/session-manager-ui.js'), 'utf8');
+  const sessionStoreSrc = readFileSync(resolve(process.cwd(), 'src/storage/session-store.js'), 'utf8');
+
+  it('浮层提供与主会话一致的一键滚到底部按钮：离开底部才浮出', () => {
+    expect(modSrc).toContain('class="sap-scroll-bottom-btn"');
+    const updateBody = fnBody(modSrc, 'function updatePopupScrollButton');
+    expect(updateBody).toContain("btn.classList.toggle('visible', !atBottom)");
+    expect(fnBody(modSrc, 'function scrollPopupToBottomReliably')).toContain("body.scrollTo({ top: body.scrollHeight, behavior: 'smooth' })");
+    expect(modSrc).toContain("body.addEventListener('scroll'");
+    expect(cssSrc).toContain('.selection-answer-popup .sap-scroll-bottom-btn.visible');
+    expect(cssSrc).toContain('position: sticky;');
+  });
+
+  it('滚到底部按钮可拖拽吸附左/中/右三档并持久化（与主会话一致）', () => {
+    expect(modSrc).toContain("const POPUP_SCROLL_POS_KEY = 'popupScrollBtnPosition'");
+    const initBody = fnBody(modSrc, 'function initPopupScrollBottomButton');
+    expect(initBody).toContain('function snapToNearest()');
+    expect(initBody).toContain('const edge = btn.offsetWidth / 2 + 6;');
+    expect(initBody).toContain('const positions = { left: edge, center: cw / 2, right: Math.max(edge, cw - edge) };');
+    expect(initBody).toContain("btn.classList.add(`pos-${best}`)");
+    expect(initBody).toContain('localStorage.setItem(POPUP_SCROLL_POS_KEY, best)');
+    expect(initBody).toContain('function switchToInlineLeft()');
+    // 内联 left 用「中心 - 半径」落位，右侧拖到底也不会溢出出横向滚动条
+    expect(initBody).toContain('btn.style.left = `${currentLeft - btnRect.width / 2}px`;');
+    expect(initBody).toContain('btn.style.left = `${newLeft - halfW}px`;');
+    expect(cssSrc).toContain('overflow-x: hidden;');
+    expect(initBody).toContain("justDragged");
+    expect(cssSrc).toContain('.selection-answer-popup .sap-scroll-bottom-btn.pos-left');
+    expect(cssSrc).toContain('.selection-answer-popup .sap-scroll-bottom-btn.pos-center');
+    expect(cssSrc).toContain('.selection-answer-popup .sap-scroll-bottom-btn.pos-right');
+    expect(cssSrc).toContain('cursor: grabbing;');
+  });
+
+  it('按钮右上角状态点跟随任务执行状态：上滚有新内容时点亮，流式中脉冲', () => {
+    expect(modSrc).toContain('class="sap-scroll-bottom-badge"');
+    const updateBody = fnBody(modSrc, 'function updatePopupScrollButton');
+    expect(updateBody).toContain('const showBadge = !atBottom && (isStreaming || popupHasPendingContent);');
+    expect(updateBody).toContain("badge.classList.toggle('active', showBadge)");
+    expect(updateBody).toContain("badge.classList.toggle('pulsing', showBadge && isStreaming)");
+    expect(fnBody(modSrc, 'function updatePopupContent')).toContain('if (!nearBottom) popupHasPendingContent = true;');
+    // 执行开始要立刻刷新，避免流式中无状态、结束后才补上脉冲
+    expect(fnBody(modSrc, 'async function sendRequest')).toContain('schedulePopupScrollButtonUpdate();');
+    expect(fnBody(modSrc, 'function updatePopupContent')).toContain('schedulePopupScrollButtonUpdate();');
+    expect(cssSrc).toContain('.selection-answer-popup .sap-scroll-bottom-badge.active');
+    expect(cssSrc).toContain('.selection-answer-popup .sap-scroll-bottom-badge.pulsing');
+    expect(cssSrc).toContain('@keyframes badgePulse');
+    // 左右贴边尺度与主会话对齐（6px + 内容区 12px 内边距 ≈ 主会话 20px）
+    expect(cssSrc).toContain('.selection-answer-popup .sap-scroll-bottom-btn.pos-left { left: 6px;');
+    expect(cssSrc).toContain('.selection-answer-popup .sap-scroll-bottom-btn.pos-right { left: auto; right: 6px;');
+  });
+
+  it('跳转主会话按钮：当前已在主会话时隐藏，切走后才显示', () => {
+    const body = fnBody(modSrc, 'function updateSessionJumpButton');
+    expect(body).toContain('state.activeSessionId !== sourceSessionId');
+    expect(body).toContain("btn.style.display = canJump ? '' : 'none'");
+    expect(modSrc).toContain("document.addEventListener('session-switched', updateSessionJumpButton");
+    expect(fnBody(modSrc, 'async function jumpToSourceSession')).toContain("await import('./session-manager-ui.js')");
+    expect(modSrc).toContain('class="sap-jump-btn"');
+    expect(cssSrc).toContain('.selection-answer-popup .sap-jump-btn');
+  });
+
+  it('每轮完成即留存，只保存已完成轮次且不重复存原图/文件正文', () => {
+    const doneBody = fnBody(modSrc, 'function handleStreamMessage');
+    expect(doneBody).toContain('recordDirty = true;');
+    expect(doneBody).toContain('persistCustomQaRecord();');
+    const serializeBody = fnBody(modSrc, 'function serializeTurnForRecord');
+    expect(serializeBody).toContain('if (!turn?.completed || !turn.answer) return null;');
+    expect(serializeBody).toContain('compressedUrl: img?.compressedUrl || img?.dataUrl');
+    expect(serializeBody).not.toContain('originalUrl');
+    const buildBody = fnBody(modSrc, 'function buildCustomQaRecord');
+    expect(buildBody).toContain('parentSessionId: sourceSessionId');
+    expect(buildBody).toContain('turns,');
+    expect(fnBody(modSrc, 'function closePopup')).toContain('persistCustomQaRecord();');
+    expect(modSrc).toContain('saveCustomQaSession(record)');
+  });
+
+  it('从收纳箱恢复记录：还原全部轮次与来源会话快照后继续问答', () => {
+    expect(modSrc).toContain('export async function openPersistedCustomAskPopup');
+    const openBody = fnBody(modSrc, 'function openRecord');
+    expect(openBody).toContain('applySourceSnapshot(record.source || {})');
+    expect(openBody).toContain('turns.forEach((turn) => restoreTurn(turn));');
+    expect(openBody).toContain('rebuildPopupHistory()');
+    const restoreBody = fnBody(modSrc, 'function restoreTurn');
+    expect(restoreBody).toContain('appendPopupTurn(turn.question');
+    expect(restoreBody).toContain('turnData.completed = !!turn.answer;');
+  });
+
+  it('主会话彻底删除时才级联清理自定义问答记录（回收站软删除保留）', () => {
+    // 两处物理删除路径都必须级联：彻底删除 + 回收站过期清理
+    const deleteBody = fnBody(sessionStoreSrc, 'async function deleteStoreSession');
+    expect(deleteBody).toContain('deleteCustomQaSessionsByParent(sessionId)');
+    const purgeBody = fnBody(sessionStoreSrc, 'async function purgeExpiredTrash');
+    expect(purgeBody).toContain('deleteCustomQaSessionsByParent(session.id)');
+    // 软删除（trashSession）不动自定义问答
+    const trashBody = fnBody(sessionStoreSrc, 'async function trashSession');
+    expect(trashBody).not.toContain('deleteCustomQaSessionsByParent');
+  });
+
+  it('收纳箱新增「自定义问答」Tab，列表点击可恢复到浮层', () => {
+    expect(htmlSrc).toContain('id="sessionStorageTabCustomQa"');
+    expect(htmlSrc).toContain('id="sessionCustomQaList"');
+    expect(sessionUiSrc).toContain("tab === 'customqa'");
+    expect(sessionUiSrc).toContain('function renderCustomQaList');
+    expect(sessionUiSrc).toContain('openPersistedCustomAskPopup(record.id)');
+    expect(sessionUiSrc).toContain('deleteCustomQaSession(record.id)');
+    expect(sessionUiSrc).toContain('session.customQaHint');
+  });
+
+  it('关闭自定义问答提示「已移入收纳箱」：预置指令浮层与转入对话不提示', () => {
+    const closeBody = fnBody(modSrc, 'function closePopup');
+    // 仅自定义问答 + 存在完整问答轮次时提示
+    expect(closeBody).toContain('const showArchiveHint = !options?.skipArchiveHint && isCustomMode && hasPersistableTurns();');
+    expect(closeBody).toContain("showToast(t('sidePanel.popupSavedToArchive'), 'info')");
+    expect(fnBody(modSrc, 'function hasPersistableTurns')).toContain('turn.completed && turn.answer');
+    // 转入对话自身已有 Toast，关闭时不再叠加留存提示
+    expect(fnBody(modSrc, 'function handleTransferToChat')).toContain('closePopup({ skipArchiveHint: true })');
+    expect(modSrc).toContain("popupSavedToArchive: '自定义问答已留存到「收纳箱 → 自定义问答」'");
   });
 });

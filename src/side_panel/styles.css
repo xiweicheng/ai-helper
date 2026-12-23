@@ -11351,7 +11351,8 @@ body {
   flex-shrink: 0;
 }
 
-.selection-answer-popup .sap-fs-btn {
+.selection-answer-popup .sap-fs-btn,
+.selection-answer-popup .sap-jump-btn {
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -11366,13 +11367,15 @@ body {
   transition: all 0.15s ease;
 }
 
-.selection-answer-popup .sap-fs-btn svg {
+.selection-answer-popup .sap-fs-btn svg,
+.selection-answer-popup .sap-jump-btn svg {
   width: 12px;
   height: 12px;
   display: block;
 }
 
-.selection-answer-popup .sap-fs-btn:hover {
+.selection-answer-popup .sap-fs-btn:hover,
+.selection-answer-popup .sap-jump-btn:hover {
   background: rgba(var(--overlay-rgb), 0.08);
   color: var(--text-primary);
 }
@@ -11390,6 +11393,100 @@ body {
 
 .selection-answer-popup .sap-close:hover {
   color: var(--text-primary);
+}
+
+/* 最小化按钮：与全屏/跳转按钮同尺寸同风格 */
+.selection-answer-popup .sap-min-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: 5px;
+  background: none;
+  color: var(--text-tertiary);
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+.selection-answer-popup .sap-min-btn svg {
+  width: 12px;
+  height: 12px;
+  display: block;
+}
+
+.selection-answer-popup .sap-min-btn:hover {
+  background: rgba(var(--overlay-rgb), 0.08);
+  color: var(--text-primary);
+}
+
+/* 胶囊态状态图标：仅最小化时显示（执行中转圈 / 完成对勾） */
+.selection-answer-popup .sap-mini-status {
+  display: none;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  color: var(--text-tertiary);
+}
+
+.selection-answer-popup .sap-mini-status.is-done {
+  color: var(--success-500);
+}
+
+/* ==================== 最小化：收起到视口右上角胶囊 ====================
+   内容区/输入区/状态条全部隐藏，只保留一行标题栏；任务仍在后台执行，
+   胶囊左侧展示执行中/完成图标，点击胶囊（或再点最小化按钮）恢复原窗口。
+   胶囊可以按住标题栏拖到任意位置：拖动后由内联坐标接管，不再贴右上角。 */
+.selection-answer-popup.sap-minimized {
+  width: auto !important;
+  height: auto !important;
+  max-width: calc(100vw - 16px) !important;
+  max-height: none !important;
+  border-radius: 999px;
+  box-shadow: 0 2px 10px rgba(var(--overlay-rgb), 0.16);
+}
+
+/* 未拖动过：贴右上角；!important 用于压掉窗口原有内联 top/left */
+.selection-answer-popup.sap-minimized:not(.sap-mini-detached) {
+  top: 8px !important;
+  right: 8px !important;
+  left: auto !important;
+}
+
+.selection-answer-popup.sap-minimized .sap-body,
+.selection-answer-popup.sap-minimized .sap-input-area,
+.selection-answer-popup.sap-minimized .sap-status,
+.selection-answer-popup.sap-minimized .sap-resize-handle,
+.selection-answer-popup.sap-minimized .sap-fs-btn,
+.selection-answer-popup.sap-minimized .sap-jump-btn {
+  display: none !important;
+}
+
+.selection-answer-popup.sap-minimized .sap-mini-status {
+  display: inline-flex;
+}
+
+.selection-answer-popup.sap-minimized .sap-header {
+  padding: 5px 8px 5px 10px;
+  gap: 6px;
+  border-bottom: none;
+  /* 胶囊可拖动换位置：move 光标提示可拖，点击空白仍可展开 */
+  cursor: move;
+}
+
+.selection-answer-popup.sap-minimized .sap-title {
+  max-width: 140px;
+}
+
+.selection-answer-popup.sap-minimized .sap-mini-spinner {
+  width: 11px;
+  height: 11px;
+  border: 2px solid rgba(var(--overlay-rgb), 0.16);
+  border-top-color: var(--brand-violet-600);
+  border-radius: 50%;
+  animation: sapSpin 0.8s linear infinite;
 }
 
 /* 自定义问答：选中的原文作为内容流的第一块，与答案共用 .sap-body 的单一滚动条 */
@@ -11423,10 +11520,105 @@ body {
 .selection-answer-popup .sap-body {
   max-height: 220px;
   overflow-y: auto;
+  /* 拖拽按钮时不允许内容区出现横向滚动条（宽表格/代码块各自内部滚动） */
+  overflow-x: hidden;
   padding: 10px 12px;
   font-size: 13px;
   line-height: 1.6;
   color: var(--text-primary);
+}
+
+/* 一键滚到底部（与主会话同一套交互语义）：用户上滚时浮出，点击回到最新内容。
+   sticky + 零高度包裹层：内容区滚动时按钮始终贴在可视区底部，不随内容一起滚走 */
+.selection-answer-popup .sap-scroll-bottom {
+  position: sticky;
+  bottom: 0;
+  height: 0;
+  display: flex;
+  justify-content: flex-end;
+  pointer-events: none;
+  z-index: 4;
+}
+
+.selection-answer-popup .sap-scroll-bottom-btn {
+  position: absolute;
+  left: 50%;
+  bottom: 8px;
+  margin-left: -15px;
+  width: 30px;
+  height: 30px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border: 1px solid rgba(var(--overlay-rgb), 0.14);
+  border-radius: 50%;
+  background: rgba(var(--surface-rgb), 0.9);
+  box-shadow: 0 2px 8px rgba(var(--overlay-rgb), 0.14);
+  color: var(--text-secondary);
+  cursor: pointer;
+  opacity: 0;
+  transform: translateY(6px) scale(0.9);
+  transition: opacity 0.2s ease, transform 0.2s ease, background 0.2s ease, color 0.2s ease, left 0.24s cubic-bezier(0.34, 1.56, 0.64, 1);
+  pointer-events: none;
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+}
+
+/* 拖拽吸附三档（贴边尺度参考主会话）：左右各留 6px，中 1/2 */
+.selection-answer-popup .sap-scroll-bottom-btn.pos-left { left: 6px; margin-left: 0; }
+.selection-answer-popup .sap-scroll-bottom-btn.pos-center { left: 50%; margin-left: -15px; }
+.selection-answer-popup .sap-scroll-bottom-btn.pos-right { left: auto; right: 6px; margin-left: 0; }
+
+.selection-answer-popup .sap-scroll-bottom-btn.dragging {
+  cursor: grabbing;
+  transition: opacity 0.2s ease, background 0.2s ease, color 0.2s ease;
+}
+
+/* 右上角状态点：上滚期间有新内容时点亮；流式执行中脉冲（与主会话一致） */
+.selection-answer-popup .sap-scroll-bottom-badge {
+  position: absolute;
+  top: -2px;
+  right: -2px;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: var(--brand-500);
+  border: 2px solid rgba(var(--surface-rgb), 1);
+  opacity: 0;
+  transform: scale(0);
+  transition: opacity 0.3s ease, transform 0.3s cubic-bezier(0.34, 1.56, 0.64, 1);
+  box-shadow: 0 0 0 2px rgba(var(--brand-rgb), 0.3);
+}
+
+.selection-answer-popup .sap-scroll-bottom-badge.active {
+  opacity: 1;
+  transform: scale(1);
+}
+
+.selection-answer-popup .sap-scroll-bottom-badge.pulsing {
+  animation: badgePulse 2s ease-in-out infinite;
+}
+
+.selection-answer-popup .sap-scroll-bottom-btn.visible {
+  opacity: 1;
+  transform: translateY(0) scale(1);
+  pointer-events: auto;
+}
+
+.selection-answer-popup .sap-scroll-bottom-btn:hover {
+  background: rgba(var(--surface-rgb), 1);
+  color: var(--text-primary);
+}
+
+.selection-answer-popup .sap-scroll-bottom-btn:active {
+  transform: translateY(0) scale(0.94);
+}
+
+.selection-answer-popup .sap-scroll-bottom-btn svg {
+  width: 15px;
+  height: 15px;
+  display: block;
 }
 
 /* 多轮问答历史流：每轮为右侧用户问题气泡（含附件）+ 回答 + 附着在该轮的操作按钮 */
@@ -24057,6 +24249,7 @@ body.voice-recording-active .input-container {
   background: transparent;
   color: var(--text-secondary);
   font-size: 12px;
+  white-space: nowrap;
   cursor: pointer;
   transition: background 0.15s ease, color 0.15s ease;
 }

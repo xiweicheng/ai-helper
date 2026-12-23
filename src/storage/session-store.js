@@ -3,6 +3,7 @@
 // 同时保留 chrome.storage.local 兜底（双写 + 读降级）
 
 import * as idb from './db.js';
+import { deleteCustomQaSessionsByParent } from './custom-qa-store.js';
 import { removeDocImageSnapshot } from '../side_panel/doc-images.js';
 import state from '../side_panel/state.js';
 import logger from '../shared/logger.js';
@@ -790,6 +791,9 @@ export async function deleteStoreSession(sessionId) {
 
   await idb.deleteSession(sessionId);
 
+  // 级联清理该会话拆出的自定义问答记录（软删除到回收站时保留，只有彻底删除才走到这里）
+  try { await deleteCustomQaSessionsByParent(sessionId); } catch { /* 级联清理失败不阻断删除 */ }
+
   // 清理该会话的滚动位置、Git 仓库/子 Tab 记忆、工作目录视图偏好，防止泄露
   chrome.storage.local.remove([
     'scrollPosition_' + sessionId,
@@ -1208,6 +1212,8 @@ export async function purgeExpiredTrash({ retentionDays = TRASH_RETENTION_DAYS, 
         if (bm.sessionId === session.id) await idb.deleteBookmark(bm.id);
       }
       await idb.deleteSession(session.id);
+      // 回收站过期物理清除：一并清理该会话拆出的自定义问答记录
+      try { await deleteCustomQaSessionsByParent(session.id); } catch { /* 级联清理失败不阻断清理 */ }
       await cleanupCheckpointForSession(session.id);
       try {
         chrome.storage.local.remove(SESSION_SCOPED_KEY_PREFIXES.map((p) => p + session.id));

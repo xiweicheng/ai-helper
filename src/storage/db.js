@@ -20,7 +20,8 @@ registerTranslations('en', {
 
 const DB_NAME = 'ai-helper-db';
 // v8：新增 sessionIndex（会话摘要），会话列表只读摘要，不再随「全部会话的消息总量」线性变慢
-const DB_VERSION = 8;
+// v9：新增 customQaSessions / customQaIndex（划词自定义问答留存），列表只读摘要
+const DB_VERSION = 9;
 
 // ReAct Checkpoint TTL：7 天
 export const REACT_CHECKPOINT_TTL_MS = 7 * 24 * 60 * 60 * 1000;
@@ -116,6 +117,18 @@ function openDB() {
       // 与 sessions 用同一个事务双写，摘要永远和正文同源，不会各自漂移。
       if (!db.objectStoreNames.contains('sessionIndex')) {
         db.createObjectStore('sessionIndex', { keyPath: 'id' });
+      }
+
+      // 自定义问答留存（keyPath: id）—— 划词浮层关闭后仍可找回并继续问答
+      if (!db.objectStoreNames.contains('customQaSessions')) {
+        const customQaStore = db.createObjectStore('customQaSessions', { keyPath: 'id' });
+        customQaStore.createIndex('parentSessionId', 'parentSessionId', { unique: false });
+        customQaStore.createIndex('updatedAt', 'updatedAt', { unique: false });
+      }
+
+      // 自定义问答摘要（keyPath: id）—— 收纳箱列表只读摘要，不反序列化全部问答正文
+      if (!db.objectStoreNames.contains('customQaIndex')) {
+        db.createObjectStore('customQaIndex', { keyPath: 'id' });
       }
 
       // 老库一次性回填：用游标逐条投影，绝不 store.getAll() 一次性把历史读进内存。
