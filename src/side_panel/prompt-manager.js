@@ -37,6 +37,8 @@ registerTranslations('zh', {
     codeAndContentRequired: '请填写编码和内容',
     codeExists: '编码已存在',
     saveChanges: '保存修改',
+    globalScope: '全局',
+    projectScope: '项目',
     confirmDeletePrompt: '确定要删除指令 "/{code}" 吗？',
   },
 });
@@ -56,12 +58,14 @@ registerTranslations('en', {
     codeAndContentRequired: 'Please fill in both code and content',
     codeExists: 'Code already exists',
     saveChanges: 'Save changes',
+    globalScope: 'Global',
+    projectScope: 'Project',
     confirmDeletePrompt: 'Are you sure you want to delete instruction "/{code}"?',
   },
 });
 
 // 指令图标 SVG（与指令管理按钮一致；加号菜单二级面板同款复用）
-export const PROMPT_ICON_SVG = '<svg viewBox="0 0 1024 1024" width="12" height="12" fill="currentColor"><path d="M674.56 231.552l101.568 56.96-56.896-101.632 56.96-101.568-101.632 56.896-101.632-56.896 56.96 101.568-56.896 101.632 101.568-56.96zM186.944 629.76l-101.504-56.896 56.832 101.632-56.832 101.568 101.504-56.96 101.632 56.96-56.896-101.568 56.896-101.568-101.568 56.832zM85.44 85.312l56.832 101.568-56.832 101.632 101.504-56.96 101.632 56.96L231.68 186.88l56.896-101.568-101.568 56.896-101.568-56.896z m351.872 438.016l-99.2-99.136L424.32 337.984l99.072 99.264-86.08 86.144m-41.856-223.04L300.352 395.392a40.448 40.448 0 0 0 0 57.28l474.24 474.112a40.448 40.448 0 0 0 57.344 0l94.912-95.04a40.448 40.448 0 0 0 0-57.344L452.736 300.288a40.448 40.448 0 0 0-57.28 0z"/></svg>';
+export const PROMPT_ICON_SVG = '<svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="3" width="12" height="10" rx="2"/><path d="M5.5 6.5l2 2-2 2"/><path d="M9.5 11H12"/></svg>';
 
 // ==================== 清除选中内容上下文（sendPromptByCode 依赖） ====================
 
@@ -354,11 +358,14 @@ export function renderPromptList(filterText = '') {
   state.selectedPromptIndex = 0;
 
   promptList.innerHTML = filteredPrompts.map((prompt, index) => `
-    <div class="prompt-item ${index === state.selectedPromptIndex ? 'selected' : ''}" data-index="${index}" data-code="${prompt.code}">
+    <div class="prompt-item prompt-instruction ${index === state.selectedPromptIndex ? 'selected' : ''}" data-index="${index}" data-code="${prompt.code}">
       <span class="prompt-item-index">${index + 1}</span>
       <span class="prompt-item-icon">${PROMPT_ICON_SVG}</span>
-      <span class="prompt-item-content">${prompt.content}</span>
-      <span class="prompt-item-code">/${prompt.code}</span>
+      <span class="prompt-item-main">
+        <span class="prompt-item-code">${prompt.code}</span>
+        <span class="prompt-item-content">${prompt.content}</span>
+      </span>
+      <span class="prompt-scope-badge">${t('promptMgr.globalScope')}</span>
     </div>
   `).join('');
 
@@ -450,11 +457,14 @@ async function renderMergedList(filterText = '') {
 
   const promptHtml = filteredPrompts.map(p => {
     const html = `
-      <div class="prompt-item ${mergedIndex === 0 ? 'selected' : ''}" data-index="${mergedIndex}" data-type="prompt" data-code="${p.code}">
+      <div class="prompt-item prompt-instruction ${mergedIndex === 0 ? 'selected' : ''}" data-index="${mergedIndex}" data-type="prompt" data-code="${p.code}">
         <span class="prompt-item-index">${mergedIndex + 1}</span>
-        <span class="prompt-item-icon">📋</span>
-        <span class="prompt-item-content">${p.content}</span>
-        <span class="prompt-item-code">/${p.code}</span>
+        <span class="prompt-item-icon">${PROMPT_ICON_SVG}</span>
+        <span class="prompt-item-main">
+          <span class="prompt-item-code">${p.code}</span>
+          <span class="prompt-item-content">${p.content}</span>
+        </span>
+        <span class="prompt-scope-badge">${t('promptMgr.globalScope')}</span>
       </div>`;
     mergedIndex++;
     return html;

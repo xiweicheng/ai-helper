@@ -44,6 +44,24 @@ const TIPS = [
     en: 'Type "/" to open quick instructions, pick an instruction, skill, or MCP with arrow keys and press Enter.',
   },
   {
+    id: 'shortcut-switch',
+    scene: 'plugin',
+    zh: '按「Alt+W」像 Alt+Tab 一样切换会话：按住 Alt 连按 W 循环，松开 Alt 确认，Esc 取消。',
+    en: 'Press "Alt+W" to switch sessions like Alt+Tab: hold Alt and press W to cycle, release Alt to confirm, Esc to cancel.',
+  },
+  {
+    id: 'shortcut-more',
+    scene: 'plugin',
+    zh: '按「Alt+N」新建会话、「Alt+Q」关闭当前会话、「Alt+E」编辑上一条消息。',
+    en: 'Use "Alt+N" for a new session, "Alt+Q" to close the current one, and "Alt+E" to edit your last message.',
+  },
+  {
+    id: 'shortcut-panel',
+    scene: 'plugin',
+    zh: '按「Alt+/」打开快捷键面板，查看全部快捷键；「Alt+F」可全屏查看当前回答。',
+    en: 'Press "Alt+/" to open the shortcut panel with every key; "Alt+F" shows the current answer fullscreen.',
+  },
+  {
     id: 'at-page',
     scene: 'plugin',
     zh: '输入「@」可引用当前网页，让 AI 直接基于页面内容回答。',

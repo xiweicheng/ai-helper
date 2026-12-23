@@ -9544,6 +9544,87 @@ body {
   display: block;
   word-break: keep-all;
 }
+/* 指令条目双行展示：首行 code 编码（强调）、次行指令内容（次要）；右侧全局/项目标识 */
+/* 尺寸口径完全对齐技能列表项（.skill-list-item）：行内 padding、图标、字号、行高与行距一致，
+   不额外指定 line-height / 最小高度，避免与技能条目产生高度差 */
+.prompt-item.prompt-instruction {
+  align-items: center;
+  gap: 8px;
+  padding: 10px 12px;
+  /* 取消通用 .prompt-item 的 36px 最小高度：技能条目无此约束，保留会让指令行比技能行高 */
+  min-height: 0;
+  white-space: normal;
+}
+/* 图标：左侧视觉锚点，不放底色块 */
+.prompt-item.prompt-instruction .prompt-item-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  flex-shrink: 0;
+  margin-right: 0;
+  color: var(--text-tertiary);
+}
+.prompt-item.prompt-instruction .prompt-item-icon svg {
+  width: 18px;
+  height: 18px;
+}
+.prompt-item.prompt-instruction.selected .prompt-item-icon {
+  color: var(--brand-500);
+}
+.prompt-item.prompt-instruction .prompt-item-main {
+  flex: 1 1 0%;
+  min-width: 0;
+  overflow: hidden;
+}
+/* code 编码：首行主信息，与技能名称同字体、同字号、同字重、同行高（不设 line-height，走默认值） */
+.prompt-item.prompt-instruction .prompt-item-code {
+  display: block;
+  width: auto;
+  max-width: 100%;
+  margin: 0;
+  padding: 0;
+  font-family: inherit;
+  font-size: 13px;
+  font-weight: 500;
+  background: none;
+  border-radius: 0;
+  color: var(--text-primary);
+}
+.prompt-item.prompt-instruction.selected .prompt-item-code {
+  background: none;
+  color: var(--brand-500);
+}
+/* 指令内容：次行次要信息，与技能描述同字号、同颜色、同上间距 */
+.prompt-item.prompt-instruction .prompt-item-content {
+  display: block;
+  width: 100%;
+  margin-top: 2px;
+  font-size: 11px;
+  font-weight: 400;
+  color: var(--text-tertiary);
+}
+.prompt-item.prompt-instruction.selected .prompt-item-content {
+  color: var(--brand-500);
+}
+/* 全局/项目标识：右侧弱化标签，与技能列表角标同规格，不随文案长度抖动 */
+.prompt-scope-badge {
+  flex-shrink: 0;
+  margin-left: auto;
+  padding: 1px 5px;
+  font-size: 10px;
+  font-weight: 400;
+  color: var(--brand-500);
+  background: var(--brand-soft-bg);
+  border: none;
+  border-radius: 3px;
+  white-space: nowrap;
+}
+.prompt-item.prompt-instruction.selected .prompt-scope-badge {
+  color: var(--brand-500);
+  background: var(--bg-surface);
+}
 .prompt-empty {
   padding: 20px;
   text-align: center;

@@ -3589,7 +3589,7 @@ function createPopupInstance() {
 
     // 重新生成的历史已在 handleRegenerateTurn 中重建，这里统一追加新一轮问答
     showPopup(
-      isCustomMode ? t('sidePanel.popupCustomTitle') : currentQuestion,
+      currentQuestion || t('sidePanel.popupCustomTitle'),
       withTools ? t('sidePanel.popupExecuting') : null,
       { images: imagesSnapshot, files: filesSnapshot, refs: turnRefs }
     );
