@@ -10,7 +10,7 @@ import { callChatCompletion, readStreamEnabledFromStorage } from '../shared/chat
 import { detectImageMimeFromBase64 } from '../shared/image-signature.js';
 import { executeDispatchSubAgent } from './agent-dispatcher.js';
 import { triggerScreenshotDownload } from './tool-screenshot.js';
-import { tryParseToolArgs } from './tool-helpers.js';
+import { tryParseToolArgs, getActiveUserTab } from './tool-helpers.js';
 import { appendAuditLog, recordToolStats } from './activity-store.js';
 import { decideNetworkAccess } from '../shared/network-scope.js';
 import { clampTimeoutMs, TOOL_TIMEOUT_BOUNDS } from '../shared/tool-timeout.js';
@@ -19,6 +19,7 @@ import { executeAgentMemory } from './tool-memory.js';
 import { executeDebugPage } from './tool-debugger.js';
 import { executeWebSearch } from './tool-web-search.js';
 import { normalizeWebSearchConfig, isWebSearchConfigured } from '../shared/web-search-config.js';
+import { isExtensionPageUrl } from '../shared/utils.js';
 import { DEBUG_SCREENSHOT_DESC_ANALYZE, DEBUG_SCREENSHOT_DESC_DOWNLOAD } from './tools/debugger-tools.js';
 import { setLastOperatedTab, getLastOperatedTab, getKeepalivePort } from './state.js';
 import { logger } from '../shared/logger.js';
@@ -160,6 +161,9 @@ registerTranslations('zh', {
     tabOpenTimeout: '标签页已打开但加载超时（{timeout}ms），页面可能较慢或无法访问。{hint}',
     tabLoaded: '已打开并加载完成: {url}。{hint}',
     tabSwitched: '已切换到标签页 tabId={tabId}。后续操作此页的工具请传 tabId={tabId}（不传则默认用此页）',
+    cannotSwitchOwnPage: '不能切换到插件自身的页面（独立窗口里的面板页），请改用普通网页标签页',
+    cannotOperateOwnPage: '不能对插件自身的页面（独立窗口里的面板页）执行该操作，请改用普通网页标签页',
+    screenshotTargetReplaced: '注意：请求的标签页是插件自身页面，已改为截取当前页面「{title}」{url}',
     cookieSet: '已设置Cookie: {name}',
     cookieDeleted: '已删除Cookie: {name}',
     cookiesCleared: '已清除 {domain} 的 {count} 条 Cookie',
@@ -407,6 +411,9 @@ registerTranslations('en', {
     tabOpenTimeout: 'Tab opened but loading timed out ({timeout}ms), page may be slow or inaccessible. {hint}',
     tabLoaded: 'Opened and loaded: {url}. {hint}',
     tabSwitched: 'Switched to tab tabId={tabId}. For subsequent tools on this page, pass tabId={tabId} (omit to use this tab by default)',
+    cannotSwitchOwnPage: "Cannot switch to the extension's own page (the detached panel window). Choose a normal web tab",
+    cannotOperateOwnPage: "Cannot perform this action on the extension's own page (the detached panel window). Choose a normal web tab",
+    screenshotTargetReplaced: 'Note: the requested tab is the extension\'s own page, so the current page was captured instead: "{title}" {url}',
     cookieSet: 'Cookie set: {name}',
     cookieDeleted: 'Cookie deleted: {name}',
     cookiesCleared: 'Cleared {count} cookies of {domain}',
@@ -1521,27 +1528,36 @@ export async function executeCapturePage(args, toolCallId, sessionId = null) {
     let targetUrl = '';
     let targetTitle = '';
 
+    // 目标标签页：显式 tabId 优先；若指向本扩展自身页面（独立窗口里的面板页）或
+    // 未指定 tabId，回退到用户真正在用的普通页面 —— 否则截图会激活扩展页所在窗口，
+    // 把独立面板窗口提到系统最前、打断用户在其他软件里的工作。
+    let targetTab = null;
     if (tabId) {
-      try {
-        const tab = await chrome.tabs.get(tabId);
-        targetTabId = tab.id;
-        targetWindowId = tab.windowId;
-        targetUrl = tab.url || '';
-        targetTitle = tab.title || '';
-        await chrome.tabs.update(targetTabId, { active: true });
-        await new Promise(r => setTimeout(r, 300));
-      } catch {
+      targetTab = await chrome.tabs.get(tabId).catch(() => null);
+      if (!targetTab) {
         return makeResult(false, t('toolExec.tabNotExistOrAccessible', { tabId }), { tool_call_id: toolCallId });
       }
-    } else {
-      const tabs = await chrome.tabs.query({ active: true, currentWindow: true });
-      if (!tabs.length) {
-        return makeResult(false, t('toolExec.cannotGetCurrentTab'), { tool_call_id: toolCallId });
-      }
-      targetTabId = tabs[0].id;
-      targetWindowId = tabs[0].windowId;
-      targetUrl = tabs[0].url || '';
-      targetTitle = tabs[0].title || '';
+    }
+    // 显式目标命中扩展页时属于“被替换”：结果里必须告知实际截取的页面，
+    // 否则纯下载模式只看得到大小/格式，模型会误以为截的就是它请求的页面。
+    const targetReplaced = !!targetTab && isExtensionPageUrl(targetTab.url);
+    if (!targetTab || targetReplaced) {
+      targetTab = await getActiveUserTab();
+    }
+    if (!targetTab) {
+      return makeResult(false, t('toolExec.cannotGetCurrentTab'), { tool_call_id: toolCallId });
+    }
+    targetTabId = targetTab.id;
+    targetWindowId = targetTab.windowId;
+    targetUrl = targetTab.url || '';
+    targetTitle = targetTab.title || '';
+    const targetNote = targetReplaced && targetUrl
+      ? `\n\n${t('toolExec.screenshotTargetReplaced', { title: targetTitle || targetUrl, url: targetUrl })}`
+      : '';
+    // 已经是所在窗口的活跃页时不再重复激活（激活标签页会把该窗口提到系统最前）
+    if (!targetTab.active) {
+      await chrome.tabs.update(targetTabId, { active: true });
+      await new Promise(r => setTimeout(r, 300));
     }
 
     console.log('[Background] taking screenshot: tabId=', targetTabId, 'url=', targetUrl, 'action=', action,
@@ -1586,15 +1602,15 @@ export async function executeCapturePage(args, toolCallId, sessionId = null) {
 
       if (needDownload) {
         // both 模式：下载 + 分析
-        return makeResult(true, `${t('toolExec.screenshotDownloaded', { size: sizeKB })}。\n\n${visionResult}`, { tool_call_id: toolCallId });
+        return makeResult(true, `${t('toolExec.screenshotDownloaded', { size: sizeKB })}。\n\n${visionResult}${targetNote}`, { tool_call_id: toolCallId });
       }
-      return makeResult(true, visionResult, { tool_call_id: toolCallId });
+      return makeResult(true, `${visionResult}${targetNote}`, { tool_call_id: toolCallId });
     }
 
     // 纯 download 模式
     const imageSizeMB = (dataUrl.length / 1024 / 1024).toFixed(2);
     const fmt = format === 'png' ? 'png' : 'jpg';
-    return makeResult(true, t('toolExec.screenshotSuccess', { size: imageSizeMB, format: fmt, quality }), { tool_call_id: toolCallId });
+    return makeResult(true, `${t('toolExec.screenshotSuccess', { size: imageSizeMB, format: fmt, quality })}${targetNote}`, { tool_call_id: toolCallId });
   } catch (err) {
     return makeResult(false, t('toolExec.screenshotFailed', { error: err.message }), { tool_call_id: toolCallId });
   }
@@ -4097,22 +4113,33 @@ export function executeSwitchTab(args, toolCallId, sessionId) {
   console.log('[Background] switchlabelpage:', 'tabId=', tabId);
 
   return new Promise((resolve) => {
-    chrome.tabs.update(tabId, { active: true }, (tab) => {
-      if (chrome.runtime.lastError) {
-        console.error('[Background] switchlabelpage failed:', chrome.runtime.lastError.message);
-        resolve({ success: false, error: chrome.runtime.lastError.message });
-      } else {
-        // 切换后更新"最近操作 tab"，后续工具不传 tabId 时 fallback 用此值
-        if (sessionId) {
-          setLastOperatedTab(sessionId, tab.id);
-        }
-        resolve({
-          success: true,
-          message: t('toolExec.tabSwitched', { tabId: tab.id }),
-          tabId: tab.id,
-          url: tab.url
-        });
+    chrome.tabs.get(tabId, (tab) => {
+      if (chrome.runtime.lastError || !tab) {
+        resolve({ success: false, error: chrome.runtime.lastError?.message || t('toolExec.tabNotFound') });
+        return;
       }
+      // 插件自身页面（独立窗口里的面板页）不能作为切换目标：激活它会把弹窗窗口提到最前
+      if (isExtensionPageUrl(tab.url)) {
+        resolve({ success: false, error: t('toolExec.cannotSwitchOwnPage') });
+        return;
+      }
+      chrome.tabs.update(tabId, { active: true }, (updated) => {
+        if (chrome.runtime.lastError) {
+          console.error('[Background] switchlabelpage failed:', chrome.runtime.lastError.message);
+          resolve({ success: false, error: chrome.runtime.lastError.message });
+        } else {
+          // 切换后更新"最近操作 tab"，后续工具不传 tabId 时 fallback 用此值
+          if (sessionId) {
+            setLastOperatedTab(sessionId, tab.id);
+          }
+          resolve({
+            success: true,
+            message: t('toolExec.tabSwitched', { tabId: tab.id }),
+            tabId: tab.id,
+            url: tab.url
+          });
+        }
+      });
     });
   });
 }
@@ -4120,38 +4147,38 @@ export function executeSwitchTab(args, toolCallId, sessionId) {
 /**
  * 关闭指定标签页
  */
-export function executeCloseTab(args, toolCallId) {
+export async function executeCloseTab(args, toolCallId) {
   const { tabId: rawTabId } = args;
   const tabId = rawTabId !== undefined ? parseInt(rawTabId, 10) : undefined;
-  
+
   console.log('[Background] closelabelpage:', 'tabId=', tabId);
-  
+
+  // 未传 tabId 时取用户正在用的普通页面；显式目标若是插件自身页面（独立窗口里的面板页）
+  // 则拒绝：该窗口只有一个标签页，关掉它会连窗带在途任务一起销毁。
+  const targetTab = tabId === undefined
+    ? await getActiveUserTab()
+    : await chrome.tabs.get(tabId).catch(() => null);
+
+  if (!targetTab) {
+    return { success: false, error: tabId === undefined ? t('toolExec.cannotGetCurrentTab') : t('toolExec.tabNotFound') };
+  }
+  if (isExtensionPageUrl(targetTab.url)) {
+    return { success: false, error: t('toolExec.cannotOperateOwnPage') };
+  }
+
   return new Promise((resolve) => {
-    const targetTabId = tabId || null;
-    
-    if (targetTabId === null) {
-      chrome.tabs.query({ active: true, currentWindow: true }, (tabs) => {
-        if (tabs && tabs.length > 0) {
-          chrome.tabs.remove(tabs[0].id, () => {
-            if (chrome.runtime.lastError) {
-              resolve({ success: false, error: chrome.runtime.lastError.message });
-            } else {
-              resolve({ success: true, message: t('toolExec.tabClosed') });
-            }
-          });
-        } else {
-          resolve({ success: false, error: t('toolExec.tabNotFound') });
-        }
-      });
-    } else {
-      chrome.tabs.remove(tabId, () => {
-        if (chrome.runtime.lastError) {
-          resolve({ success: false, error: chrome.runtime.lastError.message });
-        } else {
-          resolve({ success: true, message: t('toolExec.tabClosedWithId', { tabId }) });
-        }
-      });
-    }
+    chrome.tabs.remove(targetTab.id, () => {
+      if (chrome.runtime.lastError) {
+        resolve({ success: false, error: chrome.runtime.lastError.message });
+      } else {
+        resolve({
+          success: true,
+          message: tabId === undefined
+            ? t('toolExec.tabClosed')
+            : t('toolExec.tabClosedWithId', { tabId: targetTab.id })
+        });
+      }
+    });
   });
 }
 
@@ -4162,6 +4189,18 @@ export function executeGetTabs(args, toolCallId) {
   const { mode = 'all', includeUrl = true, includeTitle = true } = args;
   
   console.log('[Background] getlabelpage column table:', 'mode=', mode, 'includeUrl=', includeUrl, 'includeTitle=', includeTitle);
+
+  // 过滤插件自身页面（独立窗口里的面板页）：模型不该把它当成可操作网页，
+  // 一旦被后续工具当作目标激活，就会把独立窗口提到系统最前
+  const build = (tabs) => (tabs || [])
+    .filter((tab) => !isExtensionPageUrl(tab.url))
+    .map((tab) => {
+      const item = { id: tab.id };
+      if (includeUrl) item.url = tab.url;
+      if (includeTitle) item.title = tab.title;
+      item.active = tab.active;
+      return item;
+    });
   
   return new Promise((resolve) => {
     const queryOptions = mode === 'active' 
@@ -4172,21 +4211,32 @@ export function executeGetTabs(args, toolCallId) {
       if (chrome.runtime.lastError) {
         console.error('[Background] getlabelpage failed:', chrome.runtime.lastError.message);
         resolve({ success: false, error: chrome.runtime.lastError.message });
-      } else {
-        const result = tabs.map(tab => {
-          const item = { id: tab.id };
-          if (includeUrl) item.url = tab.url;
-          if (includeTitle) item.title = tab.title;
-          item.active = tab.active;
-          return item;
-        });
-        
-        resolve({ 
-          success: true, 
-          count: result.length,
-          tabs: result 
-        });
+        return;
       }
+      const list = build(tabs);
+      if (list.length > 0) {
+        resolve({ success: true, count: list.length, tabs: list });
+        return;
+      }
+      // 独立窗口里 currentWindow 是弹窗自身（只有一个扩展页，已被过滤）：
+      // - mode=active：回退到“用户活跃页”，仍只返回一个，保持该模式的语义
+      // - mode=all：回退到普通窗口的全部标签页，避免模型看到空列表
+      if (mode === 'active') {
+        getActiveUserTab().then((tab) => {
+          const single = build(tab ? [tab] : []);
+          resolve({ success: true, count: single.length, tabs: single });
+        });
+        return;
+      }
+      chrome.tabs.query({ windowType: 'normal' }, (allTabs) => {
+        if (chrome.runtime.lastError) {
+          console.error('[Background] getlabelpage fallback failed:', chrome.runtime.lastError.message);
+          resolve({ success: false, error: chrome.runtime.lastError.message });
+          return;
+        }
+        const fallback = build(allTabs);
+        resolve({ success: true, count: fallback.length, tabs: fallback });
+      });
     });
   });
 }
@@ -4484,89 +4534,99 @@ export function executeTakeNote(args, toolCallId) {
 /**
  * 导航前进/后退
  */
-export function executeNavigateBackForward(args, toolCallId) {
+export async function executeNavigateBackForward(args, toolCallId) {
   const { direction = 'back' } = args;
 
+  // 默认目标同样跳过扩展页：独立窗口里 currentWindow 是面板自身，
+  // 对它前进/后退没有意义（多数情况只会报错）
+  const targetTab = await getActiveUserTab();
+  if (!targetTab) {
+    return { success: false, error: t('toolExec.cannotGetCurrentTab'), tool_call_id: toolCallId };
+  }
+  const tabId = targetTab.id;
+
   return new Promise((resolve) => {
-    chrome.tabs.query({ active: true, currentWindow: true }, (tabs) => {
-      if (chrome.runtime.lastError || !tabs || tabs.length === 0) {
-        resolve({ success: false, error: t('toolExec.cannotGetCurrentTab'), tool_call_id: toolCallId });
-        return;
-      }
-
-      const tabId = tabs[0].id;
-
-      if (direction === 'forward') {
-        chrome.tabs.goForward(tabId, () => {
-          if (chrome.runtime.lastError) {
-            resolve({
-              success: false,
-              error: chrome.runtime.lastError.message,
-              direction,
-              tool_call_id: toolCallId
-            });
-          } else {
-            resolve({ success: true, direction, tool_call_id: toolCallId });
-          }
-        });
-      } else {
-        chrome.tabs.goBack(tabId, () => {
-          if (chrome.runtime.lastError) {
-            resolve({
-              success: false,
-              error: chrome.runtime.lastError.message,
-              direction,
-              tool_call_id: toolCallId
-            });
-          } else {
-            resolve({ success: true, direction, tool_call_id: toolCallId });
-          }
-        });
-      }
-    });
+    if (direction === 'forward') {
+      chrome.tabs.goForward(tabId, () => {
+        if (chrome.runtime.lastError) {
+          resolve({
+            success: false,
+            error: chrome.runtime.lastError.message,
+            direction,
+            tool_call_id: toolCallId
+          });
+        } else {
+          resolve({ success: true, direction, tool_call_id: toolCallId });
+        }
+      });
+    } else {
+      chrome.tabs.goBack(tabId, () => {
+        if (chrome.runtime.lastError) {
+          resolve({
+            success: false,
+            error: chrome.runtime.lastError.message,
+            direction,
+            tool_call_id: toolCallId
+          });
+        } else {
+          resolve({ success: true, direction, tool_call_id: toolCallId });
+        }
+      });
+    }
   });
 }
 
 /**
  * 重新加载标签页
  */
-export function executeReloadTab(args, toolCallId) {
+export async function executeReloadTab(args, toolCallId) {
   const { tabId: rawTabId, bypassCache = false } = args;
   const tabId = rawTabId !== undefined ? parseInt(rawTabId, 10) : undefined;
 
-  return new Promise((resolve) => {
-    const doReload = (targetTabId) => {
-      chrome.tabs.reload(targetTabId, { bypassCache: !!bypassCache }, () => {
-        if (chrome.runtime.lastError) {
-          resolve({
-            success: false,
-            error: chrome.runtime.lastError.message,
-            tabId: targetTabId,
-            bypassCache: !!bypassCache,
-            tool_call_id: toolCallId
-          });
-        } else {
-          resolve({
-            success: true,
-            tabId: targetTabId,
-            bypassCache: !!bypassCache,
-            tool_call_id: toolCallId
-          });
-        }
-      });
-    };
+  // 与关闭一致：未传 tabId 时取用户普通页面；显式目标若是插件自身页面则拒绝，
+  // 否则刷新会重载独立窗口里的面板页，界面与运行态一起被重置。
+  const targetTab = tabId !== undefined
+    ? await chrome.tabs.get(tabId).catch(() => null)
+    : await getActiveUserTab();
 
-    if (tabId !== undefined) {
-      doReload(tabId);
-    } else {
-      chrome.tabs.query({ active: true, currentWindow: true }, (tabs) => {
-        if (chrome.runtime.lastError || !tabs || tabs.length === 0) {
-          resolve({ success: false, error: t('toolExec.cannotGetCurrentTab'), tool_call_id: toolCallId });
-          return;
-        }
-        doReload(tabs[0].id);
-      });
-    }
+  if (!targetTab) {
+    return {
+      success: false,
+      error: tabId !== undefined ? t('toolExec.tabNotFound') : t('toolExec.cannotGetCurrentTab'),
+      tabId,
+      bypassCache: !!bypassCache,
+      tool_call_id: toolCallId
+    };
+  }
+  if (isExtensionPageUrl(targetTab.url)) {
+    return {
+      success: false,
+      error: t('toolExec.cannotOperateOwnPage'),
+      tabId: targetTab.id,
+      bypassCache: !!bypassCache,
+      tool_call_id: toolCallId
+    };
+  }
+
+  return new Promise((resolve) => {
+    chrome.tabs.reload(targetTab.id, { bypassCache: !!bypassCache }, () => {
+      if (chrome.runtime.lastError) {
+        resolve({
+          success: false,
+          error: chrome.runtime.lastError.message,
+          tabId: targetTab.id,
+          bypassCache: !!bypassCache,
+          tool_call_id: toolCallId
+        });
+      } else {
+        resolve({
+          success: true,
+          tabId: targetTab.id,
+          bypassCache: !!bypassCache,
+          tool_call_id: toolCallId
+        });
+      }
+    });
   });
 }
 

@@ -5,6 +5,9 @@
 import { t, registerTranslations } from '../../shared/i18n.js';
 import { renderSnapshot } from '../../shared/page-snapshot-renderer.js';
 import { getLastOperatedTab } from '../state.js';
+// 默认目标页解析复用工具层同一套实现：跳过本扩展页面（独立窗口里的面板页），
+// 避免把面板窗口当成用户正在浏览的网页
+import { getActiveTabId } from '../tool-helpers.js';
 
 registerTranslations('zh', {
   snapshotQuery: {
@@ -344,14 +347,6 @@ function retryDirectedSend(tabId, frameId, message, toolCallId, attempt, resolve
 }
 
 // ==================== 主流程 ====================
-
-function getActiveTabId() {
-  return new Promise((resolve) => {
-    chrome.tabs.query({ active: true, currentWindow: true }, (tabs) => {
-      resolve(tabs && tabs.length > 0 ? tabs[0].id : null);
-    });
-  });
-}
 
 /** frames='none'：仅顶层帧采集（本地编号；不枚举帧树） */
 async function executeTopOnlyQuery(targetTabId, table, args, toolCallId, filterByText, elementTypes) {

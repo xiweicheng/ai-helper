@@ -52,7 +52,7 @@ import { resolveHistoryNav } from './input-history-nav.js';
 import { resolveActiveTrigger } from './input-trigger.js';
 import { ensureProfilesMigrated, updateActiveProfileModelName, compareByName } from '../shared/model-profiles.js';
 import { decodeSecret } from '../shared/secret.js';
-import { debounce } from '../shared/utils.js';
+import { debounce, isExtensionPageUrl } from '../shared/utils.js';
 import { initQueuePanel, refreshQueueUI, editQueueTail } from './queue-panel.js';
 import { initQueueRunner, bindDispatcher, enqueueFromInput, injectAdHocText, markStopAndSend, hasQueuedItems, currentInputHasContext, runQueueNow } from './queue-runner.js';
 import { notifyGenerationEnded, notifyAssistantAnswerCompleted } from './generation-lifecycle.js';
@@ -2701,6 +2701,14 @@ document.addEventListener('DOMContentLoaded', async () => {
   // 面板页不能 window.close()，否则会销毁实例导致切回时无法自动重现
   chrome.tabs.onActivated.addListener(async (activeInfo) => {
     logger.debug('[SidePanel] Tab switch, new  Tab ID:', activeInfo.tabId);
+    // 独立窗口自身也是浏览器里的一个 tab（扩展页）：它被激活（弹窗创建/切回弹窗）时
+    // 不能把 currentTabId 指到它，否则工具调用/截图会去操作扩展页并激活该窗口，
+    // 表现为任务执行中独立窗口突然跳到系统最前。
+    const activatedTab = await chrome.tabs.get(activeInfo.tabId).catch(() => null);
+    if (activatedTab && isExtensionPageUrl(activatedTab.url)) {
+      logger.debug('[SidePanel] ignore own extension tab activation:', activeInfo.tabId);
+      return;
+    }
     // tab-specific 模式下面板只对已启用的 tab 可见：切到未启用的 tab 时面板是隐藏的，
     // 此时不能把 currentTabId 跟过去，否则工具调用/截图/定时任务会作用到
     // 「用户在看、但面板不在其上」的 tab

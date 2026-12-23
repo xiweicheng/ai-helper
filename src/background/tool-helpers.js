@@ -3,6 +3,7 @@
 
 import logger from '../shared/logger.js';
 import { t, registerTranslations } from '../shared/i18n.js';
+import { isExtensionPageUrl } from '../shared/utils.js';
 
 // 注册 toolHelpers 命名空间翻译
 registerTranslations('zh', {
@@ -389,14 +390,67 @@ export function normalizeToolResult(result, toolCallId) {
 }
 
 /**
- * 获取当前活跃标签页 ID
+ * 解析用户正在使用的活跃标签页（绝不会返回本扩展自身页面）。
+ *
+ * 独立窗口（面板脱离为 popup）里 `currentWindow` 就是那个弹窗，它的活跃 tab 是
+ * side_panel.html 扩展页；把它交给工具会让截图/切换标签页去激活该 tab，从而把
+ * 独立窗口提到系统最前、打断用户在其他软件里的工作。
+ * 因此这里跳过扩展页面，回退到最近聚焦的普通浏览器窗口的活跃页。
+ * @returns {Promise<chrome.tabs.Tab|null>}
  */
-export function getActiveTabId() {
+export function getActiveUserTab() {
   return new Promise((resolve) => {
     chrome.tabs.query({ active: true, currentWindow: true }, (tabs) => {
-      resolve(tabs && tabs.length > 0 ? tabs[0].id : null);
+      const tab = tabs && tabs[0];
+      if (tab?.id != null && !isExtensionPageUrl(tab.url)) {
+        resolve(tab);
+        return;
+      }
+      // chrome.windows 在部分测试/受限环境里不存在：按“无可用普通窗口”处理，
+      // 不能把异常抛进 Promise executor（会让调用方拿到未捕获错误）
+      if (!chrome.windows?.getAll) {
+        resolve(null);
+        return;
+      }
+      chrome.windows.getAll({ populate: true }, (wins) => {
+        if (chrome.runtime.lastError) {
+          resolve(null);
+          return;
+        }
+        const pickActive = (win) => {
+          const active = (win?.tabs || []).find((t) => t.active);
+          resolve(active?.id != null && !isExtensionPageUrl(active.url) ? active : null);
+        };
+        const candidates = (wins || []).filter((w) => w.type === 'normal');
+        const focusedWin = candidates.find((w) => w.focused);
+        if (focusedWin) {
+          pickActive(focusedWin);
+          return;
+        }
+        // 没有任何普通窗口处于焦点时（脱离窗口场景的常态），枚举顺序并不等于最近使用
+        // 顺序：用最近聚焦的普通窗口替代“取列表首项”，避免工具作用到无关窗口的页面。
+        if (!chrome.windows?.getLastFocused) {
+          resolve(null);
+          return;
+        }
+        chrome.windows.getLastFocused({ populate: true, windowTypes: ['normal'] }, (lastWin) => {
+          if (chrome.runtime.lastError) {
+            resolve(null);
+            return;
+          }
+          pickActive(lastWin);
+        });
+      });
     });
   });
+}
+
+/**
+ * 获取当前活跃标签页 ID（跳过本扩展页面，见 getActiveUserTab）
+ */
+export async function getActiveTabId() {
+  const tab = await getActiveUserTab();
+  return tab?.id ?? null;
 }
 
 /**

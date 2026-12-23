@@ -79,7 +79,7 @@ describe('PERF-04：滚动位置保存要防抖且不漏最后一段', () => {
     // 落盘交给 scroll-memory：采集的是「数值 + 锚点」快照，不再直接写数值
     expect(scrollBlock).toMatch(/saveChatScroll\(sessionId\)/);
     expect(scrollBlock).not.toMatch(/addEventListener\('scroll',\s*\(\)\s*=>\s*\{\s*\n\s*chrome\.storage\.local\.set/);
-    expect(SIDE_INDEX).toMatch(/import \{ debounce \} from '\.\.\/shared\/utils\.js'/);
+    expect(SIDE_INDEX).toMatch(/import \{ [^}]*\bdebounce\b[^}]* \} from '\.\.\/shared\/utils\.js'/);
   });
 
   test('key 与 scrollTop 在事件发生时捕获（防切会话后写错地方）', () => {

@@ -68,6 +68,25 @@ export function getCurrentTabId() {
   });
 }
 
+/**
+ * 是否为本扩展自身的页面（side_panel.html / options.html 等）。
+ *
+ * 侧边栏可「脱离为独立窗口」：它本质是 chrome.windows.create({type:'popup'}) 打开的
+ * 扩展页。面板页与 background 里的 `currentWindow` 会指向那个弹窗，其活跃 tab 就是
+ * 扩展页自身。若把它当成用户正在看的页面，截图/切换标签页等工具会去激活它，
+ * 而激活标签页会把它所在窗口提到系统最前（任务执行中就会莫名抢焦点）。
+ * @param {string} url
+ * @returns {boolean}
+ */
+export function isExtensionPageUrl(url) {
+  if (!url || typeof url !== 'string') return false;
+  try {
+    return url.startsWith(chrome.runtime.getURL(''));
+  } catch {
+    return false;
+  }
+}
+
 export function sendMessageToTab(tabId, message) {
   return new Promise((resolve) => {
     chrome.tabs.sendMessage(tabId, message, (response) => {

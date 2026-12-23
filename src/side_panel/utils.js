@@ -6,6 +6,7 @@ import { DEFAULT_REACT_CONFIG } from '../background/constants.js';
 import { decodeSecret } from '../shared/secret.js';
 import { getState as getModelProfilesState } from '../shared/model-profiles.js';
 import { getEffectiveWorkdir } from '../shared/workdir-scope.js';
+import { isExtensionPageUrl } from '../shared/utils.js';
 import logger from '../shared/logger.js';
 import { t, registerTranslations, getLanguage } from '../shared/i18n.js';
 
@@ -1241,21 +1242,65 @@ export async function ensureChatConfigLoaded() {
 }
 
 /**
- * 获取当前激活的 Tab ID
+ * 解析用户正在使用的活跃标签页（跳过本扩展自身页面）。
+ *
+ * 面板可「脱离为独立窗口」：此时本页跑在 chrome.windows.create 打开的 popup 里，
+ * currentWindow 就是弹窗自身，活跃 tab 是 side_panel.html 扩展页。把它当成
+ * 「当前页」会让工具调用/截图/定时任务指向扩展页，进而激活该窗口、把独立窗口
+ * 提到系统最前，打断用户在其他软件里的工作。
+ * 回退顺序：脱离时记录的宿主 tab → 最近聚焦普通窗口的活跃 tab。
+ * @returns {Promise<chrome.tabs.Tab|null>}
+ */
+async function resolveUserActiveTab() {
+  try {
+    const stored = await chrome.storage.local.get('_detachOriginTabId');
+    const originTabId = stored?._detachOriginTabId;
+    if (typeof originTabId === 'number') {
+      const tab = await chrome.tabs.get(originTabId);
+      if (tab?.id != null && !isExtensionPageUrl(tab.url)) return tab;
+    }
+  } catch { /* 宿主 tab 已关闭 / storage 不可用：走窗口兜底 */ }
+  try {
+    const wins = await chrome.windows.getAll({ populate: true });
+    const pickActive = (win) => {
+      const active = (win?.tabs || []).find((t) => t.active);
+      return active?.id != null && !isExtensionPageUrl(active.url) ? active : null;
+    };
+    const candidates = (wins || []).filter((w) => w.type === 'normal');
+    const focusedWin = candidates.find((w) => w.focused);
+    if (focusedWin) {
+      const tab = pickActive(focusedWin);
+      if (tab) return tab;
+    }
+    // 没有普通窗口处于焦点时（脱离窗口场景的常态），枚举顺序并不等于最近使用顺序：
+    // 用最近聚焦的普通窗口替代“取列表首项”，避免把无关窗口的页面当成当前页。
+    const lastWin = await chrome.windows.getLastFocused({ populate: true, windowTypes: ['normal'] });
+    const lastTab = pickActive(lastWin);
+    if (lastTab) return lastTab;
+  } catch { /* 枚举失败：按无可用页处理 */ }
+  return null;
+}
+
+/**
+ * 获取当前激活的 Tab ID（绝不返回本扩展页面，原因见 resolveUserActiveTab）
  */
 export async function getCurrentActiveTabId() {
-  return new Promise((resolve) => {
-    chrome.tabs.query({ active: true, currentWindow: true }, (tabs) => {
-      if (tabs && tabs.length > 0 && tabs[0].id) {
-        state.currentTabId = tabs[0].id;
-        logger.debug('[SidePanel] get current Tab ID:', state.currentTabId, 'URL:', tabs[0].url);
-        resolve(state.currentTabId);
-      } else {
-        logger.warn('[SidePanel] did not getvalid  Tab ID');
-        resolve(null);
-      }
-    });
+  const tab = await new Promise((resolve) => {
+    chrome.tabs.query({ active: true, currentWindow: true }, (tabs) => resolve(tabs?.[0] || null));
   });
+  if (tab?.id && !isExtensionPageUrl(tab.url)) {
+    state.currentTabId = tab.id;
+    logger.debug('[SidePanel] get current Tab ID:', state.currentTabId, 'URL:', tab.url);
+    return state.currentTabId;
+  }
+  const fallback = await resolveUserActiveTab();
+  if (fallback?.id != null) {
+    state.currentTabId = fallback.id;
+    logger.debug('[SidePanel] fallback current Tab ID:', state.currentTabId, 'URL:', fallback.url);
+    return state.currentTabId;
+  }
+  logger.warn('[SidePanel] did not getvalid  Tab ID');
+  return null;
 }
 
 /**
