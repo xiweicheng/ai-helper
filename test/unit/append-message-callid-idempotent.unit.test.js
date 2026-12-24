@@ -33,6 +33,12 @@ const putSession = vi.fn(async (s) => { SESSIONS.set(s.id, JSON.parse(JSON.strin
 vi.mock('../../src/storage/db.js', () => ({
   appendMessageToSession: async () => true,
   getSession: async (id) => (SESSIONS.has(id) ? JSON.parse(JSON.stringify(SESSIONS.get(id))) : null),
+  updateSession: async (id, mutator) => {
+    const current = SESSIONS.has(id) ? JSON.parse(JSON.stringify(SESSIONS.get(id))) : null;
+    if (!current) return false;
+    const updated = mutator(current);
+    return updated ? putSession(updated) : true;
+  },
   putSession: (...args) => putSession(...args),
   getAllSessions: async () => Array.from(SESSIONS.values()),
   getActiveSessionId: async () => null,

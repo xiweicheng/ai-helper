@@ -391,4 +391,59 @@ describe('read_image — 视觉结果缓存与瞬态错误重试', () => {
       fetchMock.mockImplementation(prevImpl);
     }
   });
+
+  // 回归：推理型模型把预算全花在思考上时 content 为空、reasoning_content 有值，
+  // 旧逻辑直接判 empty response 失败，需用推理内容兜底
+  it('content 为空但 reasoning_content 有值 → 用推理内容兜底，不报 empty response', async () => {
+    const dl = await import('../../src/background/local-agent-client.js');
+    dl.downloadFile.mockResolvedValue({ success: true, content: PNG_B64, mimeType: 'image/png' });
+    const prevImpl = fetchMock.getMockImplementation();
+    fetchMock.mockImplementation(async (url) => {
+      if (String(url).includes('/chat/completions')) {
+        return {
+          ok: true,
+          json: async () => ({
+            choices: [{ message: { content: '', reasoning_content: '推理描述的图片内容' }, finish_reason: 'length' }],
+          }),
+        };
+      }
+      throw new Error('no bitmap');
+    });
+    try {
+      const r = await call({ path: 'shot.png', question: '推理兜底验证' });
+      expect(r.success).toBe(true);
+      expect(r.content).toContain('推理描述的图片内容');
+    } finally {
+      fetchMock.mockImplementation(prevImpl);
+    }
+  });
+
+  // 回归：正文与推理全空 → 非流式 + 更大预算重试一次（旧逻辑一次空就失败）
+  it('正文与推理均为空 → 重试一次（非流式 + 更大预算）后成功', async () => {
+    const dl = await import('../../src/background/local-agent-client.js');
+    dl.downloadFile.mockResolvedValue({ success: true, content: PNG_B64, mimeType: 'image/png' });
+    const prevImpl = fetchMock.getMockImplementation();
+    let visionAttempts = 0;
+    const bodies = [];
+    fetchMock.mockImplementation(async (url, init) => {
+      if (String(url).includes('/chat/completions')) {
+        visionAttempts += 1;
+        bodies.push(JSON.parse(init.body));
+        if (visionAttempts === 1) {
+          return { ok: true, json: async () => ({ choices: [{ message: { content: '' } }] }) };
+        }
+        return { ok: true, json: async () => ({ choices: [{ message: { content: VISION_TEXT } }] }) };
+      }
+      throw new Error('no bitmap');
+    });
+    try {
+      const r = await call({ path: 'shot.png', question: '空结果重试验证' });
+      expect(r.success).toBe(true);
+      expect(visionAttempts).toBe(2);
+      expect(bodies[1].stream).toBe(false);
+      expect(bodies[1].max_tokens).toBeGreaterThan(bodies[0].max_tokens);
+    } finally {
+      fetchMock.mockImplementation(prevImpl);
+    }
+  });
 });

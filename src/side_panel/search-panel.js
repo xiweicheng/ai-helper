@@ -6,7 +6,7 @@ import { escapeHtml, showToast, clampPanelToViewport, releasePanelClamp, focusMe
 import { getSideRailSlot } from './side-rail.js';
 import { enablePanelFloat } from './panel-float.js';
 import { bindFullscreenButton, createFullscreenButton, exitPanelFullscreen, isPanelFullscreen } from './panel-fullscreen.js';
-import { getAllSessions, getSession, deleteMessageFromSession } from '../storage/db.js';
+import { getAllSessions, getSession } from '../storage/db.js';
 import logger from '../shared/logger.js';
 import { t, registerTranslations } from '../shared/i18n.js';
 
@@ -37,7 +37,7 @@ registerTranslations('zh', {
     roleUser: '你',
     roleAssistant: '助手',
     sessionNotExist: '会话已不存在',
-    messageDeleted: '消息已被删除',
+    messageUnavailable: '消息暂时无法定位，请稍后重试',
   },
 });
 
@@ -68,7 +68,7 @@ registerTranslations('en', {
     roleUser: 'You',
     roleAssistant: 'Assistant',
     sessionNotExist: 'Session no longer exists',
-    messageDeleted: 'Message has been deleted',
+    messageUnavailable: 'Message cannot be located right now. Please try again.',
   },
 });
 
@@ -713,7 +713,7 @@ async function navigateToSearchResult(sessionId, messageId) {
   }
 
   // 定位到消息（等待 DOM 重建完成）
-  setTimeout(async () => {
+  setTimeout(() => {
     const chatContainer = document.getElementById('chatContainer');
     if (!chatContainer) {
       logger.warn('[SearchPanel] chatContainer not found');
@@ -733,28 +733,7 @@ async function navigateToSearchResult(sessionId, messageId) {
       domMessageIds: allMsgIds,
       chatContainerHtmlLen: chatContainer.innerHTML.length,
     });
-    showToast(t('searchPanel.messageDeleted'), 'warning');
-    // 消息在 DOM 中找不到，说明是 IndexedDB 中的脏数据（之前删除未成功清理）
-    // 自动从 IndexedDB 中移除，下次搜索不会再命中
-    try {
-      const cleaned = await deleteMessageFromSession(sessionId, messageId);
-      if (cleaned) {
-        // 也从当前搜索结果中移除，避免重复点击
-        searchResults = searchResults.filter(r => !(r.sessionId === sessionId && r.messageId === messageId));
-        // 刷新搜索结果面板
-        const content = document.getElementById('searchPanelContent');
-        const count = document.getElementById('searchPanelCount');
-        if (content && searchResults.length > 0) {
-          renderSearchResults(searchResults, lastSearchQuery, content);
-          count.textContent = t('searchPanel.countResult', { count: searchResults.length });
-        } else if (content && searchResults.length === 0) {
-          content.innerHTML = `<div class="search-panel-empty">${t('searchPanel.noMatch')}</div>`;
-          if (count) count.textContent = t('searchPanel.noResult');
-        }
-        logger.debug('[SearchPanel] cleaned IndexedDB dirtydata:', sessionId, messageId);
-      }
-    } catch (e) {
-      logger.warn('[SearchPanel] cleanupdirtydata failed:', e);
-    }
+    // DOM 未挂载只是渲染/切换时序问题，不能据此删除持久化消息。
+    showToast(t('searchPanel.messageUnavailable'), 'warning');
   }, 500);
 }

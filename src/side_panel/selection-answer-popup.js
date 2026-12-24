@@ -23,11 +23,12 @@ import { getCurrentAgentPrompt } from './agent-manager.js';
 import { loadMermaid } from './libs-loader.js';
 import { generateFollowups } from './followup-generator.js';
 import { isFullscreenActive, closeMessageFullscreen } from './message-fullscreen.js';
-import { escapeHtml, showToast, getApiParams, formatTokenCount, showTokenPopup, getSystemPrompt } from './utils.js';
+import { escapeHtml, escapeAttr, showToast, getApiParams, formatTokenCount, showTokenPopup, getSystemPrompt } from './utils.js';
 import { isEphemeralSessionId } from '../shared/session-id.js';
 import { addToInputHistory } from './input-history.js';
 import { resolveHistoryNav } from './input-history-nav.js';
 import { resolveActiveTrigger, replaceActiveTrigger, stripActiveTrigger } from './input-trigger.js';
+import { collectCompletionCandidates, initInputCompletion } from './input-completion.js';
 import { compressImageBlob, openImagePreview } from './image-preview.js';
 import { extractFileContent, getFileIcon } from './file-extract.js';
 import {
@@ -70,10 +71,12 @@ import { getState as getModelProfilesState } from '../shared/model-profiles.js';
 import { saveCustomQaSession, getCustomQaSession } from '../storage/custom-qa-store.js';
 import {
   getVisibleSkills,
+  getSkillScopeLabel,
   getMcpServices,
   getSkillContextText,
   getMcpContextText,
 } from './skill-selector.js';
+import { PROMPT_ICON_SVG } from './prompt-manager.js';
 
 // 浮层自有文案：模块自注册，保证独立可测（不依赖 index.js 的注册时机）
 registerTranslations('zh', {
@@ -115,6 +118,9 @@ registerTranslations('zh', {
     popupExecuting: '执行中...',
     popupStepThinking: '思考中...',
     popupStepTool: '正在调用 {name}',
+    popupStatusSteps: '{count} 个操作',
+    popupStatusStepsTitle: '本轮已执行 {count} 个操作',
+    popupTurnSteps: '执行了 {count} 个操作',
     popupSelectedLabel: '选中内容',
     popupPromptHint: '方向键切换 · Enter发送 · Ctrl+Enter带入文本框',
     popupPromptEmpty: '暂无匹配的指令',
@@ -209,6 +215,9 @@ registerTranslations('en', {
     popupExecuting: 'Running...',
     popupStepThinking: 'Thinking...',
     popupStepTool: 'Calling {name}',
+    popupStatusSteps: '{count} actions',
+    popupStatusStepsTitle: '{count} action(s) executed in this turn',
+    popupTurnSteps: 'Executed {count} action(s)',
     popupSelectedLabel: 'Selected text',
     popupPromptHint: 'Arrow keys to switch · Enter to send · Ctrl+Enter to insert',
     popupPromptEmpty: 'No matching instructions',
@@ -476,6 +485,8 @@ function createPopupInstance() {
 
   // 本窗口 DOM（每次打开新建，关闭即销毁）
   let popupEl = null;
+  // 输入框内联补全实例（每次打开新建，关闭时销毁，避免 window 级监听跨实例累积）
+  let popupInlineCompletion = null;
   // 实例级事件解绑信号：关闭窗口时统一移除挂在 document/window 上的拖拽与缩放监听
   let instanceAbort = null;
   let currentSessionId = null;
@@ -503,8 +514,12 @@ function createPopupInstance() {
   let currentContextText = '';
   let currentTruncated = false;
   let isStreaming = false;
-  // 最小化：收起为视口右上角状态胶囊，DOM 与在途任务全部保留，点击胶囊恢复原窗口
+  // 最小化：收起为状态胶囊（按窗口右上角原地收起），DOM 与在途任务全部保留，点击胶囊恢复原窗口
   let minimized = false;
+  // 收起前的窗口位置：展开时反向还原回原处（胶囊是往窗口右上角收的，展开再长回原位）
+  let preMinimizePos = null;
+  // 收起后胶囊又被拖动过：展开时以胶囊当前位置为准，不再回到收起前的窗口位置
+  let miniDragged = false;
   // 拖动胶囊后紧跟着的那次 click 不能当成「点胶囊展开」（否则拖完立刻弹开）
   let suppressMiniClickUntil = 0;
   // 当前窗口标题（最小化后标题栏改为展示执行状态，恢复时用这份原文还原）
@@ -634,6 +649,7 @@ function createPopupInstance() {
           <span class="sap-status-text"></span>
           <span class="sap-status-params" hidden></span>
         </div>
+        <span class="sap-status-count" hidden></span>
         <button class="sap-status-stop sap-loading-stop" type="button" title="${escapeHtml(t('sidePanel.popupStopTask'))}" aria-label="${escapeHtml(t('sidePanel.popupStopTask'))}"><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="2" ry="2"></rect></svg></button>
       </div>
       <div class="sap-input-area">
@@ -1160,37 +1176,52 @@ function createPopupInstance() {
     input.focus();
   }
 
-  function popupPromptEntryHtml(entry, index) {
+  function popupPromptEntryHtml(entry, index, merged = false) {
     const selectedCls = index === 0 ? ' selected' : '';
     const indexHtml = `<span class="prompt-item-index">${index + 1}</span>`;
     if (entry.type === 'prompt') {
+      // 与主会话输入框选择器同构：双行展示（编码 + 指令内容）+ 全局/项目指令标识
+      const prompt = entry.prompt;
+      const isProject = prompt.scope === 'project';
       return `
-        <div class="prompt-item${selectedCls}" data-prompt-index="${index}">
+        <div class="prompt-item prompt-instruction${selectedCls}" data-prompt-index="${index}">
           ${indexHtml}
-          <span class="prompt-item-content">${escapeHtml(entry.prompt.content)}</span>
-          <span class="prompt-item-code">/${escapeHtml(entry.prompt.code || '')}</span>
+          <span class="prompt-item-icon">${PROMPT_ICON_SVG}</span>
+          <span class="prompt-item-main">
+            <span class="prompt-item-code" title="${escapeAttr(prompt.code || '')}">${escapeHtml(prompt.code || '')}</span>
+            <span class="prompt-item-content" title="${escapeAttr(prompt.content || '')}">${escapeHtml(prompt.content)}</span>
+          </span>
+          <span class="prompt-scope-badge${isProject ? ' project-scope' : ''}">${isProject ? t('promptMgr.projectPromptScope') : t('promptMgr.globalPromptScope')}</span>
         </div>`;
     }
     if (entry.type === 'skill') {
       const skill = entry.skill;
       const picked = popupSelectedSkills.some(s => s.name === skill.name);
+      const isDisabled = skill.enabled === false;
+      // 技能 Tab 与聚合搜索都沿用主会话的全局/项目来源角标
+      const badge = getSkillScopeLabel(skill);
       return `
-        <div class="prompt-item${selectedCls}${picked ? ' sap-slash-picked' : ''}" data-prompt-index="${index}">
+        <div class="prompt-item prompt-instruction merged-skill-item${selectedCls}${picked ? ' sap-slash-picked' : ''}${isDisabled ? ' merged-skill-item-disabled' : ''}" data-prompt-index="${index}">
           ${indexHtml}
-          <span class="agent-at-icon">🧩</span>
-          <span class="prompt-item-content">${escapeHtml(skill.name || '')}</span>
-          <span class="prompt-item-code">${escapeHtml(skill.description || '')}</span>
+          <span class="prompt-item-icon merged-skill-icon">🧩</span>
+          <span class="prompt-item-main">
+            <span class="prompt-item-code" title="${escapeAttr(skill.name || '')}">${escapeHtml(skill.name || '')}</span>
+            ${skill.description ? `<span class="prompt-item-content" title="${escapeAttr(skill.description)}">${escapeHtml(skill.description)}</span>` : ''}
+          </span>
+          <span class="${merged ? 'merged-item-badge badge-skill' : 'prompt-scope-badge'}">${escapeHtml(badge)}</span>
+          ${isDisabled ? `<span class="merged-item-badge badge-disabled">${t('skillSelector.disabledBadge')}</span>` : ''}
         </div>`;
     }
     const svc = entry.service;
     const svcName = svc.serverName || svc.serverId || '';
     const picked = popupSelectedMcpServices.some(s => s.serverName === svcName);
+    const inactive = svc.effectiveOpen === false;
     return `
-      <div class="prompt-item${selectedCls}${picked ? ' sap-slash-picked' : ''}" data-prompt-index="${index}">
+      <div class="prompt-item merged-mcp-item${selectedCls}${picked ? ' sap-slash-picked' : ''}${inactive ? ' merged-mcp-item-inactive' : ''}" data-prompt-index="${index}">
         ${indexHtml}
-        <span class="agent-at-icon">🔌</span>
-        <span class="prompt-item-content">${escapeHtml(svcName)}</span>
-        <span class="prompt-item-code">${escapeHtml(svc.serverId || '')}${svc.toolCount ? ` · ${svc.toolCount}` : ''}</span>
+        <span class="prompt-item-content" title="${escapeAttr(svcName)}">🔌 ${escapeHtml(svcName)}</span>
+        ${inactive ? `<span class="merged-item-badge badge-mcp-inactive">${t('skillSelector.mcpInactiveBadge')}</span>` : ''}
+        <span class="merged-item-badge badge-mcp">MCP</span>
       </div>`;
   }
 
@@ -1208,6 +1239,20 @@ function createPopupInstance() {
     }
   }
 
+  /**
+   * 合并「项目预制指令 + 全局指令」，与主会话输入框选择器同口径：
+   * 项目项排在前面并带 scope=project，全局项缺省补 global（老数据无 scope 字段）
+   */
+  function getPopupPrompts() {
+    const projectPrompts = state.projectCommands || [];
+    const globals = (state.customPrompts || []).map(prompt => ({
+      ...prompt,
+      key: prompt.key || prompt.code,
+      scope: prompt.scope || 'global',
+    }));
+    return [...projectPrompts, ...globals];
+  }
+
   async function renderPopupPromptSelector(filterText = '') {
     const selector = popupEl?.querySelector('.sap-prompt-selector');
     if (!selector) return;
@@ -1221,7 +1266,7 @@ function createPopupInstance() {
     const data = await loadPopupPromptData();
     if (token !== popupPromptToken) return;
 
-    const promptCount = (state.customPrompts || []).length;
+    const promptCount = getPopupPrompts().length;
     const defs = [
       { id: 'prompts', label: t('sidePanel.popupSlashPrompts'), count: promptCount, show: true },
       { id: 'skills', label: t('sidePanel.popupSlashSkills'), count: data.skills.length, show: data.showSkills },
@@ -1246,8 +1291,8 @@ function createPopupInstance() {
 
     const q = String(filterText || '').toLowerCase();
     const match = (...vals) => !q || vals.some(v => String(v || '').toLowerCase().includes(q));
-    const promptEntries = (state.customPrompts || [])
-      .filter(p => match(p.code, p.content))
+    const promptEntries = getPopupPrompts()
+      .filter(p => match(p.code, p.content, p.description))
       .map(prompt => ({ type: 'prompt', prompt }));
     const skillEntries = data.showSkills
       ? data.skills.filter(s => match(s.name, s.description)).map(skill => ({ type: 'skill', skill }))
@@ -1280,7 +1325,7 @@ function createPopupInstance() {
       else if (popupPromptTab === 'mcp') emptyText = t('sidePanel.popupSlashNoMcp');
       listEl.innerHTML = `<div class="prompt-empty">${escapeHtml(emptyText)}</div>`;
     } else {
-      listEl.innerHTML = items.map((entry, index) => popupPromptEntryHtml(entry, index)).join('');
+      listEl.innerHTML = items.map((entry, index) => popupPromptEntryHtml(entry, index, merged)).join('');
       listEl.querySelectorAll('[data-prompt-index]').forEach((item) => {
         item.addEventListener('mousedown', (e) => e.preventDefault());
         item.addEventListener('click', (e) => {
@@ -2338,6 +2383,25 @@ function createPopupInstance() {
       updatePopupFileSelector();
       updatePopupAtSelector();
     });
+    // 内联补全与主输入框同一套实现：输入历史 + 提示词库，灰字预览、Tab 确认
+    const popupSelectorOpen = () => ['.sap-prompt-selector', '.sap-file-selector', '.sap-at-selector']
+      .some(sel => !!popupEl?.querySelector(sel)?.classList.contains('show'));
+    const inlineCompletion = initInputCompletion({
+      input,
+      getCandidates: () => collectCompletionCandidates({
+        history: state.inputHistory,
+        prompts: state.customPrompts,
+      }),
+      isBlocked: () => composing || popupSelectorOpen(),
+    });
+    popupInlineCompletion = inlineCompletion;
+    // 点击 / 选择器以外的区域即收起（与主会话一致）：不必手动删掉输入框里的触发符
+    document.addEventListener('click', (e) => {
+      const selector = popupEl?.querySelector('.sap-prompt-selector');
+      if (!selector || !selector.classList.contains('show')) return;
+      if (selector.contains(e.target)) return;
+      hidePopupPromptSelector();
+    }, { signal: instanceAbort?.signal });
     input.addEventListener('keydown', (e) => {
       const selector = popupEl?.querySelector('.sap-prompt-selector');
       const selectorOpen = !!selector && selector.classList.contains('show');
@@ -2345,6 +2409,13 @@ function createPopupInstance() {
       const fileOpen = !!fileSelector && fileSelector.classList.contains('show');
       const atSelector = popupEl?.querySelector('.sap-at-selector');
       const atOpen = !!atSelector && atSelector.classList.contains('show');
+
+      // Tab：确认内联补全。没有灰字建议时返回 false，保持原有 Tab 行为
+      if (e.key === 'Tab' && !e.shiftKey && inlineCompletion.accept()) {
+        e.preventDefault();
+        e.stopPropagation();
+        return;
+      }
 
       // Esc：录音中优先取消录音并回滚草稿（与主输入框一致），不误清空输入框
       if (e.key === 'Escape' && handleVoiceEscape()) {
@@ -2484,6 +2555,8 @@ function createPopupInstance() {
 
       // Esc 清空输入内容；输入框已空时不拦截，交给浮层的 Esc 关闭逻辑
       if (e.key === 'Escape') {
+        // 灰字建议随输入清空一起消失，Esc 不做「先收建议」的分层
+        inlineCompletion.hide();
         if (input.value) {
           e.preventDefault();
           e.stopPropagation();
@@ -2884,14 +2957,126 @@ function createPopupInstance() {
       exitPanelFullscreen(popupEl);
       syncFullscreenButton(popupEl.querySelector('.sap-fs-btn'), false);
     }
+    // 收起前的窗口矩形：胶囊统一按它的右上角「原地收起」
+    const prevRect = target && !minimized ? popupEl.getBoundingClientRect() : null;
+    // 展开前的胶囊矩形：拖动过的胶囊展开时要保持它（即窗口右上角）不动
+    const miniRect = !target && minimized ? popupEl.getBoundingClientRect() : null;
+    if (prevRect) preMinimizePos = { left: prevRect.left, top: prevRect.top };
     minimized = target;
     popupEl.classList.toggle('sap-minimized', minimized);
     popupEl.classList.remove('resizing');
     document.body.style.cursor = '';
     document.body.style.userSelect = '';
     syncMiniUI();
-    if (minimized) clampMiniToViewport();
-    else clampPopupToViewport();
+    if (minimized) {
+      // 新一次收起：胶囊位置从窗口右上角重新算，拖动标记归零
+      miniDragged = false;
+      // 原地收起：胶囊贴到窗口右上角（右边、顶边分别对齐窗口的右/上边），
+      // 首次收起与拖动过之后一致；随后再夹回可视区，避免窗口本就在屏幕边缘时飞出。
+      popupEl.classList.add('sap-mini-detached');
+      popupEl.style.position = 'fixed';
+      popupEl.style.top = `${Math.round(prevRect ? prevRect.top : POPUP_DRAG_EDGE)}px`;
+      // 先落到 0 再量宽度：胶囊宽度由内容自适应，量到之后再算出右边对齐的 left
+      popupEl.style.left = '0px';
+      const capsuleWidth = popupEl.getBoundingClientRect().width || 0;
+      const anchorRight = prevRect ? prevRect.right : window.innerWidth - POPUP_DRAG_EDGE;
+      popupEl.style.left = `${Math.round(anchorRight - capsuleWidth)}px`;
+      clampMiniToViewport();
+    } else {
+      // 反方向展开：胶囊没被拖动过就回到收起前的原窗口位置；
+      // 胶囊被拖动过则保持胶囊的右上角不动，窗口向左展开（右上角不位移）。
+      if (preMinimizePos && !miniDragged) {
+        popupEl.style.position = 'fixed';
+        popupEl.style.left = `${Math.round(preMinimizePos.left)}px`;
+        popupEl.style.top = `${Math.round(preMinimizePos.top)}px`;
+      } else if (miniRect) {
+        popupEl.style.position = 'fixed';
+        popupEl.style.top = `${Math.round(miniRect.top)}px`;
+        // 先落 0 再量展开后的窗口宽度，让窗口右边与胶囊右边对齐
+        popupEl.style.left = '0px';
+        const expandedWidth = popupEl.getBoundingClientRect().width || 0;
+        popupEl.style.left = `${Math.round(miniRect.right - expandedWidth)}px`;
+      }
+      preMinimizePos = null;
+      miniDragged = false;
+      clampPopupToViewport();
+    }
+    schedulePersistOpenPopupStates();
+  }
+
+  /**
+   * 窗口持久化快照：只有已有留存记录（recordId）的窗口才参与恢复。
+   * 收起且未脱离贴边时，内联 left/top 是展开后的窗口位置，胶囊位置由 CSS 决定。
+   */
+  function getWindowState() {
+    if (!popupEl || !recordId) return null;
+    if (!popupEl.classList.contains('show')) return null;
+    const rect = popupEl.getBoundingClientRect();
+    if (!rect.width || !rect.height) return null;
+    const detached = popupEl.classList.contains('sap-mini-detached');
+    const resized = popupEl.classList.contains('sap-resized');
+    const inlineLeft = parseFloat(popupEl.style.left);
+    const inlineTop = parseFloat(popupEl.style.top);
+    const useRect = detached || !minimized;
+    const inlineW = resized ? parseFloat(popupEl.style.width) : NaN;
+    const inlineH = resized ? parseFloat(popupEl.style.height) : NaN;
+    return {
+      recordId,
+      minimized,
+      detached,
+      resized,
+      left: useRect ? Math.round(rect.left) : (Number.isFinite(inlineLeft) ? Math.round(inlineLeft) : null),
+      top: useRect ? Math.round(rect.top) : (Number.isFinite(inlineTop) ? Math.round(inlineTop) : null),
+      width: Number.isFinite(inlineW) ? Math.round(inlineW) : null,
+      height: Number.isFinite(inlineH) ? Math.round(inlineH) : null,
+      // 收起状态额外存展开锚点：刷新恢复后展开同样回到收起前的窗口位置
+      windowLeft: minimized && preMinimizePos ? Math.round(preMinimizePos.left) : null,
+      windowTop: minimized && preMinimizePos ? Math.round(preMinimizePos.top) : null,
+      // 收起后胶囊又被拖动：刷新恢复后展开应以胶囊位置为准
+      miniDragged: minimized && miniDragged,
+    };
+  }
+
+  /** 恢复窗口几何与收起状态：坐标会再夹一次视口，避免换分辨率后跑到屏幕外 */
+  function restoreWindowState(state) {
+    if (!popupEl || !state) return;
+    const left = Number(state.left);
+    const top = Number(state.top);
+    const hasPos = Number.isFinite(left) && Number.isFinite(top);
+    const width = Number(state.width);
+    const height = Number(state.height);
+    if (state.resized && Number.isFinite(width) && Number.isFinite(height)) {
+      popupEl.classList.add('sap-resized');
+      popupEl.style.width = `${Math.round(width)}px`;
+      popupEl.style.height = `${Math.round(height)}px`;
+    }
+    if (hasPos) {
+      popupEl.style.position = 'fixed';
+      popupEl.style.left = `${Math.round(left)}px`;
+      popupEl.style.top = `${Math.round(top)}px`;
+    }
+    if (state.minimized) {
+      setMinimized(true);
+      // 展开锚点：优先用快照里的「收起前窗口位置」，展开时回到原处
+      const windowLeft = Number(state.windowLeft);
+      const windowTop = Number(state.windowTop);
+      if (Number.isFinite(windowLeft) && Number.isFinite(windowTop)) {
+        preMinimizePos = { left: windowLeft, top: windowTop };
+      }
+      // 收起后被拖动过的胶囊：展开按拖动后的位置，不回到旧窗口位置
+      miniDragged = !!state.miniDragged;
+      if (state.detached && hasPos) {
+        // 胶囊独立坐标：按原位置还原，而不是重新按窗口右上角收一次
+        popupEl.classList.add('sap-mini-detached');
+        popupEl.style.position = 'fixed';
+        popupEl.style.left = `${Math.round(left)}px`;
+        popupEl.style.top = `${Math.round(top)}px`;
+        clampMiniToViewport();
+      }
+    } else {
+      clampPopupToViewport();
+    }
+    schedulePersistOpenPopupStates();
   }
 
   // 清空浮层问答历史流（选中内容块保留）
@@ -2915,6 +3100,41 @@ function createPopupInstance() {
     popupHistory = pairs.slice(-POPUP_HISTORY_LIMIT);
   }
 
+
+  // 操作数量摘要：齿轮/终端图标与主会话工具组标题同风格
+  const STEPS_ICON_SVG = '<svg class="sap-turn-steps-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="4 17 10 11 4 5"/><line x1="12" y1="19" x2="20" y2="19"/></svg>';
+
+  // 本轮操作数量：执行中实时累加，完成后作为历史摘要常驻
+  function renderTurnSteps(turnData) {
+    if (!turnData) return;
+    const el = turnData.stepsEl;
+    if (!el) return;
+    const count = turnData.toolStepCount || 0;
+    if (count <= 0) {
+      el.style.display = 'none';
+      el.innerHTML = '';
+      return;
+    }
+    el.style.display = '';
+    el.title = t('sidePanel.popupStatusStepsTitle', { count });
+    el.innerHTML = `${STEPS_ICON_SVG}<span>${escapeHtml(t('sidePanel.popupTurnSteps', { count }))}</span>`;
+  }
+
+  // 执行中状态条右侧的操作计数（与历史摘要同口径）
+  function renderPopupStatusStepCount() {
+    const el = popupEl?.querySelector('.sap-status-count');
+    if (!el) return;
+    const count = currentTurnData?.toolStepCount || 0;
+    if (count <= 0) {
+      el.hidden = true;
+      el.textContent = '';
+      el.removeAttribute('title');
+      return;
+    }
+    el.hidden = false;
+    el.textContent = t('sidePanel.popupStatusSteps', { count });
+    el.title = t('sidePanel.popupStatusStepsTitle', { count });
+  }
 
   // 在当前轮底部工具条里展示本轮 Token 消耗（无数据时隐藏）
   function renderTurnTokenUsage(turnData, usage) {
@@ -3381,12 +3601,21 @@ function createPopupInstance() {
       completed: false,
       isActive: true,
       tokenUsage: null,
+      // 本轮已执行的工具操作数量（只记数量，不记明细，避免长任务下留存膨胀）
+      toolStepCount: 0,
       createdAt: new Date().toISOString(),
       el: turn,
       answerEl: ans,
+      stepsEl: null,
       actionsEl: null,
       tokenTagEl: null,
     };
+    // 历史轮次的操作数量摘要：执行中实时更新，完成后随记录一起留存
+    const stepsEl = document.createElement('div');
+    stepsEl.className = 'sap-turn-steps';
+    stepsEl.style.display = 'none';
+    turn.appendChild(stepsEl);
+    turnData.stepsEl = stepsEl;
     const actionsEl = createTurnActions(turnData);
     turnData.actionsEl = actionsEl;
     turn.appendChild(actionsEl);
@@ -3445,6 +3674,7 @@ function createPopupInstance() {
     if (!bar) return;
     bar.hidden = false;
     setPopupStatusText(text);
+    renderPopupStatusStepCount();
   }
 
   function hidePopupStatus() {
@@ -3622,6 +3852,8 @@ function createPopupInstance() {
       document.body.style.cursor = '';
       document.body.style.userSelect = '';
       // 窗口是一次性实例：关闭即销毁 DOM 与实例级监听，重开不再复用旧窗口
+      popupInlineCompletion?.destroy();
+      popupInlineCompletion = null;
       try { instanceAbort?.abort(); } catch { /* 忽略 */ }
       instanceAbort = null;
       const el = popupEl;
@@ -3652,6 +3884,8 @@ function createPopupInstance() {
     if (showArchiveHint) {
       showToast(t('sidePanel.popupSavedToArchive'), 'info');
     }
+    // 窗口已销毁：从持久化列表里摘掉（实例已注销，收集时自然不含它）
+    schedulePersistOpenPopupStates();
   }
 
   // ==================== 拖拽 ====================
@@ -3704,6 +3938,7 @@ function createPopupInstance() {
       popupEl.style.position = 'fixed';
       if (minimized) {
         // 胶囊：整颗留在视口内，避免拖到边缘后只剩一条露出、再也点不到
+        miniDragged = true;
         const keepW = Math.min(popupWidth, Math.max(40, vw - POPUP_DRAG_EDGE * 2));
         const keepH = Math.min(headerHeight, Math.max(24, vh - POPUP_DRAG_EDGE * 2));
         const left = Math.min(Math.max(origLeft + dx, POPUP_DRAG_EDGE), Math.max(POPUP_DRAG_EDGE, vw - POPUP_DRAG_EDGE - keepW));
@@ -3727,7 +3962,11 @@ function createPopupInstance() {
 
     document.addEventListener('mouseup', () => {
       // 拖动结束后浏览器仍会补一个 click：胶囊形态下不能让这次 click 误触「展开」
-      if (dragging && moved) suppressMiniClickUntil = Date.now() + 300;
+      if (dragging && moved) {
+        suppressMiniClickUntil = Date.now() + 300;
+        // 位置变化落盘：刷新/重启后按最后的位置恢复
+        schedulePersistOpenPopupStates();
+      }
       dragging = false;
     }, { signal: instanceAbort?.signal });
   }
@@ -3827,6 +4066,8 @@ function createPopupInstance() {
       popupEl.style.userSelect = '';
       document.body.style.cursor = '';
       document.body.style.userSelect = '';
+      // 尺寸/位置变化落盘：刷新/重启后按最后的几何恢复
+      schedulePersistOpenPopupStates();
     };
     document.addEventListener('mouseup', stopResize, { signal: instanceAbort?.signal });
     window.addEventListener('blur', stopResize, { signal: instanceAbort?.signal });
@@ -3949,6 +4190,8 @@ function createPopupInstance() {
       providerProfileId: turn.providerProfileId || '',
       providerName: turn.providerName || '',
       tokenUsage: turn.tokenUsage || null,
+      // 只留存本轮操作数量（明细不入库，避免长任务记录膨胀）
+      toolStepCount: turn.toolStepCount || 0,
       createdAt: turn.createdAt || null,
     };
   }
@@ -4410,6 +4653,12 @@ function createPopupInstance() {
     if (message.kind === 'tool' && message.toolName) {
       const params = formatPopupToolParams(message.toolName, message.toolArgs);
       setPopupStatusText(t('sidePanel.popupStepTool', { name: message.toolName }), params.summary, params.title);
+      // 每个工具步骤计一次操作：只累加数量供状态条与历史摘要展示，不保存明细
+      if (currentTurnData) {
+        currentTurnData.toolStepCount = (currentTurnData.toolStepCount || 0) + 1;
+        renderTurnSteps(currentTurnData);
+        renderPopupStatusStepCount();
+      }
       return;
     }
     if (message.kind === 'thinking') {
@@ -4451,8 +4700,9 @@ function createPopupInstance() {
       value = pick(...Object.keys(args));
     }
     const title = value.replace(/\s+/g, ' ').trim();
-    const summary = title.length > 120 ? `${title.slice(0, 120)}…` : title;
-    return { summary, title };
+    // 不按固定字符数裁剪：状态条可见宽度随浮层变化，固定裁剪会让宽屏下本可完整展示的
+    // 命令提前出现省略号。展示宽度交给 CSS 省略号按实际可视区裁切，完整内容放 title。
+    return { summary: title, title };
   }
 
   // 流式消息消费：只处理本窗口发起的会话（多窗口并发时互不串流）
@@ -4491,6 +4741,8 @@ function createPopupInstance() {
             // 每轮完成即留存：关闭窗口/面板刷新后仍可在收纳箱找回
             recordDirty = true;
             persistCustomQaRecord();
+            // 首次留存后 recordId 才有值：立即把窗口纳入持久化列表
+            schedulePersistOpenPopupStates();
           }
         }
         pendingUserContent = '';
@@ -4562,6 +4814,8 @@ function createPopupInstance() {
     turnData.completed = !!turn.answer;
     turnData.isActive = false;
     turnData.createdAt = turn.createdAt || null;
+    turnData.toolStepCount = turn.toolStepCount || 0;
+    renderTurnSteps(turnData);
     turnData.answerEl.classList.remove('is-pending');
     currentTurnAnswerEl = turnData.answerEl;
     updatePopupContent(formatMessageContent(turn.answer || ''), false);
@@ -4573,7 +4827,7 @@ function createPopupInstance() {
    * 输入框立即可用，继续追问会沿用同一份多轮上下文并覆盖同一条记录。
    * @param {Object} record
    */
-  function openRecord(record) {
+  function openRecord(record, { focus = true } = {}) {
     if (!record?.id) return;
     const el = ensurePopupEl();
     bringPopupToFront(el);
@@ -4623,12 +4877,14 @@ function createPopupInstance() {
     scrollPopupToBottom();
     updateSendState();
     updateSessionJumpButton();
-    focusInput();
+    if (focus) focusInput();
+    // 从收纳箱/上次会话恢复的窗口也要进持久化列表，刷新后继续还原
+    schedulePersistOpenPopupStates();
   }
 
   // 实例入口：从收纳箱恢复一条留存记录（沿用记录 id，续聊覆盖同一条）
-  function openPersisted(record) {
-    openRecord(record);
+  function openPersisted(record, options) {
+    openRecord(record, options);
   }
 
   /**
@@ -4701,6 +4957,9 @@ function createPopupInstance() {
   api.openCustom = openCustom;
   api.openRecord = openPersisted;
   api.getRecordId = () => recordId;
+  // 窗口持久化：模块级收集快照 / 恢复快照（仅对已有留存记录的窗口生效）
+  api.getWindowState = getWindowState;
+  api.restoreWindowState = restoreWindowState;
   api.bringToFront = () => {
     // 收起到胶囊时被再次打开（如从收纳箱重开同一条记录）：直接展开，否则用户看不到窗口
     if (minimized) setMinimized(false);
@@ -4781,6 +5040,86 @@ function saveUseToolsPref(value) {
   }
 }
 
+// ==================== 已打开窗口的持久化（刷新/重启后恢复） ====================
+
+// 只存 recordId + 收起状态 + 几何信息；问答正文仍在 customQaSessions 里，避免重复占空间
+const STORAGE_POPUP_WINDOWS = 'selectionPopupOpenWindows';
+let popupRestorePromise = null;
+let popupRestoreDone = false;
+let persistPopupStatesTimer = null;
+
+function collectOpenPopupStates() {
+  const states = [];
+  for (const inst of popupInstances) {
+    const state = inst.getWindowState?.();
+    if (state) states.push(state);
+  }
+  return states;
+}
+
+function persistOpenPopupStatesNow() {
+  // 恢复完成前不落盘：否则刚打开的新窗口会把还没恢复的旧列表覆盖掉
+  if (!popupRestoreDone) return;
+  try {
+    chrome.storage.local.set({ [STORAGE_POPUP_WINDOWS]: collectOpenPopupStates() }).catch(() => {});
+  } catch {
+    // 扩展上下文失效或测试环境无 chrome.storage 时忽略
+  }
+}
+
+function schedulePersistOpenPopupStates() {
+  if (persistPopupStatesTimer) return;
+  persistPopupStatesTimer = setTimeout(() => {
+    persistPopupStatesTimer = null;
+    persistOpenPopupStatesNow();
+  }, 300);
+}
+
+/**
+ * 恢复上次退出时仍打开的自定义问答窗口：按留存记录 id 重开并还原收起状态与几何位置。
+ * 记录已被删除的条目直接跳过，并以本次实际恢复结果覆盖列表。
+ */
+async function restoreOpenPopupWindows() {
+  let saved = [];
+  try {
+    const stored = await chrome.storage.local.get([STORAGE_POPUP_WINDOWS]);
+    saved = stored?.[STORAGE_POPUP_WINDOWS];
+  } catch {
+    return;
+  }
+  if (!Array.isArray(saved) || saved.length === 0) return;
+  for (const state of saved) {
+    const id = state?.recordId;
+    if (!id) continue;
+    // 同一记录已经打开（恢复期间用户又从收纳箱点开）：只还原位置，不重复开窗
+    const existing = [...popupInstances].find((inst) => inst.getRecordId?.() === id);
+    if (existing) {
+      existing.restoreWindowState?.(state);
+      continue;
+    }
+    const record = await getCustomQaSession(id);
+    if (!record) continue;
+    const instance = createPopupInstance();
+    popupInstances.add(instance);
+    // 恢复不抢输入焦点：用户可能正在面板里做别的事
+    instance.openRecord(record, { focus: false });
+    instance.restoreWindowState?.(state);
+  }
+}
+
+function ensurePopupWindowsRestored() {
+  if (!popupRestorePromise) {
+    popupRestorePromise = restoreOpenPopupWindows()
+      .catch(() => {})
+      .finally(() => {
+        popupRestoreDone = true;
+        // 恢复期间可能有新窗口打开，这里统一落一次最终列表
+        persistOpenPopupStatesNow();
+      });
+  }
+  return popupRestorePromise;
+}
+
 // ==================== 流式消息监听（按 sessionId 路由到对应窗口） ====================
 
 let listenerRegistered = false;
@@ -4826,6 +5165,8 @@ export function initSelectionAnswerPopup() {
   popupModuleInitialized = true;
   ensureStreamListener();
   loadUseToolsPref();
+  // 刷新/重启后恢复上次仍打开的自定义问答窗口（收起状态与位置一并还原）
+  ensurePopupWindowsRestored();
   // 浮层语音：门控变化同步 🎤 显隐；录音回到空闲后归还录音条与输入目标
   onVoiceArmedChange((armed) => {
     popupInstances.forEach((inst) => inst.updateVoiceButton?.(armed));
@@ -4843,6 +5184,8 @@ export function initSelectionAnswerPopup() {
   // 避免它在后台悄悄继续执行工具（重开浮层也接不上这次运行）
   window.addEventListener('pagehide', () => {
     popupInstances.forEach((inst) => inst.cancelOnPageHide?.());
+    // 关闭/刷新前同步落盘窗口列表：下次打开面板时按这份快照恢复
+    persistOpenPopupStatesNow();
   });
 }
 

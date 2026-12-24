@@ -27,6 +27,13 @@ const SESSIONS = new Map();
 
 vi.mock('../../src/storage/db.js', () => ({
   getSession: async (id) => (SESSIONS.has(id) ? JSON.parse(JSON.stringify(SESSIONS.get(id))) : null),
+  updateSession: async (id, mutator) => {
+    const current = SESSIONS.has(id) ? JSON.parse(JSON.stringify(SESSIONS.get(id))) : null;
+    if (!current) return false;
+    const updated = mutator(current);
+    if (updated) SESSIONS.set(id, JSON.parse(JSON.stringify(updated)));
+    return true;
+  },
   putSession: async (s) => { SESSIONS.set(s.id, JSON.parse(JSON.stringify(s))); return true; },
   getAllSessions: async () => Array.from(SESSIONS.values()),
   getActiveSessionId: async () => null,

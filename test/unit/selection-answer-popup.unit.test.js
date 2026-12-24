@@ -588,7 +588,10 @@ describe('自定义问答：先输入再发送（接线守卫）', () => {
     expect(modSrc).toContain('class="sap-prompt-selector"');
     expect(modSrc).toContain('class="sap-slash-tabs prompt-dropdown-tabs"');
     expect(body).toContain('updatePopupPromptSelector()');
-    expect(fnBody(modSrc, 'function renderPopupPromptSelector')).toContain('state.customPrompts');
+    expect(fnBody(modSrc, 'function renderPopupPromptSelector')).toContain('getPopupPrompts()');
+    // 与主会话同口径：项目预制指令 + 全局指令一起列出
+    expect(fnBody(modSrc, 'function getPopupPrompts')).toContain('state.projectCommands');
+    expect(fnBody(modSrc, 'function getPopupPrompts')).toContain('state.customPrompts');
     expect(fnBody(modSrc, 'function renderPopupPromptSelector')).toContain('skillEntries');
     expect(fnBody(modSrc, 'function renderPopupPromptSelector')).toContain('mcpEntries');
     expect(fnBody(modSrc, 'function renderPopupPromptSelector')).toContain('popupPromptEntryHtml');
@@ -606,6 +609,18 @@ describe('自定义问答：先输入再发送（接线守卫）', () => {
     );
     expect(promptCss).toContain('position: absolute');
     expect(promptCss).toContain('bottom: calc(100% + 6px)');
+  });
+
+  it('主会话与自定义问答的技能 Tab、聚合搜索都区分全局技能与项目技能', () => {
+    const promptMgrSrc = readFileSync(resolve(process.cwd(), 'src/side_panel/prompt-manager.js'), 'utf8');
+    const skillSelSrc = readFileSync(resolve(process.cwd(), 'src/side_panel/skill-selector.js'), 'utf8');
+    expect(skillSelSrc).toContain("globalSkillScope: '全局技能'");
+    expect(skillSelSrc).toContain("projectSkillScope: '项目技能'");
+    expect(skillSelSrc).toContain("globalSkillScope: 'Global skill'");
+    expect(skillSelSrc).toContain("projectSkillScope: 'Project skill'");
+    expect(fnBody(skillSelSrc, 'function renderSkillList')).toContain('getSkillScopeLabel(skill)');
+    expect(fnBody(promptMgrSrc, 'function renderMergedList')).toContain('getSkillScopeLabel(s)');
+    expect(fnBody(modSrc, 'function popupPromptEntryHtml')).toContain('getSkillScopeLabel(skill)');
   });
 
   it('自定义问答输入框：支持粘贴截图、上传/拖拽本地文件与 $ 引用工作目录文件', () => {
@@ -659,7 +674,7 @@ describe('自定义问答：先输入再发送（接线守卫）', () => {
   it('预置提问的浮层在答案出来后露出追问输入框', () => {
     const doneIdx = modSrc.indexOf("message.type === 'SIDEPANEL_POPUP_STREAM_DONE'");
     expect(doneIdx).toBeGreaterThan(-1);
-    const tail = modSrc.slice(doneIdx, doneIdx + 1200);
+    const tail = modSrc.slice(doneIdx, doneIdx + 1600);
     expect(tail).toContain("if (!isCustomMode) popupEl.classList.add('show-input')");
   });
 });
@@ -1137,5 +1152,109 @@ describe('自定义问答留存、滚到底部与跳转主会话', () => {
     // 转入对话自身已有 Toast，关闭时不再叠加留存提示
     expect(fnBody(modSrc, 'function handleTransferToChat')).toContain('closePopup({ skipArchiveHint: true })');
     expect(modSrc).toContain("popupSavedToArchive: '自定义问答已留存到「收纳箱 → 自定义问答」'");
+  });
+});
+
+describe('自定义问答：操作数量展示与窗口持久化', () => {
+  it('执行中在状态条展示操作数量，并按轮累计（只记数量不记明细）', () => {
+    expect(modSrc).toContain('class="sap-status-count"');
+    const stepBody = fnBody(modSrc, 'function updatePopupStep');
+    expect(stepBody).toContain('currentTurnData.toolStepCount = (currentTurnData.toolStepCount || 0) + 1;');
+    expect(stepBody).toContain('renderTurnSteps(currentTurnData)');
+    expect(stepBody).toContain('renderPopupStatusStepCount()');
+    // 历史摘要：每轮回答下方常驻「执行了 N 个操作」
+    expect(fnBody(modSrc, 'function appendPopupTurn')).toContain('stepsEl.className = \'sap-turn-steps\'');
+    const renderBody = fnBody(modSrc, 'function renderTurnSteps');
+    expect(renderBody).toContain("t('sidePanel.popupTurnSteps'");
+    expect(renderBody).toContain('if (count <= 0)');
+    expect(cssSrc).toContain('.selection-answer-popup .sap-turn-steps {');
+    expect(cssSrc).toContain('.selection-answer-popup .sap-status-count {');
+    // 留存：只写 count，明细/工具参数不入库
+    const serializeBody = fnBody(modSrc, 'function serializeTurnForRecord');
+    expect(serializeBody).toContain('toolStepCount: turn.toolStepCount || 0');
+    expect(serializeBody).not.toContain('toolArgs');
+    const restoreBody = fnBody(modSrc, 'function restoreTurn');
+    expect(restoreBody).toContain('turnData.toolStepCount = turn.toolStepCount || 0;');
+    expect(restoreBody).toContain('renderTurnSteps(turnData)');
+    expect(modSrc).toContain("popupTurnSteps: '执行了 {count} 个操作'");
+  });
+
+  it('已打开窗口落盘：按 recordId 记录收起状态、位置与尺寸，刷新后恢复', () => {
+    expect(modSrc).toContain("const STORAGE_POPUP_WINDOWS = 'selectionPopupOpenWindows'");
+    expect(fnBody(modSrc, 'function collectOpenPopupStates')).toContain('inst.getWindowState?.()');
+    const persistBody = fnBody(modSrc, 'function persistOpenPopupStatesNow');
+    expect(persistBody).toContain('chrome.storage.local.set({ [STORAGE_POPUP_WINDOWS]: collectOpenPopupStates() })');
+    const restoreBody = fnBody(modSrc, 'async function restoreOpenPopupWindows');
+    expect(restoreBody).toContain('getCustomQaSession(id)');
+    expect(restoreBody).toContain('instance.openRecord(record, { focus: false })');
+    expect(restoreBody).toContain('instance.restoreWindowState?.(state)');
+    // 初始化时恢复；pagehide / 关窗时落盘
+    expect(fnBody(modSrc, 'export function initSelectionAnswerPopup')).toContain('ensurePopupWindowsRestored()');
+    expect(modSrc).toContain('persistOpenPopupStatesNow();');
+    expect(fnBody(modSrc, 'function closePopup')).toContain('schedulePersistOpenPopupStates();');
+    const snapshotBody = fnBody(modSrc, 'function getWindowState');
+    expect(snapshotBody).toContain('recordId,');
+    expect(snapshotBody).toContain('minimized,');
+    expect(snapshotBody).toContain('detached,');
+    // 收起态额外持久化展开锚点，刷新后展开仍回到原窗口位置
+    expect(snapshotBody).toContain('windowLeft: minimized && preMinimizePos');
+    expect(snapshotBody).toContain('miniDragged: minimized && miniDragged');
+    const applyBody = fnBody(modSrc, 'function restoreWindowState');
+    expect(applyBody).toContain('setMinimized(true)');
+    expect(applyBody).toContain('preMinimizePos = { left: windowLeft, top: windowTop };');
+    expect(applyBody).toContain('miniDragged = !!state.miniDragged;');
+    expect(applyBody).toContain('clampPopupToViewport()');
+  });
+
+  it('最小化统一按窗口右上角原地收起（不再区分是否首次）', () => {
+    const minBody = fnBody(modSrc, 'function setMinimized');
+    // 收起前先量窗口矩形，胶囊右/顶边与窗口右上角对齐
+    expect(minBody).toContain('const prevRect = target && !minimized ? popupEl.getBoundingClientRect() : null;');
+    expect(minBody).toContain("popupEl.classList.add('sap-mini-detached')");
+    expect(minBody).toContain('const anchorRight = prevRect ? prevRect.right');
+    expect(minBody).toContain('popupEl.style.left = `${Math.round(anchorRight - capsuleWidth)}px`');
+    expect(minBody).toContain('popupEl.getBoundingClientRect().width');
+    // 展开反方向还原：回到收起前的窗口位置
+    expect(minBody).toContain('if (prevRect) preMinimizePos = { left: prevRect.left, top: prevRect.top };');
+    expect(minBody).toContain('popupEl.style.left = `${Math.round(preMinimizePos.left)}px`');
+    expect(minBody).toContain('popupEl.style.top = `${Math.round(preMinimizePos.top)}px`');
+    // 胶囊被拖动过：保持胶囊右上角不动，向左展开
+    expect(minBody).toContain('if (preMinimizePos && !miniDragged) {');
+    expect(minBody).toContain('const miniRect = !target && minimized ? popupEl.getBoundingClientRect() : null;');
+    expect(minBody).toContain('} else if (miniRect) {');
+    expect(minBody).toContain('popupEl.style.top = `${Math.round(miniRect.top)}px`');
+    expect(minBody).toContain('const expandedWidth = popupEl.getBoundingClientRect().width || 0;');
+    expect(minBody).toContain('popupEl.style.left = `${Math.round(miniRect.right - expandedWidth)}px`');
+    expect(minBody).toContain('miniDragged = false;');
+    expect(fnBody(modSrc, 'function initDrag')).toContain('miniDragged = true;');
+    // 不再按「是否拖拽过」分支：首次也原地收起
+    expect(minBody).not.toContain('windowMoved');
+    expect(modSrc).not.toContain('windowMoved');
+    // 贴视口右上角的 CSS 规则保留为兜底（无显式坐标时使用）
+    expect(cssSrc).toContain('.selection-answer-popup.sap-minimized:not(.sap-mini-detached)');
+    expect(cssSrc).toContain('  top: 8px !important;\n  right: 8px !important;');
+  });
+
+  it('双行指令/技能内容被省略时，悬停用 title 展示完整文本', () => {
+    const promptMgrSrc = readFileSync(resolve(process.cwd(), 'src/side_panel/prompt-manager.js'), 'utf8');
+    const skillSelSrc = readFileSync(resolve(process.cwd(), 'src/side_panel/skill-selector.js'), 'utf8');
+    // 主会话：指令首行编码 + 次行内容、技能名称 + 描述都有 title
+    expect(promptMgrSrc).toContain('class="prompt-item-content" title="${escapeAttr(p.content || \'\')}"');
+    expect(promptMgrSrc).toContain('class="prompt-item-content" title="${escapeAttr(s.description)}"');
+    expect(promptMgrSrc).toContain('class="prompt-item-code" title="${escapeAttr(s.name || \'\')}"');
+    expect(skillSelSrc).toContain('class="skill-list-item-name" title="${escapeAttr(skill.name)}"');
+    expect(skillSelSrc).toContain('class="skill-list-item-desc" title="${escapeAttr(desc)}"');
+    // 自定义问答浮层：同口径
+    expect(modSrc).toContain('class="prompt-item-content" title="${escapeAttr(prompt.content || \'\')}"');
+    expect(modSrc).toContain('class="prompt-item-content" title="${escapeAttr(skill.description)}"');
+    expect(modSrc).toContain('class="prompt-item-code" title="${escapeAttr(skill.name || \'\')}"');
+  });
+
+  it('自定义问答的 / 弹窗：点击选择器以外区域即收起，不必删掉触发符', () => {
+    const body = fnBody(modSrc, 'function initAskInput');
+    expect(body).toContain("popupEl?.querySelector('.sap-prompt-selector')");
+    expect(body).toContain('if (selector.contains(e.target)) return;');
+    expect(body).toContain('hidePopupPromptSelector();');
+    expect(body).toContain('{ signal: instanceAbort?.signal }');
   });
 });

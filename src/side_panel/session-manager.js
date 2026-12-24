@@ -92,8 +92,8 @@ export async function saveSessions(sessionsData) {
 /**
  * 保存当前会话状态到存储
  */
-export async function saveCurrentSession() {
-  return store.saveCurrentSession();
+export async function saveCurrentSession(options) {
+  return store.saveCurrentSession(options);
 }
 
 /**

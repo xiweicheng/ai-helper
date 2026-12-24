@@ -46,10 +46,12 @@ import { initToolbarAdaptive } from './toolbar-adapt.js';
 import { initMessageFooterAdaptive } from './message-footer-adapt.js';
 import { initInputAddMenu } from './input-add-menu.js';
 import { initUsageTips } from './usage-tips.js';
+import { initProjectPanel } from './project-panel.js';
 import { initFollowupSuggestions, syncFollowupSettingFromConfig } from './followup-suggestions.js';
 import { initOnboardingWizard, maybeShowOnboardingWizard } from './onboarding-wizard.js';
 import { resolveHistoryNav } from './input-history-nav.js';
 import { resolveActiveTrigger } from './input-trigger.js';
+import { collectCompletionCandidates, initInputCompletion } from './input-completion.js';
 import { ensureProfilesMigrated, updateActiveProfileModelName, compareByName } from '../shared/model-profiles.js';
 import { decodeSecret } from '../shared/secret.js';
 import { debounce, isExtensionPageUrl } from '../shared/utils.js';
@@ -2700,7 +2702,7 @@ document.addEventListener('DOMContentLoaded', async () => {
   // （切到未启用 tab 时隐藏，切回已启用 tab 时自动重现），
   // 面板页不能 window.close()，否则会销毁实例导致切回时无法自动重现
   chrome.tabs.onActivated.addListener(async (activeInfo) => {
-    logger.debug('[SidePanel] Tab switch, new  Tab ID:', activeInfo.tabId);
+    logger.debug('[SidePanel] Tab switch, new Tab ID:', activeInfo.tabId);
     // 独立窗口自身也是浏览器里的一个 tab（扩展页）：它被激活（弹窗创建/切回弹窗）时
     // 不能把 currentTabId 指到它，否则工具调用/截图会去操作扩展页并激活该窗口，
     // 表现为任务执行中独立窗口突然跳到系统最前。
@@ -3388,10 +3390,34 @@ document.addEventListener('DOMContentLoaded', async () => {
     return state.isGenerating && hasDraft;
   }
 
+  // 入队模式（消息粒度）：插队 / 顺序。只在队列态出现，切换后一直保留，
+  // 连续发多条同类消息时不用每条都点一次。
+  const queueModePill = document.getElementById('queueModePill');
+
+  function renderQueueModePill() {
+    if (!queueModePill) return;
+    const visible = isQueueMode();
+    queueModePill.style.display = visible ? '' : 'none';
+    if (!visible) return;
+    const interject = state.queueDefaultInterject !== false;
+    queueModePill.textContent = interject ? t('queue.modeInterject') : t('queue.modeSequential');
+    queueModePill.classList.toggle('seq', !interject);
+    queueModePill.title = interject ? t('queue.modeInterjectTitle') : t('queue.modeSequentialTitle');
+  }
+
+  queueModePill?.addEventListener('click', (e) => {
+    e.preventDefault();
+    state.queueDefaultInterject = !(state.queueDefaultInterject !== false);
+    renderQueueModePill();
+    // 切模式不该把焦点从输入框抢走：用户往往正在连着打字
+    userInput?.focus();
+  });
+
   function updateSendBtnState() {
     const hasDraft = !!(userInput && userInput.value && userInput.value.trim());
     const generating = state.isGenerating;
     const queueMode = isQueueMode();
+    renderQueueModePill();
 
     sendBtn.classList.toggle('queue-mode', queueMode);
     sendBtn.classList.toggle('stop-mode', generating && !queueMode);
@@ -3426,7 +3452,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     }
     if (isQueueMode()) {
       // 生成中带内容（文字或附件/上下文）：入队，内容不再被静默吞掉
-      void enqueueFromInput();
+      void enqueueFromInput({ interject: state.queueDefaultInterject !== false });
     } else {
       cancelStreamingTask(sendBtn);
     }
@@ -3510,6 +3536,20 @@ document.addEventListener('DOMContentLoaded', async () => {
   document.addEventListener('queue-stop-and-send', () => {
     const visibleCompanion = stopCompanionBtn && stopCompanionBtn.style.display !== 'none';
     stopTaskAndRunQueue(visibleCompanion ? stopCompanionBtn : sendBtn);
+  });
+
+  // 输入框内联补全（记忆匹配）：候选来自输入历史与提示词库，灰字预览、Tab 确认
+  const isInputSelectorOpen = () => ['promptSelector', 'agentAtSelector', 'fileAtSelector'].some((id) => {
+    const el = document.getElementById(id);
+    return !!el && el.style.display !== 'none';
+  });
+  const inlineCompletion = initInputCompletion({
+    input: userInput,
+    getCandidates: () => collectCompletionCandidates({
+      history: state.inputHistory,
+      prompts: state.customPrompts,
+    }),
+    isBlocked: () => state.isComposing || isInputSelectorOpen(),
   });
 
   // 监听生成状态变化与草稿变化，自动切换按钮形态
@@ -3667,6 +3707,12 @@ document.addEventListener('DOMContentLoaded', async () => {
     const promptDropdown = document.getElementById('promptDropdown');
     const agentAtSelector = document.getElementById('agentAtSelector');
     const agentAtDropdown = document.getElementById('agentAtDropdown');
+
+    // Tab：确认内联补全。没有灰字建议时返回 false，保持原有 Tab 行为
+    if (e.key === 'Tab' && !e.shiftKey && inlineCompletion.accept()) {
+      e.preventDefault();
+      return;
+    }
 
     // ========== @ Agent/网页 选择器键盘处理 ==========
     if (agentAtSelector.style.display !== 'none' && agentAtDropdown.classList.contains('show')) {
@@ -4020,6 +4066,8 @@ document.addEventListener('DOMContentLoaded', async () => {
     }
 
     if (e.key === 'Escape') {
+      // Esc 保持「清空输入」：灰字建议只是输入内容的投影，清空后自然一起消失
+      inlineCompletion.hide();
       if (state.inputHistoryIndex >= 0) {
         state.inputHistoryIndex = -1;
       }
@@ -4077,8 +4125,12 @@ document.addEventListener('DOMContentLoaded', async () => {
           void injectAdHocText(userInput.value);
           return;
         }
+        // Ctrl/Cmd+Enter：这一条强制插队（不改输入区当前选择的模式）
+        const forceInterject = e.ctrlKey || e.metaKey;
         // 生成中按 Enter 不再被吞掉：内容进队列，想法立刻落地
-        void enqueueFromInput();
+        void enqueueFromInput({
+          interject: forceInterject ? true : state.queueDefaultInterject !== false,
+        });
         return;
       }
       sendMessage();
@@ -5240,6 +5292,8 @@ document.addEventListener('DOMContentLoaded', initDropdownTabsHeightSync);
 document.addEventListener('DOMContentLoaded', initTurnOverride);
 document.addEventListener('DOMContentLoaded', initMoreOptionsMenu);
 document.addEventListener('DOMContentLoaded', initWorkdirTag);
+// 项目级资产入口：工作目录 chip 旁的「项目」chip + "+" 菜单项
+document.addEventListener('DOMContentLoaded', initProjectPanel);
 document.addEventListener('DOMContentLoaded', initToolbarAdaptive);
 document.addEventListener('DOMContentLoaded', initMessageFooterAdaptive);
 document.addEventListener('DOMContentLoaded', initInputAddMenu);

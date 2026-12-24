@@ -69,7 +69,10 @@ describe('发送按钮三态', () => {
     const src = indexSrc();
     // 生成中：Alt+Enter → 插话（不入队）；普通 Enter → 入队。两条分支都不调 sendMessage。
     expect(src).toContain('if (e.altKey) {\n          void injectAdHocText(userInput.value);\n          return;\n        }');
-    expect(src).toContain('void enqueueFromInput();\n        return;\n      }\n      sendMessage();');
+    // 入队带消息级模式：Ctrl/Cmd+Enter 这一次强制插队，其余按输入区当前选择
+    expect(src).toContain('const forceInterject = e.ctrlKey || e.metaKey;');
+    expect(src).toContain('interject: forceInterject ? true : state.queueDefaultInterject !== false,');
+    expect(src).toContain('return;\n      }\n      sendMessage();');
   });
 
   test('草稿变化会刷新按钮形态', () => {
@@ -450,8 +453,10 @@ describe('自动顺带（Phase 4）接线：少一环就是静默不工作', () 
 
   test('只带队首，且带附件的条目整轮跳过', () => {
     const src = runnerSrc();
-    expect(src).toContain('const head = store.peekNext(sid);');
+    // 候选必须是「队首 + 标记插队」：顺序条目是屏障，后面的插队条目也不能越过它
+    expect(src).toContain('const head = store.peekInjectCandidate(sid);');
     expect(src).toContain('const candidate = head && !hasBlockingAttachments(head) ? head : null;');
+    expect(read('src/side_panel/queue-store.js')).toContain('export function peekInjectCandidate(sessionId) {');
   });
 
   test('自动触发也走两段式提交（不确认就不出队）', () => {

@@ -74,6 +74,7 @@ function isEventStreamResponse(response) {
 /**
  * 静默聚合 SSE 流为 OpenAI 非流式形状的响应对象。
  * 兼容 delta.content / message.content / text 三种增量格式；
+ * 推理增量（reasoning_content/reasoning）单独聚合到 message.reasoning_content，由调用方决定是否兜底；
  * usage 取自 stream_options.include_usage 的最终独立 chunk；
  * done 时给残留行补换行，防止无尾换行的网关丢末块。
  * 网关在流内发 error 数据时直接抛出（上层不得误归因 empty_summary）；
@@ -81,7 +82,7 @@ function isEventStreamResponse(response) {
  * 本常量为全工程 SSE 空闲超时的单一来源（主循环 readSSEStream 的 STREAM_IDLE_TIMEOUT_MS 亦由此导入）。
  * @param {Response} response
  * @param {{ idleTimeoutMs?: number }} [opts]
- * @returns {Promise<{ choices: Array<{ message: { role: string, content: string } }>, usage: Object|null }>}
+ * @returns {Promise<{ choices: Array<{ message: { role: string, content: string, reasoning_content: string }, finish_reason: string|null }>, usage: Object|null }>}
  */
 export const DEFAULT_STREAM_IDLE_TIMEOUT_MS = 120000;
 
@@ -90,6 +91,8 @@ export async function readChatSSE(response, { idleTimeoutMs = DEFAULT_STREAM_IDL
   const decoder = new TextDecoder();
   let buffer = '';
   let fullContent = '';
+  let fullReasoning = '';
+  let finishReason = null;
   let usage = null;
 
   try {
@@ -141,9 +144,19 @@ export async function readChatSSE(response, { idleTimeoutMs = DEFAULT_STREAM_IDL
           }
           // usage 在独立最终 chunk（choices 为空）中返回，须在取 delta 前提取
           if (parsed.usage) usage = parsed.usage;
-          const delta = parsed.choices?.[0]?.delta?.content
-            || parsed.choices?.[0]?.message?.content
-            || parsed.choices?.[0]?.text
+          const choice = parsed.choices?.[0];
+          if (choice?.finish_reason) finishReason = choice.finish_reason;
+          // 推理型模型会把思考过程放在 reasoning_content/reasoning 里：
+          // 只聚合 content 会让「all-thinking」响应被误判成空结果（empty response）
+          const reasoningDelta = choice?.delta?.reasoning_content
+            || choice?.delta?.reasoning
+            || choice?.message?.reasoning_content
+            || choice?.message?.reasoning
+            || '';
+          if (reasoningDelta) fullReasoning += reasoningDelta;
+          const delta = choice?.delta?.content
+            || choice?.message?.content
+            || choice?.text
             || '';
           if (delta) fullContent += delta;
         } catch (err) {
@@ -162,9 +175,34 @@ export async function readChatSSE(response, { idleTimeoutMs = DEFAULT_STREAM_IDL
   }
 
   return {
-    choices: [{ message: { role: 'assistant', content: fullContent } }],
+    choices: [{
+      message: { role: 'assistant', content: fullContent, reasoning_content: fullReasoning },
+      finish_reason: finishReason,
+    }],
     usage,
   };
+}
+
+/**
+ * 从（流式聚合或非流式）响应中取助手文本与推理文本。
+ * content 可能为字符串或分块数组；推理型模型可能只产出 reasoning_content，
+ * 调用方需要能取到它做兜底，而不是把「只有思考内容」判成空响应。
+ * @param {Object} data
+ * @returns {{ content: string, reasoning: string, finishReason: string|null }}
+ */
+export function readAssistantText(data) {
+  const choice = data?.choices?.[0];
+  const message = choice?.message;
+  const raw = message?.content ?? choice?.text ?? '';
+  const content = Array.isArray(raw)
+    ? raw.map(part => (typeof part === 'string' ? part : (part?.text || ''))).join('')
+    : (typeof raw === 'string' ? raw : '');
+  // 非流式 message 同样要兼容两个别名：部分推理网关只返回 message.reasoning
+  // （空串的 reasoning_content 不能遮蔽非空的 reasoning）
+  const reasoning = (typeof message?.reasoning_content === 'string' && message.reasoning_content)
+    ? message.reasoning_content
+    : (typeof message?.reasoning === 'string' ? message.reasoning : '');
+  return { content, reasoning, finishReason: choice?.finish_reason || null };
 }
 
 /**

@@ -6,7 +6,7 @@ import { searchActiveSessionsMessages, getArchivedSessionsMessages, getActiveSes
 import * as AgentClient from './local-agent-client.js';
 import { sendAgentStream, sendAgentStreamDone } from './stream-controller.js';
 import { decodeSecret } from '../shared/secret.js';
-import { callChatCompletion, readStreamEnabledFromStorage } from '../shared/chat-client.js';
+import { callChatCompletion, readStreamEnabledFromStorage, readAssistantText } from '../shared/chat-client.js';
 import { detectImageMimeFromBase64 } from '../shared/image-signature.js';
 import { executeDispatchSubAgent } from './agent-dispatcher.js';
 import { triggerScreenshotDownload } from './tool-screenshot.js';
@@ -1728,10 +1728,11 @@ export async function analyzeScreenshotWithVision(dataUrl, pageUrl, pageTitle, s
       // 流式模式：SSE 逐块读取，实时推送到 side panel
       analysis = await readVisionSSEStream(response, controller, sessionId);
     } else {
-      // 非流式模式：JSON 一次性返回
+      // 非流式模式：JSON 一次性返回（推理型模型可能只给 reasoning_content）
       const data = await response.json();
       rawResponse = data;
-      analysis = data.choices?.[0]?.message?.content;
+      const { content, reasoning } = readAssistantText(data);
+      analysis = content.trim() || reasoning.trim();
     }
 
     if (!analysis) {
@@ -1766,6 +1767,7 @@ export async function readVisionSSEStream(response, abortController, sessionId =
   const decoder = new TextDecoder();
   let buffer = '';
   let fullContent = '';
+  let fullReasoning = '';
 
   try {
     while (true) {
@@ -1807,10 +1809,17 @@ export async function readVisionSSEStream(response, abortController, sessionId =
 
         try {
           const parsed = JSON.parse(data);
+          const choice = parsed.choices?.[0];
+          // 推理增量单独累积：推理型模型可能只吐 reasoning_content，content 一直为空
+          const reasoningDelta = choice?.delta?.reasoning_content
+            || choice?.delta?.reasoning
+            || choice?.message?.reasoning_content
+            || '';
+          if (reasoningDelta) fullReasoning += reasoningDelta;
           // 兼容多种 SSE 格式：delta.content / message.content / text
-          let delta = parsed.choices?.[0]?.delta?.content
-            || parsed.choices?.[0]?.message?.content
-            || parsed.choices?.[0]?.text
+          const delta = choice?.delta?.content
+            || choice?.message?.content
+            || choice?.text
             || '';
           if (delta) {
             fullContent += delta;
@@ -1830,7 +1839,8 @@ export async function readVisionSSEStream(response, abortController, sessionId =
     reader.releaseLock();
   }
 
-  return fullContent;
+  // 正文为空时用推理内容兜底：避免把「只有思考增量」的成功响应判成空结果
+  return fullContent || fullReasoning;
 }
 
 /**
@@ -2342,19 +2352,23 @@ async function analyzeImageWithVision(dataUrl, question, toolCallId) {
     const useStream = await readStreamEnabledFromStorage();
     let lastFailure = null;
     for (let attempt = 0; attempt < 2; attempt += 1) {
+      const isRetry = attempt > 0;
       let res;
       try {
         res = await callChatCompletion(apiBase.replace(/\/$/, '') + '/chat/completions', {
           headers,
           body: {
             model,
-            max_tokens: 2000,
+            // 重试轮加大预算：推理型模型首轮可能把 2000 token 全花在思考上，
+            // 导致 finish_reason=length 且 content 为空
+            max_tokens: isRetry ? 4000 : 2000,
             messages: [{ role: 'user', content: [
               { type: 'text', text: prompt },
               { type: 'image_url', image_url: { url: compressed, detail: 'auto' } },
             ] }],
           },
-          useStream,
+          // 空结果重试改用非流式：规避只回思考增量的网关
+          useStream: isRetry ? false : useStream,
           signal: controller.signal,
         });
       } catch (err) {
@@ -2366,9 +2380,23 @@ async function analyzeImageWithVision(dataUrl, question, toolCallId) {
         return makeResult(false, lastFailure, { tool_call_id: toolCallId });
       }
       if (res.ok) {
-        const analysis = res.data && res.data.choices && res.data.choices[0] && res.data.choices[0].message && res.data.choices[0].message.content;
+        const { content, reasoning, finishReason } = readAssistantText(res.data);
+        const text = content.trim();
+        // 正文为空：先按非流式 + 更大预算重试一次；重试仍无正文才用推理内容兜底
+        if (!text && attempt === 0 && !controller.signal.aborted) {
+          lastFailure = t('toolExec.docImageVisionFailed', {
+            detail: `empty response (finish_reason=${finishReason || 'unknown'}, model=${model || 'unknown'})`,
+          });
+          await new Promise((r) => setTimeout(r, 300));
+          continue;
+        }
+        // 推理型模型可能只产出 reasoning_content，不能当作空响应失败
+        const analysis = text || reasoning.trim();
         if (!analysis) {
-          return makeResult(false, t('toolExec.docImageVisionFailed', { detail: 'empty response' }), { tool_call_id: toolCallId });
+          lastFailure = t('toolExec.docImageVisionFailed', {
+            detail: `empty response (finish_reason=${finishReason || 'unknown'}, model=${model || 'unknown'})`,
+          });
+          return makeResult(false, lastFailure, { tool_call_id: toolCallId });
         }
         await setCachedVisionAnalysis(cacheKey, analysis);
         return makeResult(true, analysis, { tool_call_id: toolCallId });
@@ -4784,7 +4812,8 @@ export async function executePreviewUiPrototype(args, toolCallId, sessionId = nu
  * action=run:  执行 Workflow Skill
  */
 // 单次会话中已加载的 Skill 缓存（避免重复网络请求）
-const skillLoadCache = new Map(); // name → { timestamp, prompt, skill }
+// 键必须带会话与工作目录维度：项目级技能按会话工作目录解析，同名技能在不同项目里内容不同
+const skillLoadCache = new Map(); // `${sessionId||''}:${workdir}:${name}` → { timestamp, prompt, skill }
 
 /**
  * 清空 Skill 加载缓存（切换代理时调用）
@@ -4818,8 +4847,14 @@ async function executeAgentSkill(args, toolCallId, sessionId = null) {
   }
 
   // action=load（默认）: 加载 Skill 说明文档
-  // 检查缓存（60 秒内有效）
-  const cached = skillLoadCache.get(name);
+  // 检查缓存（60 秒内有效；按「会话 + 有效目录 + 技能名」隔离，避免项目技能串味）
+  // 目录是最小必要维度：同一会话切换项目后，同名技能的 prompt 完全不同
+  let cacheWorkdir = '';
+  if (sessionId) {
+    try { cacheWorkdir = (await getEffectiveWorkdir(sessionId)) || ''; } catch { /* 目录解析失败时退回会话级缓存 */ }
+  }
+  const cacheKey = `${sessionId || ''}:${cacheWorkdir}:${name}`;
+  const cached = skillLoadCache.get(cacheKey);
   if (cached && (Date.now() - cached.timestamp < 60000)) {
     return {
       success: true,
@@ -4830,10 +4865,11 @@ async function executeAgentSkill(args, toolCallId, sessionId = null) {
   }
 
   try {
-    const result = await AgentClient.getAgentSkillPrompt(name);
+    // 带会话作用域：代理端会优先在 <workdir>/.ai-helper/skills 中查找同名技能
+    const result = await AgentClient.getAgentSkillPrompt(name, sessionId);
     if (result.success) {
       // 写入缓存
-      skillLoadCache.set(name, { timestamp: Date.now(), prompt: result.prompt, skill: result.skill });
+      skillLoadCache.set(cacheKey, { timestamp: Date.now(), prompt: result.prompt, skill: result.skill });
       return {
         success: true,
         content: t('toolExec.skillLoaded', { name, prompt: result.prompt }),

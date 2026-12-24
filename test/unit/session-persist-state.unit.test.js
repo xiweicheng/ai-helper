@@ -2,6 +2,12 @@
 // test/unit/session-persist-state.unit.test.js - 跨会话写盘（persistSessionState）行为测试
 // 队列跨会话接力时目标会话不在面板上，写回必须走显式 sessionId，且只覆盖显式传入的字段
 import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { readFileSync } from 'fs';
+import { join, dirname } from 'path';
+import { fileURLToPath } from 'url';
+
+const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
+const read = (relPath) => readFileSync(join(ROOT, relPath), 'utf-8');
 
 const noop = () => {};
 globalThis.chrome = {
@@ -23,10 +29,31 @@ globalThis.chrome = {
 // 内存版 IndexedDB 桩：只实现本用例覆盖的接口
 const SESSIONS = new Map();
 const putSession = vi.fn(async (s) => { SESSIONS.set(s.id, JSON.parse(JSON.stringify(s))); return true; });
+const getSession = vi.fn(async (id) => (SESSIONS.has(id) ? JSON.parse(JSON.stringify(SESSIONS.get(id))) : null));
+let updateQueue = Promise.resolve();
+// 模拟「两个写入口交错」：在事务读取最新记录前，由另一个入口先落库
+let beforeUpdate = null;
+const updateSession = vi.fn((id, mutator) => {
+  const run = async () => {
+    if (beforeUpdate) {
+      const fn = beforeUpdate;
+      beforeUpdate = null;
+      fn();
+    }
+    const current = await getSession(id);
+    if (!current) return false;
+    const updated = mutator(current);
+    return updated ? putSession(updated) : true;
+  };
+  const result = updateQueue.then(run, run);
+  updateQueue = result.then(() => undefined, () => undefined);
+  return result;
+});
 
 vi.mock('../../src/storage/db.js', () => ({
   appendMessageToSession: async () => true,
-  getSession: async (id) => (SESSIONS.has(id) ? JSON.parse(JSON.stringify(SESSIONS.get(id))) : null),
+  getSession: (...args) => getSession(...args),
+  updateSession: (...args) => updateSession(...args),
   putSession: (...args) => putSession(...args),
   getAllSessions: async () => Array.from(SESSIONS.values()),
   getActiveSessionId: async () => null,
@@ -37,7 +64,8 @@ vi.mock('../../src/side_panel/doc-images.js', () => ({
   removeDocImageSnapshot: vi.fn(async () => {}),
 }));
 
-const { persistSessionState, serializeMessageHistory } = await import('../../src/storage/session-store.js');
+const { appendMessageToSession, persistSessionState, saveCurrentSession, setSessionWorkdirBinding, serializeMessageHistory } = await import('../../src/storage/session-store.js');
+const { saveCurrentSession: saveCurrentSessionViaManager } = await import('../../src/side_panel/session-manager.js');
 const state = (await import('../../src/side_panel/state.js')).default;
 
 function seed(id, extra = {}) {
@@ -61,6 +89,9 @@ describe('persistSessionState', () => {
   beforeEach(() => {
     SESSIONS.clear();
     putSession.mockClear();
+    getSession.mockClear();
+    updateSession.mockClear();
+    updateQueue = Promise.resolve();
     // 面板停在其他会话：写盘不得借用 state.activeSessionId
     state.activeSessionId = 'panel-session';
     state.currentModel = 'panel-model';
@@ -216,6 +247,216 @@ describe('persistSessionState', () => {
     await persistSessionState('s2', { model: 'm' });
     expect(SESSIONS.get('s2').updatedAt).toBeTruthy();
     expect(SESSIONS.get('s2').updatedAt).not.toBe('2026-01-01T00:00:00.000Z');
+  });
+});
+
+describe('saveCurrentSession 并发与切换保护', () => {
+  beforeEach(() => {
+    SESSIONS.clear();
+    putSession.mockClear();
+    getSession.mockClear();
+    updateSession.mockClear();
+    updateQueue = Promise.resolve();
+    beforeUpdate = null;
+    state.enabledTools = [];
+    state.sessionWorkdirOwner = null;
+    state.sessionWorkdir = null;
+  });
+
+  it('读盘等待期间切到 B，保存 A 时仍使用进入函数时的 A 消息', async () => {
+    seed('A');
+    seed('B');
+    state.activeSessionId = 'A';
+    state.messageHistory = [{ role: 'user', content: 'a-user', messageId: 'a-user' }];
+
+    let releaseRead;
+    getSession.mockImplementationOnce(() => new Promise((resolve) => { releaseRead = resolve; }));
+    const saving = saveCurrentSession();
+    state.activeSessionId = 'B';
+    state.messageHistory = [{ role: 'user', content: 'b-user', messageId: 'b-user' }];
+    releaseRead(JSON.parse(JSON.stringify(SESSIONS.get('A'))));
+    await saving;
+    await new Promise((resolve) => setTimeout(resolve, 30));
+
+    expect(SESSIONS.get('A').messageHistory.map((m) => m.messageId)).toEqual(['a-user']);
+    expect(SESSIONS.get('B').messageHistory.map((m) => m.content)).toEqual(['old']);
+  });
+
+  it('内存尚未回填磁盘新消息时，保存不得覆盖掉磁盘独有尾部', async () => {
+    seed('A', {
+      messageHistory: [{ role: 'user', content: 'old', messageId: 'm1' }],
+    });
+    state.activeSessionId = 'A';
+    state.messageHistory = [{ role: 'user', content: 'old', messageId: 'm1' }];
+    SESSIONS.get('A').messageHistory.push({ role: 'assistant', content: 'background-new', messageId: 'm2' });
+
+    await saveCurrentSession();
+    await new Promise((resolve) => setTimeout(resolve, 30));
+
+    expect(SESSIONS.get('A').messageHistory.map((m) => m.messageId)).toEqual(['m1', 'm2']);
+  });
+
+  it('更新已有回答内容时不得把磁盘旧版本作为新消息重复追加', async () => {
+    seed('A', {
+      messageHistory: [
+        { role: 'user', content: 'old', messageId: 'm1' },
+        { role: 'assistant', content: 'draft', messageId: 'a2' },
+      ],
+    });
+    state.activeSessionId = 'A';
+    state.messageHistory = [
+      { role: 'user', content: 'old', messageId: 'm1' },
+      { role: 'assistant', content: 'final', messageId: 'a2' },
+    ];
+
+    await saveCurrentSession();
+
+    expect(SESSIONS.get('A').messageHistory.map((m) => [m.messageId, m.content])).toEqual([
+      ['m1', 'old'],
+      ['a2', 'final'],
+    ]);
+  });
+
+  it.each([
+    { name: '尾部', disk: ['m1', 'm2', 'm3'], memory: ['m1', 'm2'], expected: ['m1', 'm2'] },
+    { name: '中间', disk: ['m1', 'm2', 'm3'], memory: ['m1', 'm3'], expected: ['m1', 'm3'] },
+  ])('显式替换历史时删除$name消息不得被磁盘合并恢复', async ({ disk, memory, expected }) => {
+    const history = (ids) => ids.map((id) => ({ role: 'user', content: id, messageId: id }));
+    seed('A', { messageHistory: history(disk) });
+    state.activeSessionId = 'A';
+    state.messageHistory = history(memory);
+
+    await saveCurrentSessionViaManager({ replaceHistory: true });
+
+    expect(SESSIONS.get('A').messageHistory.map((m) => m.messageId)).toEqual(expected);
+  });
+
+  it('两个并发相同 callId 的追加只能保留一条合并后的消息', async () => {
+    seed('A', { messageHistory: [{ role: 'user', content: 'old', messageId: 'm1' }] });
+    const staleA = JSON.parse(JSON.stringify(SESSIONS.get('A')));
+    let releaseFirst;
+    let releaseSecond;
+    getSession
+      .mockImplementationOnce(() => new Promise((resolve) => { releaseFirst = resolve; }))
+      .mockImplementationOnce(() => new Promise((resolve) => { releaseSecond = resolve; }));
+
+    const first = appendMessageToSession('A', { role: 'assistant', content: 'first', callId: 'same-call' });
+    const second = appendMessageToSession('A', { role: 'assistant', content: 'second', callId: 'same-call', messageId: 'final-id' });
+    releaseFirst(JSON.parse(JSON.stringify(staleA)));
+    releaseSecond(JSON.parse(JSON.stringify(staleA)));
+    await Promise.all([first, second]);
+
+    const matches = SESSIONS.get('A').messageHistory.filter((m) => m.callId === 'same-call');
+    expect(matches).toHaveLength(1);
+    expect(matches[0]).toMatchObject({ content: 'second', messageId: 'final-id' });
+  });
+
+  it('另一个面板实例已改目录时，本面板保存不得把新目录回滚成旧值', async () => {
+    // 模拟侧边栏 + 独立窗口：磁盘已被另一个面板改成 /proj/new，本面板内存仍是旧值
+    seed('A', {
+      messageHistory: [{ role: 'user', content: 'old', messageId: 'm1' }],
+      workdir: '/proj/new',
+      workdirAgentId: 'agent-2',
+    });
+    state.activeSessionId = 'A';
+    state.sessionWorkdirOwner = 'A';
+    state.sessionWorkdir = '/proj/old';
+    state.workdirAgentId = 'agent-1';
+    state.messageHistory = [
+      { role: 'user', content: 'old', messageId: 'm1' },
+      { role: 'user', content: 'new', messageId: 'm2' },
+    ];
+
+    await saveCurrentSession();
+
+    expect(SESSIONS.get('A').workdir).toBe('/proj/new');
+    expect(SESSIONS.get('A').workdirAgentId).toBe('agent-2');
+    // 内存态同步为磁盘值，避免 chip 一直显示旧目录
+    expect(state.sessionWorkdir).toBe('/proj/new');
+    expect(state.workdirAgentId).toBe('agent-2');
+  });
+
+  it('保存期间目录被另一个入口切换时，不得把新目录回滚成旧快照', async () => {
+    seed('A', {
+      messageHistory: [{ role: 'user', content: 'old', messageId: 'm1' }],
+      workdir: '/proj/old',
+      workdirAgentId: 'agent-1',
+    });
+    state.activeSessionId = 'A';
+    state.sessionWorkdirOwner = 'A';
+    state.sessionWorkdir = '/proj/old';
+    state.workdirAgentId = 'agent-1';
+    // 触发一次真实写入
+    state.messageHistory = [
+      { role: 'user', content: 'old', messageId: 'm1' },
+      { role: 'user', content: 'new', messageId: 'm2' },
+    ];
+    // 保存进入事务前，用户已经切到新目录（setSessionWorkdirBinding 先落库）
+    beforeUpdate = () => {
+      const disk = SESSIONS.get('A');
+      disk.workdir = '/proj/new';
+      disk.workdirAgentId = 'agent-2';
+    };
+
+    await saveCurrentSession();
+
+    expect(SESSIONS.get('A').workdir).toBe('/proj/new');
+    expect(SESSIONS.get('A').workdirAgentId).toBe('agent-2');
+    // 消息合并不受影响
+    expect(SESSIONS.get('A').messageHistory.map((m) => m.messageId)).toEqual(['m1', 'm2']);
+  });
+
+  it('切目录只写目录字段并同步内存态', async () => {
+    seed('A', { messageHistory: [{ role: 'user', content: 'old', messageId: 'm1' }], workdir: null });
+    state.activeSessionId = 'A';
+    state.sessionWorkdir = null;
+    state.workdirAgentId = null;
+    state.sessionWorkdirOwner = 'A';
+
+    await expect(setSessionWorkdirBinding('A', '/proj/new', 'agent-2')).resolves.toBe(true);
+
+    expect(SESSIONS.get('A').workdir).toBe('/proj/new');
+    expect(SESSIONS.get('A').workdirAgentId).toBe('agent-2');
+    expect(SESSIONS.get('A').messageHistory.map((m) => m.messageId)).toEqual(['m1']);
+    expect(state.sessionWorkdir).toBe('/proj/new');
+    expect(state.workdirAgentId).toBe('agent-2');
+    expect(state.sessionWorkdirOwner).toBe('A');
+  });
+
+  it('切目录使用事务内局部更新，不做「读整条再整条覆盖」', () => {
+    const source = read('src/storage/session-store.js');
+    const start = source.indexOf('export async function setSessionWorkdirBinding');
+    const end = source.indexOf('\nexport async function renameSession', start);
+    const body = source.slice(start, end);
+    expect(body).toContain('idb.updateSession(');
+    expect(body).not.toContain('idb.putSession(');
+  });
+
+  it('后台追加与面板保存交叉读旧快照时，两类新消息都不能丢', async () => {
+    seed('A', {
+      messageHistory: [{ role: 'user', content: 'old', messageId: 'm1' }],
+    });
+    const staleA = JSON.parse(JSON.stringify(SESSIONS.get('A')));
+    state.activeSessionId = 'A';
+    state.messageHistory = [
+      { role: 'user', content: 'old', messageId: 'm1' },
+      { role: 'user', content: 'panel-new', messageId: 'u2' },
+    ];
+    let releaseAppendRead;
+    let releaseSaveRead;
+    getSession
+      .mockImplementationOnce(() => new Promise((resolve) => { releaseAppendRead = resolve; }))
+      .mockImplementationOnce(() => new Promise((resolve) => { releaseSaveRead = resolve; }));
+
+    const appending = appendMessageToSession('A', { role: 'assistant', content: 'background-new', messageId: 'a3' });
+    const saving = saveCurrentSession();
+    releaseAppendRead(JSON.parse(JSON.stringify(staleA)));
+    await appending;
+    releaseSaveRead(JSON.parse(JSON.stringify(staleA)));
+    await saving;
+    await new Promise((resolve) => setTimeout(resolve, 30));
+
+    expect(SESSIONS.get('A').messageHistory.map((m) => m.messageId)).toEqual(['m1', 'a3', 'u2']);
   });
 });
 

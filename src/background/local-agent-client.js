@@ -486,8 +486,9 @@ async function agentRequest(path, body = {}, method = 'POST', timeoutMs = 60000,
  * 发送带认证的 GET 请求
  * @param {string} path
  * @param {number} [timeoutMs=30000] - 请求超时时间（毫秒）
+ * @param {string|{sessionId: string, workdir?: string}|null} [scope] - 会话作用域（项目级资产等按会话目录解析的接口需要）
  */
-async function agentGet(path, timeoutMs = 30000) {
+async function agentGet(path, timeoutMs = 30000, scope = null) {
   const config = await getAgentConfig();
   if (!config.connected) {
     return { success: false, error: t('agentClient.agentNotPairedShort') };
@@ -502,16 +503,28 @@ async function agentGet(path, timeoutMs = 30000) {
   const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
 
   try {
+    const requestScope = await resolveRequestScope(scope);
+    const headers = {
+      'Authorization': `Bearer ${config.token}`,
+      'Accept-Language': getLanguage()
+    };
+    // 会话头：代理端据此解析该会话的有效工作目录（项目级资产必须按会话目录读写）
+    if (requestScope?.sessionId) {
+      headers['X-AIH-Session-Id'] = requestScope.sessionId;
+      const encodedWorkdir = encodeWorkdirHeaderValue(requestScope.workdir);
+      if (encodedWorkdir) headers['X-AIH-Workdir'] = encodedWorkdir;
+    }
+
     const response = await fetch(`${config.url}${path}`, {
       method: 'GET',
-      headers: {
-        'Authorization': `Bearer ${config.token}`,
-        'Accept-Language': getLanguage()
-      },
+      headers,
       signal: controller.signal
     });
     clearTimeout(timeoutId);
-    return await response.json();
+    const data = await response.json();
+    // 与 agentRequest 一致：附带 HTTP 状态码，供调用方区分 404（旧版代理不支持）与网络错误
+    if (data && typeof data === 'object') data.httpStatus = response.status;
+    return data;
   } catch (err) {
     clearTimeout(timeoutId);
     if (err.name === 'AbortError') {
@@ -874,7 +887,7 @@ async function toggleSkill(name) {
 // ========== Agent Skill (Markdown) API ==========
 
 // 技能列表缓存（含类型），用于过滤 Workflow 技能避免无效 API 调用
-let skillsCache = null;       // { names: Set<string>, loadedAt: number }
+let skillsCache = null;       // { agentNames: Set<string>, workflowNames: Set<string>, loadedAt: number }
 let skillsCachePromise = null;
 
 /**
@@ -886,28 +899,30 @@ function clearSkillsCache() {
 }
 
 /**
- * 获取 Agent 类型的技能名称集合（带缓存，60 秒有效）
+ * 技能类型集合（带缓存，60 秒有效）：agent / workflow 两类
+ * @returns {Promise<{agentNames: Set<string>, workflowNames: Set<string>}|null>}
  */
-async function getAgentSkillNamesSet() {
+async function loadSkillTypeSets() {
   const now = Date.now();
   if (skillsCache && (now - skillsCache.loadedAt) < 60000) {
-    return skillsCache.agentNames;
+    return skillsCache;
   }
 
   // 防止并发重复请求
   if (skillsCachePromise) {
     await skillsCachePromise;
-    return skillsCache.agentNames;
+    return skillsCache;
   }
 
   skillsCachePromise = (async () => {
     try {
       const result = await agentGet('/api/skill/list');
       const skills = result?.success ? (result.skills || []) : [];
-      const agentNames = new Set(
-        skills.filter(s => s.type === 'agent').map(s => s.name)
-      );
-      skillsCache = { agentNames, loadedAt: Date.now() };
+      skillsCache = {
+        agentNames: new Set(skills.filter(s => s.type === 'agent').map(s => s.name)),
+        workflowNames: new Set(skills.filter(s => s.type === 'workflow').map(s => s.name)),
+        loadedAt: Date.now(),
+      };
     } catch {
       // 获取失败时不缓存，下次重试
     } finally {
@@ -916,7 +931,7 @@ async function getAgentSkillNamesSet() {
   })();
 
   await skillsCachePromise;
-  return skillsCache?.agentNames || new Set();
+  return skillsCache;
 }
 
 /**
@@ -930,21 +945,24 @@ async function getAgentSkillPrompts() {
  * 获取指定技能名称的 Agent Skill Prompt 汇总（按名称过滤）
  * 自动过滤掉 Workflow 技能，仅对 Agent 类型的技能发起请求
  * @param {string[]} skillNames - 技能名称列表
+ * @param {string|null} [sessionId] - 目标会话（决定项目级技能的查找目录）
  * @returns {Promise<{success: boolean, prompts: string, error?: string}>}
  */
-async function getAgentSkillPromptsFiltered(skillNames) {
+async function getAgentSkillPromptsFiltered(skillNames, sessionId = null) {
   if (!skillNames || skillNames.length === 0) {
     return { success: true, prompts: '' };
   }
   try {
-    // 获取 Agent 类型的技能名集合，过滤掉 Workflow 技能
-    const agentSkillNames = await getAgentSkillNamesSet();
-    const filteredNames = skillNames.filter(name => agentSkillNames.has(name));
+    // 只剔除明确是 Workflow 的技能。不能反过来按全局 Agent 名单做白名单：
+    // 项目技能不在全局 /api/skill/list 里，白名单会把它们整批过滤掉。
+    const cache = await loadSkillTypeSets();
+    const workflowNames = cache?.workflowNames || new Set();
+    const filteredNames = skillNames.filter(name => !workflowNames.has(name));
     if (filteredNames.length === 0) {
       return { success: true, prompts: '' };
     }
     const results = await Promise.all(
-      filteredNames.map(name => getAgentSkillPrompt(name).catch(() => null))
+      filteredNames.map(name => getAgentSkillPrompt(name, sessionId).catch(() => null))
     );
     const prompts = results
       .filter(r => r && r.success && r.prompt)
@@ -957,10 +975,89 @@ async function getAgentSkillPromptsFiltered(skillNames) {
 }
 
 /**
- * 按需加载单个 Agent Skill 的完整内容
+ * 按需加载单个 Agent Skill 的完整内容（带会话作用域：项目技能优先）
+ * @param {string} name
+ * @param {string|null} [sessionId] - 目标会话（决定项目级技能的查找目录）
  */
-async function getAgentSkillPrompt(name) {
-  return agentGet(`/api/skill/agent-prompt?name=${encodeURIComponent(name)}`);
+async function getAgentSkillPrompt(name, sessionId = null) {
+  return agentGet(`/api/skill/agent-prompt?name=${encodeURIComponent(name)}`, 30000, sessionId);
+}
+
+// ========== 项目级资产（.ai-helper） ==========
+
+/**
+ * 项目上下文（指令 / 规则 / 命令 / 技能索引 + 注入文本）
+ * @param {string|null} sessionId
+ */
+async function getProjectContext(sessionId = null) {
+  return agentGet('/api/project/context', 20000, sessionId);
+}
+
+/**
+ * 新建资产模板
+ * @param {'instructions'|'rule'|'command'|'skill'} kind
+ * @param {string} slug
+ * @param {string|null} sessionId
+ */
+async function getProjectTemplate(kind, slug, sessionId = null) {
+  return agentGet(
+    `/api/project/template?kind=${encodeURIComponent(kind)}&slug=${encodeURIComponent(slug || '')}`,
+    20000,
+    sessionId
+  );
+}
+
+/**
+ * 初始化项目模板目录
+ * @param {string|null} sessionId
+ */
+async function initProject(sessionId = null) {
+  return agentRequest('/api/project/init', {}, 'POST', 30000, sessionId);
+}
+
+/**
+ * 保存项目资产
+ * @param {{kind: string, id?: string, slug?: string, markdown: string}} payload
+ * @param {string|null} sessionId
+ */
+async function saveProjectAsset(payload, sessionId = null) {
+  return agentRequest('/api/project/asset', payload, 'POST', 30000, sessionId);
+}
+
+/**
+ * 删除项目资产
+ * @param {string} id
+ * @param {string|null} sessionId
+ */
+async function deleteProjectAsset(id, sessionId = null) {
+  return agentRequest(`/api/project/asset?id=${encodeURIComponent(id)}`, {}, 'DELETE', 30000, sessionId);
+}
+
+/**
+ * 启用 / 停用项目资产
+ * @param {string} id
+ * @param {boolean} enabled
+ * @param {string|null} sessionId
+ */
+async function toggleProjectAsset(id, enabled, sessionId = null) {
+  return agentRequest('/api/project/asset/toggle', { id, enabled }, 'POST', 30000, sessionId);
+}
+
+/**
+ * 清空代理端项目资产缓存（手动改文件后刷新）
+ * @param {string|null} sessionId
+ */
+async function reloadProjectAssets(sessionId = null) {
+  return agentRequest('/api/project/reload', {}, 'POST', 20000, sessionId);
+}
+
+/**
+ * 把全局技能复制为项目技能
+ * @param {string} name
+ * @param {string|null} sessionId
+ */
+async function copyGlobalSkillToProject(name, sessionId = null) {
+  return agentRequest('/api/project/skill/copy-from-global', { name }, 'POST', 30000, sessionId);
 }
 
 /**
@@ -1162,6 +1259,15 @@ export {
   getSkillResource,
   importSkillFromZip,
   importSkillFromUrl,
+  // 项目级资产（.ai-helper）
+  getProjectContext,
+  getProjectTemplate,
+  initProject,
+  saveProjectAsset,
+  deleteProjectAsset,
+  toggleProjectAsset,
+  reloadProjectAssets,
+  copyGlobalSkillToProject,
   // Agent 管理
   restartAgent,
   updateAgent,

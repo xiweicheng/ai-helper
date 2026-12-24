@@ -12,6 +12,9 @@ export let activeSessionId = null;   // 当前活跃会话 ID
 export let sessions = [];             // 所有会话列表缓存
 export let useTools = true;
 export let isolateChat = true;
+// 入队模式（消息粒度）：输入区当前选择的排队模式，true=插队、false=顺序执行。
+// 只影响“接下来入队的那条消息”，由输入区模式药丸切换；面板重载后回到默认的插队。
+export let queueDefaultInterject = true;
 // 目标模式（Goal）开关：会话级，随会话持久化。仅为意图表达，
 // 真正的目标对象与状态机在后台（goal-store / react-loop）
 export let goalMode = false;
@@ -25,6 +28,13 @@ export let currentTabId = null;
 export let selectedContextText = '';
 export let quotedContextText = '';
 export let customPrompts = [];
+// 项目级资产（.ai-helper）：跟随当前会话工作目录解析
+// projectContext 保存最近一次 /api/project/context 结果（含 prompt / counts / warnings）
+export let projectContext = null;
+// 项目预制指令（合并进 / 菜单展示）
+export let projectCommands = [];
+// 项目技能（合并进技能选择器展示）
+export let projectSkills = [];
 export let selectedPromptIndex = -1;
 export let selectedSkillIndex = -1;   // 技能选择器当前选中索引
 export let selectedSkills = [];       // 当前选中的技能列表（支持多选）[{ name, description, type }]
@@ -212,6 +222,8 @@ export default {
   set useTools(v) { useTools = v; },
   get isolateChat() { return isolateChat; },
   set isolateChat(v) { isolateChat = v; },
+  get queueDefaultInterject() { return queueDefaultInterject; },
+  set queueDefaultInterject(v) { queueDefaultInterject = v !== false; },
   get goalMode() { return goalMode; },
   set goalMode(v) { goalMode = v; },
   get goalSnapshot() { return goalSnapshot; },
@@ -228,6 +240,12 @@ export default {
   set quotedContextText(v) { quotedContextText = v; },
   get customPrompts() { return customPrompts; },
   set customPrompts(v) { customPrompts = v; },
+  get projectContext() { return projectContext; },
+  set projectContext(v) { projectContext = v; },
+  get projectCommands() { return projectCommands; },
+  set projectCommands(v) { projectCommands = v; },
+  get projectSkills() { return projectSkills; },
+  set projectSkills(v) { projectSkills = v; },
   get selectedPromptIndex() { return selectedPromptIndex; },
   set selectedPromptIndex(v) { selectedPromptIndex = v; },
   get selectedSkillIndex() { return selectedSkillIndex; },

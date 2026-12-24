@@ -48,8 +48,9 @@ async function loadAgent(agentId) {
  * @param {Object} agent 子代理定义
  * @param {string} task 任务描述
  * @param {string} workdir 主会话的有效工作目录（子代理继承主会话目录）
+ * @param {string|null} sessionId 主会话 ID（项目技能按它解析目录）
  */
-async function buildSubAgentPrompt(agent, task, workdir = '') {
+async function buildSubAgentPrompt(agent, task, workdir = '', sessionId = null) {
   let prompt = agent.systemPrompt || '';
   if (!prompt.trim()) {
     prompt = `You are an AI assistant. Please complete the following task.`;
@@ -60,7 +61,7 @@ async function buildSubAgentPrompt(agent, task, workdir = '') {
     let skillPrompts = '';
     if (agent.skillIds != null && Array.isArray(agent.skillIds) && agent.skillIds.length > 0) {
       // 只注入指定技能的 Prompts
-      const result = await AgentClient.getAgentSkillPromptsFiltered(agent.skillIds);
+      const result = await AgentClient.getAgentSkillPromptsFiltered(agent.skillIds, sessionId);
       skillPrompts = result.prompts || '';
     } else if (agent.skillIds == null) {
       // 未指定 skillIds，注入全部启用技能
@@ -154,7 +155,7 @@ export async function executeDispatchSubAgent(args, toolCallId, sessionId) {
   } catch (e) {
     logger.warn('[AgentDispatcher] resolve workdir failed:', e?.message || e);
   }
-  const systemPrompt = await buildSubAgentPrompt(agent, task, parentWorkdir);
+  const systemPrompt = await buildSubAgentPrompt(agent, task, parentWorkdir, sessionId);
   const messages = [{ role: 'system', content: systemPrompt }];
 
   // 4. 获取配置

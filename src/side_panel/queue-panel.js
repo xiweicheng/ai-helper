@@ -9,7 +9,8 @@ import { t } from '../shared/i18n.js';
 import { showToast, escapeHtml } from './utils.js';
 import * as store from './queue-store.js';
 import { QUEUE_STATUS } from './queue-store.js';
-import { enqueueFromInput, resumeQueue, hasContext, currentInputHasContext, restoreContextForItem, releaseAttachments, injectQueueItem } from './queue-runner.js';
+import { enqueueFromInput, resumeQueue, hasContext, currentInputHasContext, restoreContextForItem, releaseAttachments, injectQueueItem, mergeQueueItems } from './queue-runner.js';
+import { confirmModal } from './git-panel.js';
 
 /** DOM 引用 */
 let stripEl = null;
@@ -22,10 +23,18 @@ let recentBtnEl = null;
 let recentEl = null;
 let toggleBtnEl = null;
 let headEl = null;
+let mergeBtnEl = null;
+let selectAllBtnEl = null;
+let mergeConfirmBtnEl = null;
 
 /** 展开状态（用户手动控制，切换会话保持） */
 let expanded = false;
 let recentVisible = false;
+
+/** 多选合并态 */
+let selectMode = false;
+/** 多选态下已勾选的条目 id（只保留仍在排队的条目） */
+const selectedIds = new Set();
 
 /** 拖拽中的条目 id */
 let draggingId = null;
@@ -82,6 +91,17 @@ function contextBadge(item) {
   return `<span class="queue-chip-ctx" title="${escapeHtml(title)}">${escapeHtml(text)}</span>`;
 }
 
+/**
+ * 模式药丸：插队 / 顺序 的逐条开关。
+ * 只有仍在排队的条目可切换 —— 已进入派发/插入的条目属于调度器，改了也不会生效。
+ */
+function modePill(item) {
+  if (item.status !== QUEUE_STATUS.QUEUED) return '';
+  const interject = item.interject !== false;
+  return `<button class="queue-chip-mode${interject ? '' : ' seq'}" type="button" data-act="mode"
+    title="${escapeHtml(interject ? t('queue.modeInterjectTitle') : t('queue.modeSequentialTitle'))}">${escapeHtml(interject ? t('queue.modeInterject') : t('queue.modeSequential'))}</button>`;
+}
+
 function renderChip(item, index) {
   const ctxBadge = contextBadge(item);
   // 正在执行的那条：drainOnce 要 await 整个任务跑完才出队，
@@ -91,22 +111,36 @@ function renderChip(item, index) {
   const statusHtml = label
     ? `<span class="queue-chip-status${running ? ' running' : ''}${item.interrupted ? ' warning' : ''}"${running ? ` title="${escapeHtml(t('queue.statusRunningHint'))}"` : ''}>${escapeHtml(label)}</span>`
     : '';
-  const meta = statusHtml + ctxBadge;
-  // ⚡ 插话：只有任务真跑着才有意义。不置 disabled —— 置灰按钮点不动且不说原因，
-  // 用户只会以为坏了；用 muted 弱化，点了由后台给出权威结论（“当前没有正在执行的任务”）。
-  const canInject = state.isGenerating === true;
+  const mergedBadge = (item.mergedCount || 0) > 1
+    ? `<span class="queue-chip-merged" title="${escapeHtml(t('queue.mergedBadgeTitle', { count: item.mergedCount }))}">${escapeHtml(t('queue.mergedBadge', { count: item.mergedCount }))}</span>`
+    : '';
+  const meta = statusHtml + mergedBadge + ctxBadge;
+  const interject = item.interject !== false;
+  // ⚡ 插话：只有任务真跑着、且这条允许插队时才有意义。
+  // 顺序条目直接不渲染（而不是置灰）：它的语义就是“必须等上一轮跑完”，给入口只会误导。
+  const canInject = state.isGenerating === true && interject && item.status === QUEUE_STATUS.QUEUED;
+  const selectable = selectMode && item.status === QUEUE_STATUS.QUEUED;
+  const checked = selectable && selectedIds.has(item.id);
+  const leading = selectMode
+    ? `<span class="queue-chip-check${checked ? ' checked' : ''}" aria-hidden="true">${checked ? '✓' : ''}</span>`
+    : `<span class="queue-chip-index">${index + 1}</span>`;
+  const actionsHtml = selectMode
+    ? ''
+    : `<div class="queue-chip-actions">
+        ${modePill(item)}
+        ${interject ? `<button class="queue-chip-btn inject${canInject ? '' : ' muted'}" type="button" data-act="inject" title="${escapeHtml(canInject ? t('queue.inject') : t('queue.injectIdleHint'))}">⚡</button>` : ''}
+        <button class="queue-chip-btn" type="button" data-act="edit" title="${escapeHtml(t('queue.editBack'))}">✎</button>
+        <button class="queue-chip-btn danger" type="button" data-act="remove" title="${escapeHtml(t('queue.delete'))}">✕</button>
+      </div>`;
   return `
-    <div class="queue-chip" draggable="true" data-id="${escapeHtml(item.id)}" data-status="${escapeHtml(item.status)}">
-      <span class="queue-chip-index">${index + 1}</span>
+    <div class="queue-chip${selectMode ? ' select-mode' : ''}${checked ? ' selected' : ''}${selectMode && !selectable ? ' unselectable' : ''}"
+      draggable="${selectMode ? 'false' : 'true'}" data-id="${escapeHtml(item.id)}" data-status="${escapeHtml(item.status)}">
+      ${leading}
       <div class="queue-chip-main">
         <div class="queue-chip-text" title="${escapeHtml(item.text)}">${escapeHtml(item.text)}</div>
         ${meta ? `<div class="queue-chip-meta">${meta}</div>` : ''}
       </div>
-      <div class="queue-chip-actions">
-        <button class="queue-chip-btn inject${canInject ? '' : ' muted'}" type="button" data-act="inject" title="${escapeHtml(canInject ? t('queue.inject') : t('queue.injectIdleHint'))}">⚡</button>
-        <button class="queue-chip-btn" type="button" data-act="edit" title="${escapeHtml(t('queue.editBack'))}">✎</button>
-        <button class="queue-chip-btn danger" type="button" data-act="remove" title="${escapeHtml(t('queue.delete'))}">✕</button>
-      </div>
+      ${actionsHtml}
     </div>`;
 }
 
@@ -135,6 +169,7 @@ export function renderQueue(options = {}) {
   const sessionId = currentSessionId();
   if (!sessionId) {
     stripEl.style.display = 'none';
+    resetSelectMode();
     return;
   }
 
@@ -144,6 +179,17 @@ export function renderQueue(options = {}) {
   // 归档里“失败且未重试”的条目：这是失败任务唯一的手动重试入口，必须给提醒
   const failedCount = bucket.recent.filter((it) => it.status === QUEUE_STATUS.FAILED).length;
   const needsAttention = failedCount > 0;
+
+  // 多选态：选中集只保留“仍在排队”的条目 —— 某条刚好被调度走时实时剔除，
+  // 不让用户拿着一个已经跑起来的条目去合并（合并请求里还会再校验一次）。
+  if (selectMode) {
+    const queuedIds = new Set(items.filter((it) => it.status === QUEUE_STATUS.QUEUED).map((it) => it.id));
+    for (const id of Array.from(selectedIds)) {
+      if (!queuedIds.has(id)) selectedIds.delete(id);
+    }
+    if (items.length < 2) resetSelectMode();
+  }
+  const isExpanded = expanded || selectMode;
 
   // 显示条件（三选一）：有排队项 / 有失败待处理 / 用户主动打开了归档。
   // 不能“只要归档非空就显示”：任务全部成功时也会留下“队列已空”这一行，
@@ -157,8 +203,9 @@ export function renderQueue(options = {}) {
 
   stripEl.style.display = '';
   stripEl.classList.toggle('empty', !hasItems);
-  stripEl.classList.toggle('expanded', expanded && hasItems);
+  stripEl.classList.toggle('expanded', isExpanded && hasItems);
   stripEl.classList.toggle('paused', bucket.paused);
+  stripEl.classList.toggle('select-mode', selectMode);
 
   if (summaryEl) {
     if (hasItems) {
@@ -182,33 +229,53 @@ export function renderQueue(options = {}) {
       : t('queue.pausedHint');
   }
   if (resumeBtnEl) {
-    const showResume = bucket.paused && items.length > 0;
+    const showResume = bucket.paused && items.length > 0 && !selectMode;
     resumeBtnEl.style.display = showResume ? '' : 'none';
     resumeBtnEl.textContent = t('queue.resumeQueue');
   }
   if (stopSendBtnEl) {
     // 只有“任务真在跑 + 队列里真在等”时才有意义：
     // 不跑时这个按钮无事可做，队列空时牺牲当前进度毫无意义
-    const showStopSend = state.isGenerating === true && hasItems && !bucket.paused;
+    const showStopSend = state.isGenerating === true && hasItems && !bucket.paused && !selectMode;
     stopSendBtnEl.style.display = showStopSend ? '' : 'none';
   }
+  // 合并入口：≥2 条才出现；多选态下它变成“取消”，其余操作按钮让位给合并工具条
+  if (mergeBtnEl) {
+    mergeBtnEl.style.display = selectMode || (hasItems && items.length >= 2) ? '' : 'none';
+    mergeBtnEl.textContent = selectMode ? t('common.cancel') : t('queue.merge');
+    mergeBtnEl.title = selectMode ? t('queue.mergeCancelTitle') : t('queue.mergeTitle');
+  }
+  if (selectAllBtnEl) {
+    const allSelected = items.length > 0 && items.every(
+      (it) => it.status !== QUEUE_STATUS.QUEUED || selectedIds.has(it.id),
+    );
+    selectAllBtnEl.style.display = selectMode ? '' : 'none';
+    selectAllBtnEl.textContent = allSelected ? t('common.deselectAll') : t('common.selectAll');
+  }
+  if (mergeConfirmBtnEl) {
+    mergeConfirmBtnEl.style.display = selectMode ? '' : 'none';
+    mergeConfirmBtnEl.textContent = t('queue.mergeConfirm', { count: selectedIds.size });
+    // 不置灰：不足 2 条时点一下会明确告知原因，比一个点不动的按钮更好理解
+  }
   if (recentBtnEl) {
+    recentBtnEl.style.display = selectMode ? 'none' : '';
     recentBtnEl.classList.toggle('active', recentVisible);
     recentBtnEl.title = t('queue.recentTitle');
   }
   if (toggleBtnEl) {
-    toggleBtnEl.style.display = hasItems ? '' : 'none';
-    toggleBtnEl.setAttribute('aria-expanded', expanded ? 'true' : 'false');
-    toggleBtnEl.textContent = expanded ? '▲' : '▼';
+    toggleBtnEl.style.display = hasItems && !selectMode ? '' : 'none';
+    toggleBtnEl.setAttribute('aria-expanded', isExpanded ? 'true' : 'false');
+    toggleBtnEl.textContent = isExpanded ? '▲' : '▼';
   }
 
   if (listEl) {
-    listEl.style.display = expanded && hasItems ? '' : 'none';
+    listEl.style.display = isExpanded && hasItems ? '' : 'none';
     listEl.innerHTML = hasItems ? items.map((item, i) => renderChip(item, i)).join('') : '';
   }
   if (recentEl) {
-    recentEl.style.display = recentVisible ? '' : 'none';
-    recentEl.innerHTML = recentVisible ? renderRecent(bucket.recent) : '';
+    // 多选合并时归档让位：它不参与合并，留着只会挤压勾选区域
+    recentEl.style.display = recentVisible && !selectMode ? '' : 'none';
+    recentEl.innerHTML = recentVisible && !selectMode ? renderRecent(bucket.recent) : '';
   }
 
   if (options.flash) {
@@ -296,6 +363,63 @@ export function editQueueTail() {
   return true;
 }
 
+/** 退出多选态（不改队列数据） */
+function resetSelectMode() {
+  selectMode = false;
+  selectedIds.clear();
+}
+
+/** 勾选/取消勾选一条（只有仍在排队的条目可参与合并） */
+function toggleSelect(itemId) {
+  const sessionId = currentSessionId();
+  if (!sessionId || !itemId) return;
+  const item = store.findItem(sessionId, itemId);
+  if (!item || item.status !== QUEUE_STATUS.QUEUED) {
+    // 已进入执行/插入的条目不能合并：如实说明，而不是让勾选静默失败
+    showToast(t('queue.mergeSkipRunning'), 'info', 2500);
+    return;
+  }
+  if (selectedIds.has(itemId)) selectedIds.delete(itemId);
+  else selectedIds.add(itemId);
+  renderQueue();
+}
+
+/**
+ * 越过前面排队条目前的确认。
+ * 插队本身不改变队内顺序，但“越过”会让依赖关系提前生效；显式点 ⚡ 说明用户确实想提前，
+ * 所以只确认一次、不阻拦（确认按钮默认聚焦，回车即可）。
+ * @returns {Promise<boolean>}
+ */
+function confirmSkipQueue(count) {
+  return new Promise((resolve) => {
+    let done = false;
+    const finish = (value) => {
+      if (done) return;
+      done = true;
+      resolve(value);
+    };
+    confirmModal({
+      title: t('queue.injectSkipTitle'),
+      message: t('queue.injectSkipConfirm', { count }),
+      confirmText: t('queue.injectSkipConfirmOk'),
+      onConfirm: () => finish(true),
+      onCancel: () => finish(false),
+    });
+  });
+}
+
+/** ⚡ 插话入口：越序时先确认，再交给 runner 的两段式提交 */
+async function requestInject(itemId, sessionId) {
+  const items = store.getItems(sessionId);
+  const target = items.find((it) => it.id === itemId);
+  if (!target || target.status !== QUEUE_STATUS.QUEUED) return;
+  const ahead = items.filter(
+    (it) => it.status === QUEUE_STATUS.QUEUED && Number(it.order) < Number(target.order),
+  );
+  if (ahead.length > 0 && !(await confirmSkipQueue(ahead.length))) return;
+  await injectQueueItem(itemId, sessionId);
+}
+
 async function handleChipAction(act, itemId) {
   const sessionId = currentSessionId();
   if (!sessionId || !itemId) return;
@@ -310,8 +434,21 @@ async function handleChipAction(act, itemId) {
       break;
     case 'inject':
       // 两段式提交全在 runner 里：这里只管把意图传下去，toast 由它统一给
-      await injectQueueItem(itemId, sessionId);
+      await requestInject(itemId, sessionId);
       break;
+    case 'mode': {
+      // 逐条切换「插队 / 顺序」：顺序 = 必须等上一轮彻底结束（屏障）
+      const item = store.findItem(sessionId, itemId);
+      if (!item || item.status !== QUEUE_STATUS.QUEUED) break;
+      const nextInterject = item.interject === false;
+      await store.setInterject(sessionId, itemId, nextInterject);
+      showToast(
+        nextInterject ? t('queue.modeSwitchedInterject') : t('queue.modeSwitchedSequential'),
+        'info',
+        2500,
+      );
+      break;
+    }
     case 'remove':
       await store.removeItem(sessionId, itemId);
       await releaseAttachments(itemId);
@@ -361,6 +498,11 @@ function bindDragEvents() {
   if (!listEl) return;
 
   listEl.addEventListener('dragstart', (e) => {
+    // 多选态下拖拽会与“点选”抢同一手势，直接禁用
+    if (selectMode) {
+      e.preventDefault();
+      return;
+    }
     const chip = e.target.closest?.('.queue-chip');
     if (!chip) return;
     draggingId = chip.dataset.id;
@@ -404,12 +546,17 @@ function bindDragEvents() {
 }
 
 function bindEvents() {
-  // chip 内按钮（事件委托）
+  // chip 内按钮 + 多选态整条点击（事件委托）
   listEl?.addEventListener('click', (e) => {
-    const btn = e.target.closest?.('.queue-chip-btn');
-    if (!btn || btn.disabled) return;
-    const chip = btn.closest('.queue-chip');
+    const chip = e.target.closest?.('.queue-chip');
     if (!chip) return;
+    if (selectMode) {
+      // 多选态：点整条即勾选；动作按钮此时不渲染，不存在误触
+      toggleSelect(chip.dataset.id);
+      return;
+    }
+    const btn = e.target.closest?.('.queue-chip-btn, .queue-chip-mode');
+    if (!btn || btn.disabled) return;
     void handleChipAction(btn.dataset.act, chip.dataset.id);
   });
 
@@ -454,8 +601,62 @@ function bindEvents() {
   // 否则点 ▲▼ 会被切换两次，等于点了没反应。
   headEl?.addEventListener('click', (e) => {
     if (e.target.closest?.('button')) return;
+    // 多选态下折叠会把勾选面藏起来，直接忽略标题点击
+    if (selectMode) return;
     if (!store.getItems(currentSessionId() || '').length) return;
     expanded = !expanded;
+    renderQueue();
+  });
+
+  // 合并入口：进入/退出多选态
+  mergeBtnEl?.addEventListener('click', () => {
+    if (selectMode) {
+      resetSelectMode();
+      renderQueue();
+      return;
+    }
+    const items = store.getItems(currentSessionId() || '');
+    if (items.length < 2) return;
+    selectMode = true;
+    selectedIds.clear();
+    renderQueue();
+  });
+
+  selectAllBtnEl?.addEventListener('click', () => {
+    const queued = store.getItems(currentSessionId() || '')
+      .filter((it) => it.status === QUEUE_STATUS.QUEUED);
+    const allSelected = queued.length > 0 && queued.every((it) => selectedIds.has(it.id));
+    selectedIds.clear();
+    if (!allSelected) for (const it of queued) selectedIds.add(it.id);
+    renderQueue();
+  });
+
+  mergeConfirmBtnEl?.addEventListener('click', async () => {
+    const sessionId = currentSessionId();
+    if (!sessionId) return;
+    const ids = [...selectedIds];
+    if (ids.length < 2) {
+      showToast(t('queue.mergeNotEnough'), 'warning', 2500);
+      return;
+    }
+    // 竞态剔除与附件合并都在 runner 里；失败时队列一条都没动，重绘即可看到真实可选条数
+    const res = await mergeQueueItems({ sessionId, ids });
+    if (res.ok) {
+      resetSelectMode();
+      renderQueue();
+    } else {
+      renderQueue();
+    }
+  });
+
+  // Esc 退出多选（输入框里的 Esc 有自己的“清空输入”语义，不能抢）
+  document.addEventListener('keydown', (e) => {
+    if (!selectMode || e.key !== 'Escape') return;
+    const target = e.target;
+    const tag = target && target.tagName;
+    if (target?.id === 'userInput' || tag === 'INPUT' || tag === 'TEXTAREA') return;
+    e.preventDefault();
+    resetSelectMode();
     renderQueue();
   });
 
@@ -487,8 +688,9 @@ function bindEvents() {
     renderQueue({ flash: true });
   });
 
-  // 会话切换 → 整条重绘（只显示当前会话的队列）
+  // 会话切换 → 整条重绘（只显示当前会话的队列）；多选集合是会话内概念，必须一并清掉
   document.addEventListener('session-switched', () => {
+    resetSelectMode();
     renderQueue();
   });
 
@@ -526,6 +728,9 @@ export async function initQueuePanel() {
   recentBtnEl = document.getElementById('queueRecentBtn');
   recentEl = document.getElementById('queueRecent');
   toggleBtnEl = document.getElementById('queueToggleBtn');
+  mergeBtnEl = document.getElementById('queueMergeBtn');
+  selectAllBtnEl = document.getElementById('queueSelectAllBtn');
+  mergeConfirmBtnEl = document.getElementById('queueMergeConfirmBtn');
   headEl = stripEl.querySelector('.queue-strip-head');
 
   bindEvents();

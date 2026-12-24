@@ -8,7 +8,7 @@ import { compressQuotedContext, getMessageBudget } from '../shared/token-counter
 import { selectHistoryForSend, applyCompactionInjection } from '../shared/context-usage.js';
 import { runCompaction, computeCurrentUsage } from './context-indicator.js';
 import { runAutoCompactionBeforeSend } from './auto-compaction.js';
-import { shouldShowSkillsTab, switchDropdownTab, getEnabledSkills, getVisibleSkills, selectSkill, updateSkillSelection, shouldShowMcpTab, getMcpServices, selectMcpService, getSkillContextText, getMcpContextText, refreshSkillPickedState, refreshMcpPickedState, renderSkillIndicator, renderMcpIndicator } from './skill-selector.js';
+import { shouldShowSkillsTab, switchDropdownTab, getEnabledSkills, getVisibleSkills, getSkillScopeLabel, selectSkill, updateSkillSelection, shouldShowMcpTab, getMcpServices, selectMcpService, getSkillContextText, getMcpContextText, refreshSkillPickedState, refreshMcpPickedState, renderSkillIndicator, renderMcpIndicator } from './skill-selector.js';
 import { clearPageSelection } from './page-selector.js';
 import { refreshKnowledgePickedState, renderKnowledgeIndicator } from './agent-at-selector.js';
 import { replaceActiveTrigger } from './input-trigger.js';
@@ -39,6 +39,8 @@ registerTranslations('zh', {
     saveChanges: '保存修改',
     globalScope: '全局',
     projectScope: '项目',
+    globalPromptScope: '全局指令',
+    projectPromptScope: '项目指令',
     confirmDeletePrompt: '确定要删除指令 "/{code}" 吗？',
   },
 });
@@ -60,12 +62,37 @@ registerTranslations('en', {
     saveChanges: 'Save changes',
     globalScope: 'Global',
     projectScope: 'Project',
+    globalPromptScope: 'Global instruction',
+    projectPromptScope: 'Project instruction',
     confirmDeletePrompt: 'Are you sure you want to delete instruction "/{code}"?',
   },
 });
 
 // 指令图标 SVG（与指令管理按钮一致；加号菜单二级面板同款复用）
 export const PROMPT_ICON_SVG = '<svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="3" width="12" height="10" rx="2"/><path d="M5.5 6.5l2 2-2 2"/><path d="M9.5 11H12"/></svg>';
+
+/**
+ * 合并「项目预制指令 + 全局指令」：项目项排在前面，键全局唯一
+ * - 全局指令沿用 code 作为 key（保持既有调用方不变）
+ * - 项目命令用 `proj:<slug>` 作为 key，避免与全局同名 code 冲突
+ */
+function getAllPrompts() {
+  const projectPrompts = state.projectCommands || [];
+  const globals = (state.customPrompts || []).map(prompt => ({
+    ...prompt,
+    key: prompt.key || prompt.code,
+    scope: prompt.scope || 'global',
+  }));
+  return [...projectPrompts, ...globals];
+}
+
+/**
+ * 按 key（或旧 code）查找指令
+ * @param {string} key
+ */
+function findPromptByKey(key) {
+  return getAllPrompts().find(prompt => prompt.key === key || prompt.code === key) || null;
+}
 
 // ==================== 清除选中内容上下文（sendPromptByCode 依赖） ====================
 
@@ -279,8 +306,8 @@ export function hidePromptSelector() {
  */
 async function updateTabCounts(showSkills, showMcp) {
   try {
-    // 指令数量
-    const promptCount = state.customPrompts.length;
+    // 指令数量（含项目预制指令）
+    const promptCount = getAllPrompts().length;
     const promptsTab = document.querySelector('#promptDropdownTabs .prompt-tab[data-tab="prompts"]');
     if (promptsTab) {
       promptsTab.textContent = t('promptMgr.promptsTabCount', { count: promptCount });
@@ -342,10 +369,11 @@ export function updatePromptList(filterText = '') {
 export function renderPromptList(filterText = '') {
   const promptList = document.getElementById('promptList');
   const filterLower = filterText.toLowerCase();
-  const filteredPrompts = state.customPrompts.filter(prompt => {
+  const filteredPrompts = getAllPrompts().filter(prompt => {
     if (!filterText) return true;
-    return prompt.code.toLowerCase().includes(filterLower) ||
-           prompt.content.toLowerCase().includes(filterLower);
+    return (prompt.code || '').toLowerCase().includes(filterLower) ||
+           (prompt.content || '').toLowerCase().includes(filterLower) ||
+           (prompt.description || '').toLowerCase().includes(filterLower);
   });
 
   if (filteredPrompts.length === 0) {
@@ -358,14 +386,14 @@ export function renderPromptList(filterText = '') {
   state.selectedPromptIndex = 0;
 
   promptList.innerHTML = filteredPrompts.map((prompt, index) => `
-    <div class="prompt-item prompt-instruction ${index === state.selectedPromptIndex ? 'selected' : ''}" data-index="${index}" data-code="${prompt.code}">
+    <div class="prompt-item prompt-instruction ${index === state.selectedPromptIndex ? 'selected' : ''}" data-index="${index}" data-code="${escapeAttr(prompt.key)}">
       <span class="prompt-item-index">${index + 1}</span>
       <span class="prompt-item-icon">${PROMPT_ICON_SVG}</span>
       <span class="prompt-item-main">
-        <span class="prompt-item-code">${prompt.code}</span>
-        <span class="prompt-item-content">${prompt.content}</span>
+        <span class="prompt-item-code" title="${escapeAttr(prompt.code || '')}">${escapeHtml(prompt.code)}</span>
+        <span class="prompt-item-content" title="${escapeAttr(prompt.content || '')}">${escapeHtml(prompt.content)}</span>
       </span>
-      <span class="prompt-scope-badge">${t('promptMgr.globalScope')}</span>
+      <span class="prompt-scope-badge${prompt.scope === 'project' ? ' project-scope' : ''}">${prompt.scope === 'project' ? t('promptMgr.projectPromptScope') : t('promptMgr.globalPromptScope')}</span>
     </div>
   `).join('');
 
@@ -411,11 +439,12 @@ async function renderMergedList(filterText = '') {
 
   const filterLower = filterText.toLowerCase();
 
-  // 过滤指令
-  const filteredPrompts = state.customPrompts.filter(p => {
+  // 过滤指令（含项目预制指令）
+  const filteredPrompts = getAllPrompts().filter(p => {
     if (!filterText) return true;
-    return p.code.toLowerCase().includes(filterLower) ||
-           p.content.toLowerCase().includes(filterLower);
+    return (p.code || '').toLowerCase().includes(filterLower) ||
+           (p.content || '').toLowerCase().includes(filterLower) ||
+           (p.description || '').toLowerCase().includes(filterLower);
   });
 
   // 过滤技能
@@ -457,14 +486,14 @@ async function renderMergedList(filterText = '') {
 
   const promptHtml = filteredPrompts.map(p => {
     const html = `
-      <div class="prompt-item prompt-instruction ${mergedIndex === 0 ? 'selected' : ''}" data-index="${mergedIndex}" data-type="prompt" data-code="${p.code}">
+      <div class="prompt-item prompt-instruction ${mergedIndex === 0 ? 'selected' : ''}" data-index="${mergedIndex}" data-type="prompt" data-code="${escapeAttr(p.key)}">
         <span class="prompt-item-index">${mergedIndex + 1}</span>
         <span class="prompt-item-icon">${PROMPT_ICON_SVG}</span>
         <span class="prompt-item-main">
-          <span class="prompt-item-code">${p.code}</span>
-          <span class="prompt-item-content">${p.content}</span>
+          <span class="prompt-item-code" title="${escapeAttr(p.code || '')}">${escapeHtml(p.code)}</span>
+          <span class="prompt-item-content" title="${escapeAttr(p.content || '')}">${escapeHtml(p.content)}</span>
         </span>
-        <span class="prompt-scope-badge">${t('promptMgr.globalScope')}</span>
+        <span class="prompt-scope-badge${p.scope === 'project' ? ' project-scope' : ''}">${p.scope === 'project' ? t('promptMgr.projectPromptScope') : t('promptMgr.globalPromptScope')}</span>
       </div>`;
     mergedIndex++;
     return html;
@@ -476,10 +505,14 @@ async function renderMergedList(filterText = '') {
       ? `${s.name}\n${t('skillSelector.disabledTooltip')}`
       : s.name;
     const html = `
-      <div class="prompt-item merged-skill-item ${mergedIndex === 0 ? 'selected' : ''} ${isDisabled ? 'merged-skill-item-disabled' : ''}" data-index="${mergedIndex}" data-type="skill" data-skill-name="${escapeHtml(s.name)}" title="${escapeAttr(itemTitle)}">
+      <div class="prompt-item prompt-instruction merged-skill-item ${mergedIndex === 0 ? 'selected' : ''} ${isDisabled ? 'merged-skill-item-disabled' : ''}" data-index="${mergedIndex}" data-type="skill" data-skill-name="${escapeHtml(s.name)}" title="${escapeAttr(itemTitle)}">
         <span class="prompt-item-index">${mergedIndex + 1}</span>
-        <span class="prompt-item-content">🧩 ${escapeHtml(s.name)}${s.description ? ' - ' + escapeHtml(s.description) : ''}</span>
-        <span class="merged-item-badge badge-skill">${t('promptSelector.skills')}</span>
+        <span class="prompt-item-icon merged-skill-icon">🧩</span>
+        <span class="prompt-item-main">
+          <span class="prompt-item-code" title="${escapeAttr(s.name || '')}">${escapeHtml(s.name)}</span>
+          ${s.description ? `<span class="prompt-item-content" title="${escapeAttr(s.description)}">${escapeHtml(s.description)}</span>` : ''}
+        </span>
+        <span class="merged-item-badge badge-skill">${getSkillScopeLabel(s)}</span>
         ${isDisabled ? `<span class="merged-item-badge badge-disabled">${t('skillSelector.disabledBadge')}</span>` : ''}
       </div>`;
     mergedIndex++;
@@ -491,7 +524,7 @@ async function renderMergedList(filterText = '') {
     const html = `
       <div class="prompt-item merged-mcp-item ${mergedIndex === 0 ? 'selected' : ''} ${inactive ? 'merged-mcp-item-inactive' : ''}" data-index="${mergedIndex}" data-type="mcp" data-server-id="${escapeHtml(s.serverId)}" data-server-name="${escapeHtml(s.serverName)}">
         <span class="prompt-item-index">${mergedIndex + 1}</span>
-        <span class="prompt-item-content">🔌 ${escapeHtml(s.serverName)}</span>
+        <span class="prompt-item-content" title="${escapeAttr(s.serverName || '')}">🔌 ${escapeHtml(s.serverName)}</span>
         ${inactive ? `<span class="merged-item-badge badge-mcp-inactive">${t('skillSelector.mcpInactiveBadge')}</span>` : ''}
         <span class="merged-item-badge badge-mcp">MCP</span>
       </div>`;
@@ -556,7 +589,7 @@ export function updatePromptSelection(promptItems) {
  * @param {{skipTriggerStrip?: boolean}} [options] - skipTriggerStrip=true 时保留输入框全文（菜单面板场景，不按 / 截断）
  */
 export function insertPromptToInputByCode(code, { skipTriggerStrip = false } = {}) {
-  const prompt = state.customPrompts.find(p => p.code === code);
+  const prompt = findPromptByKey(code);
   if (!prompt) return;
 
   const userInput = document.getElementById('userInput');
@@ -601,7 +634,7 @@ export function insertPromptToInputByCode(code, { skipTriggerStrip = false } = {
  * 通过编码发送指令（直接发送消息）
  */
 export async function sendPromptByCode(code) {
-  const prompt = state.customPrompts.find(p => p.code === code);
+  const prompt = findPromptByKey(code);
   if (!prompt) return;
 
   // 防止重复点击

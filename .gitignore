@@ -54,3 +54,4 @@ tool-results/
 .docsite-src/
 # vitepress 在 repo 根误生成的依赖缓存（构建实际写入 .docsite-src/.vitepress）
 .vitepress/
+.ai-helper/

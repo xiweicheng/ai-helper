@@ -177,6 +177,21 @@ describe('selectSkill 多选 toggle 与 chips 指示器', () => {
   });
 });
 
+describe('技能来源标识', () => {
+  test('技能 Tab 按 source 显示项目技能与全局技能', async () => {
+    SKILLS[0].source = 'project';
+    try {
+      await selector.renderSkillList('');
+      const projectBadge = document.querySelector('#skillList .skill-list-item[data-skill-name="技能A"] .skill-list-item-badge');
+      const globalBadge = document.querySelector('#skillList .skill-list-item[data-skill-name="技能B"] .skill-list-item-badge');
+      expect(projectBadge.textContent).toBe('项目技能');
+      expect(globalBadge.textContent).toBe('全局技能');
+    } finally {
+      delete SKILLS[0].source;
+    }
+  });
+});
+
 describe('selectMcpService 多选 toggle 与 chips 指示器', () => {
   test('选中→chip 显示；再次选择同一服务→移除', () => {
     selector.selectMcpService('srv-x', '服务X', SERVICES);

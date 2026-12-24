@@ -11,6 +11,7 @@ import {
   readStreamEnabledFromStorage,
   applyStreamToBody,
   readChatSSE,
+  readAssistantText,
   callChatCompletion,
 } from '../../src/shared/chat-client.js';
 
@@ -161,6 +162,48 @@ describe('readChatSSE', () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+  // 回归：推理型模型可能只吐 reasoning_content 增量，只聚合 content 会得到空串，
+  // 上层（read_image/截图转述）据此误报 empty response
+  test('推理增量单独聚合到 message.reasoning_content，且不污染 content', async () => {
+    const resp = makeSseResponse([
+      'data: {"choices":[{"delta":{"reasoning_content":"先看图"}}]}\n\n',
+      'data: {"choices":[{"delta":{"reasoning_content":"再回答"},"finish_reason":"length"}]}\n\n',
+      'data: [DONE]\n\n',
+    ]);
+    const data = await readChatSSE(resp);
+    expect(data.choices[0].message.content).toBe('');
+    expect(data.choices[0].message.reasoning_content).toBe('先看图再回答');
+    expect(data.choices[0].finish_reason).toBe('length');
+  });
+});
+
+describe('readAssistantText', () => {
+  test('content 为字符串/message.content，reasoning 单独取', () => {
+    expect(readAssistantText({ choices: [{ message: { content: '正文' } }] })).toEqual({
+      content: '正文', reasoning: '', finishReason: null,
+    });
+    expect(readAssistantText({ choices: [{ message: { content: '', reasoning_content: '思考' }, finish_reason: 'length' }] })).toEqual({
+      content: '', reasoning: '思考', finishReason: 'length',
+    });
+  });
+
+  test('非流式 message.reasoning 别名同样被识别', () => {
+    expect(readAssistantText({ choices: [{ message: { content: '', reasoning: '思考' } }] })).toEqual({
+      content: '', reasoning: '思考', finishReason: null,
+    });
+    // reasoning_content 优先，空串时不遮蔽 reasoning
+    expect(readAssistantText({ choices: [{ message: { content: '', reasoning_content: '', reasoning: '备选' } }] }).reasoning).toBe('备选');
+  });
+
+  test('content 为分块数组时拼接文本；choice.text 兜底', () => {
+    expect(readAssistantText({ choices: [{ message: { content: [{ text: 'A' }, 'B'] } }] }).content).toBe('AB');
+    expect(readAssistantText({ choices: [{ text: '纯文本' }] }).content).toBe('纯文本');
+  });
+
+  test('空/异常响应安全返回空串', () => {
+    expect(readAssistantText(null)).toEqual({ content: '', reasoning: '', finishReason: null });
+    expect(readAssistantText({ choices: [] }).content).toBe('');
   });
 });
 

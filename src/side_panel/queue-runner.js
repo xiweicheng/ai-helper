@@ -282,10 +282,12 @@ export async function releaseAttachments(itemId) {
 /**
  * 把当前输入框内容转为排队项。
  * 空内容 / 队列已满 / 无会话时给出明确反馈，绝不静默丢内容。
- * @param {{autoDrain?: boolean}} [options] autoDrain=false 用于“只想暂存、不立即派发”的场景（如✎回填时安置草稿）
+ * @param {{autoDrain?: boolean, interject?: boolean}} [options]
+ *   autoDrain=false 用于“只想暂存、不立即派发”的场景（如✎回填时安置草稿）；
+ *   interject 默认取输入区当前模式（state.queueDefaultInterject），false = 顺序执行
  * @returns {Promise<{ok: boolean, item?: Object, error?: string}>}
  */
-export async function enqueueFromInput({ autoDrain = true } = {}) {
+export async function enqueueFromInput({ autoDrain = true, interject } = {}) {
   const userInput = document.getElementById('userInput');
   const rawText = (userInput?.value || '').trim();
   // 只有图片/文件/引用等上下文时同样可以入队：用默认提示词补位，
@@ -310,6 +312,9 @@ export async function enqueueFromInput({ autoDrain = true } = {}) {
 
   const snapshot = detachContextFromInput();
   const { light, heavy } = splitSnapshot(snapshot);
+  const interjectMode = interject === undefined
+    ? state.queueDefaultInterject !== false
+    : interject !== false;
   const result = await store.enqueue({
     sessionId,
     text,
@@ -317,6 +322,7 @@ export async function enqueueFromInput({ autoDrain = true } = {}) {
     hasContext: hasContext(light),
     attachmentSummary: light.attachmentSummary,
     source: 'manual',
+    interject: interjectMode,
   });
 
   if (!result.ok) {
@@ -360,6 +366,186 @@ export async function enqueueFromInput({ autoDrain = true } = {}) {
   }
 
   return result;
+}
+
+// ============================================================
+// 多选合并：把零碎消息并成一条
+// ============================================================
+
+/** 合并后正文软上限：超过就提示先精简，避免一条消息把上下文打爆 */
+export const MERGE_TEXT_LIMIT = 200 * 1000;
+
+/**
+ * 合并多条条目的上下文快照：同类集合取并集去重，文本顺序拼接。
+ * 页面引用只能带一个，保留第一个并如实返回冲突标记（不静默丢）。
+ * @param {Array<Object>} snapshots
+ * @returns {{snapshot: Object, pageConflict: boolean}}
+ */
+function mergeContextSnapshots(snapshots) {
+  const merged = {
+    quotedContextText: '',
+    selectedContextText: '',
+    selectedSkills: [],
+    selectedMcpServices: [],
+    knowledgeRefs: [],
+    selectedPage: null,
+    turnOverrides: null,
+  };
+  const quotes = [];
+  const selections = [];
+  const skillKeys = new Set();
+  const mcpKeys = new Set();
+  const knowledgeKeys = new Set();
+  let pageConflict = false;
+
+  for (const snap of snapshots) {
+    if (!snap) continue;
+    if (snap.quotedContextText && snap.quotedContextText.trim()) quotes.push(snap.quotedContextText.trim());
+    if (snap.selectedContextText && snap.selectedContextText.trim()) selections.push(snap.selectedContextText.trim());
+
+    for (const skill of snap.selectedSkills || []) {
+      const key = skill && (skill.name || skill.id);
+      if (!key || skillKeys.has(key)) continue;
+      skillKeys.add(key);
+      merged.selectedSkills.push(skill);
+    }
+    for (const svc of snap.selectedMcpServices || []) {
+      const key = svc && (svc.serverId || svc.serverName || svc.id);
+      if (!key || mcpKeys.has(key)) continue;
+      mcpKeys.add(key);
+      merged.selectedMcpServices.push(svc);
+    }
+    for (const ref of snap.knowledgeRefs || []) {
+      const key = ref && (ref.id || ref.name);
+      if (!key || knowledgeKeys.has(key)) continue;
+      knowledgeKeys.add(key);
+      merged.knowledgeRefs.push(ref);
+    }
+    if (snap.selectedPage) {
+      if (merged.selectedPage) pageConflict = true;
+      else merged.selectedPage = { ...snap.selectedPage };
+    }
+    if (!merged.turnOverrides
+      && snap.turnOverrides
+      && (snap.turnOverrides.agent || snap.turnOverrides.model)) {
+      merged.turnOverrides = { ...snap.turnOverrides };
+    }
+  }
+
+  merged.quotedContextText = quotes.join('\n\n');
+  merged.selectedContextText = selections.join('\n\n');
+  return { snapshot: merged, pageConflict };
+}
+
+/**
+ * 把多条排队消息合并成一条（零碎想法整理）。
+ *
+ * 竞态：调用前与调用中用户可能刚好让某条被调度走（生成结束后自动接力）。
+ * 那些条目已经属于调度器，必须从合并范围里剔除并如实告知，绝不“合并一条正在跑的消息”。
+ * 剔除后不足 2 条即中止，队列里一条都不动。
+ *
+ * @param {{sessionId?: string, ids: string[]}} options
+ * @returns {Promise<{ok: boolean, item?: Object, skipped?: string[], error?: string}>}
+ */
+export async function mergeQueueItems({ sessionId, ids } = {}) {
+  const sid = sessionId || state.activeSessionId;
+  const wanted = Array.isArray(ids) ? ids.filter(Boolean) : [];
+  if (!sid) return { ok: false, error: 'missing_session' };
+
+  const ordered = store.getItems(sid).filter(
+    (item) => wanted.includes(item.id) && item.status === QUEUE_STATUS.QUEUED,
+  );
+  const mergeableIds = new Set(ordered.map((item) => item.id));
+  const skipped = wanted.filter((id) => !mergeableIds.has(id));
+
+  if (ordered.length < 2) {
+    showToast(t('queue.mergeNotEnough'), 'warning', 3000);
+    return { ok: false, error: 'not_enough', skipped };
+  }
+
+  const text = ordered.map((item) => item.text).join('\n\n');
+  if (text.length > MERGE_TEXT_LIMIT) {
+    showToast(t('queue.mergeTooLong', { limit: MERGE_TEXT_LIMIT }), 'warning', 4000);
+    return { ok: false, error: 'too_long' };
+  }
+
+  // 附件按序并集：先读后写，读不到就当没有（与原条目的“附件可能已释放”语义一致）。
+  // 读盘期间条目仍可能被调度走，所以这里只做缓存，最终并集按 store 回传的 mergedFrom 取。
+  const loaded = await Promise.all(ordered.map((item) => attachmentStore.loadAttachments(item.id)));
+  const heavyById = new Map(ordered.map((item, i) => [item.id, loaded[i]]));
+  const collectHeavy = (ids) => {
+    const images = [];
+    const files = [];
+    for (const id of ids) {
+      const heavy = heavyById.get(id);
+      if (!heavy) continue;
+      images.push(...(heavy.images || []));
+      files.push(...(heavy.files || []));
+    }
+    return { images, files };
+  };
+
+  let pageConflict = false;
+  // 传函数：正文与上下文必须在 store 过滤出“最终可合并的条目”之后再生成，
+  // 否则一条刚好被派发走的条目会把内容重复并进合并结果
+  const res = await store.mergeItems(sid, ordered.map((item) => item.id), (selected) => {
+    const mergedText = selected.map((item) => item.text).join('\n\n');
+    const merged = mergeContextSnapshots(selected.map((item) => item.contextSnapshot || {}));
+    const heavy = collectHeavy(selected.map((item) => item.id));
+    const attachmentSummary = attachmentStore.summarizeAttachments({
+      attachedImages: heavy.images,
+      attachedFiles: heavy.files,
+    });
+    pageConflict = merged.pageConflict;
+    const contextSnapshot = { ...merged.snapshot, attachmentSummary };
+    return {
+      text: mergedText,
+      contextSnapshot,
+      attachmentSummary,
+      hasContext: hasContext(contextSnapshot),
+    };
+  });
+  if (!res.ok) {
+    if (res.error === 'not_enough') showToast(t('queue.mergeNotEnough'), 'warning', 3000);
+    else showToast(t('queue.enqueueFailed'), 'error');
+    return { ok: false, error: res.error, skipped: (res.skipped || skipped) };
+  }
+
+  // 合并条目复用锚点 id：并集先写入，再删掉其余条目的附件记录（顺序反了会丢图）
+  const mergedIds = Array.isArray(res.item.mergedFrom) && res.item.mergedFrom.length
+    ? res.item.mergedFrom
+    : ordered.map((item) => item.id);
+  const mergedHeavy = collectHeavy(mergedIds);
+  let attachmentsVolatile = false;
+  if (mergedHeavy.images.length || mergedHeavy.files.length) {
+    const saved = await attachmentStore.saveAttachments(res.item.id, sid, mergedHeavy);
+    if (!saved.ok) {
+      volatileContext.set(res.item.id, mergedHeavy);
+      attachmentsVolatile = true;
+    }
+  }
+  await Promise.all(
+    mergedIds
+      .filter((id) => id !== res.item.id)
+      .map((id) => attachmentStore.deleteAttachments(id)),
+  );
+
+  // 同一次操作只发一条提示，避免多条 toast 互相盖住。
+  // skipped 以“调用前自己筛掉的”为准：store 只看到传进去的那批 id，不知道更早被剔除的条目
+  const finalSkipped = [...new Set([...skipped, ...(res.skipped || [])])];
+  const mergedCount = res.item.mergedCount || ordered.length;
+  const skippedCount = finalSkipped.length;
+  if (skippedCount > 0) {
+    showToast(t('queue.mergedSkipped', { count: mergedCount, skipped: skippedCount }), 'warning', 5000);
+  } else if (pageConflict) {
+    showToast(t('queue.mergedPageKept', { count: mergedCount }), 'warning', 5000);
+  } else if (attachmentsVolatile) {
+    showToast(t('queue.attachmentsVolatile'), 'warning', 5000);
+  } else {
+    showToast(t('queue.merged', { count: mergedCount }), 'success', 2500);
+  }
+
+  return { ok: true, item: res.item, skipped: finalSkipped };
 }
 
 // ============================================================
@@ -678,6 +864,13 @@ export async function injectQueueItem(itemId, sessionId, options = {}) {
   if (!item) return { ok: false, error: 'not_found' };
   if (item.status !== QUEUE_STATUS.QUEUED) return { ok: false, error: 'not_queued' };
 
+  // 顺序执行：这条必须等上一轮彻底结束，任何路径都不许把它并进正在运行的任务。
+  // 守卫放在这里而不是只靠 UI 隐藏按钮 —— 键盘/陈旧 DOM/自动触发都可能绕过 UI。
+  if (item.interject === false) {
+    if (!auto) showToast(t('queue.injectSequential'), 'warning', 4000);
+    return { ok: false, error: 'sequential' };
+  }
+
   // 插进上下文的是**一条文本消息**，图片/文件没有落脚点。
   // 不挡就会变成“看起来插进去了，实际图没带上”——静默丢内容，比直接拒绝恶劣得多。
   if (hasBlockingAttachments(item)) {
@@ -849,8 +1042,9 @@ function handleAutoCarryOnExecutionUpdate(message) {
   const iteration = peakIteration(message.executionLog);
   if (!iteration) return;
 
-  // 只带队首：顺序就是优先级。带附件的插不进去，静默跳过让它按队列顺序执行
-  const head = store.peekNext(sid);
+  // 只带队首：顺序就是优先级。带附件的插不进去，静默跳过让它按队列顺序执行。
+  // peekInjectCandidate 额外要求队首标记为插队 —— 顺序条目是屏障，它后面的一律不越过。
+  const head = store.peekInjectCandidate(sid);
   const candidate = head && !hasBlockingAttachments(head) ? head : null;
 
   const cfg = state.chatConfig || {};

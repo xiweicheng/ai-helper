@@ -11,7 +11,8 @@
 import logger from '../shared/logger.js';
 
 const STORAGE_KEY = 'promptQueues';
-const SCHEMA_VERSION = 1;
+// v2：条目新增 interject（插队/顺序）与 mergedFrom/mergedCount（多选合并来源）
+const SCHEMA_VERSION = 2;
 
 export const MAX_ITEMS_PER_SESSION = 20;
 export const MAX_RECENT = 30;
@@ -232,6 +233,11 @@ function normalizeLoaded(raw, { recoverInterrupted = true } = {}) {
     let interrupted = false;
     for (const item of items) {
       if (!item || typeof item !== 'object') continue;
+      // v1 存量条目没有模式字段：回填为「插队」，与升级前“可被自动顺带”的行为一致，
+      // 绝不因为升级把用户原本能并入的条目变成必须等待。
+      if (typeof item.interject !== 'boolean') item.interject = true;
+      if (!Array.isArray(item.mergedFrom)) item.mergedFrom = [];
+      if (!Number.isFinite(Number(item.mergedCount))) item.mergedCount = 0;
       if (recoverInterrupted && (item.status === QUEUE_STATUS.DISPATCHING || item.status === QUEUE_STATUS.INJECTING)) {
         item.status = QUEUE_STATUS.QUEUED;
         item.interrupted = true;
@@ -368,6 +374,30 @@ export function peekNext(sessionId) {
 }
 
 /**
+ * 「可以被并入正在运行任务」的候选条目。
+ * 只有**队首**且标记为插队时才返回；队首一旦是顺序执行，它后面的插队条目也不能越过它
+ * （否则「B 必须等 A 完成」的依赖会被后面那条插队消息当场破坏）。
+ * @returns {Object|null}
+ */
+export function peekInjectCandidate(sessionId) {
+  const head = peekNext(sessionId);
+  return head && head.interject !== false ? head : null;
+}
+
+/**
+ * 标记是否允许并入正在运行的任务。
+ * 状态转换级操作（立即落盘），不做去抖：开关刚点完就被面板重载打断也不能回退。
+ */
+export async function setInterject(sessionId, itemId, interject) {
+  const item = findItem(sessionId, itemId);
+  if (!item) return false;
+  item.interject = interject !== false;
+  item.updatedAt = Date.now();
+  await persistNow('mode');
+  return true;
+}
+
+/**
  * 「↑ 编辑队尾」的目标：队列里最后一条**仍在排队**的条目。
  * 跳过 dispatching / injecting —— 它们已经在后台手里，取回等于让同一条被执行两次。
  */
@@ -406,9 +436,19 @@ export function isPaused(sessionId) {
 
 /**
  * 入队。队列满时拒绝并返回 queue_full（防止误贴长文把上下文打爆）。
+ * @param {{interject?: boolean}} [options] interject=false 表示「顺序执行」：
+ *   该条永远不能并入正在运行的任务，并且会挡住它后面的条目一起插队（屏障）。
  * @returns {Promise<{ok: boolean, item?: Object, error?: string, position?: number}>}
  */
-export async function enqueue({ sessionId, text, contextSnapshot = null, hasContext = false, attachmentSummary = null, source = 'manual' }) {
+export async function enqueue({
+  sessionId,
+  text,
+  contextSnapshot = null,
+  hasContext = false,
+  attachmentSummary = null,
+  source = 'manual',
+  interject = true,
+}) {
   if (!sessionId) return { ok: false, error: 'missing_session' };
   const content = String(text || '').trim();
   if (!content) return { ok: false, error: 'empty' };
@@ -430,6 +470,10 @@ export async function enqueue({ sessionId, text, contextSnapshot = null, hasCont
     contextSnapshot: contextSnapshot || null,
     attachmentSummary: attachmentSummary || null,
     hasContext: hasContext === true,
+    // 插队（默认）/ 顺序：只决定“能不能并入正在运行的任务”，不改变队内先后顺序
+    interject: interject !== false,
+    mergedFrom: [],
+    mergedCount: 0,
     status: QUEUE_STATUS.QUEUED,
     order: nextOrder(bucket.items),
     createdAt: Date.now(),
@@ -510,6 +554,81 @@ export async function reorder(sessionId, orderedIds) {
   renumber(bucket.items);
   await persistNow('reorder');
   return true;
+}
+
+/**
+ * 多选合并：把若干条仍在排队的条目并成一条（单次落盘的事务）。
+ *
+ * 三条硬约束：
+ * 1. 只合并 status=queued 的条目。已进入派发/插入的条目属于调度器，合并它会与调度结果打架
+ *    —— 竞态下这些条目原样返回在 skipped 里，由调用方如实告知用户。
+ * 2. 合并条目**复用锚点（order 最小那条）的 id 与位置**：附件记录按 id 存，换 id 意味着
+ *    重写全部 blob，白担一次丢失风险；复用后锚点原有附件继续有效。
+ * 3. 模式取“更严格”：任一选中条目是顺序，合并结果就是顺序 —— 否则「必须等上一轮完成」
+ *    的那条会被同批的插队条目带进运行中的任务。
+ *
+ * payload 允许传函数：调用方常常要先异步取附件，而真正参与合并的条目要在**过滤之后**才确定。
+ * 传函数时 store 用最终选中的条目集调用它，保证正文/上下文与真实合并范围一致，
+ * 不会把一条刚好被派发走的条目内容重复并进来。
+ *
+ * @param {string} sessionId
+ * @param {string[]} itemIds 用户选中的条目 id（顺序无关，内部按 order 重排）
+ * @param {Object|((selected: Object[]) => Object)} payload
+ *   {text, contextSnapshot?, attachmentSummary?, hasContext?}
+ * @returns {Promise<{ok: boolean, item?: Object, skipped?: string[], error?: string}>}
+ */
+export async function mergeItems(sessionId, itemIds, payload = {}) {
+  const wanted = Array.isArray(itemIds) ? itemIds.filter(Boolean) : [];
+  if (!sessionId) return { ok: false, error: 'missing_session' };
+  if (wanted.length < 2) return { ok: false, error: 'not_enough', skipped: wanted };
+
+  await init();
+  if (degraded) return { ok: false, error: 'storage_unavailable' };
+  const bucket = memory.sessions[sessionId];
+  if (!bucket) return { ok: false, error: 'missing_session' };
+
+  const wantedSet = new Set(wanted);
+  const selected = sortByOrder(bucket.items).filter(
+    (item) => wantedSet.has(item.id) && item.status === QUEUE_STATUS.QUEUED,
+  );
+  const selectedSet = new Set(selected.map((item) => item.id));
+  const skipped = wanted.filter((id) => !selectedSet.has(id));
+  if (selected.length < 2) return { ok: false, error: 'not_enough', skipped };
+
+  const resolved = typeof payload === 'function' ? payload(selected) : payload;
+  const text = String((resolved && resolved.text) || '').trim();
+  if (!text) return { ok: false, error: 'empty' };
+
+  const anchor = selected[0];
+  const removedIds = new Set(selected.slice(1).map((item) => item.id));
+  const merged = {
+    ...anchor,
+    text,
+    contextSnapshot: resolved.contextSnapshot || null,
+    attachmentSummary: resolved.attachmentSummary || null,
+    hasContext: resolved.hasContext === true,
+    interject: selected.every((item) => item.interject !== false),
+    mergedFrom: selected.map((item) => item.id),
+    mergedCount: selected.length,
+    createdAt: Math.min(...selected.map((item) => Number(item.createdAt) || Date.now())),
+    updatedAt: Date.now(),
+    status: QUEUE_STATUS.QUEUED,
+    attempts: 0,
+    lastError: null,
+    interrupted: false,
+    leaseOwner: null,
+    leaseUntil: 0,
+    injectDeadlineAt: 0,
+  };
+
+  // 一次写盘：不存在“旧的删了、新的还没写”的中间态
+  bucket.items = bucket.items.filter((item) => !removedIds.has(item.id));
+  const anchorIdx = bucket.items.findIndex((item) => item.id === merged.id);
+  if (anchorIdx >= 0) bucket.items[anchorIdx] = merged;
+  else bucket.items.push(merged);
+  renumber(bucket.items);
+  await persistNow('merge');
+  return { ok: true, item: merged, skipped };
 }
 
 // ============================================================

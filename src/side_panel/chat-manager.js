@@ -636,9 +636,9 @@ export function saveChatHistory() {
   }
 }
 
-export async function saveChatHistoryAsync() {
+export async function saveChatHistoryAsync(options) {
   try {
-    await saveCurrentSession();
+    await saveCurrentSession(options);
   } catch (e) {
     logger.error('[SidePanel] save conversationhistory exception:', e);
   }
@@ -3909,7 +3909,7 @@ export async function deleteMessage(messageElement, skipConfirm = false) {
     `;
   }
 
-  await saveChatHistoryAsync();
+  await saveChatHistoryAsync({ replaceHistory: true });
 
   // 防止 saveChatHistoryAsync 静默失败导致 IndexedDB 中残留已删除消息
   // 直接通过 IndexedDB 单独清理，确保搜索时不会出现已删除的消息

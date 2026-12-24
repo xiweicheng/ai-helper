@@ -84,6 +84,8 @@ import {
 import { saveMarkdownSkill, importMarkdownSkillFromZip, importMarkdownSkillFromUrl, setSkillLoaderLang } from './skill/loader.js';
 import { setSkillExecutorLang } from './skill/executor.js';
 import { exportMarkdownSkillToZip, setMarkdownLoaderLang } from './skill/markdown-loader.js';
+import { handleProjectRequest, isProjectApiPath } from './project/routes.js';
+import { setProjectLang, getProjectSkillPrompt } from './project/context.js';
 import { setMcpClientLang } from './mcp/client.js';
 import { getRequestI18n, t, parseAcceptLanguage } from './i18n.js';
 import { pickDirectoryNative, cancelPickDirectory } from './directory-picker.js';
@@ -770,6 +772,7 @@ export function startServer() {
     setSkillExecutorLang(lang);
     setSkillLoaderLang(lang);
     setMarkdownLoaderLang(lang);
+    setProjectLang(lang);
     setMcpClientLang(lang);
 
     // CORS 预检（仅放行 Chrome 扩展来源）
@@ -884,6 +887,17 @@ export function startServer() {
     // 会话级工作目录：本次请求的有效目录（会话绑定 > 全局默认）。
     // 认证后才解析：配对 token 是唯一信任边界，未配对请求不应触及会话状态。
     const scope = resolveRequestScope(req);
+
+    // ---------- 项目级资产（.ai-helper，仅 GET） ----------
+    // 写接口在下方统一 body 解析后分发；这里先处理只读接口，避免 GET 落进 body 分支
+    if (req.method === 'GET' && isProjectApiPath(pathname)) {
+      const projectResult = await handleProjectRequest({
+        method: 'GET', pathname, url, body: null, scope, t, lang,
+      });
+      if (projectResult) {
+        return jsonResponse(res, projectResult.status, projectResult.data);
+      }
+    }
 
     // 心跳接口（需认证）：仅刷新 lastAuthTime 维持"插件在线"状态，不返回敏感信息
     if (req.method === 'GET' && pathname === '/api/heartbeat') {
@@ -1113,6 +1127,8 @@ export function startServer() {
         sessionId: scope.sessionId,
         sessionWorkdir: scope.registered,
         sessionWorkdirSupported: true,
+        // 项目级资产（.ai-helper）能力位：旧版扩展据此隐藏入口
+        projectAssetsSupported: true,
         allowedPaths: config.allowedPaths,
         commandTimeout: config.commandTimeout,
         fileMaxSize: config.fileMaxSize,       // 读取大小限制（/api/fs/read、/api/fs/download）
@@ -1268,6 +1284,22 @@ export function startServer() {
       try { body = await parseBody(req); }
       catch (err) { return jsonResponse(res, 400, { success: false, error: err.message }); }
       requestBody = body;
+
+      // ---------- 项目级资产（.ai-helper，写接口） ----------
+      if (isProjectApiPath(pathname)) {
+        const projectResult = await handleProjectRequest({
+          method: req.method, pathname, url, body, scope, t, lang,
+        });
+        if (projectResult) {
+          logSystem('project_asset', {
+            method: req.method,
+            path: pathname,
+            sessionId: scope.sessionId,
+            success: projectResult.data?.success === true,
+          });
+          return jsonResponse(res, projectResult.status, projectResult.data);
+        }
+      }
 
       // === 工作目录切换（需认证） ===
       if (pathname === '/api/config/workdir' && req.method === 'POST') {
@@ -3600,6 +3632,9 @@ export function startServer() {
     if (req.method === 'GET' && pathname === '/api/skill/agent-prompt') {
       const skillName = url.searchParams.get('name');
       if (!skillName) return jsonResponse(res, 400, { success: false, error: t('error.missingName') });
+      // 项目技能优先：同一份 .ai-helper/skills 跟随会话工作目录，同名时覆盖全局技能
+      const projectSkill = getProjectSkillPrompt(scope.workdir, skillName);
+      if (projectSkill) return jsonResponse(res, 200, projectSkill);
       const result = getAgentSkillPrompt(skillName);
       return jsonResponse(res, result.success ? 200 : 404, result);
     }

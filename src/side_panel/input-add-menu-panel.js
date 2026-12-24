@@ -217,7 +217,12 @@ export function closeCategoryPanel() {
 
 function fetchCategoryData(category) {
   switch (category) {
-    case 'prompts': return Promise.resolve(state.customPrompts || []);
+    case 'prompts': {
+      // 项目预制指令排在全局指令之前；key 与 prompt-manager 的查找键保持一致
+      const projectPrompts = state.projectCommands || [];
+      const globalPrompts = (state.customPrompts || []).map(p => ({ ...p, key: p.key || p.code }));
+      return Promise.resolve([...projectPrompts, ...globalPrompts]);
+    }
     case 'skills': return getVisibleSkills(true);
     case 'mcp': return getMcpServices();
     case 'pages': return getOpenTabs();
@@ -325,7 +330,7 @@ function renderList() {
 function renderItem(item) {
   switch (activeCategory) {
     case 'prompts':
-      return `<div class="prompt-item input-add-panel-item input-add-panel-item-two-line" data-code="${escapeHtml(item.code)}" title="${escapeAttr(item.content || '')}">
+      return `<div class="prompt-item input-add-panel-item input-add-panel-item-two-line" data-code="${escapeHtml(item.key || item.code)}" title="${escapeAttr(item.content || '')}">
         <span class="input-add-panel-item-title"><span class="input-add-panel-item-inline-icon">${PROMPT_ICON_SVG}</span>/${escapeHtml(item.code)}</span>
         <span class="input-add-panel-item-sub">${escapeHtml(item.content || '')}</span>
       </div>`;

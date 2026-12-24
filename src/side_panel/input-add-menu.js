@@ -57,6 +57,11 @@ async function refreshSelectorVisibility() {
   const checks = [
     { id: 'addMenuSkillBtn', available: () => shouldShowSkillsTab() },
     { id: 'addMenuMcpBtn', available: () => shouldShowMcpTab() },
+    // 项目资产入口跟随「项目」chip 的可见性（依赖代理连接与工作目录解析结果）
+    { id: 'addMenuProjectBtn', available: async () => {
+      const tag = document.getElementById('projectTag');
+      return !!tag && tag.style.display !== 'none';
+    } },
     { id: 'addMenuKnowledgeBtn', available: async () => (await fetchKnowledgeCollections()).ok },
     { id: 'addMenuProxyBtn', available: async () => (await getPairedAgents()).length > 0 },
     { id: 'addMenuWorkspaceBtn', available: async () => !!(await getWorkspaceRoot()) },

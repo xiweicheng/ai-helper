@@ -309,21 +309,30 @@ async function resolveHostSession(task) {
   return { session: s, created: true };
 }
 
-async function buildSystemPrompt(agent, skillIds, workdir = '') {
+async function buildSystemPrompt(agent, skillIds, workdir = '', sessionId = null) {
   const currentTime = new Date().toLocaleString('zh-CN');
   let prompt = agent?.systemPrompt || '';
   if (skillIds && skillIds.length > 0) {
     try {
-      const r = await AgentClient.getAgentSkillPromptsFiltered(skillIds);
+      const r = await AgentClient.getAgentSkillPromptsFiltered(skillIds, sessionId);
       if (r?.success && r.prompts) prompt += '\n\n' + r.prompts;
     } catch { /* 忽略技能加载失败 */ }
+  }
+  // 项目级配置（.ai-helper）：按宿主会话目录取项目指令 / 常驻规则 / 规则与技能索引，
+  // 与面板会话保持一致，否则定时任务在项目里执行时读不到项目约定
+  let projectPrompt = '';
+  if (sessionId) {
+    try {
+      const r = await AgentClient.getProjectContext(sessionId);
+      if (r?.success) projectPrompt = r.prompt || '';
+    } catch { /* 忽略项目配置加载失败 */ }
   }
   // 工作目录必须按定时任务的目标会话注入（不读全局单例），否则模型会猜错路径
   const workdirLine = workdir ? `\n\n当前工作目录: ${workdir}\n（相对路径均基于该目录；需明确路径时请直接拼出绝对路径。）` : '';
   return `你是用户的 AI 助手，正在执行一个预先设定的定时任务。请严格按照任务指令完成并直接返回结果。
 当前时间: ${currentTime}${workdirLine}
 
-${prompt}`.trim();
+${prompt}${projectPrompt ? '\n\n' + projectPrompt : ''}`.trim();
 }
 
 function waitForTabComplete(tabId, timeoutMs = 15000) {
@@ -543,7 +552,7 @@ export async function runTask(taskId, force = false) {
     } catch (e) {
       logger.warn('[Scheduler] resolve workdir failed:', e?.message || e);
     }
-    const systemPrompt = await buildSystemPrompt(agent, agentSkillIds, scheduledWorkdir);
+    const systemPrompt = await buildSystemPrompt(agent, agentSkillIds, scheduledWorkdir, hostSession.id);
     const messages = [
       { role: 'system', content: systemPrompt },
       { role: 'user', content: buildUserContent(task, pageContext) },

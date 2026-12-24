@@ -73,20 +73,20 @@ describe('水合标记与统一入口', () => {
 });
 
 describe('保存闸门：没水合过就不许写目录字段', () => {
-  const saveBody = bodyOf(store, 'export async function saveCurrentSession()');
+  const saveBody = bodyOf(store, 'export async function saveCurrentSession(');
 
   test('workdir 回写被 owner 闸门包住', () => {
-    expect(saveBody).toContain('if (state.sessionWorkdirOwner === state.activeSessionId) {');
-    const gateAt = saveBody.indexOf('state.sessionWorkdirOwner === state.activeSessionId');
+    expect(saveBody).toContain('if (sessionSnapshot.workdirOwner === sessionId) {');
+    const gateAt = saveBody.indexOf('sessionSnapshot.workdirOwner === sessionId');
     const writeAt = saveBody.indexOf('currentSession.workdir =');
     expect(gateAt).toBeGreaterThan(-1);
     expect(writeAt).toBeGreaterThan(gateAt);
   });
 
   test('闸门内同时写 workdir 与 workdirAgentId', () => {
-    const gateAt = saveBody.indexOf('state.sessionWorkdirOwner === state.activeSessionId');
+    const gateAt = saveBody.indexOf('sessionSnapshot.workdirOwner === sessionId');
     const tail = saveBody.slice(gateAt);
-    expect(tail).toContain('currentSession.workdir = state.sessionWorkdir');
+    expect(tail).toContain('currentSession.workdir = sessionSnapshot.workdir');
     expect(tail).toContain('currentSession.workdirAgentId =');
   });
 });

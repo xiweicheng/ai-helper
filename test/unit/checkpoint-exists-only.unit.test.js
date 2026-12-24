@@ -94,7 +94,7 @@ describe('保存会话时不再无条件复制整段历史', () => {
 
   test('序列化发生在变化判定之后，且只在有变化时执行', () => {
     const changedIdx = fn.indexOf('historyChanged');
-    const serializeIdx = fn.indexOf('serializeMessageHistory(state.messageHistory)');
+    const serializeIdx = fn.indexOf('serializeMessageHistory(mergedHistory)');
     expect(changedIdx).toBeGreaterThan(-1);
     expect(serializeIdx).toBeGreaterThan(changedIdx);
     // 序列化必须被 if (historyChanged) 收口，不能回到无条件调用

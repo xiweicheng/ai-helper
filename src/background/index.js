@@ -1102,6 +1102,14 @@ chrome.commands?.onCommand?.addListener((command) => {
 // | GET_MCP_TOOLS                 | side_panel  | 获取 MCP 工具（30s 缓存）    | 是   |
 // | GET_AGENT_SKILL_PROMPTS       | side_panel  | 获取 Skill Prompt（60s 缓存）| 是   |
 // | GET_SKILL_LIST                | side_panel  | 获取 Skill 列表             | 是   |
+// | GET_PROJECT_CONTEXT           | side_panel  | 项目级资产上下文（会话工作目录）| 是   |
+// | GET_PROJECT_TEMPLATE          | side_panel  | 新建项目资产模板             | 是   |
+// | PROJECT_INIT                  | side_panel  | 初始化 .ai-helper 模板目录    | 是   |
+// | PROJECT_ASSET_SAVE            | side_panel  | 保存项目资产                 | 是   |
+// | PROJECT_ASSET_DELETE          | side_panel  | 删除项目资产                 | 是   |
+// | PROJECT_ASSET_TOGGLE          | side_panel  | 启用/停用项目资产            | 是   |
+// | PROJECT_RELOAD                | side_panel  | 清空项目资产缓存             | 是   |
+// | PROJECT_SKILL_COPY            | side_panel  | 全局技能复制为项目技能       | 是   |
 // | CAPTURE_TAB                   | side_panel  | 截取可见标签页              | 是   |
 // | CAPTURE_TAB_FROM_PAGE         | content     | 页面快捷键触发全屏截图       | 是   |
 // | CAPTURE_REGION_FROM_PAGE      | content     | 页面快捷键触发区域截图       | 是   |
@@ -1668,7 +1676,7 @@ chrome.runtime?.onMessage?.addListener?.((message, sender, sendResponse) => {
     }
     
     const fetchPrompts = skillNames && skillNames.length > 0
-      ? AgentClient.getAgentSkillPromptsFiltered(skillNames)
+      ? AgentClient.getAgentSkillPromptsFiltered(skillNames, message.sessionId || null)
       : AgentClient.getAgentSkillPrompts();
     
     fetchPrompts.then(result => {
@@ -1691,8 +1699,60 @@ chrome.runtime?.onMessage?.addListener?.((message, sender, sendResponse) => {
       sendResponse({ success: false, error: t('bg.missingSkillName') });
       return true;
     }
-    AgentClient.getAgentSkillPrompt(name).then(result => {
+    AgentClient.getAgentSkillPrompt(name, message.sessionId).then(result => {
       sendResponse(result);
+    }).catch(err => {
+      sendResponse({ success: false, error: err.message });
+    });
+    return true;
+  }
+
+  if (message.type === 'GET_PROJECT_CONTEXT') {
+    // 项目级资产：按会话解析工作目录，代理端优先返回 <workdir>/.ai-helper 下的内容
+    // 不在后台做时间缓存：会话内切换工作目录后必须立即读到新项目的上下文，
+    // 雷同请求的去重交给代理端基于 mtime 的缓存
+    const sessionId = message.sessionId || null;
+    AgentClient.getProjectContext(sessionId).then(result => {
+      if (result?.success) {
+        const data = { ...result };
+        delete data.success;
+        sendResponse({ success: true, ...data });
+      } else {
+        sendResponse({
+          success: false,
+          error: result?.error || t('bg.fetchFailed'),
+          httpStatus: result?.httpStatus,
+        });
+      }
+    }).catch(err => {
+      sendResponse({ success: false, error: err.message });
+    });
+    return true;
+  }
+
+  // 项目级资产写操作：直接返回代理端结果
+  const projectMutationMap = {
+    PROJECT_INIT: () => AgentClient.initProject(message.sessionId),
+    PROJECT_ASSET_SAVE: () => AgentClient.saveProjectAsset(message.payload || {}, message.sessionId),
+    PROJECT_ASSET_DELETE: () => AgentClient.deleteProjectAsset(message.id, message.sessionId),
+    PROJECT_ASSET_TOGGLE: () => AgentClient.toggleProjectAsset(message.id, message.enabled !== false, message.sessionId),
+    PROJECT_RELOAD: () => AgentClient.reloadProjectAssets(message.sessionId),
+    PROJECT_SKILL_COPY: () => AgentClient.copyGlobalSkillToProject(message.name, message.sessionId),
+  };
+  if (projectMutationMap[message.type]) {
+    projectMutationMap[message.type]().then(result => {
+      // 项目技能可能被增删改：统一失效技能加载缓存（代理端每次读文件，清缓存后即生效）
+      clearSkillLoadCache();
+      sendResponse(result || { success: false, error: t('bg.fetchFailed') });
+    }).catch(err => {
+      sendResponse({ success: false, error: err.message });
+    });
+    return true;
+  }
+
+  if (message.type === 'GET_PROJECT_TEMPLATE') {
+    AgentClient.getProjectTemplate(message.kind, message.slug, message.sessionId).then(result => {
+      sendResponse(result || { success: false, error: t('bg.fetchFailed') });
     }).catch(err => {
       sendResponse({ success: false, error: err.message });
     });

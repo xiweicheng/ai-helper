@@ -2789,8 +2789,10 @@ function renderDiffHtml(text, options = {}) {
 
 /**
  * 自定义确认弹窗（不使用浏览器原生 confirm）；输入区分支 chip 复用以确认带脏改动切换
+ * @param {{onConfirm?: () => void, onCancel?: () => void}} options
+ *   onCancel 用于调用方需要知道“用户放弃了”（例如队列越序插队确认）
  */
-export function confirmModal({ title, message, confirmText, danger = false, onConfirm }) {
+export function confirmModal({ title, message, confirmText, danger = false, onConfirm, onCancel }) {
   const overlay = document.createElement('div');
   overlay.className = 'modal-overlay show';
   overlay.innerHTML = `
@@ -2809,30 +2811,31 @@ export function confirmModal({ title, message, confirmText, danger = false, onCo
   const confirmBtn = overlay.querySelector('.modal-btn-confirm');
   const cancelBtn = overlay.querySelector('.modal-btn-cancel');
   let settled = false;
-  const close = () => {
+  const close = (confirmed = false) => {
     if (settled) return;
     settled = true;
     overlay.remove();
     document.removeEventListener('keydown', onKeydown, true);
+    if (!confirmed && typeof onCancel === 'function') onCancel();
   };
-  attachDialogClose(overlay, close);
+  attachDialogClose(overlay, () => close(false));
   const onKeydown = (event) => {
     if (event.key === 'Escape') {
       event.preventDefault();
-      close();
+      close(false);
     } else if (event.key === 'Enter') {
       event.preventDefault();
-      close();
+      close(true);
       onConfirm();
     }
   };
-  cancelBtn.addEventListener('click', close);
+  cancelBtn.addEventListener('click', () => close(false));
   confirmBtn.addEventListener('click', () => {
-    close();
+    close(true);
     onConfirm();
   });
   overlay.addEventListener('click', (event) => {
-    if (event.target === overlay) close();
+    if (event.target === overlay) close(false);
   });
   document.addEventListener('keydown', onKeydown, true);
   confirmBtn.focus();

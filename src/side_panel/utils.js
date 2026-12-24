@@ -6,6 +6,7 @@ import { DEFAULT_REACT_CONFIG } from '../background/constants.js';
 import { decodeSecret } from '../shared/secret.js';
 import { getState as getModelProfilesState } from '../shared/model-profiles.js';
 import { getEffectiveWorkdir } from '../shared/workdir-scope.js';
+import { getProjectPrompt } from './project-context.js';
 import { isExtensionPageUrl } from '../shared/utils.js';
 import logger from '../shared/logger.js';
 import { t, registerTranslations, getLanguage } from '../shared/i18n.js';
@@ -1085,9 +1086,15 @@ ${t('util.currentEnvTitle')}
 - ${t('util.browserLabel')} / ${browserOS}${agentHostSection}${commandEnvSection}${taskPlanningRules}${dispatchToolRule}${memoryRules}${artifactDeclSection}${completionReportSection}
 `;
 
+    // 注入项目级上下文（.ai-helper：项目指令 + 常驻规则 + 规则/技能索引）
+    const projectPrompt = await fetchProjectPrompt(targetSessionId);
+    if (projectPrompt) {
+      finalPrompt += `\n${projectPrompt}\n`;
+    }
+
     // 注入 Agent Skill Prompts
     try {
-      const skillPrompts = await fetchAgentSkillPrompts(agent?.toolIds, agent?.skillIds);
+      const skillPrompts = await fetchAgentSkillPrompts(agent?.toolIds, agent?.skillIds, targetSessionId);
       if (skillPrompts) {
         finalPrompt += `\n${skillPrompts}\n`;
       }
@@ -1109,9 +1116,15 @@ ${t('util.envTitle')}
 ${currentTime} | Chrome Side Panel / ${browserOS}${agentHostSection}${commandEnvSection}
 `;
 
+  // 注入项目级上下文（.ai-helper）
+  const defaultProjectPrompt = await fetchProjectPrompt(targetSessionId);
+  if (defaultProjectPrompt) {
+    defaultPrompt += `\n${defaultProjectPrompt}\n`;
+  }
+
   // 注入 Agent Skill Prompts
   try {
-    const skillPrompts = await fetchAgentSkillPrompts(agent?.toolIds, agent?.skillIds);
+    const skillPrompts = await fetchAgentSkillPrompts(agent?.toolIds, agent?.skillIds, targetSessionId);
     if (skillPrompts) {
       defaultPrompt += `\n${skillPrompts}\n`;
     }
@@ -1121,12 +1134,29 @@ ${currentTime} | Chrome Side Panel / ${browserOS}${agentHostSection}${commandEnv
 }
 
 /**
+ * 从后台获取项目级上下文（.ai-helper 注入文本）
+ * 项目由「目标会话 → 工作目录」推导，这里只传 sessionId，路径解析交给代理端
+ * @param {string|null} sessionId
+ * @returns {Promise<string>}
+ */
+async function fetchProjectPrompt(sessionId) {
+  if (state.agentPlatform?.connected !== true) return '';
+  try {
+    // 复用项目上下文统一缓存（15s TTL + inflight 去重），避免每轮构建系统提示词都打代理
+    return await getProjectPrompt(sessionId);
+  } catch {
+    return '';
+  }
+}
+
+/**
  * 从后台获取 Agent Skill Prompts
  * @param {string[]|null|undefined} agentToolIds - Agent 的工具 ID 列表，null/undefined 表示使用全部工具
  * @param {string[]|null|undefined} agentSkillIds - Agent 的技能名称列表，null/undefined 表示全部技能，[] 表示无技能
+ * @param {string|null} [sessionId] - 目标会话（决定项目级技能的查找目录）
  * @returns {Promise<string>}
  */
-async function fetchAgentSkillPrompts(agentToolIds, agentSkillIds) {
+async function fetchAgentSkillPrompts(agentToolIds, agentSkillIds, sessionId = null) {
   // 如果 Agent 指定了 skillIds 为空数组，则不注入任何技能
   if (Array.isArray(agentSkillIds) && agentSkillIds.length === 0) {
     return '';
@@ -1151,6 +1181,8 @@ async function fetchAgentSkillPrompts(agentToolIds, agentSkillIds) {
           return;
         }
         const message = { type: 'GET_AGENT_SKILL_PROMPTS' };
+        // 项目技能按会话工作目录解析：带上目标会话，后台才能取到项目版本
+        if (sessionId) message.sessionId = sessionId;
         // 如果指定了技能名称列表，传递给后台过滤
         if (agentSkillIds != null && Array.isArray(agentSkillIds) && agentSkillIds.length > 0) {
           message.skillNames = agentSkillIds;
@@ -1299,7 +1331,8 @@ export async function getCurrentActiveTabId() {
     logger.debug('[SidePanel] fallback current Tab ID:', state.currentTabId, 'URL:', fallback.url);
     return state.currentTabId;
   }
-  logger.warn('[SidePanel] did not getvalid  Tab ID');
+  // 无可用页是合法状态（脱离窗口且没有宿主 tab / 只剩扩展页）：调用方会按 null 降级，不必告警
+  logger.debug('[SidePanel] no valid Tab ID available');
   return null;
 }
 

@@ -349,7 +349,13 @@ function withSessionWrite(mutator, isRetry = false) {
       return new Promise((resolve) => setTimeout(() => resolve(withSessionWrite(mutator, true)), 50));
     }
     try {
-      mutator(tx.objectStore('sessions'), tx.objectStore('sessionIndex'));
+      const pending = mutator(tx.objectStore('sessions'), tx.objectStore('sessionIndex'));
+      if (pending && typeof pending.then === 'function') {
+        pending.catch((e) => {
+          logger.error('[IDB] async session write failed:', e.message);
+          try { tx.abort(); } catch (e2) {}
+        });
+      }
     } catch (e) {
       logger.error('[IDB] write session stores failed:', e.message);
       // 已排队但未提交的写请求必须作废：不作废会出现「正文写成功、摘要没写」的分叉，
@@ -366,6 +372,7 @@ function withSessionWrite(mutator, isRetry = false) {
       };
       // onerror 之后还会跟一个 onabort，只有一个能生效
       const retryOrFail = () => {
+        if (settled) return;
         if (isRetry) return finish(false);
         settled = true;
         // 连接可能已被 Service Worker 重启关闭：与 withStore 一致，重置后重试一次
@@ -414,6 +421,41 @@ export async function deleteMessageFromSession(sessionId, messageId) {
     logger.error('[DB] deleteMessageFromSession failed:', e);
     return false;
   }
+}
+
+/**
+ * 在单个 readwrite 事务中读取、修改并写回会话，避免跨上下文读改写互相覆盖。
+ * mutator 必须同步返回要写入的会话；返回 null 表示无需写入。
+ */
+export function updateSession(id, mutator) {
+  if (!id) return Promise.resolve(false);
+  let found = false;
+  return withSessionWrite((sessions, index) => {
+    found = false;
+    return new Promise((resolve, reject) => {
+      const request = sessions.get(id);
+      request.onerror = () => reject(request.error || new Error(`Failed to read session ${id}`));
+      request.onsuccess = () => {
+        try {
+          const current = request.result;
+          if (!current) {
+            resolve();
+            return;
+          }
+          found = true;
+          const updated = mutator(current);
+          if (updated) {
+            sessions.put(updated);
+            const summary = buildSessionSummary(updated);
+            if (summary) index.put(summary);
+          }
+          resolve();
+        } catch (e) {
+          reject(e);
+        }
+      };
+    });
+  }).then((ok) => Boolean(ok && found));
 }
 
 /**

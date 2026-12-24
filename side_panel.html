@@ -536,7 +536,13 @@
   <div class="modal-overlay" id="tokenStatsOverlay" style="display: none;">
     <div class="modal-container" style="max-width: 520px; width: 90%; height: 540px; max-height: 90vh; display: flex; flex-direction: column;">
       <button class="prompt-modal-close" id="tokenStatsClose" data-i18n-title="common.close" title="关闭">×</button>
-      <button id="tokenStatsRefreshBtn" data-i18n-title="common.refresh" title="刷新" style="position: absolute; top: 12px; right: 45px; width: 28px; height: 28px; border: none; border-radius: 6px; background: transparent; color: var(--text-tertiary); font-size: 14px; cursor: pointer; display: flex; align-items: center; justify-content: center;">🔄</button>
+      <button id="tokenStatsRefreshBtn" data-i18n-title="common.refresh" title="刷新" style="position: absolute; top: 12px; right: 45px; width: 28px; height: 28px; border: none; border-radius: 6px; background: transparent; color: var(--text-tertiary); font-size: 14px; cursor: pointer; display: flex; align-items: center; justify-content: center;">
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <polyline points="23 4 23 10 17 10"/>
+          <polyline points="1 20 1 14 7 14"/>
+          <path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"/>
+        </svg>
+      </button>
       <div class="modal-title" data-i18n="tokenStatsPanel.title">🪙 Token 使用统计</div>
       <div style="margin-bottom: 12px; display: flex; align-items: center; justify-content: space-between;">
         <span style="font-size: 12px; color: var(--text-tertiary);" data-i18n="tokenStatsPanel.subtitle">单次问答 ReAct 会话维度 & 总体维度</span>
@@ -709,6 +715,10 @@
               <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg>
               <span class="add-item-label" data-i18n="fileSelector.workspaceTitle">工作目录</span>
               <svg class="add-item-chevron" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 18l6-6-6-6"/></svg>
+            </button>
+            <button class="input-add-item" id="addMenuProjectBtn" type="button" style="display:none;">
+              <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg>
+              <span class="add-item-label">项目配置</span>
             </button>
             <div class="input-add-divider" role="separator"></div>
             <button class="input-add-item" id="screenshotBtn" type="button" style="display:none;">
@@ -928,6 +938,7 @@
         <button class="input-inner-btn voice-input-btn" id="voiceInputBtn" type="button" style="display:none;" aria-pressed="false" aria-label="语音输入" data-i18n-title="voice.start" title="语音输入（Alt+V）">
           <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><path d="M12 19v3"/></svg>
         </button>
+        <button class="queue-mode-pill" id="queueModePill" type="button" style="display:none;" aria-live="polite"></button>
         <button class="input-inner-btn stop-companion-btn" id="stopCompanionBtn" type="button" style="display:none;" data-i18n-title="queue.stopNow" title="停止当前任务">
           <svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor"><rect x="4" y="4" width="16" height="16" rx="2" ry="2"></rect></svg>
         </button>
@@ -1019,6 +1030,10 @@
         <span class="workdir-branch-tag-name"></span>
         <svg class="workdir-branch-tag-caret" viewBox="0 0 24 24" width="8" height="8" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>
       </button>
+      <button id="projectTag" class="project-tag" type="button" style="display: none;" aria-haspopup="dialog">
+        <svg class="project-tag-icon" viewBox="0 0 24 24" width="10" height="10" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg>
+        <span class="project-tag-name">项目配置</span>
+      </button>
       <button id="currentModelTag" class="current-model-tag" type="button"></button>
     </div>
     <div class="queue-strip" id="queueStrip" style="display:none;">
@@ -1028,6 +1043,9 @@
         <span class="queue-strip-paused" id="queuePausedTag" style="display:none;" data-i18n="queue.pausedTag">已暂停</span>
         <button class="queue-strip-action danger" id="queueStopSendBtn" type="button" style="display:none;" data-i18n="queue.stopAndSend" data-i18n-title="queue.stopAndSendTitle" title="放弃当前这一轮，立刻开始执行队列">停止并发送</button>
         <button class="queue-strip-action" id="queueResumeBtn" type="button" style="display:none;" data-i18n="queue.resumeQueue">继续队列</button>
+        <button class="queue-strip-action" id="queueMergeBtn" type="button" style="display:none;" data-i18n="queue.merge" data-i18n-title="queue.mergeTitle" title="多选合并排队消息">合并</button>
+        <button class="queue-strip-action" id="queueSelectAllBtn" type="button" style="display:none;" data-i18n="common.selectAll">全选</button>
+        <button class="queue-strip-action" id="queueMergeConfirmBtn" type="button" style="display:none;"></button>
         <button class="queue-strip-action" id="queueRecentBtn" type="button" data-i18n="queue.recentTitle">最近处理</button>
         <button class="queue-strip-toggle" id="queueToggleBtn" type="button" aria-expanded="false">▼</button>
       </div>

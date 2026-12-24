@@ -283,6 +283,33 @@ describe('回收站调度与 UI 接线（源码守卫）', () => {
     expect(calls.length).toBeGreaterThanOrEqual(6);
   });
 
+  it('摘要 messageCount=0 但正文非空时，不能判定为可物理删除的空会话', async () => {
+    const source = read('src/side_panel/session-manager-ui.js');
+    const start = source.match(/(?:async )?function isSessionEmpty\(session\)/)?.index ?? -1;
+    const end = source.indexOf('\nfunction notifyDroppedJobs', start);
+    expect(start).toBeGreaterThan(-1);
+    expect(end).toBeGreaterThan(start);
+    const isSessionEmpty = new Function('state', 'getSession', `${source.slice(start, end)}\nreturn isSessionEmpty;`)(
+      { activeSessionId: 'another', messageHistory: [] },
+      async () => ({ id: 'nonempty', messageHistory: [{ role: 'user', content: '保留我' }] }),
+    );
+
+    expect(await isSessionEmpty({ id: 'nonempty', messageCount: 0 })).toBe(false);
+  });
+
+  it('空会话复核读盘异常时按非空处理，绝不物理删除', async () => {
+    const source = read('src/side_panel/session-manager-ui.js');
+    const start = source.match(/(?:async )?function isSessionEmpty\(session\)/)?.index ?? -1;
+    const end = source.indexOf('\nfunction notifyDroppedJobs', start);
+    const isSessionEmpty = new Function('state', 'getSession', 'logger', `${source.slice(start, end)}\nreturn isSessionEmpty;`)(
+      { activeSessionId: 'another', messageHistory: [] },
+      async () => { throw new Error('database unavailable'); },
+      { warn: () => {} },
+    );
+
+    expect(await isSessionEmpty({ id: 'unknown', messageCount: 0 })).toBe(false);
+  });
+
   it('确认弹窗提示保留天数，并指向收纳箱的回收站', () => {
     const src = read('src/side_panel/session-manager-ui.js');
     expect(src).toContain('TRASH_RETENTION_DAYS');

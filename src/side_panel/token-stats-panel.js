@@ -297,7 +297,7 @@ export function initTokenStatsPanel(getActiveSessionId, showCustomConfirm) {
         ${sparklineSvg}
       </div>
       <div style="margin-bottom: 10px;">
-        <div style="font-size: 11px; color: var(--text-tertiary); margin-bottom: 4px;">${t('tokenStats.contextUsageRate')}</div>
+        <div style="font-size: 11px; color: var(--text-tertiary); margin-bottom: 20px;">${t('tokenStats.contextUsageRate')}</div>
         ${rangeBar}
       </div>
       <div style="display: flex; gap: 10px; font-size: 11px; color: var(--text-secondary);">
@@ -355,7 +355,7 @@ export function initTokenStatsPanel(getActiveSessionId, showCustomConfirm) {
         <!-- max 标记点 -->
         <div style="position: absolute; left: ${maxPct}%; top: 50%; transform: translate(-50%, -50%); width: 8px; height: 8px; background: ${color}; border-radius: 50%; border: 2px solid white;"></div>
         <!-- 标签 -->
-        <div style="position: absolute; left: ${minPct}%; top: -14px; transform: translateX(-50%); font-size: 9px; color: var(--success-500);">${(min * 100).toFixed(0)}%</div>
+        <div style="position: absolute; left: ${minPct}%; top: -14px; transform: translateX(${minPct <= 5 ? '0' : '-50%'}); font-size: 9px; color: var(--success-500);">${(min * 100).toFixed(0)}%</div>
         <div style="position: absolute; left: ${avgPct}%; top: -14px; transform: translateX(-50%); font-size: 9px; color: var(--warning-500);">${(avg * 100).toFixed(0)}%</div>
         <div style="position: absolute; left: ${maxPct}%; top: -14px; transform: translateX(-50%); font-size: 9px; color: ${color};">${(max * 100).toFixed(0)}%</div>
       </div>

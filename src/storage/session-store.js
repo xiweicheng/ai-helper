@@ -216,13 +216,50 @@ function historySignature(history) {
 /**
  * 保存当前会话状态
  */
-export async function saveCurrentSession() {
+export async function saveCurrentSession(options) {
+  const replaceHistory = options?.replaceHistory === true;
   if (!state.activeSessionId) return false;
+  // 异步读盘期间可能切换会话：目标与待保存状态必须在入口绑定，不能跨 await 再读全局当前会话。
+  const sessionId = state.activeSessionId;
+  const sessionSnapshot = {
+    messageHistory: state.messageHistory,
+    model: state.currentModel,
+    useTools: state.useTools,
+    enabledTools: [...state.enabledTools],
+    agentId: state.activeAgentId,
+    temperature: state.temperature,
+    topP: state.topP,
+    activeCompaction: state.activeCompaction,
+    goalMode: state.goalMode,
+    workdirOwner: state.sessionWorkdirOwner,
+    workdir: state.sessionWorkdir,
+    workdirAgentId: state.workdirAgentId,
+  };
 
-  const currentSession = await idb.getSession(state.activeSessionId);
+  const currentSession = await idb.getSession(sessionId);
   if (!currentSession) {
-    logger.warn('[SessionStore] saveCurrentSession cannot find currentsession:', state.activeSessionId);
+    logger.warn('[SessionStore] saveCurrentSession cannot find currentsession:', sessionId);
     return false;
+  }
+
+  // 多面板实例（侧边栏 + 独立窗口）各自持有内存态，目录变更事件只在本文档内广播。
+  // 若磁盘绑定已不同于本面板快照，说明是另一个窗口改过：本面板内存陈旧，以磁盘为准并回填，
+  // 否则这次整条保存会把别人刚切换的目录回滚。
+  if (sessionSnapshot.workdirOwner === sessionId) {
+    const diskWorkdir = currentSession.workdir ?? null;
+    const diskWorkdirAgentId = currentSession.workdirAgentId ?? null;
+    if (diskWorkdir !== (sessionSnapshot.workdir ?? null)
+      || diskWorkdirAgentId !== (sessionSnapshot.workdirAgentId ?? null)) {
+      sessionSnapshot.workdir = diskWorkdir;
+      sessionSnapshot.workdirAgentId = diskWorkdirAgentId;
+      state.sessionWorkdir = diskWorkdir;
+      state.workdirAgentId = diskWorkdirAgentId;
+      try {
+        document.dispatchEvent(new CustomEvent('session-workdir-changed', {
+          detail: { sessionId, workdir: diskWorkdir, agentId: diskWorkdirAgentId },
+        }));
+      } catch { /* background 无 document */ }
+    }
   }
 
   // 保存前的快照：用于「无变化就不写库」的脏检查。
@@ -230,26 +267,32 @@ export async function saveCurrentSession() {
   // 以前无条件读整条 + 写整条（messageHistory 可能到 MB 级），切会话时产生严重写放大。
   const before = snapshotPersistedFields(currentSession);
   const sigBefore = historySignature(currentSession.messageHistory);
+  // 目录绑定有独立写入口（setSessionWorkdirBinding）：记录本次读盘值，
+  // 写入前据此判断目录是否被并发改过，避免整条保存把新目录回滚成旧快照。
+  const diskWorkdirBefore = {
+    workdir: currentSession.workdir ?? null,
+    workdirAgentId: currentSession.workdirAgentId ?? null,
+  };
 
   // 更新当前会话数据
-  currentSession.model = state.currentModel;
-  currentSession.useTools = state.useTools;
-  currentSession.enabledTools = [...state.enabledTools];
-  currentSession.agentId = state.activeAgentId || null;
-  currentSession.temperature = state.temperature;
-  currentSession.topP = state.topP;
+  currentSession.model = sessionSnapshot.model;
+  currentSession.useTools = sessionSnapshot.useTools;
+  currentSession.enabledTools = sessionSnapshot.enabledTools;
+  currentSession.agentId = sessionSnapshot.agentId || null;
+  currentSession.temperature = sessionSnapshot.temperature;
+  currentSession.topP = sessionSnapshot.topP;
   // 上下文压缩记录（会话级；undefined 时 JSON 序列化自动省略字段）
-  currentSession.contextCompaction = state.activeCompaction || undefined;
+  currentSession.contextCompaction = sessionSnapshot.activeCompaction || undefined;
   // 目标模式开关（会话级）：与 isolateChat/useTools 同一条「会话状态随会话走」的原则。
   // 只存开关本身，目标对象由后台 goal-store 单独持久化 —— 面板不该成为目标状态的权威。
-  currentSession.goalMode = !!state.goalMode;
+  currentSession.goalMode = !!sessionSnapshot.goalMode;
 
   // 会话级工作目录绑定：只写本会话自己的值（null = 跟随代理默认）
   // workdirAgentId 是「绑定时生效的代理」，换代理后绑定仍保留（切回原代理仍生效）
   // 只有内存态确实属于本会话时才回写，避免部分水合的路径把真实绑定抹成 null
-  if (state.sessionWorkdirOwner === state.activeSessionId) {
-    currentSession.workdir = state.sessionWorkdir || null;
-    currentSession.workdirAgentId = state.sessionWorkdir ? (state.workdirAgentId || null) : null;
+  if (sessionSnapshot.workdirOwner === sessionId) {
+    currentSession.workdir = sessionSnapshot.workdir || null;
+    currentSession.workdirAgentId = sessionSnapshot.workdir ? (sessionSnapshot.workdirAgentId || null) : null;
   }
 
   // 先做 O(n) 的轻量指纹比较；指纹相同才做逐字段深比较（纯切换才走深比较），
@@ -257,17 +300,27 @@ export async function saveCurrentSession() {
   // 序列化推迟到确认有变化之后：历史里带有 htmlContent / 执行日志（MB 量级），
   // 纯切换时无条件复制一份等于每次切会话都多一份整段副本，是长任务期
   // 反复切会话时面板内存飙高的直接来源之一。
-  const sigChanged = historySignature(state.messageHistory) !== sigBefore;
-  const historyChanged = sigChanged || !samePersistedHistory(currentSession.messageHistory, state.messageHistory);
+  const sigChanged = historySignature(sessionSnapshot.messageHistory) !== sigBefore;
+  let historyChanged = sigChanged || !samePersistedHistory(currentSession.messageHistory, sessionSnapshot.messageHistory);
   if (historyChanged) {
-    currentSession.messageHistory = serializeMessageHistory(state.messageHistory);
+    if (replaceHistory) {
+      // 仅用户主动删除等明确替换路径使用；普通保存不能整体覆盖。
+      currentSession.messageHistory = serializeMessageHistory(sessionSnapshot.messageHistory || []);
+    } else {
+      // 面板内存可能尚未回填后台任务刚落盘的消息；合并磁盘独有段，不能用旧内存整条覆盖。
+      const mergedHistory = mergeMessageHistory(currentSession.messageHistory || [], sessionSnapshot.messageHistory || []);
+      historyChanged = !samePersistedHistory(currentSession.messageHistory, mergedHistory);
+      if (historyChanged) {
+        currentSession.messageHistory = serializeMessageHistory(mergedHistory);
+      }
+    }
   }
 
   // 更新标题（取第一条用户消息的前 50 个字符）
   // 分叉/复制的会话保留其自定义标题（含"- 分叉"/"- 副本"后缀），不自动覆盖
   // 用户手动重命名的会话（titleManuallySet）同样保留自定义标题，避免切换/保存时被首条消息覆盖
   if (!currentSession.forkMetadata && !currentSession.titleManuallySet) {
-    const firstUserMsg = state.messageHistory.find((m) => m.role === 'user');
+    const firstUserMsg = sessionSnapshot.messageHistory.find((m) => m.role === 'user');
     if (firstUserMsg) {
       currentSession.title = getTextContent(firstUserMsg.content).substring(0, 50).replace(/\n/g, ' ');
     }
@@ -284,9 +337,32 @@ export async function saveCurrentSession() {
     currentSession.updatedAt = new Date().toISOString();
   }
 
-  const saved = await idb.putSession(currentSession);
+  let writeAllowed = true;
+  const updated = await idb.updateSession(sessionId, (latestSession) => {
+    writeAllowed = true;
+    if (latestSession.deletedAt) {
+      writeAllowed = false;
+      return null;
+    }
+    if (!replaceHistory) {
+      // 最终写入前同事务重读：合并初始读盘之后由其它上下文追加的消息。
+      currentSession.messageHistory = mergeMessageHistory(
+        latestSession.messageHistory || [],
+        currentSession.messageHistory || [],
+      );
+    }
+    // 目录在本函数 await 期间被独立入口改过（用户切目录 / 其它会话绑定）：
+    // 必须以磁盘最新值为准，否则这次整条保存会把新目录回滚成旧快照。
+    if ((latestSession.workdir ?? null) !== diskWorkdirBefore.workdir
+      || (latestSession.workdirAgentId ?? null) !== diskWorkdirBefore.workdirAgentId) {
+      currentSession.workdir = latestSession.workdir;
+      currentSession.workdirAgentId = latestSession.workdirAgentId;
+    }
+    return currentSession;
+  });
+  const saved = updated && writeAllowed;
   if (!saved) {
-    logger.error('[SessionStore] putSession failed, sessionId:', state.activeSessionId);
+    logger.error('[SessionStore] putSession failed, sessionId:', sessionId);
     return false;
   }
   return true;
@@ -407,6 +483,13 @@ function sameMessage(a, b) {
   return a.role === b.role && (a.content || '') === (b.content || '');
 }
 
+function messageKey(message) {
+  if (!message) return '';
+  if (message.messageId) return `id:${message.messageId}`;
+  if (message.callId) return `call:${message.callId}`;
+  return `legacy:${message.role}:${JSON.stringify(message.content ?? '')}`;
+}
+
 /**
  * 合并消息历史（并发写保护）。
  * persistSessionState 的快照是 dispatch 时读的，而写回发生在生成结束时刻 ——
@@ -423,7 +506,9 @@ function mergeMessageHistory(onDisk, snapshot) {
   while (common < max && sameMessage(onDisk[common], snapshot[common])) common++;
   if (common === 0) return snapshot;
   if (common === onDisk.length) return snapshot;
-  return [...snapshot.slice(0, common), ...onDisk.slice(common), ...snapshot.slice(common)];
+  const snapshotKeys = new Set(snapshot.map(messageKey));
+  const diskOnly = onDisk.slice(common).filter((message) => !snapshotKeys.has(messageKey(message)));
+  return [...snapshot.slice(0, common), ...diskOnly, ...snapshot.slice(common)];
 }
 
 /**
@@ -440,31 +525,29 @@ function mergeMessageHistory(onDisk, snapshot) {
 export async function persistSessionState(sessionId, snapshot = {}) {
   if (!sessionId) return false;
   await init();
-  const target = await idb.getSession(sessionId);
-  if (!target) {
-    logger.warn('[SessionStore] persistSessionState cannot find session:', sessionId);
-    return false;
-  }
-
   const { messageHistory, model, useTools, enabledTools, agentId, temperature, topP, activeCompaction, workdir, workdirAgentId, goalMode } = snapshot;
-  if (model !== undefined) target.model = model;
-  if (useTools !== undefined) target.useTools = useTools;
-  if (enabledTools !== undefined) target.enabledTools = [...enabledTools];
-  if (agentId !== undefined) target.agentId = agentId || null;
-  if (temperature !== undefined) target.temperature = temperature;
-  if (topP !== undefined) target.topP = topP;
-  if (activeCompaction !== undefined) target.contextCompaction = activeCompaction || undefined;
-  if (goalMode !== undefined) target.goalMode = !!goalMode;
-  // 跨会话接力时目标会话的目录绑定不能丢（否则会拿到面板当前会话的目录）
-  if (workdir !== undefined) target.workdir = workdir || null;
-  if (workdirAgentId !== undefined) target.workdirAgentId = workdirAgentId || null;
-  if (messageHistory !== undefined) target.messageHistory = mergeMessageHistory(
-    Array.isArray(target.messageHistory) ? target.messageHistory : [],
-    serializeMessageHistory(messageHistory),
-  );
+  const saved = await idb.updateSession(sessionId, (target) => {
+    if (model !== undefined) target.model = model;
+    if (useTools !== undefined) target.useTools = useTools;
+    if (enabledTools !== undefined) target.enabledTools = [...enabledTools];
+    if (agentId !== undefined) target.agentId = agentId || null;
+    if (temperature !== undefined) target.temperature = temperature;
+    if (topP !== undefined) target.topP = topP;
+    if (activeCompaction !== undefined) target.contextCompaction = activeCompaction || undefined;
+    if (goalMode !== undefined) target.goalMode = !!goalMode;
+    // 跨会话接力时目标会话的目录绑定不能丢（否则会拿到面板当前会话的目录）
+    if (workdir !== undefined) target.workdir = workdir || null;
+    if (workdirAgentId !== undefined) target.workdirAgentId = workdirAgentId || null;
+    if (messageHistory !== undefined) target.messageHistory = mergeMessageHistory(
+      Array.isArray(target.messageHistory) ? target.messageHistory : [],
+      serializeMessageHistory(messageHistory),
+    );
 
-  target.updatedAt = new Date().toISOString();
-  return idb.putSession(target);
+    target.updatedAt = new Date().toISOString();
+    return target;
+  });
+  if (!saved) logger.warn('[SessionStore] persistSessionState cannot update session:', sessionId);
+  return saved;
 }
 
 /**
@@ -576,7 +659,6 @@ export async function appendMessageToSession(sessionId, message) {
   // 会话已进回收站：后台任务/定时任务的迟到写入不能再往里堆，避免“看不见却在长”的数据
   if (session.deletedAt) return false;
 
-  session.messageHistory = session.messageHistory || [];
   const entry = {
     role: message.role,
     content: message.content || '',
@@ -598,51 +680,56 @@ export async function appendMessageToSession(sessionId, message) {
     usedProviderId: message.usedProviderId || undefined,
   };
 
-  // 同一 callId 已有记录 → 原地合并，不新增重复消息。
-  // 为什么会有两次写入：SW 兜底写入（发起面板不在了才写）与面板自己的落库之间存在
-  // 毫秒级交叉窗口（如面板刚打开、reattach 尚未接管）。合并规则：后写优先，但后写
-  // 缺失的字段不抹掉前写已有值（htmlContent / messageId 只有面板侧才有）。
-  const callId = message.callId || '';
-  const idx = callId
-    ? session.messageHistory.findIndex((m) => m && m.callId === callId)
-    : -1;
-
-  if (idx >= 0) {
-    const prev = session.messageHistory[idx] || {};
-    session.messageHistory[idx] = {
-      ...prev,
-      role: entry.role || prev.role,
-      content: entry.content || prev.content || '',
-      executionLog: entry.executionLog.length > 0 ? entry.executionLog : (prev.executionLog || []),
-      reflectionScore: entry.reflectionScore != null ? entry.reflectionScore : prev.reflectionScore,
-      wasRevised: Boolean(prev.wasRevised || entry.wasRevised),
-      htmlContent: entry.htmlContent || prev.htmlContent,
-      messageId: entry.messageId || prev.messageId,
-      timestamp: entry.timestamp || prev.timestamp,
-      contextBubbles: entry.contextBubbles || prev.contextBubbles,
-      callId,
-      resumed: entry.resumed || prev.resumed,
-      resumable: entry.resumable !== undefined ? entry.resumable : prev.resumable,
-      followups: entry.followups || prev.followups,
-      usedAgent: entry.usedAgent || prev.usedAgent,
-      usedModel: entry.usedModel || prev.usedModel,
-      usedProvider: entry.usedProvider || prev.usedProvider,
-      usedProviderId: entry.usedProviderId || prev.usedProviderId,
-    };
-    // 两侧都没有 id（老数据交叉写入）时补一个，避免合并结果仍然不可定位
-    if (!session.messageHistory[idx].messageId) {
-      session.messageHistory[idx].messageId = generateMessageId();
+  let writeAllowed = true;
+  const saved = await idb.updateSession(sessionId, (session) => {
+    writeAllowed = true;
+    if (session.deletedAt) {
+      writeAllowed = false;
+      return null;
     }
-  } else {
-    // 新消息必须有 messageId：缺 id 的消息一旦成为压缩点，锚点会永久失效
-    session.messageHistory.push({ ...entry, messageId: entry.messageId || generateMessageId() });
-  }
+    session.messageHistory = session.messageHistory || [];
+    // 同一 callId 的查找、合并和 ID 生成必须基于事务内最新记录，保证跨上下文幂等。
+    const callId = message.callId || '';
+    const idx = callId
+      ? session.messageHistory.findIndex((m) => m && m.callId === callId)
+      : -1;
 
-  session.updatedAt = new Date().toISOString();
-  session.isGenerating = false;
+    if (idx >= 0) {
+      const prev = session.messageHistory[idx] || {};
+      session.messageHistory[idx] = {
+        ...prev,
+        role: entry.role || prev.role,
+        content: entry.content || prev.content || '',
+        executionLog: entry.executionLog.length > 0 ? entry.executionLog : (prev.executionLog || []),
+        reflectionScore: entry.reflectionScore != null ? entry.reflectionScore : prev.reflectionScore,
+        wasRevised: Boolean(prev.wasRevised || entry.wasRevised),
+        htmlContent: entry.htmlContent || prev.htmlContent,
+        messageId: entry.messageId || prev.messageId,
+        timestamp: entry.timestamp || prev.timestamp,
+        contextBubbles: entry.contextBubbles || prev.contextBubbles,
+        callId,
+        resumed: entry.resumed || prev.resumed,
+        resumable: entry.resumable !== undefined ? entry.resumable : prev.resumable,
+        followups: entry.followups || prev.followups,
+        usedAgent: entry.usedAgent || prev.usedAgent,
+        usedModel: entry.usedModel || prev.usedModel,
+        usedProvider: entry.usedProvider || prev.usedProvider,
+        usedProviderId: entry.usedProviderId || prev.usedProviderId,
+      };
+      // 两侧都没有 id（老数据交叉写入）时补一个，避免合并结果仍然不可定位
+      if (!session.messageHistory[idx].messageId) {
+        session.messageHistory[idx].messageId = generateMessageId();
+      }
+    } else {
+      // 新消息必须有 messageId：缺 id 的消息一旦成为压缩点，锚点会永久失效
+      session.messageHistory.push({ ...entry, messageId: entry.messageId || generateMessageId() });
+    }
 
-  await idb.putSession(session);
-  return true;
+    session.updatedAt = new Date().toISOString();
+    session.isGenerating = false;
+    return session;
+  });
+  return saved && writeAllowed;
 }
 
 /**
@@ -814,6 +901,7 @@ export async function deleteStoreSession(sessionId) {
     // 被删的就是当前会话：面板上的绑定同步清空（目录 chip 立即回落默认）
     state.sessionWorkdir = null;
     state.workdirAgentId = null;
+    state.sessionWorkdirOwner = null;
     try { document.dispatchEvent(new CustomEvent('session-workdir-changed')); } catch { /* background 无 document */ }
   }
 
@@ -865,29 +953,33 @@ export async function deleteStoreSession(sessionId) {
  */
 export async function setSessionWorkdirBinding(sessionId, workdir, workdirAgentId = null) {
   if (!sessionId) return false;
-  const target = await idb.getSession(sessionId);
-  if (!target) {
+  // 只改目录字段并在事务内写回：不能整条覆盖，否则会把这个会话刚追加的消息写丢
+  let applied = null;
+  const ok = await idb.updateSession(sessionId, (target) => {
+    target.workdir = workdir || null;
+    target.workdirAgentId = workdir ? (workdirAgentId || null) : null;
+    target.updatedAt = new Date().toISOString();
+    applied = { workdir: target.workdir, workdirAgentId: target.workdirAgentId };
+    return target;
+  });
+  if (!ok || !applied) {
     logger.warn('[SessionStore] setSessionWorkdirBinding cannot find session:', sessionId);
     return false;
   }
-  target.workdir = workdir || null;
-  target.workdirAgentId = workdir ? (workdirAgentId || null) : null;
-  target.updatedAt = new Date().toISOString();
 
   // 目标就是面板当前会话时同步内存态，保证下一次提示词/执行立即对齐
   if (state.activeSessionId === sessionId) {
-    state.sessionWorkdir = target.workdir;
-    state.workdirAgentId = target.workdirAgentId;
+    state.sessionWorkdir = applied.workdir;
+    state.workdirAgentId = applied.workdirAgentId;
     state.sessionWorkdirOwner = sessionId;
   }
 
-  const ok = await idb.putSession(target);
   try {
     document.dispatchEvent(new CustomEvent('session-workdir-changed', {
-      detail: { sessionId, workdir: target.workdir, agentId: target.workdirAgentId },
+      detail: { sessionId, workdir: applied.workdir, agentId: applied.workdirAgentId },
     }));
   } catch { /* background 无 document */ }
-  return ok;
+  return true;
 }
 
 /**
@@ -1115,6 +1207,11 @@ export async function trashSession(sessionId) {
   const activeId = await idb.getActiveSessionId();
   if (activeId === sessionId) {
     await idb.setActiveSessionId(await nextActiveIdAfterRemoval(sessionId));
+    // 被回收的就是当前会话：目录绑定随之失效，避免 chip / 队列继续按已回收目录解析
+    state.sessionWorkdir = null;
+    state.workdirAgentId = null;
+    state.sessionWorkdirOwner = null;
+    try { document.dispatchEvent(new CustomEvent('session-workdir-changed')); } catch { /* background 无 document */ }
   }
   return true;
 }

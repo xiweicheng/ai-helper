@@ -2,6 +2,7 @@
 import state from './state.js';
 import { escapeHtml, escapeAttr, adjustInputHeight } from './utils.js';
 import { stripActiveTrigger } from './input-trigger.js';
+import { loadProjectContext } from './project-context.js';
 import logger from '../shared/logger.js';
 import { t, registerTranslations } from '../shared/i18n.js';
 // 注：prompt-manager.js 反向依赖本模块（selectSkill/selectMcpService 等），构成循环 import；
@@ -40,6 +41,8 @@ registerTranslations('zh', {
     sentenceEnd: '。\n',
     selectedMcpContext: '[已选MCP服务: {name}]\n请使用「{name}」MCP服务来处理以下问题：\n',
     disabledBadge: '未启用',
+    globalSkillScope: '全局技能',
+    projectSkillScope: '项目技能',
     disabledTooltip: '未启用（不会自动注入 AI 提示词），仍可手动选择使用',
     mcpInactiveBadge: '未开放',
     mcpInactiveTooltip: '该服务当前未开放（已关闭或被当前助手排除），选中后将随本次请求强制启用',
@@ -60,6 +63,8 @@ registerTranslations('en', {
     sentenceEnd: '.\n',
     selectedMcpContext: '[Selected MCP service: {name}]\nPlease use the "{name}" MCP service to handle the following problem:\n',
     disabledBadge: 'Disabled',
+    globalSkillScope: 'Global skill',
+    projectSkillScope: 'Project skill',
     disabledTooltip: 'Not enabled (won\'t be auto-injected into the AI prompt), but you can still select and use it manually',
     mcpInactiveBadge: 'Inactive',
     mcpInactiveTooltip: 'This service is currently inactive (closed or excluded by the current agent). Selecting it will force-enable it for this request.',
@@ -70,7 +75,14 @@ registerTranslations('en', {
 // 技能列表缓存
 let skillListCache = [];
 let skillListCacheTime = 0;
+// 缓存所属会话：项目技能跟随会话工作目录，切会话必须失效
+let skillListCacheSessionId = null;
 const CACHE_TTL = 30000; // 30 秒缓存
+
+// 同一会话内切换工作目录：项目技能集合已变，必须让列表缓存失效（会话切换由 sessionId 比对覆盖）
+if (typeof document !== 'undefined') {
+  document.addEventListener('session-workdir-changed', () => { skillListCacheSessionId = null; });
+}
 
 /**
  * 从后台获取技能列表
@@ -78,21 +90,38 @@ const CACHE_TTL = 30000; // 30 秒缓存
  */
 async function fetchSkillList(forceRefresh = false) {
   const now = Date.now();
-  if (!forceRefresh && skillListCache.length > 0 && (now - skillListCacheTime) < CACHE_TTL) {
+  const sessionId = state.activeSessionId || null;
+  if (!forceRefresh && skillListCache.length > 0
+    && skillListCacheSessionId === sessionId
+    && (now - skillListCacheTime) < CACHE_TTL) {
     return skillListCache;
   }
 
-  return new Promise((resolve) => {
+  const globalSkills = await new Promise((resolve) => {
     chrome.runtime.sendMessage({ type: 'GET_SKILL_LIST' }, (response) => {
       if (chrome.runtime.lastError || !response?.success) {
-        resolve(skillListCache); // 降级使用缓存
+        resolve(null); // 全局列表不可用时保持既有缓存，不能用项目技能覆盖掉全局项
         return;
       }
-      skillListCache = response.skills || [];
-      skillListCacheTime = Date.now();
-      resolve(skillListCache);
+      resolve(response.skills || []);
     });
   });
+  if (!globalSkills) return skillListCache;
+
+  // 合并项目技能（跟随会话工作目录）：同名时项目优先，避免两份定义同时出现
+  try {
+    await loadProjectContext();
+  } catch {
+    // 加载失败时沿用当前状态（项目上下文模块内部会保留最近一次成功结果）
+  }
+  const projectSkills = state.projectSkills || [];
+  const projectNames = new Set(projectSkills.map(skill => skill.name));
+  const merged = [...projectSkills, ...globalSkills.filter(skill => !projectNames.has(skill.name))];
+
+  skillListCache = merged;
+  skillListCacheTime = Date.now();
+  skillListCacheSessionId = sessionId;
+  return skillListCache;
 }
 
 /**
@@ -158,6 +187,13 @@ export async function getVisibleSkills(forceRefresh = false) {
 }
 
 /**
+ * 技能来源标识：主会话与自定义问答的技能 Tab、聚合搜索共用。
+ */
+export function getSkillScopeLabel(skill) {
+  return t(skill?.source === 'project' ? 'skillSelector.projectSkillScope' : 'skillSelector.globalSkillScope');
+}
+
+/**
  * 渲染技能列表
  * @param {string} filterText - 过滤文本
  */
@@ -184,8 +220,6 @@ export async function renderSkillList(filterText = '') {
   state.selectedSkillIndex = 0;
 
   skillListEl.innerHTML = filteredSkills.map((skill, index) => {
-    const isAgent = skill.type === 'agent';
-    const badge = isAgent ? 'Agent' : 'Workflow';
     const desc = skill.description || '';
     const isDisabled = skill.enabled === false;
     const itemTitle = isDisabled
@@ -196,10 +230,10 @@ export async function renderSkillList(filterText = '') {
         <span class="skill-list-item-index">${index + 1}</span>
         <span class="skill-list-item-icon">🧩</span>
         <div class="skill-list-item-info">
-          <div class="skill-list-item-name">${escapeHtml(skill.name)}</div>
+          <div class="skill-list-item-name" title="${escapeAttr(skill.name)}">${escapeHtml(skill.name)}</div>
           ${desc ? `<div class="skill-list-item-desc" title="${escapeAttr(desc)}">${escapeHtml(desc)}</div>` : ''}
         </div>
-        <span class="skill-list-item-badge">${badge}</span>
+        <span class="skill-list-item-badge">${getSkillScopeLabel(skill)}</span>
         ${isDisabled ? `<span class="skill-list-item-badge badge-disabled">${t('skillSelector.disabledBadge')}</span>` : ''}
       </div>
     `;
@@ -514,7 +548,12 @@ export async function getSkillContextText(skills) {
       // Agent Skill：直接加载完整说明并拼接到用户消息，避免模型再走一次工具加载
       try {
         const response = await new Promise((resolve) => {
-          chrome.runtime.sendMessage({ type: 'GET_AGENT_SKILL_PROMPT', name: skill.name }, (resp) => {
+          chrome.runtime.sendMessage({
+            type: 'GET_AGENT_SKILL_PROMPT',
+            name: skill.name,
+            // 带会话：项目级技能按该会话的工作目录解析
+            sessionId: state.activeSessionId,
+          }, (resp) => {
             if (chrome.runtime.lastError || !resp?.success) {
               resolve(null);
               return;

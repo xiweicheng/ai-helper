@@ -59,6 +59,7 @@ registerTranslations('zh', {
     noMatch: '未找到匹配的会话',
     rename: '重命名',
     duplicate: '复制会话',
+    projectAssets: '项目配置',
     confirmCloseMessageWithTitle: '确定要删除会话 "{title}" 吗？\n会话将移入回收站，保留 {days} 天，可在「收纳箱 → 回收站」中恢复。',
     confirmCloseAllMessage: '确定要删除所有 {count} 个会话吗？\n会话将移入回收站，保留 {days} 天，到期后自动清理。',
     confirmCloseAllTitle: '删除全部会话',
@@ -156,6 +157,7 @@ registerTranslations('en', {
     noMatch: 'No matching sessions found',
     rename: 'Rename',
     duplicate: 'Duplicate',
+    projectAssets: 'Project config',
     confirmCloseMessageWithTitle: 'Delete session "{title}"?\nIt will be moved to Trash and kept for {days} days. You can restore it from Storage → Trash.',
     confirmCloseAllMessage: 'Delete all {count} sessions?\nThey will be moved to Trash and kept for {days} days.',
     confirmCloseAllTitle: 'Delete All Sessions',
@@ -422,7 +424,7 @@ export async function renderSessionTabs(prefetchedData = null) {
     closeBtn.addEventListener('click', async (e) => {
       e.stopPropagation();
       // 空会话没有回收价值：直接物理删除，不弹确认也不占回收站
-      if (isSessionEmpty(session)) {
+      if (await isSessionEmpty(session)) {
         notifyDroppedJobs(await deleteSessionCountingJobs(session.id));
         await reloadAfterDelete();
         return;
@@ -486,7 +488,7 @@ export async function renderSessionTabs(prefetchedData = null) {
       if (e.button !== 1) return;
       e.preventDefault();
       e.stopPropagation();
-      notifyDroppedJobs(isSessionEmpty(session)
+      notifyDroppedJobs((await isSessionEmpty(session))
         ? await deleteSessionCountingJobs(session.id)
         : await moveSessionToTrashCountingJobs(session.id));
       await reloadAfterDelete();
@@ -1144,6 +1146,7 @@ const ROW_MENU_ICONS = {
   rename: '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/><path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"/></svg>',
   duplicate: '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="6" cy="6" r="2.5"/><circle cx="6" cy="18" r="2.5"/><circle cx="18" cy="6" r="2.5"/><path d="M6 8.5v7"/><path d="M18 8.5c0 4-6 3.5-6 3.5"/></svg>',
   archive: '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 8v13H3V8"/><rect x="1" y="3" width="22" height="5"/><line x1="10" y1="12" x2="14" y2="12"/></svg>',
+  project: '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg>',
   delete: '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg>',
 };
 
@@ -1198,7 +1201,7 @@ export async function toggleFavoriteFlow(session, { favorited } = {}) {
   );
 }
 
-/** 会话列表行「更多」菜单项：重命名 / 分叉 / 归档 */
+/** 会话列表行「更多」菜单项：重命名 / 分叉 / 项目配置 / 归档 */
 function sessionRowMenuItems(session) {
   return [
     {
@@ -1215,6 +1218,15 @@ function sessionRowMenuItems(session) {
         state.sessions = sessionsData.list;
         state.activeSessionId = sessionsData.activeSessionId;
         refreshSessionLists();
+      },
+    },
+    {
+      // 项目资产（.ai-helper）：按该会话的工作目录打开，和当前活跃会话无关
+      label: t('session.projectAssets'),
+      icon: ROW_MENU_ICONS.project,
+      run: async () => {
+        const { openProjectPanel } = await import('./project-panel.js');
+        await openProjectPanel({ sessionId: session.id });
       },
     },
     {
@@ -1358,12 +1370,23 @@ async function moveSessionToTrashCountingJobs(sessionId) {
  * 空会话判断：当前会话看内存历史，其它会话看摘要里的 messageCount。
  * 空会话删除不弹确认、不进回收站（没有可恢复的内容）。
  */
-function isSessionEmpty(session) {
+async function isSessionEmpty(session) {
   if (!session) return true;
   const msgCount = session.id === state.activeSessionId
     ? (state.messageHistory?.length || 0)
     : (session.messageCount ?? session.messageHistory?.length ?? 0);
-  return msgCount === 0;
+  let empty = msgCount === 0;
+  if (empty) {
+    // 摘要/内存可能尚未回填，物理删除前必须以正文复核；读取失败时走可恢复的回收站路径。
+    try {
+      const persisted = await getSession(session.id);
+      empty = Boolean(persisted && (persisted.messageHistory?.length || 0) === 0);
+    } catch (error) {
+      empty = false;
+      logger.warn('[SessionUI] 空会话复核失败，阻止物理删除:', session.id, error);
+    }
+  }
+  return empty;
 }
 
 function notifyDroppedJobs(count) {
@@ -1378,7 +1401,7 @@ async function handleDropdownCloseSession(sessionId) {
   if (!session) return;
 
   // 空会话直接物理删除，无需弹框确认
-  const empty = isSessionEmpty(session);
+  const empty = await isSessionEmpty(session);
   if (!empty) {
     const confirmed = await showCustomConfirm(
       t('session.confirmCloseMessageWithTitle', { title: session.title, days: TRASH_RETENTION_DAYS }),
@@ -1402,7 +1425,7 @@ async function handleDropdownCloseSession(sessionId) {
  */
 export async function deleteSessionFlow(session) {
   if (!session?.id) return;
-  if (isSessionEmpty(session)) {
+  if (await isSessionEmpty(session)) {
     notifyDroppedJobs(await deleteSessionCountingJobs(session.id));
     await reloadAfterDelete();
     return;
@@ -1425,7 +1448,7 @@ async function handleCloseAllSessions() {
   // 逐个删除所有会话：空会话物理删，有内容的进回收站
   let droppedTotal = 0;
   for (const session of sessions) {
-    droppedTotal += isSessionEmpty(session)
+    droppedTotal += (await isSessionEmpty(session))
       ? await deleteSessionCountingJobs(session.id)
       : await moveSessionToTrashCountingJobs(session.id);
   }
@@ -1449,7 +1472,7 @@ async function handleGroupCloseAll(groupKey, groupLabel) {
 
   let droppedTotal = 0;
   for (const session of groupSessions) {
-    droppedTotal += isSessionEmpty(session)
+    droppedTotal += (await isSessionEmpty(session))
       ? await deleteSessionCountingJobs(session.id)
       : await moveSessionToTrashCountingJobs(session.id);
   }
@@ -3441,6 +3464,14 @@ function showTabContextMenu(event, session) {
   });
   menu.appendChild(duplicateItem);
 
+  // 项目资产（.ai-helper）：按该会话的工作目录打开，和当前活跃会话无关
+  const projectItem = createMenuItem(t('session.projectAssets'), '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg>', async () => {
+    menu.remove();
+    const { openProjectPanel } = await import('./project-panel.js');
+    await openProjectPanel({ sessionId: session.id });
+  });
+  menu.appendChild(projectItem);
+
   // 归档会话（可逆：归档后从标签栏/会话列表消失，但消息与目录绑定全留着）
   const archiveItem = createMenuItem(t('session.archive'), '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 8v13H3V8"/><rect x="1" y="3" width="22" height="5"/><line x1="10" y1="12" x2="14" y2="12"/></svg>', async () => {
     menu.remove();
@@ -3452,7 +3483,7 @@ function showTabContextMenu(event, session) {
   const deleteItem = createMenuItem(t('session.closeSession'), '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg>', async () => {
     menu.remove();
     // 空会话直接删除，无需弹框确认
-    if (isSessionEmpty(session)) {
+    if (await isSessionEmpty(session)) {
       notifyDroppedJobs(await deleteSessionCountingJobs(session.id));
       await reloadAfterDelete();
       return;
