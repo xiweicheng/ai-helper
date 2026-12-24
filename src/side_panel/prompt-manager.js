@@ -72,9 +72,9 @@ registerTranslations('en', {
 export const PROMPT_ICON_SVG = '<svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="3" width="12" height="10" rx="2"/><path d="M5.5 6.5l2 2-2 2"/><path d="M9.5 11H12"/></svg>';
 
 /**
- * 合并「项目预制指令 + 全局指令」：项目项排在前面，键全局唯一
+ * 合并「项目指令 + 全局指令」：项目项排在前面，键全局唯一
  * - 全局指令沿用 code 作为 key（保持既有调用方不变）
- * - 项目命令用 `proj:<slug>` 作为 key，避免与全局同名 code 冲突
+ * - 项目指令用 `proj:<slug>` 作为 key，避免与全局同名 code 冲突
  */
 function getAllPrompts() {
   const projectPrompts = state.projectCommands || [];
@@ -306,7 +306,7 @@ export function hidePromptSelector() {
  */
 async function updateTabCounts(showSkills, showMcp) {
   try {
-    // 指令数量（含项目预制指令）
+    // 指令数量（含项目指令）
     const promptCount = getAllPrompts().length;
     const promptsTab = document.querySelector('#promptDropdownTabs .prompt-tab[data-tab="prompts"]');
     if (promptsTab) {
@@ -439,7 +439,7 @@ async function renderMergedList(filterText = '') {
 
   const filterLower = filterText.toLowerCase();
 
-  // 过滤指令（含项目预制指令）
+  // 过滤指令（含项目指令）
   const filteredPrompts = getAllPrompts().filter(p => {
     if (!filterText) return true;
     return (p.code || '').toLowerCase().includes(filterLower) ||

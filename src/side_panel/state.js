@@ -31,7 +31,7 @@ export let customPrompts = [];
 // 项目级资产（.ai-helper）：跟随当前会话工作目录解析
 // projectContext 保存最近一次 /api/project/context 结果（含 prompt / counts / warnings）
 export let projectContext = null;
-// 项目预制指令（合并进 / 菜单展示）
+// 项目指令（合并进 / 菜单展示）
 export let projectCommands = [];
 // 项目技能（合并进技能选择器展示）
 export let projectSkills = [];

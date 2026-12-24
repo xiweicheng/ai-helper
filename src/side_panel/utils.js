@@ -1086,7 +1086,7 @@ ${t('util.currentEnvTitle')}
 - ${t('util.browserLabel')} / ${browserOS}${agentHostSection}${commandEnvSection}${taskPlanningRules}${dispatchToolRule}${memoryRules}${artifactDeclSection}${completionReportSection}
 `;
 
-    // 注入项目级上下文（.ai-helper：项目指令 + 常驻规则 + 规则/技能索引）
+    // 注入项目级上下文（.ai-helper：项目提示词 + 常驻规则 + 规则/技能索引）
     const projectPrompt = await fetchProjectPrompt(targetSessionId);
     if (projectPrompt) {
       finalPrompt += `\n${projectPrompt}\n`;

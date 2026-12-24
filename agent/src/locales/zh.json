@@ -309,7 +309,7 @@
   },
   "project": {
     "contextHeader": "## 项目级配置（来自 {dir}）",
-    "instructionsHeader": "### 项目指令",
+    "instructionsHeader": "### 项目提示词",
     "rulesAlwaysHeader": "### 项目规则（常驻）",
     "ruleItemHeader": "#### {name}",
     "rulesIndexHeader": "### 项目规则（按文件生效，需要时先读取对应文件）",

@@ -45,14 +45,14 @@ async function loadModules() {
 
 const A_CONTEXT = {
   success: true,
-  prompt: 'A 项目指令',
-  commands: [{ slug: 'a-cmd', body: 'A 命令', enabled: true }],
+  prompt: 'A 项目提示词',
+  commands: [{ slug: 'a-cmd', body: 'A 指令', enabled: true }],
   skills: [{ name: 'a-skill', slug: 'a-skill', enabled: true }],
 };
 const B_CONTEXT = {
   success: true,
-  prompt: 'B 项目指令',
-  commands: [{ slug: 'b-cmd', body: 'B 命令', enabled: true }],
+  prompt: 'B 项目提示词',
+  commands: [{ slug: 'b-cmd', body: 'B 指令', enabled: true }],
   skills: [{ name: 'b-skill', slug: 'b-skill', enabled: true }],
 };
 
@@ -72,7 +72,7 @@ describe('项目上下文作用域', () => {
 
     const first = mod.loadProjectContext({ apply: false });
     chromeMock.respondAll(A_CONTEXT);
-    expect((await first).prompt).toBe('A 项目指令');
+    expect((await first).prompt).toBe('A 项目提示词');
 
     // 同会话换目录：即使 sessionId 相同，也已经是另一个项目作用域
     state.sessionWorkdir = '/proj/B';
@@ -82,7 +82,7 @@ describe('项目上下文作用域', () => {
     expect(await second).toBeNull();
   });
 
-  test('旧会话慢响应不得覆盖当前会话已应用的项目命令', async () => {
+  test('旧会话慢响应不得覆盖当前会话已应用的项目指令', async () => {
     const { state, mod } = await loadModules();
 
     // A 请求先发出但暂不返回

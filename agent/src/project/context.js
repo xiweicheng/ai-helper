@@ -156,7 +156,7 @@ function clampText(text, maxChars) {
 
 /**
  * 构建注入系统提示词的项目上下文
- * - 项目指令：全文（受 budget.instructionsMaxChars 限制）
+ * - 项目提示词：全文（受 budget.instructionsMaxChars 限制）
  * - 常驻规则（alwaysApply）：全文（受 budget.rulesMaxChars 限制）
  * - 带 globs 的规则 / 项目技能：只给索引，AI 需要时自行读取
  *

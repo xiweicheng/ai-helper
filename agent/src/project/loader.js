@@ -3,9 +3,9 @@
 // 目录协议（全部为 Markdown + frontmatter，唯一配置文件是 project.json）：
 //   <workdir>/.ai-helper/
 //   ├── project.json      元信息 / 启用开关 / 注入预算
-//   ├── INSTRUCTIONS.md   项目指令（全文注入）
+//   ├── INSTRUCTIONS.md   项目提示词（全文注入）
 //   ├── rules/*.md        项目规则（alwaysApply 全文注入，其余只注入索引）
-//   ├── commands/*.md     项目预制指令（斜杠命令，用户手动触发）
+//   ├── commands/*.md     项目指令（斜杠调用，用户手动触发）
 //   └── skills/<slug>/SKILL.md  项目技能（与全局技能同构）
 //
 // 设计约束：

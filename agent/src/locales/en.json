@@ -309,7 +309,7 @@
   },
   "project": {
     "contextHeader": "## Project configuration (from {dir})",
-    "instructionsHeader": "### Project instructions",
+    "instructionsHeader": "### Project prompt",
     "rulesAlwaysHeader": "### Project rules (always applied)",
     "ruleItemHeader": "#### {name}",
     "rulesIndexHeader": "### Project rules (file-scoped, read the file when relevant)",

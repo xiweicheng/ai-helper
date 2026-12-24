@@ -59,7 +59,7 @@ export function resetProjectSupportFlag() {
 }
 
 /**
- * 项目预制指令 → / 菜单可用的 prompt 结构
+ * 项目指令 → / 菜单可用的 prompt 结构
  * @param {Object} command
  */
 function toPromptItem(command) {

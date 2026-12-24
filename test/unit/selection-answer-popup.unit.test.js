@@ -589,7 +589,7 @@ describe('自定义问答：先输入再发送（接线守卫）', () => {
     expect(modSrc).toContain('class="sap-slash-tabs prompt-dropdown-tabs"');
     expect(body).toContain('updatePopupPromptSelector()');
     expect(fnBody(modSrc, 'function renderPopupPromptSelector')).toContain('getPopupPrompts()');
-    // 与主会话同口径：项目预制指令 + 全局指令一起列出
+    // 与主会话同口径：项目指令 + 全局指令一起列出
     expect(fnBody(modSrc, 'function getPopupPrompts')).toContain('state.projectCommands');
     expect(fnBody(modSrc, 'function getPopupPrompts')).toContain('state.customPrompts');
     expect(fnBody(modSrc, 'function renderPopupPromptSelector')).toContain('skillEntries');

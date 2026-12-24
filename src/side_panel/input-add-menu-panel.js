@@ -218,7 +218,7 @@ export function closeCategoryPanel() {
 function fetchCategoryData(category) {
   switch (category) {
     case 'prompts': {
-      // 项目预制指令排在全局指令之前；key 与 prompt-manager 的查找键保持一致
+      // 项目指令排在全局指令之前；key 与 prompt-manager 的查找键保持一致
       const projectPrompts = state.projectCommands || [];
       const globalPrompts = (state.customPrompts || []).map(p => ({ ...p, key: p.key || p.code }));
       return Promise.resolve([...projectPrompts, ...globalPrompts]);

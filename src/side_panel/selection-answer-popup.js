@@ -1240,7 +1240,7 @@ function createPopupInstance() {
   }
 
   /**
-   * 合并「项目预制指令 + 全局指令」，与主会话输入框选择器同口径：
+   * 合并「项目指令 + 全局指令」，与主会话输入框选择器同口径：
    * 项目项排在前面并带 scope=project，全局项缺省补 global（老数据无 scope 字段）
    */
   function getPopupPrompts() {

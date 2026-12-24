@@ -318,7 +318,7 @@ async function buildSystemPrompt(agent, skillIds, workdir = '', sessionId = null
       if (r?.success && r.prompts) prompt += '\n\n' + r.prompts;
     } catch { /* 忽略技能加载失败 */ }
   }
-  // 项目级配置（.ai-helper）：按宿主会话目录取项目指令 / 常驻规则 / 规则与技能索引，
+  // 项目级配置（.ai-helper）：按宿主会话目录取项目提示词 / 常驻规则 / 规则与技能索引，
   // 与面板会话保持一致，否则定时任务在项目里执行时读不到项目约定
   let projectPrompt = '';
   if (sessionId) {

@@ -29,15 +29,15 @@ export function buildProjectMeta(name) {
 }
 
 /**
- * 项目指令模板
+ * 项目提示词模板
  * @param {'zh'|'en'} lang
  */
 export function instructionsTemplate(lang = 'zh') {
   if (lang === 'en') {
-    return `# Project Instructions
+    return `# Project Prompt
 
 <!--
-Written here becomes the project-level instructions injected into every conversation.
+Written here becomes the project-level prompt injected into every conversation.
 Keep it short and actionable. Examples:
 - Use pnpm as the package manager
 - Follow Conventional Commits for commit messages
@@ -47,10 +47,10 @@ Keep it short and actionable. Examples:
 - Use pnpm as the package manager
 `;
   }
-  return `# 项目指令
+  return `# 项目提示词
 
 <!--
-这里的内容会作为「项目指令」注入到每次对话的系统提示词中。
+这里的内容会作为「项目提示词」注入到每次对话的系统提示词中。
 建议只写简短、可执行的约定。示例：
 - 包管理器统一使用 pnpm
 - 提交信息遵循 Conventional Commits
@@ -95,7 +95,7 @@ globs: []
 }
 
 /**
- * 预制指令模板
+ * 项目指令模板
  * @param {'zh'|'en'} lang
  * @param {{ slug?: string }} [opts]
  */
@@ -104,7 +104,7 @@ export function commandTemplate(lang = 'zh', opts = {}) {
   if (lang === 'en') {
     return `---
 name: ${slug}
-description: Example command - describe what it does
+description: Example project instruction - describe what it does
 argument-hint: "[target]"
 ---
 
@@ -113,7 +113,7 @@ Review the changes of \`$ARGUMENTS\` against the rules under \`.ai-helper/rules/
   }
   return `---
 name: ${slug}
-description: 示例命令 - 说明这条命令做什么
+description: 示例项目指令 - 说明这条指令做什么
 argument-hint: "[目标]"
 ---
 
