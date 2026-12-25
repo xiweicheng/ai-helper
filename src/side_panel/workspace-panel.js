@@ -954,7 +954,19 @@ export function initWorkspacePanel() {
         </label>
         <div class="workspace-git-commit-input-wrap">
           <textarea id="gitCommitMessage" class="workspace-git-commit-input" rows="1" placeholder="${t('gitView.commitPlaceholder')}"></textarea>
-          <button id="gitAiGenerateBtn" class="workspace-git-ai-generate-btn" type="button" title="${t('gitView.aiGenerateTitle')}" aria-label="${t('gitView.aiGenerateTitle')}"></button>
+          <div class="workspace-git-ai-actions" id="gitAiActions">
+            <button id="gitAiGenerateBtn" class="workspace-git-ai-generate-btn" type="button" title="${t('gitView.aiGenerateTitle')}" aria-label="${t('gitView.aiGenerateTitle')}"></button>
+            <button id="gitAiMenuBtn" class="workspace-git-ai-menu-btn" type="button" title="${t('gitView.aiMenuTitle')}" aria-label="${t('gitView.aiMenuTitle')}" aria-haspopup="menu" aria-expanded="false">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"/></svg>
+            </button>
+            <div class="workspace-git-ai-menu" id="gitAiMenu" role="menu" style="display:none;">
+              <button class="workspace-git-ai-menu-item" type="button" role="menuitem" data-ai-action="generate">${t('gitView.aiMenuGenerate')}</button>
+              <button class="workspace-git-ai-menu-item" type="button" role="menuitem" data-ai-action="configure">
+                <span>${t('gitView.aiMenuConfigure')}</span>
+                <span class="workspace-git-ai-menu-tag" data-prompt-source-tag></span>
+              </button>
+            </div>
+          </div>
         </div>
         <button id="gitCommitBtn" class="workspace-git-commit-btn">${t('gitView.commit')}</button>
       </div>

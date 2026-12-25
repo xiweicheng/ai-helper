@@ -7,6 +7,8 @@ export const INSTRUCTIONS_FILE_NAME = 'INSTRUCTIONS.md';
 export const RULES_DIR_NAME = 'rules';
 export const COMMANDS_DIR_NAME = 'commands';
 export const SKILLS_DIR_NAME = 'skills';
+// 项目级提交信息生成规则：单文件、单语言，存在即整份生效（不按界面语言区分）
+export const COMMIT_PROMPT_FILE_NAME = 'commit-message.md';
 
 export const DEFAULT_BUDGET = {
   instructionsMaxChars: 6000,

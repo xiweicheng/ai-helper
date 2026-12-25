@@ -2,7 +2,7 @@
 //
 // 只负责「展示与操作」：仓库发现、路径校验、git 命令全部在 Agent 端完成。
 // 视图复用工作目录面板的容器与预览浮层，进入/退出由 workspace-panel.js 切换 class 控制。
-import { t, registerTranslations } from '../shared/i18n.js';
+import { t, registerTranslations, getLanguage } from '../shared/i18n.js';
 import { showToast, escapeHtml, storageGetLocal } from './utils.js';
 import { bindHeaderDblClick } from './panel-fullscreen.js';
 import { formatFileSize, readFileContent, writeFileContent, looksLikeBinaryText } from './workspace-manager.js';
@@ -73,6 +73,16 @@ import {
 } from './workspace-manager.js';
 import { showInputDialog } from './input-dialog.js';
 import { generateCommitMessage } from './commit-message-generator.js';
+import {
+  readCommitPromptTemplates,
+  saveCommitPromptTemplates,
+  getDefaultCommitPromptTemplate,
+  normalizePromptLang,
+  readProjectCommitPrompt,
+  saveProjectCommitPrompt,
+  clearProjectCommitPrompt,
+  resolveCommitPromptTemplate,
+} from './commit-prompt-store.js';
 import panelState from './state.js';
 
 // 分支/HEAD 发生变化时派发的全局事件：输入区分支 chip 订阅它并强制重新取数，
@@ -439,6 +449,28 @@ registerTranslations('zh', {
     commitPlaceholder: '提交信息（Ctrl/Cmd + Enter 提交）',
     commit: '提交',
     aiGenerateTitle: '根据当前变更自动生成提交信息',
+    aiMenuTitle: 'AI 提交信息',
+    aiMenuGenerate: '自动生成提交内容',
+    aiMenuConfigure: '配置提交信息生成规则',
+    commitPromptTitle: '配置提交信息生成规则',
+    commitPromptActiveProject: '当前生效：项目规则（.ai-helper/commit-message.md）',
+    commitPromptActiveGlobal: '当前生效：全局规则',
+    commitPromptScopeGlobal: '全局',
+    commitPromptScopeProject: '项目',
+    commitPromptHint: '此处只需填写生成规则（提交规范、语气、长度等），当前变更差异会自动附加在提示词末尾；规则跟随当前界面语言保存，另一种语言的规则保持不变。',
+    commitPromptProjectHint: '规则保存在项目工作目录的 .ai-helper/commit-message.md，仅对项目生效；变更差异会自动附加，无需写入。',
+    commitPromptProjectInherit: '未配置项目规则，默认沿用全局规则；保存后仅对项目生效。',
+    commitPromptProjectUnavailable: '当前会话未连接代理或工作目录不可用，无法配置项目级规则',
+    commitPromptPlaceholder: '例如：使用 Conventional Commits 规范，subject 不超过 50 字，不要包含 dist 等构建产物目录的变更…',
+    commitPromptDefault: '恢复默认',
+    commitPromptFollowGlobal: '跟随全局',
+    commitPromptFollowGlobalDone: '已恢复为跟随全局规则',
+    commitPromptResetDone: '已恢复为默认规则',
+    commitPromptSave: '保存',
+    commitPromptEmpty: '生成规则不能为空',
+    commitPromptSaved: '提交信息生成规则已保存',
+    commitPromptProjectSaved: '项目级提交信息规则已保存',
+    commitPromptSaveFailed: '保存提交信息生成规则失败：{detail}',
     commitSuccess: '提交成功',
     noStaged: '请先暂存要提交的变更',
     stage: '暂存',
@@ -844,6 +876,28 @@ registerTranslations('en', {
     commitPlaceholder: 'Commit message (Ctrl/Cmd + Enter to commit)',
     commit: 'Commit',
     aiGenerateTitle: 'Auto-generate a commit message from current changes',
+    aiMenuTitle: 'AI commit message',
+    aiMenuGenerate: 'Auto-generate commit message',
+    aiMenuConfigure: 'Configure commit message rules',
+    commitPromptTitle: 'Configure commit message rules',
+    commitPromptActiveProject: 'Active now: this project\'s rules (.ai-helper/commit-message.md)',
+    commitPromptActiveGlobal: 'Active now: global rules',
+    commitPromptScopeGlobal: 'Global',
+    commitPromptScopeProject: 'This project',
+    commitPromptHint: 'Only the generation rules are needed here (conventions, tone, length, etc.). The current diff is appended automatically, and the rules are saved for the current UI language; the other language stays unchanged.',
+    commitPromptProjectHint: 'Rules are stored in .ai-helper/commit-message.md of the current project and apply to this project only. The diff is appended automatically.',
+    commitPromptProjectInherit: 'This project has no rules yet and currently inherits the global ones. Once saved, they apply to this project only.',
+    commitPromptProjectUnavailable: 'The agent is not connected or the working directory is unavailable, so project rules cannot be configured',
+    commitPromptPlaceholder: 'e.g. Follow Conventional Commits, keep the subject under 72 characters, never describe changes under build output directories such as dist…',
+    commitPromptDefault: 'Reset to default',
+    commitPromptFollowGlobal: 'Follow global',
+    commitPromptFollowGlobalDone: 'Now following the global rules again',
+    commitPromptResetDone: 'Restored to the default rules',
+    commitPromptSave: 'Save',
+    commitPromptEmpty: 'Rules cannot be empty',
+    commitPromptSaved: 'Commit message rules saved',
+    commitPromptProjectSaved: 'Project commit message rules saved',
+    commitPromptSaveFailed: 'Failed to save commit message rules: {detail}',
     commitSuccess: 'Committed',
     noStaged: 'Stage changes before committing',
     stage: 'Stage',
@@ -959,6 +1013,8 @@ const state = {
   moreOpen: false,
   amend: false,
   generatingCommit: false,
+  // AI 生成提交信息入口的下拉菜单是否展开
+  aiMenuOpen: false,
   autoRefreshTimer: null,
   lastStatusSignature: '',
   // 上一次的「分支/HEAD」签名：只在真正变化时通知输入区 chip，避免每次刷新都触发
@@ -1142,6 +1198,9 @@ function setBusy(busy) {
   if (branchBtn) branchBtn.disabled = busy || !state.repo;
   const aiGenBtn = $('gitAiGenerateBtn');
   if (aiGenBtn) aiGenBtn.disabled = busy || state.generatingCommit || !state.repo;
+  const aiMenuBtn = $('gitAiMenuBtn');
+  if (aiMenuBtn) aiMenuBtn.disabled = busy || !state.repo;
+  if (busy) closeAiMenu();
   const repoBtn = $('gitRepoBtn');
   if (repoBtn) repoBtn.disabled = busy || !state.repo;
   ['gitFetchBtn', 'gitPullBtn', 'gitPushBtn', 'gitMoreBtn'].forEach((id) => {
@@ -1451,6 +1510,8 @@ function updateToolbar() {
   }
   const repoBtn = $('gitRepoBtn');
   if (repoBtn) repoBtn.disabled = state.busy || !state.repo;
+  const aiMenuBtn = $('gitAiMenuBtn');
+  if (aiMenuBtn) aiMenuBtn.disabled = state.busy || !state.repo;
 
   // 无仓库时的工具栏：刷新之外的按钮（暂存全部、fetch/pull/push、更多）都依赖
   // state.repo，保持可点只会让人误以为能操作，统一置灰；刷新保留，它负责重新发现仓库
@@ -1458,7 +1519,10 @@ function updateToolbar() {
     const btn = $(id);
     if (btn) btn.disabled = state.busy || !state.repo;
   });
-  if (!state.repo) closeMoreMenu();
+  if (!state.repo) {
+    closeMoreMenu();
+    closeAiMenu();
+  }
 
   const branchWrap = $('gitBranchWrap');
   const branchName = $('gitBranchName');
@@ -2933,7 +2997,7 @@ async function runGenerateCommitMessage() {
     btn.classList.add('loading');
   }
   try {
-    const result = await generateCommitMessage(state.repo.root);
+    const result = await generateCommitMessage(state.repo.root, { sessionId: panelState.activeSessionId || null });
     if (!result.ok) {
       showToast(result.error || t('gitView.operationFailed', { message: '' }), 'error');
       return;
@@ -2955,6 +3019,225 @@ async function runGenerateCommitMessage() {
       btn.disabled = false;
     }
   }
+}
+
+/**
+ * 刷新 AI 菜单里的「当前生效来源」标签（项目 / 全局），异步执行不阻塞菜单展开
+ */
+async function refreshAiPromptSourceTag() {
+  const tag = document.querySelector('#gitAiMenu [data-prompt-source-tag]');
+  if (!tag) return;
+  try {
+    const resolved = await resolveCommitPromptTemplate(getLanguage(), panelState.activeSessionId || null);
+    tag.dataset.source = resolved.source;
+    tag.textContent = resolved.source === 'project'
+      ? t('gitView.commitPromptScopeProject')
+      : t('gitView.commitPromptScopeGlobal');
+  } catch {
+    tag.textContent = '';
+  }
+}
+
+function openAiMenu() {
+  const menu = $('gitAiMenu');
+  const btn = $('gitAiMenuBtn');
+  if (!menu || !btn) return;
+  state.aiMenuOpen = true;
+  menu.style.display = '';
+  btn.classList.add('open');
+  btn.setAttribute('aria-expanded', 'true');
+  refreshAiPromptSourceTag();
+}
+
+function closeAiMenu() {
+  if (!state.aiMenuOpen) return;
+  state.aiMenuOpen = false;
+  const menu = $('gitAiMenu');
+  const btn = $('gitAiMenuBtn');
+  if (menu) menu.style.display = 'none';
+  if (btn) {
+    btn.classList.remove('open');
+    btn.setAttribute('aria-expanded', 'false');
+  }
+}
+
+function toggleAiMenu() {
+  if (state.aiMenuOpen) closeAiMenu();
+  else openAiMenu();
+}
+
+/**
+ * 提交信息生成规则弹窗，两个作用域：
+ * - 全局：插件端保存，按当前界面语言编辑，另一种语言的模板原样保留
+ * - 项目：<workdir>/.ai-helper/commit-message.md，单文件单语言，存在即整份生效
+ * diff 由代码拼接，不暴露给用户。
+ */
+async function showCommitPromptDialog() {
+  const sessionId = panelState.activeSessionId || null;
+  const lang = normalizePromptLang(getLanguage());
+  // 等两个来源都读完再渲染，避免弹窗出现后文案跳变
+  const [globalTemplates, project] = await Promise.all([
+    readCommitPromptTemplates(),
+    readProjectCommitPrompt(sessionId),
+  ]);
+  const projectAvailable = !!sessionId && project.available;
+  const drafts = {
+    global: globalTemplates[lang],
+    project: project.content || globalTemplates[lang],
+  };
+  let projectExists = project.exists;
+  // 默认停在「当前生效」的作用域上，打开就明确看到用的是哪一层
+  let scope = projectExists ? 'project' : 'global';
+
+  const overlay = document.createElement('div');
+  overlay.className = 'modal-overlay show';
+  overlay.innerHTML = `
+    <div class="modal-container git-commit-prompt-dialog">
+      <div class="modal-title">${escapeHtml(t('gitView.commitPromptTitle'))}</div>
+      <div class="git-commit-prompt-status">
+        <span class="git-commit-prompt-status-dot"></span>
+        <span class="git-commit-prompt-status-text"></span>
+      </div>
+      <div class="git-commit-prompt-switch" role="tablist">
+        <button class="git-commit-prompt-tab" type="button" role="tab" data-prompt-scope="global">${escapeHtml(t('gitView.commitPromptScopeGlobal'))}</button>
+        <button class="git-commit-prompt-tab" type="button" role="tab" data-prompt-scope="project"${projectAvailable ? '' : ' disabled title="' + escapeHtml(t('gitView.commitPromptProjectUnavailable')) + '"'}>${escapeHtml(t('gitView.commitPromptScopeProject'))}</button>
+      </div>
+      <div class="git-commit-prompt-body">
+        <div class="git-commit-prompt-hint"></div>
+        <textarea class="git-commit-prompt-textarea" spellcheck="false" placeholder="${escapeHtml(t('gitView.commitPromptPlaceholder'))}"></textarea>
+      </div>
+      <div class="git-commit-prompt-actions">
+        <button class="git-commit-prompt-reset" type="button"></button>
+        <button class="modal-btn-cancel" type="button">${escapeHtml(t('gitView.cancel'))}</button>
+        <button class="modal-btn-confirm" type="button">${escapeHtml(t('gitView.commitPromptSave'))}</button>
+      </div>
+    </div>`;
+  document.body.appendChild(overlay);
+
+  const textarea = overlay.querySelector('.git-commit-prompt-textarea');
+  const hintEl = overlay.querySelector('.git-commit-prompt-hint');
+  const resetBtn = overlay.querySelector('.git-commit-prompt-reset');
+  const saveBtn = overlay.querySelector('.modal-btn-confirm');
+  const statusEl = overlay.querySelector('.git-commit-prompt-status');
+  const statusTextEl = overlay.querySelector('.git-commit-prompt-status-text');
+  const tabs = Array.from(overlay.querySelectorAll('[data-prompt-scope]'));
+  const close = () => overlay.remove();
+  attachDialogClose(overlay, close);
+
+  // 生效来源只看持久化状态：项目文件存在即项目规则，否则全局
+  const renderStatus = () => {
+    const source = projectExists ? 'project' : 'global';
+    statusEl.dataset.source = source;
+    statusTextEl.textContent = source === 'project'
+      ? t('gitView.commitPromptActiveProject')
+      : t('gitView.commitPromptActiveGlobal');
+  };
+
+  const render = () => {
+    tabs.forEach((tab) => {
+      const active = tab.dataset.promptScope === scope;
+      tab.classList.toggle('active', active);
+      tab.setAttribute('aria-selected', active ? 'true' : 'false');
+    });
+    textarea.value = drafts[scope];
+    if (scope === 'global') {
+      hintEl.textContent = t('gitView.commitPromptHint');
+      resetBtn.textContent = t('gitView.commitPromptDefault');
+      resetBtn.disabled = false;
+    } else {
+      hintEl.textContent = projectExists
+        ? t('gitView.commitPromptProjectHint')
+        : t('gitView.commitPromptProjectInherit');
+      resetBtn.textContent = t('gitView.commitPromptFollowGlobal');
+      // 没有项目规则时本身就是跟随全局，无需该操作
+      resetBtn.disabled = !projectExists;
+    }
+    saveBtn.disabled = !textarea.value.trim();
+    renderStatus();
+    textarea.scrollTop = 0;
+  };
+
+  tabs.forEach((tab) => {
+    tab.addEventListener('click', () => {
+      if (tab.disabled) return;
+      drafts[scope] = textarea.value;
+      scope = tab.dataset.promptScope;
+      render();
+      textarea.focus();
+    });
+  });
+  textarea.addEventListener('input', () => {
+    drafts[scope] = textarea.value;
+    saveBtn.disabled = !textarea.value.trim();
+  });
+
+  // 「恢复默认 / 跟随全局」立即生效，不再依赖点保存
+  resetBtn.addEventListener('click', async () => {
+    resetBtn.disabled = true;
+    try {
+      if (scope === 'global') {
+        const value = getDefaultCommitPromptTemplate(lang);
+        await saveCommitPromptTemplates({ ...globalTemplates, [lang]: value });
+        globalTemplates[lang] = value;
+        drafts.global = value;
+        textarea.value = value;
+        saveBtn.disabled = false;
+        showToast(t('gitView.commitPromptResetDone'), 'success');
+      } else {
+        await clearProjectCommitPrompt(sessionId);
+        projectExists = false;
+        drafts.project = globalTemplates[lang];
+        textarea.value = drafts.project;
+        saveBtn.disabled = false;
+        showToast(t('gitView.commitPromptFollowGlobalDone'), 'success');
+        refreshAiPromptSourceTag();
+      }
+      render();
+      textarea.focus();
+    } catch (err) {
+      showToast(t('gitView.commitPromptSaveFailed', { detail: String(err?.message || err) }), 'error');
+    } finally {
+      resetBtn.disabled = scope === 'project' && !projectExists;
+    }
+  });
+
+  overlay.querySelector('.modal-btn-cancel').addEventListener('click', close);
+  saveBtn.addEventListener('click', async () => {
+    drafts[scope] = textarea.value;
+    const value = textarea.value.trim();
+    if (!value) {
+      showToast(t('gitView.commitPromptEmpty'), 'error');
+      return;
+    }
+    if (scope === 'project' && !projectAvailable) return;
+    saveBtn.disabled = true;
+    try {
+      if (scope === 'global') {
+        // 只覆盖当前语言，另一种语言保持原有模板
+        await saveCommitPromptTemplates({ ...globalTemplates, [lang]: value });
+        globalTemplates[lang] = value;
+        showToast(t('gitView.commitPromptSaved'), 'success');
+      } else {
+        await saveProjectCommitPrompt(value, sessionId);
+        projectExists = true;
+        showToast(t('gitView.commitPromptProjectSaved'), 'success');
+        refreshAiPromptSourceTag();
+      }
+      // 保存后窗口保持打开：状态行、提示与按钮就地刷新，由用户自己关闭
+      render();
+    } catch (err) {
+      showToast(t('gitView.commitPromptSaveFailed', { detail: String(err?.message || err) }), 'error');
+      saveBtn.disabled = false;
+    }
+  });
+  // 不响应遮罩点击关闭：模板可能已编辑但未保存，误触关闭会丢失内容
+  overlay.addEventListener('keydown', (event) => {
+    if (event.key === 'Escape') close();
+  });
+  render();
+  textarea.focus();
+  // 光标落到末尾，方便接着补充规则
+  try { textarea.setSelectionRange(textarea.value.length, textarea.value.length); } catch { /* 兼容旧环境 */ }
 }
 
 function findChange(path, group) {
@@ -7248,11 +7531,17 @@ function init() {
       const moreWrap = $('gitMoreWrap');
       if (moreWrap && !moreWrap.contains(event.target)) closeMoreMenu();
     }
+    if (state.aiMenuOpen) {
+      const aiActions = $('gitAiActions');
+      if (aiActions && !aiActions.contains(event.target)) closeAiMenu();
+    }
     if (state.contextMenu && !state.contextMenu.contains(event.target)) closeContextMenu();
   });
 
   document.addEventListener('keydown', (event) => {
-    if (event.key === 'Escape' && state.contextMenu) closeContextMenu();
+    if (event.key !== 'Escape') return;
+    if (state.contextMenu) closeContextMenu();
+    closeAiMenu();
   });
 
   const commitBtn = $('gitCommitBtn');
@@ -7261,7 +7550,30 @@ function init() {
   const aiGenBtn = $('gitAiGenerateBtn');
   if (aiGenBtn) {
     aiGenBtn.title = t('gitView.aiGenerateTitle');
-    aiGenBtn.addEventListener('click', () => runGenerateCommitMessage());
+    aiGenBtn.addEventListener('click', () => {
+      closeAiMenu();
+      runGenerateCommitMessage();
+    });
+  }
+
+  const aiMenuBtn = $('gitAiMenuBtn');
+  if (aiMenuBtn) {
+    aiMenuBtn.title = t('gitView.aiMenuTitle');
+    aiMenuBtn.addEventListener('click', (event) => {
+      event.stopPropagation();
+      toggleAiMenu();
+    });
+  }
+
+  const aiMenu = $('gitAiMenu');
+  if (aiMenu) {
+    aiMenu.addEventListener('click', (event) => {
+      const item = event.target.closest('[data-ai-action]');
+      if (!item) return;
+      closeAiMenu();
+      if (item.dataset.aiAction === 'generate') runGenerateCommitMessage();
+      else if (item.dataset.aiAction === 'configure') showCommitPromptDialog();
+    });
   }
 
   const messageInput = $('gitCommitMessage');
@@ -7385,6 +7697,7 @@ export function hideGitView() {
   closeBranchMenu();
   closeRepoMenu();
   closeMoreMenu();
+  closeAiMenu();
   closeSourceViewer();
   const overlay = $('workspacePreviewArea');
   if (overlay && overlay.dataset.gitDiff === 'true') {
@@ -7455,6 +7768,7 @@ export function resetGitView() {
   closeBranchMenu();
   closeRepoMenu();
   closeMoreMenu();
+  closeAiMenu();
   const amendCheckbox = $('gitAmendCheckbox');
   if (amendCheckbox) amendCheckbox.checked = false;
   setCommitHistoryRepo('');

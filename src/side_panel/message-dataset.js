@@ -136,6 +136,25 @@ export function captureContainerHtml(container) {
   }
 }
 
+/** 单个元素的最小标记开销（`<a></a>` 级别的保守下界） */
+export const MIN_MARKUP_CHARS_PER_ELEMENT = 7;
+
+/**
+ * 估算容器序列化后 HTML 长度的「必然下界」，用于在真正 innerHTML 之前决定是否值得序列化。
+ *
+ * 依据：textContent 的每个字符在 HTML 里至少占 1 个字符（转义只会更长），
+ * 每个元素至少贡献 `<x></x>` 这类最小标记（取 7 作为保守下界）。
+ * 因此返回值一定 ≤ 真实 HTML 长度：用它判超预算不会误杀「本可缓存」的会话。
+ * @param {HTMLElement} container
+ * @param {number} nodeCount 容器内元素数量（调用方已算过，避免重复遍历）
+ * @returns {number}
+ */
+export function estimateHtmlLowerBound(container, nodeCount = 0) {
+  if (!container) return 0;
+  const textLen = typeof container.textContent === 'string' ? container.textContent.length : 0;
+  return textLen + Math.max(0, nodeCount) * MIN_MARKUP_CHARS_PER_ELEMENT;
+}
+
 /**
  * 从 content 中取纯文本（与 chat-manager.extractTextContent 保持同口径）
  */

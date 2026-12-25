@@ -21,11 +21,14 @@ import {
   RULES_DIR_NAME,
   COMMANDS_DIR_NAME,
   SKILLS_DIR_NAME,
+  COMMIT_PROMPT_FILE_NAME,
   DEFAULT_BUDGET,
 } from './templates.js';
 
 // 单文件读取上限：1MB（超出视为异常文件，仅记录 warning 并截断）
 const MAX_FILE_BYTES = 1024 * 1024;
+// 项目提交规则最大字符数：超过视为异常文件，截断后仍可读
+export const MAX_COMMIT_PROMPT_CHARS = 20 * 1024;
 // 单个分类最多加载的条目数，防止超大目录拖慢提示词构建
 const MAX_ENTRIES = 200;
 
@@ -43,6 +46,7 @@ export function getProjectPaths(workdir) {
     rulesDir: join(dir, RULES_DIR_NAME),
     commandsDir: join(dir, COMMANDS_DIR_NAME),
     skillsDir: join(dir, SKILLS_DIR_NAME),
+    commitPromptFile: join(dir, COMMIT_PROMPT_FILE_NAME),
   };
 }
 
@@ -162,6 +166,27 @@ export function parseStringList(value) {
     .split(',')
     .map(item => item.trim().replace(/^["']|["']$/g, '').trim())
     .filter(Boolean);
+}
+
+/**
+ * 读取项目级提交信息生成规则（.ai-helper/commit-message.md）
+ * 单文件单语言：存在即整份生效，不做语言区分；坏内容/软链接按不存在处理。
+ * @param {ReturnType<typeof getProjectPaths>} paths
+ * @returns {{ exists: boolean, content: string, truncated: boolean }}
+ */
+export function readCommitPrompt(paths) {
+  if (!paths || !paths.commitPromptFile) {
+    return { exists: false, content: '', truncated: false };
+  }
+  const file = readTextFile(paths.commitPromptFile);
+  if (!file) return { exists: false, content: '', truncated: false };
+  let content = file.content.trim();
+  let truncated = file.truncated;
+  if (content.length > MAX_COMMIT_PROMPT_CHARS) {
+    content = content.slice(0, MAX_COMMIT_PROMPT_CHARS);
+    truncated = true;
+  }
+  return { exists: !!content, content, truncated };
 }
 
 /**

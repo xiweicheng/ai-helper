@@ -16,7 +16,7 @@ import { BUILTIN_TOOLS } from './constants.js';
 import { renderAgentSelector } from './agent-manager.js';
 import { getAgent } from './agent-store.js';
 import { renderToolsPopupList, updateCategoryBadges, updateToolsPopupTitle, updateToolsToggleState, applyRagToolIntroduction, getValidToolIdUniverse } from './tool-panel.js';
-import { showToast, focusMessageInView } from './utils.js';
+import { showToast, focusMessageInView, runAfterPaint } from './utils.js';
 import { normalizeCompaction } from '../shared/context-usage.js';
 import {
   createSession,
@@ -1707,6 +1707,9 @@ function renderSidebarList() {
   // 搜索中不开放拖拽：列表只是全量的子集，落点顺序与真实 order 对不上，
   // 拖赢的结果会让另一批会话位置莫名变化，所以宁可先禁用（只看收藏同理）
   const hasSearch = !!keyword.trim() || favoriteOnlyFilter;
+  // 整表重绘会把滚动位置打回顶部（删除/重命名后的刷新尤其明显）：
+  // 先记住再还原，用户浏览到哪就停在哪
+  const prevScrollTop = listEl ? listEl.scrollTop : 0;
   renderSessionListView({
     listEl,
     filteredSessions: sidebarState.filteredSessions,
@@ -1717,6 +1720,7 @@ function renderSidebarList() {
     ignoreCollapsed: !!keyword.trim(),
     emptyText: emptyListText(keyword),
   });
+  if (listEl && prevScrollTop > 0) listEl.scrollTop = prevScrollTop;
   // 激活会话联动：激活项变化时滚动进可视区（block:'nearest'，已在可视区则不跳动）；
   // 仅变化时滚一次，用户手动滚动浏览期间不会被标题刷新等重渲染拽回去
   const activeId = state.activeSessionId;
@@ -2287,7 +2291,10 @@ export async function archiveSessionFlow(sessionId) {
  * 不复用 newSession()：那条路径会先 saveCurrentSession()，把内存态写回刚归档的会话。
  */
 async function switchAwayFromArchived(archivedId) {
-  const sessionsData = await loadSessions();
+  // 这里只要摘要：list 仅用于挑「最近更新的下一个会话」，目标会话的完整历史
+  // 由 handleSessionSwitch 内部读取。别顺手赋给 state.sessions —— 摘要没有
+  // messageHistory，会顶掉完整记录（archiveSessionFlow 的非当前会话分支才需要完整读）。
+  const sessionsData = await loadSessions({ withActiveHistory: false });
   const remaining = sortByUpdatedAt([...sessionsData.list]).filter((s) => s.id !== archivedId);
   if (remaining.length > 0) {
     await handleSessionSwitch(remaining[0].id);
@@ -3152,12 +3159,20 @@ export async function handleSessionSwitch(sessionId, { focusMessageId = null } =
   updateUIControls();
   renderAgentSelector();
   
-  // 刷新收藏面板（会话切换后更新收藏列表和按钮状态）
+  // 刷新收藏面板（会话切换后更新收藏列表和按钮状态）：
+  // 排到首屏绘制之后再做，且执行前校验会话没再变（旧会话的结果不能刷到新会话上；
+  // 真的又切了，那一次切换会自己再安排一轮刷新）
   try {
     const { refreshBookmarkPanel, updateBookmarkButtons } = await import('./bookmark-panel.js');
-    refreshBookmarkPanel();
-    // 延迟更新按钮状态，确保 DOM 已渲染
-    setTimeout(() => updateBookmarkButtons(), 100);
+    runAfterPaint(() => {
+      if (state.activeSessionId !== sessionId) return;
+      refreshBookmarkPanel();
+      // 延迟更新按钮状态，确保 DOM 已渲染
+      setTimeout(() => {
+        if (state.activeSessionId !== sessionId) return;
+        updateBookmarkButtons();
+      }, 100);
+    });
   } catch (e) {}
   
   // 如果工具弹窗打开，联动刷新

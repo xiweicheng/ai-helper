@@ -27,20 +27,20 @@ registerTranslations('zh', {
     noSession: '当前会话还没有可用的工作目录',
     loadFailed: '加载项目配置失败：{error}',
     notInitTitle: '当前项目还没有项目级配置',
-    notInitDesc: '初始化后会在工作目录下生成 <code>.ai-helper/</code>，包含项目提示词、规则、项目指令与技能；也可以自己创建该目录。',
+    notInitDesc: '初始化后会在工作目录下生成 <code>.ai-helper/</code>，包含提示词、规则、指令与技能；也可以自己创建该目录。',
     initDone: '已生成项目模板',
     initFailed: '生成模板失败：{error}',
-    sectionInstructions: '项目提示词',
+    sectionInstructions: '提示词',
     sectionRules: '规则',
-    sectionCommands: '项目指令',
+    sectionCommands: '指令',
     sectionSkills: '技能',
     addRule: '新建规则',
     addCommand: '新建指令',
     addSkill: '新建技能',
     addInstruction: '创建提示词',
-    emptyInstructions: '暂无项目提示词',
+    emptyInstructions: '暂无提示词',
     emptyRules: '暂无规则',
-    emptyCommands: '暂无项目指令',
+    emptyCommands: '暂无指令',
     emptySkills: '暂无技能',
     alwaysApply: '常驻',
     scoped: '按文件',
@@ -58,6 +58,7 @@ registerTranslations('zh', {
     slugHint: '仅允许字母、数字、下划线、短横线与点',
     slugRequired: '请填写名称',
     slugInvalid: '名称不合法（仅允许字母、数字、下划线、短横线与点，且不能以点开头）',
+    slugExists: '已存在同名资产，请换一个名称',
     contentLabel: '内容（Markdown，含 frontmatter）',
     contentRequired: '内容不能为空',
     formatHint: '格式说明',
@@ -67,6 +68,7 @@ registerTranslations('zh', {
     saveFailed: '保存失败：{error}',
     deleteTitle: '删除',
     deleteConfirm: '确定删除「{name}」吗？该操作会直接删除项目中的文件。',
+    deleteSkillConfirm: '确定删除技能「{name}」吗？该技能目录下的 SKILL.md、scripts、templates、assets、references 会连同目录一起删除。',
     deleted: '已删除',
     deleteFailed: '删除失败：{error}',
     toggleFailed: '切换失败：{error}',
@@ -79,6 +81,18 @@ registerTranslations('zh', {
     copyEmpty: '没有可复制的全局技能',
     copyDone: '已复制到项目',
     copyFailed: '复制失败：{error}',
+    duplicate: '复制',
+    editorCopy: '复制{type}',
+    importSkill: '导入技能',
+    importTitle: '导入技能（Zip 包）',
+    importDesc: '选择本地 Zip 包导入为项目技能；包内需包含 SKILL.md，可一并包含 scripts、templates、assets、references 资源。',
+    importDropHint: '点击选择，或把 Zip 包拖到这里',
+    importChosen: '已选择：{name}',
+    importNotZip: '仅支持 .zip 压缩包',
+    importTooLarge: 'Zip 包超过 50MB 上限',
+    importSelectFile: '请选择要导入的 Zip 包',
+    importDone: '已导入技能：{name}',
+    importFailed: '导入失败：{error}',
     formatRule: 'frontmatter 支持：name（显示名）、description（描述）、priority（注入顺序，越大越前）、alwaysApply（是否常驻全文注入）、globs（按文件生效的匹配范围）。',
     formatCommand: 'frontmatter 支持：name、description、argument-hint。正文可用 $ARGUMENTS / $1..$9 作为占位符，插入输入框后由你替换。',
     formatSkill: 'frontmatter 支持：name、description、version。正文写执行说明；同目录下可放 scripts、templates、assets、references 资源。',
@@ -102,20 +116,20 @@ registerTranslations('en', {
     noSession: 'No working directory for the current session',
     loadFailed: 'Failed to load project config: {error}',
     notInitTitle: 'This project has no project-level configuration yet',
-    notInitDesc: 'Initialization creates <code>.ai-helper/</code> under the working directory with a project prompt, rules, project instructions and skills. You can also create the folder manually.',
+    notInitDesc: 'Initialization creates <code>.ai-helper/</code> under the working directory with a prompt, rules, instructions and skills. You can also create the folder manually.',
     initDone: 'Project templates generated',
     initFailed: 'Failed to generate templates: {error}',
-    sectionInstructions: 'Project prompt',
+    sectionInstructions: 'Prompt',
     sectionRules: 'Rules',
-    sectionCommands: 'Project instructions',
+    sectionCommands: 'Instructions',
     sectionSkills: 'Skills',
     addRule: 'New rule',
     addCommand: 'New instruction',
     addSkill: 'New skill',
     addInstruction: 'Create prompt',
-    emptyInstructions: 'No project prompt',
+    emptyInstructions: 'No prompt',
     emptyRules: 'No rules yet',
-    emptyCommands: 'No project instructions',
+    emptyCommands: 'No instructions',
     emptySkills: 'No skills yet',
     alwaysApply: 'Always',
     scoped: 'Scoped',
@@ -133,6 +147,7 @@ registerTranslations('en', {
     slugHint: 'Letters, digits, underscore, hyphen and dot only',
     slugRequired: 'Please enter a name',
     slugInvalid: 'Invalid name (letters, digits, underscore, hyphen and dot only; must not start with a dot)',
+    slugExists: 'An asset with this name already exists, please choose another',
     contentLabel: 'Content (Markdown with frontmatter)',
     contentRequired: 'Content cannot be empty',
     formatHint: 'Format',
@@ -142,6 +157,7 @@ registerTranslations('en', {
     saveFailed: 'Save failed: {error}',
     deleteTitle: 'Delete',
     deleteConfirm: 'Delete "{name}"? This removes the file from the project.',
+    deleteSkillConfirm: 'Delete skill "{name}"? Its whole directory will be removed, including SKILL.md, scripts, templates, assets and references.',
     deleted: 'Deleted',
     deleteFailed: 'Delete failed: {error}',
     toggleFailed: 'Toggle failed: {error}',
@@ -154,6 +170,18 @@ registerTranslations('en', {
     copyEmpty: 'No global skills available to copy',
     copyDone: 'Copied into the project',
     copyFailed: 'Copy failed: {error}',
+    duplicate: 'Duplicate',
+    editorCopy: 'Duplicate {type}',
+    importSkill: 'Import skill',
+    importTitle: 'Import skill (Zip)',
+    importDesc: 'Pick a local Zip package to import as a project skill. It must contain SKILL.md and may include scripts, templates, assets and references.',
+    importDropHint: 'Click to choose, or drop a Zip package here',
+    importChosen: 'Selected: {name}',
+    importNotZip: 'Only .zip packages are supported',
+    importTooLarge: 'Zip package exceeds the 50MB limit',
+    importSelectFile: 'Please choose a Zip package to import',
+    importDone: 'Skill imported: {name}',
+    importFailed: 'Import failed: {error}',
     formatRule: 'frontmatter fields: name, description, priority (higher first), alwaysApply (inject the full text), globs (file scope).',
     formatCommand: 'frontmatter fields: name, description, argument-hint. Use $ARGUMENTS / $1..$9 in the body as placeholders.',
     formatSkill: 'frontmatter fields: name, description, version. Put instructions in the body and resources under scripts/, templates/, assets/, references/.',
@@ -170,6 +198,7 @@ const ICONS = {
   refresh: '<svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><path d="M21 3v6h-6"/></svg>',
   copy: '<svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="12" height="12" rx="2"/><path d="M5 15H4a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v1"/></svg>',
   skill: '<svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M13 2L3 14h7l-1 8 10-12h-7l1-8z"/></svg>',
+  importIcon: '<svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12"/><polyline points="7 10 12 15 17 10"/><path d="M4 19h16"/></svg>',
   file: '<svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6"/></svg>',
 };
 
@@ -306,7 +335,11 @@ function ensureDrawer() {
           <span class="project-drawer-name" id="projectDrawerName"></span>
         </div>
         <div class="project-drawer-head-actions">
-          <button class="project-icon-btn" id="projectDrawerClose" title="${escapeAttr(t('projectPanel.close'))}" aria-label="${escapeAttr(t('projectPanel.close'))}">×</button>
+          <!-- 不用裸「×」：它与浏览器侧边栏右上角的关闭叉位置相近、外观相同，容易误点关掉整个插件；
+               这里用圆形衬底 + 粗一点的叉做区分 -->
+          <button class="project-icon-btn project-drawer-close" id="projectDrawerClose" title="${escapeAttr(t('projectPanel.close'))}" aria-label="${escapeAttr(t('projectPanel.close'))}">
+            <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><line x1="6" y1="6" x2="18" y2="18"/><line x1="18" y1="6" x2="6" y2="18"/></svg>
+          </button>
         </div>
       </header>
       <div class="project-drawer-path" id="projectDrawerPath"></div>
@@ -598,6 +631,7 @@ function renderSkillSection(items) {
       ${head}
       ${list}
       <div class="project-section-footer">
+        <button class="project-add-btn" data-act="import-skill">${ICONS.importIcon}<span>${escapeHtml(t('projectPanel.importSkill'))}</span></button>
         <button class="project-add-btn" data-act="copy-global-skill">${ICONS.skill}<span>${escapeHtml(t('projectPanel.copyGlobalSkill'))}</span></button>
       </div>
     </section>
@@ -632,6 +666,7 @@ function renderAssetItem(item, kind) {
       </div>
       <div class="project-asset-actions">
         <button class="project-switch" data-action="toggle" data-id="${escapeAttr(item.id)}" role="switch" aria-checked="${enabled ? 'true' : 'false'}" title="${escapeAttr(enabled ? t('projectPanel.disable') : t('projectPanel.enable'))}"><span class="project-switch-knob"></span></button>
+        <button class="project-icon-btn" data-action="duplicate" data-id="${escapeAttr(item.id)}" title="${escapeAttr(t('projectPanel.duplicate'))}" aria-label="${escapeAttr(t('projectPanel.duplicate'))}">${ICONS.copy}</button>
         <button class="project-icon-btn" data-action="edit" data-id="${escapeAttr(item.id)}" title="${escapeAttr(t('projectPanel.edit'))}" aria-label="${escapeAttr(t('projectPanel.edit'))}">${ICONS.edit}</button>
         <button class="project-icon-btn project-icon-danger" data-action="delete" data-id="${escapeAttr(item.id)}" title="${escapeAttr(t('projectPanel.delete'))}" aria-label="${escapeAttr(t('projectPanel.delete'))}">${ICONS.trash}</button>
       </div>
@@ -670,6 +705,8 @@ async function onBodyClick(event) {
   if (!actionEl) {
     if (event.target.closest('[data-act="copy-global-skill"]')) {
       await showCopyGlobalSkillModal();
+    } else if (event.target.closest('[data-act="import-skill"]')) {
+      await showImportSkillModal();
     }
     return;
   }
@@ -681,10 +718,16 @@ async function onBodyClick(event) {
 
   if (action === 'edit') {
     await openEditor({ kind: asset.kind, asset });
+  } else if (action === 'duplicate') {
+    // 复制：把原内容带进「新建」编辑器，改完名字再保存，避免覆盖原资产
+    await openEditor({ kind: asset.kind, copyFrom: asset });
   } else if (action === 'delete') {
     const ok = await confirmDialog({
       title: t('projectPanel.deleteTitle'),
-      message: t('projectPanel.deleteConfirm', { name: asset.name }),
+      // 技能是目录资产：明确告诉用户脚本/资源会一并删除，避免误以为只删 SKILL.md
+      message: asset.kind === 'skill'
+        ? t('projectPanel.deleteSkillConfirm', { name: asset.name })
+        : t('projectPanel.deleteConfirm', { name: asset.name }),
       confirmText: t('projectPanel.delete'),
       danger: true,
     });
@@ -757,13 +800,31 @@ function sendMessage(message) {
 }
 
 /**
- * 编辑器：新建 / 编辑资产
- * @param {{ kind: string, asset?: Object }} options
+ * 复制资产时同步改掉 frontmatter 里的 name，避免复制件与原资产显示同名
+ * @param {string} markdown
+ * @param {string} newName
  */
-async function openEditor({ kind, asset = null }) {
+function renameFrontmatterName(markdown, newName) {
+  if (!newName) return markdown;
+  const match = markdown.match(/^---\r?\n[\s\S]*?\r?\n---/);
+  if (!match) return markdown;
+  const block = match[0];
+  if (!/^name:/m.test(block)) return markdown;
+  const renamed = block.replace(/^name:.*$/m, `name: ${newName}`);
+  return renamed + markdown.slice(block.length);
+}
+
+/**
+ * 编辑器：新建 / 编辑 / 复制资产
+ * @param {{ kind: string, asset?: Object, copyFrom?: Object }} options
+ *   copyFrom：以已有资产内容为模板新建一份，slug 可改、保存为独立文件
+ */
+async function openEditor({ kind, asset = null, copyFrom = null }) {
   if (editorEl) editorEl.remove();
 
-  const isEdit = !!asset;
+  const isCopy = !!copyFrom;
+  const isEdit = !!asset && !isCopy;
+  const source = copyFrom || asset;
   const kindLabel = t(KIND_LABELS[kind] || 'projectPanel.sectionRules');
   const typeLabel = kindLabel.replace(/s$/, '');
 
@@ -772,6 +833,11 @@ async function openEditor({ kind, asset = null }) {
   // 内容是否被用户改动过：关闭时只对有改动的编辑做放弃确认
   let contentTouched = false;
 
+  // 复制的默认名称：加 -copy 后缀，用户可改
+  const copySlug = isCopy
+    ? `${source?.slug || ''}-copy`
+    : (source?.slug || '');
+
   const mask = document.createElement('div');
   mask.className = 'project-modal-mask project-editor-mask';
   mask.innerHTML = `
@@ -779,14 +845,16 @@ async function openEditor({ kind, asset = null }) {
       <div class="project-modal-header">
         <span class="project-modal-title">${escapeHtml(isEdit
           ? t('projectPanel.editorEdit', { type: typeLabel })
-          : t('projectPanel.editorNew', { type: typeLabel }))}</span>
+          : (isCopy
+              ? t('projectPanel.editorCopy', { type: typeLabel })
+              : t('projectPanel.editorNew', { type: typeLabel })))}</span>
         <button class="project-modal-close" data-close="1" aria-label="${escapeAttr(t('projectPanel.close'))}">×</button>
       </div>
       <div class="project-modal-body">
         ${kind !== 'instructions' ? `
         <label class="project-field">
           <span class="project-field-label">${escapeHtml(t('projectPanel.slugLabel'))}</span>
-          <input class="project-input" id="projectEditorSlug" type="text" placeholder="${escapeAttr(SLUG_PLACEHOLDERS[kind] || 'my-rule')}" value="${escapeAttr(asset?.slug || '')}" ${isEdit ? 'readonly' : ''}>
+          <input class="project-input" id="projectEditorSlug" type="text" placeholder="${escapeAttr(SLUG_PLACEHOLDERS[kind] || 'my-rule')}" value="${escapeAttr(copySlug)}" ${isEdit ? 'readonly' : ''}>
           <span class="project-field-hint">${escapeHtml(t('projectPanel.slugHint'))}</span>
         </label>` : ''}
         <label class="project-field project-field-grow">
@@ -839,16 +907,21 @@ async function openEditor({ kind, asset = null }) {
     errorEl.textContent = message || '';
   };
 
-  // 初始内容：编辑取原文；新建取模板（模板中的 name 随 slug 变化，未手动改动时自动刷新）
-  if (isEdit) {
-    contentEl.value = asset.content || '';
+  // 初始内容：编辑/复制取原文；新建取模板（模板中的 name 随 slug 变化，未手动改动时自动刷新）
+  if (isEdit || isCopy) {
+    contentEl.value = isCopy
+      // 复制件的显示名加 -copy 后缀，保留原来的中文/说明性名称
+      ? renameFrontmatterName(source.content || '', `${source?.name || copySlug}-copy`)
+      : (source.content || '');
+    // 复制的内容是既有的，改 slug 不能再按模板覆盖
+    if (isCopy) pristine = false;
     updatePath();
   } else {
-    const initialSlug = slugInput?.value.trim() || 'example';
+    const slugForTemplate = slugInput?.value.trim() || 'example';
     const template = await sendMessage({
       type: 'GET_PROJECT_TEMPLATE',
       kind,
-      slug: initialSlug,
+      slug: slugForTemplate,
       sessionId: panelSessionId,
     });
     contentEl.value = template?.markdown || '';
@@ -924,6 +997,15 @@ async function openEditor({ kind, asset = null }) {
       showError(t('projectPanel.slugRequired'));
       return;
     }
+    // 新建/复制都要先拦住同名：代理端保存是直接覆盖写入，重名会静默吃掉已有资产
+    if (kind !== 'instructions' && !isEdit) {
+      const exists = [...(panelData?.rules || []), ...(panelData?.commands || []), ...(panelData?.skills || [])]
+        .some(item => item.kind === kind && item.slug === slug);
+      if (exists) {
+        showError(t('projectPanel.slugExists'));
+        return;
+      }
+    }
     if (!markdown.trim()) {
       showError(t('projectPanel.contentRequired'));
       return;
@@ -931,16 +1013,28 @@ async function openEditor({ kind, asset = null }) {
 
     submitting = true;
     saveBtn.disabled = true;
-    const result = await sendMessage({
-      type: 'PROJECT_ASSET_SAVE',
-      sessionId: panelSessionId,
-      payload: {
-        kind,
-        id: isEdit ? asset.id : undefined,
-        slug: kind === 'instructions' ? undefined : slug,
-        markdown,
-      },
-    });
+    // 技能复制走整目录复制：把 scripts/templates/assets/references 一起带走，再覆盖 SKILL.md
+    const result = (isCopy && kind === 'skill')
+      ? await sendMessage({
+          type: 'PROJECT_ASSET_DUPLICATE',
+          sessionId: panelSessionId,
+          payload: {
+            kind,
+            fromSlug: source?.slug,
+            toSlug: slug,
+            markdown,
+          },
+        })
+      : await sendMessage({
+          type: 'PROJECT_ASSET_SAVE',
+          sessionId: panelSessionId,
+          payload: {
+            kind,
+            id: isEdit ? asset.id : undefined,
+            slug: kind === 'instructions' ? undefined : slug,
+            markdown,
+          },
+        });
     submitting = false;
     saveBtn.disabled = false;
 
@@ -1017,6 +1111,150 @@ async function showCopyGlobalSkillModal() {
 }
 
 /**
+ * 从本地 Zip 包导入项目技能
+ */
+async function showImportSkillModal() {
+  const mask = document.createElement('div');
+  mask.className = 'project-modal-mask';
+  mask.innerHTML = `
+    <div class="project-modal project-import-modal" role="dialog" aria-modal="true">
+      <div class="project-modal-header">
+        <span class="project-modal-title">${escapeHtml(t('projectPanel.importTitle'))}</span>
+        <button class="project-modal-close" data-close="1" aria-label="${escapeAttr(t('projectPanel.close'))}">×</button>
+      </div>
+      <div class="project-modal-body">
+        <p class="project-import-desc">${escapeHtml(t('projectPanel.importDesc'))}</p>
+        <div class="project-drop-zone" id="projectSkillDrop" role="button" tabindex="0">
+          <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12"/><polyline points="7 10 12 15 17 10"/><path d="M4 19h16"/></svg>
+          <span class="project-drop-hint">${escapeHtml(t('projectPanel.importDropHint'))}</span>
+          <span class="project-drop-file" id="projectSkillFileName" hidden></span>
+          <input id="projectSkillZip" type="file" accept=".zip,application/zip" hidden>
+        </div>
+        <div class="project-editor-error" id="projectImportError" hidden></div>
+      </div>
+      <div class="project-modal-footer">
+        <button class="project-btn" data-close="1">${escapeHtml(t('projectPanel.cancel'))}</button>
+        <button class="project-btn project-btn-primary" id="projectImportConfirm">${escapeHtml(t('projectPanel.importSkill'))}</button>
+      </div>
+    </div>
+  `;
+  document.body.appendChild(mask);
+
+  const fileInput = mask.querySelector('#projectSkillZip');
+  const dropZone = mask.querySelector('#projectSkillDrop');
+  const fileNameEl = mask.querySelector('#projectSkillFileName');
+  const errorEl = mask.querySelector('#projectImportError');
+  const confirmBtn = mask.querySelector('#projectImportConfirm');
+  const MAX_ZIP_SIZE = 50 * 1024 * 1024;
+  // 拖进来的文件优先；用输入框重新选择时以输入框为准
+  let droppedFile = null;
+
+  const onKeydown = (event) => {
+    if (event.key !== 'Escape') return;
+    event.stopPropagation();
+    close();
+  };
+  const close = () => {
+    document.removeEventListener('keydown', onKeydown, true);
+    mask.remove();
+  };
+  const showError = (message) => {
+    errorEl.hidden = !message;
+    errorEl.textContent = message || '';
+  };
+  const getPickedFile = () => droppedFile || fileInput?.files?.[0] || null;
+  const showPickedFile = (file) => {
+    fileNameEl.hidden = !file;
+    fileNameEl.textContent = file ? t('projectPanel.importChosen', { name: file.name }) : '';
+  };
+  /**
+   * 校验文件并回显：只收 zip，且限制 50MB（base64 传输体积会再涨约 1/3）
+   * @returns {boolean} 是否可用
+   */
+  const acceptFile = (file) => {
+    if (!file) {
+      showError(t('projectPanel.importSelectFile'));
+      return false;
+    }
+    if (!/\.zip$/i.test(file.name || '')) {
+      showError(t('projectPanel.importNotZip'));
+      return false;
+    }
+    if (file.size > MAX_ZIP_SIZE) {
+      showError(t('projectPanel.importTooLarge'));
+      return false;
+    }
+    showError('');
+    showPickedFile(file);
+    return true;
+  };
+
+  mask.querySelectorAll('[data-close]').forEach(el => el.addEventListener('click', close));
+  document.addEventListener('keydown', onKeydown, true);
+
+  dropZone.addEventListener('click', () => fileInput.click());
+  dropZone.addEventListener('keydown', (event) => {
+    if (event.key === 'Enter' || event.key === ' ') {
+      event.preventDefault();
+      fileInput.click();
+    }
+  });
+  fileInput.addEventListener('change', () => {
+    droppedFile = null;
+    acceptFile(fileInput.files?.[0]);
+  });
+  dropZone.addEventListener('dragover', (event) => {
+    event.preventDefault();
+    dropZone.classList.add('drag-over');
+  });
+  dropZone.addEventListener('dragleave', () => dropZone.classList.remove('drag-over'));
+  dropZone.addEventListener('drop', (event) => {
+    event.preventDefault();
+    dropZone.classList.remove('drag-over');
+    const file = event.dataTransfer?.files?.[0];
+    if (!acceptFile(file)) return;
+    droppedFile = file;
+    try {
+      // 同步到 input，便于统一读取并支持后续重选
+      fileInput.files = event.dataTransfer.files;
+    } catch {
+      // 某些环境不允许直接赋值 FileList，读取时走 droppedFile 兜底
+    }
+  });
+
+  confirmBtn.addEventListener('click', async () => {
+    const file = getPickedFile();
+    if (!acceptFile(file)) return;
+    confirmBtn.disabled = true;
+    showError('');
+    try {
+      const zipData = await new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(String(reader.result || '').split(',')[1] || '');
+        reader.onerror = () => reject(new Error(t('projectPanel.importFailed', { error: '' })));
+        reader.readAsDataURL(file);
+      });
+      const result = await sendMessage({
+        type: 'PROJECT_SKILL_IMPORT',
+        zipData,
+        sessionId: panelSessionId,
+      });
+      if (result?.success) {
+        close();
+        showToast(t('projectPanel.importDone', { name: result.skill?.name || file.name }), 'success');
+        await refreshFromDisk();
+      } else {
+        showError(t('projectPanel.importFailed', { error: result?.error || '' }));
+      }
+    } catch (err) {
+      showError(t('projectPanel.importFailed', { error: err?.message || '' }));
+    } finally {
+      confirmBtn.disabled = false;
+    }
+  });
+}
+
+/**
  * 更新输入区信息带上的「项目」chip
  */
 export async function refreshProjectTag() {
@@ -1043,8 +1281,8 @@ export async function refreshProjectTag() {
   el.style.display = '';
   const total = totalAssets(data);
   const labelEl = el.querySelector('.project-tag-name');
-  // 有资产时在括号里显示总数（与归档区(N) 等既有计数格式一致），无资产时不加噪声
-  if (labelEl) labelEl.textContent = total > 0 ? `${t('projectPanel.tag')}(${total})` : t('projectPanel.tag');
+  // chip 只做入口标识，不再显示资产数量（数字放这里参考意义不大，反而显得杂乱）
+  if (labelEl) labelEl.textContent = t('projectPanel.tag');
   // 有资产时整枚 chip 转为品牌色（不再额外显示圆点，圆点在输入区视觉突兀）
   el.dataset.active = total > 0 ? 'true' : 'false';
   el.title = `${formatPath(data.dir)}\n${countsText(data)}`;
@@ -1059,7 +1297,6 @@ function handleSessionChanged() {
   loadProjectContext({ sessionId: state.activeSessionId })
     .then(() => refreshProjectTag())
     .catch(() => {});
-  maybeShowProjectHint();
   if (!panelOpen) return;
 
   const activeId = state.activeSessionId || null;
@@ -1076,29 +1313,6 @@ function handleSessionChanged() {
   } else {
     showSessionBanner(activeId);
   }
-}
-
-/**
- * 首次进入引导：当前会话已连接代理、项目尚未初始化时，在「项目配置」chip 上做一次轻提示
- */
-async function maybeShowProjectHint() {
-  if (state.agentPlatform?.connected !== true) return;
-  const data = await loadProjectContext({});
-  refreshProjectTag();
-  if (!data || data.exists || !data.dir) return;
-
-  // 按项目目录记账：换了项目还会提示一次，同一项目只提示一次
-  const shownMapKey = 'projectHintShownDirs';
-  try {
-    const result = await new Promise(resolve => chrome.storage.local.get([shownMapKey], resolve));
-    const shown = result?.[shownMapKey] || {};
-    if (shown[data.dir]) return;
-    shown[data.dir] = Date.now();
-    await new Promise(resolve => chrome.storage.local.set({ [shownMapKey]: shown }, resolve));
-  } catch {
-    return;
-  }
-  showToast(t('projectPanel.notInitTitle'), 'info');
 }
 
 /**
@@ -1134,8 +1348,8 @@ export function initProjectPanel() {
   // Esc：先关编辑弹窗；再关抽屉（未保存时走确认）
   document.addEventListener('keydown', (event) => {
     if (event.key !== 'Escape') return;
-    // 确认弹窗 / 技能选择弹窗自己处理 Esc，避免在这里再触发一次编辑器关闭流程
-    if (document.querySelector('.project-confirm-modal, .project-pick-modal')) return;
+    // 确认弹窗 / 技能选择 / 导入弹窗自己处理 Esc，避免在这里再触发一次编辑器关闭流程
+    if (document.querySelector('.project-confirm-modal, .project-pick-modal, .project-import-modal')) return;
     if (editorEl) {
       event.stopPropagation();
       editorEl.querySelector('[data-close]')?.click();
@@ -1151,6 +1365,5 @@ export function initProjectPanel() {
   refreshProjectTag();
   setTimeout(() => {
     refreshProjectTag();
-    maybeShowProjectHint();
   }, 1200);
 }

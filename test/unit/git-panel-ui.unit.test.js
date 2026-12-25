@@ -685,7 +685,7 @@ describe('git-panel 渲染与 diff 预览', () => {
     await flush();
     await flush();
 
-    expect(mocks.generateCommitMessage).toHaveBeenCalledWith('/repo');
+    expect(mocks.generateCommitMessage).toHaveBeenCalledWith('/repo', { sessionId: null });
     expect(input.value).toBe('feat: 自动生成的提交信息');
     // 生成完成：恢复按钮态
     expect(btn.classList.contains('loading')).toBe(false);

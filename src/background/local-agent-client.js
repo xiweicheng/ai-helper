@@ -1025,6 +1025,15 @@ async function saveProjectAsset(payload, sessionId = null) {
 }
 
 /**
+ * 复制项目资产（技能会连同目录下的脚本/资源一起复制）
+ * @param {{kind: string, fromSlug: string, toSlug: string, markdown: string}} payload
+ * @param {string|null} sessionId
+ */
+async function duplicateProjectAsset(payload, sessionId = null) {
+  return agentRequest('/api/project/asset/duplicate', payload, 'POST', 30000, sessionId);
+}
+
+/**
  * 删除项目资产
  * @param {string} id
  * @param {string|null} sessionId
@@ -1044,6 +1053,31 @@ async function toggleProjectAsset(id, enabled, sessionId = null) {
 }
 
 /**
+ * 项目级提交信息生成规则（.ai-helper/commit-message.md）
+ * @param {string|null} sessionId
+ */
+async function getProjectCommitPrompt(sessionId = null) {
+  return agentGet('/api/project/commit-prompt', 20000, sessionId);
+}
+
+/**
+ * 保存项目级提交信息生成规则
+ * @param {string} content
+ * @param {string|null} sessionId
+ */
+async function saveProjectCommitPrompt(content, sessionId = null) {
+  return agentRequest('/api/project/commit-prompt', { content }, 'POST', 30000, sessionId);
+}
+
+/**
+ * 清除项目级提交信息生成规则（恢复为跟随全局）
+ * @param {string|null} sessionId
+ */
+async function clearProjectCommitPrompt(sessionId = null) {
+  return agentRequest('/api/project/commit-prompt', {}, 'DELETE', 30000, sessionId);
+}
+
+/**
  * 清空代理端项目资产缓存（手动改文件后刷新）
  * @param {string|null} sessionId
  */
@@ -1058,6 +1092,15 @@ async function reloadProjectAssets(sessionId = null) {
  */
 async function copyGlobalSkillToProject(name, sessionId = null) {
   return agentRequest('/api/project/skill/copy-from-global', { name }, 'POST', 30000, sessionId);
+}
+
+/**
+ * 从本地 Zip 包导入项目技能（包内需含 SKILL.md）
+ * @param {string} zipBase64 - base64 编码的 zip 文件内容
+ * @param {string|null} [sessionId] - 目标会话（决定项目目录）
+ */
+async function importProjectSkillFromZip(zipBase64, sessionId = null) {
+  return agentRequest('/api/project/skill/import-zip', { zipData: zipBase64 }, 'POST', 60000, sessionId);
 }
 
 /**
@@ -1264,10 +1307,15 @@ export {
   getProjectTemplate,
   initProject,
   saveProjectAsset,
+  duplicateProjectAsset,
   deleteProjectAsset,
   toggleProjectAsset,
   reloadProjectAssets,
   copyGlobalSkillToProject,
+  importProjectSkillFromZip,
+  getProjectCommitPrompt,
+  saveProjectCommitPrompt,
+  clearProjectCommitPrompt,
   // Agent 管理
   restartAgent,
   updateAgent,

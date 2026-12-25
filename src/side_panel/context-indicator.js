@@ -4,7 +4,7 @@ import { t, registerTranslations } from '../shared/i18n.js';
 import { computeContextUsage, assembleCompactionMaterial } from '../shared/context-usage.js';
 import { estimateTokens, estimateMessagesTokens, getContextWindow } from '../shared/token-counter.js';
 import { COMPACTION_OUTPUT_TOKENS } from '../shared/compaction-prompt.js';
-import { getSystemPrompt, formatTokenCount, formatTokenFull, showToast } from './utils.js';
+import { getSystemPrompt, formatTokenCount, formatTokenFull, showToast, runAfterPaint } from './utils.js';
 import { getCurrentAgentPrompt } from './agent-manager.js';
 import { saveCurrentSession } from './session-manager.js';
 import logger from '../shared/logger.js';
@@ -208,6 +208,9 @@ export async function refreshContextCaches(sessionId = null) {
   } catch {
     mcpToolCountCache = 0;
   }
+  // 刷新期间用户已切走：本次结果属于上一个会话，不能拿来刷新当前会话的指示器
+  // （切过去时会有新一轮刷新，跳过是安全的）
+  if (state.activeSessionId !== targetSessionId) return;
   updateContextIndicator();
 }
 
@@ -227,8 +230,16 @@ export function initContextIndicator() {
   // 模型/助手切换：system prompt 与工具集可能变化
   document.addEventListener('agent-model-changed', () => { refreshContextCaches(); });
   // 会话切换：state.activeCompaction 已由 switchToSession 恢复；
-  // 同时会话可能绑定了不同工作目录，system prompt 缓存必须重建
-  document.addEventListener('session-switched', () => { refreshContextCaches(); });
+  // 同时会话可能绑定了不同工作目录，system prompt 缓存必须重建。
+  // 这条刷新要走 agent 探测（取 system prompt / MCP 工具数），排到首屏绘制之后再执行，
+  // 避免和会话重建抢主线程；执行前校验会话没再变，防止旧会话的结果刷到新会话上。
+  document.addEventListener('session-switched', (e) => {
+    const targetSessionId = e?.detail?.sessionId || state.activeSessionId;
+    runAfterPaint(() => {
+      if (!targetSessionId || state.activeSessionId !== targetSessionId) return;
+      refreshContextCaches(targetSessionId);
+    });
+  });
   // 会话级工作目录变更（切换/恢复默认/代理切换回落）：提示词里的目录变了
   document.addEventListener('session-workdir-changed', () => { refreshContextCaches(); });
   // 记忆开关 / 条数 / MCP / 工具变化

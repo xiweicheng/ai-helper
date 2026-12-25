@@ -1106,10 +1106,15 @@ chrome.commands?.onCommand?.addListener((command) => {
 // | GET_PROJECT_TEMPLATE          | side_panel  | 新建项目资产模板             | 是   |
 // | PROJECT_INIT                  | side_panel  | 初始化 .ai-helper 模板目录    | 是   |
 // | PROJECT_ASSET_SAVE            | side_panel  | 保存项目资产                 | 是   |
+// | PROJECT_ASSET_DUPLICATE       | side_panel  | 复制项目资产（技能连目录）    | 是   |
 // | PROJECT_ASSET_DELETE          | side_panel  | 删除项目资产                 | 是   |
 // | PROJECT_ASSET_TOGGLE          | side_panel  | 启用/停用项目资产            | 是   |
 // | PROJECT_RELOAD                | side_panel  | 清空项目资产缓存             | 是   |
 // | PROJECT_SKILL_COPY            | side_panel  | 全局技能复制为项目技能       | 是   |
+// | PROJECT_SKILL_IMPORT          | side_panel  | 本地 Zip 导入为项目技能      | 是   |
+// | GET_PROJECT_COMMIT_PROMPT     | side_panel  | 项目级提交信息规则（会话工作目录）| 是 |
+// | PROJECT_COMMIT_PROMPT_SAVE    | side_panel  | 保存项目级提交信息规则       | 是   |
+// | PROJECT_COMMIT_PROMPT_CLEAR   | side_panel  | 清除项目级提交信息规则       | 是   |
 // | CAPTURE_TAB                   | side_panel  | 截取可见标签页              | 是   |
 // | CAPTURE_TAB_FROM_PAGE         | content     | 页面快捷键触发全屏截图       | 是   |
 // | CAPTURE_REGION_FROM_PAGE      | content     | 页面快捷键触发区域截图       | 是   |
@@ -1730,14 +1735,40 @@ chrome.runtime?.onMessage?.addListener?.((message, sender, sendResponse) => {
     return true;
   }
 
+  if (message.type === 'GET_PROJECT_COMMIT_PROMPT') {
+    // 项目级提交信息规则：按会话解析工作目录读取 .ai-helper/commit-message.md，
+    // 文件不存在属于正常情况（跟随全局），不当作错误上报
+    const sessionId = message.sessionId || null;
+    AgentClient.getProjectCommitPrompt(sessionId).then(result => {
+      if (result?.success) {
+        const data = { ...result };
+        delete data.success;
+        sendResponse({ success: true, ...data });
+      } else {
+        sendResponse({
+          success: false,
+          error: result?.error || t('bg.fetchFailed'),
+          httpStatus: result?.httpStatus,
+        });
+      }
+    }).catch(err => {
+      sendResponse({ success: false, error: err.message });
+    });
+    return true;
+  }
+
   // 项目级资产写操作：直接返回代理端结果
   const projectMutationMap = {
     PROJECT_INIT: () => AgentClient.initProject(message.sessionId),
     PROJECT_ASSET_SAVE: () => AgentClient.saveProjectAsset(message.payload || {}, message.sessionId),
+    PROJECT_ASSET_DUPLICATE: () => AgentClient.duplicateProjectAsset(message.payload || {}, message.sessionId),
     PROJECT_ASSET_DELETE: () => AgentClient.deleteProjectAsset(message.id, message.sessionId),
     PROJECT_ASSET_TOGGLE: () => AgentClient.toggleProjectAsset(message.id, message.enabled !== false, message.sessionId),
     PROJECT_RELOAD: () => AgentClient.reloadProjectAssets(message.sessionId),
     PROJECT_SKILL_COPY: () => AgentClient.copyGlobalSkillToProject(message.name, message.sessionId),
+    PROJECT_SKILL_IMPORT: () => AgentClient.importProjectSkillFromZip(message.zipData, message.sessionId),
+    PROJECT_COMMIT_PROMPT_SAVE: () => AgentClient.saveProjectCommitPrompt(message.content, message.sessionId),
+    PROJECT_COMMIT_PROMPT_CLEAR: () => AgentClient.clearProjectCommitPrompt(message.sessionId),
   };
   if (projectMutationMap[message.type]) {
     projectMutationMap[message.type]().then(result => {

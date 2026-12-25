@@ -1829,8 +1829,49 @@ export function extractPathCandidates(text) {
 
 function normalizeForMatch(p) { return (p || '').replace(/\\/g, '/').replace(/\/+/g, '/'); }
 
+/**
+ * 一轮渲染内共享的文件链接探测上下文
+ *
+ * 背景：切换会话时每条消息都会调用 applyFilePathLinks，旧实现每条都 getAgentStatusDetail()
+ * = 每条一次 GET /api/status/detail（工具类长会话上百条消息 = 上百个请求 + 上百次 JSON 解析）。
+ * 这里把「同一轮渲染内的根路径探测」合并成一次，并顺带记忆路径解析结果。
+ *
+ * 刻意不做长期缓存：探测本身仍是实时请求，Agent 不可达时照样拿不到根 → fail-closed 语义不变。
+ * @param {Object} options
+ * @param {string|null} options.sessionId - 本轮对应的会话（按该会话的工作目录探测）
+ * @param {() => string|null} [options.getSessionId] - 取当前激活会话；切换后本轮结果作废
+ */
+export function createFileLinkContext({ sessionId = null, getSessionId = null } = {}) {
+  let rootPromise = null;
+  const pathCache = new Map();
+  return {
+    sessionId,
+    pathCache,
+    /** 本轮是否已因切换会话而失效 */
+    isStale() {
+      if (!sessionId || typeof getSessionId !== 'function') return false;
+      return getSessionId() !== sessionId;
+    },
+    /** 本轮共享的根路径探测（单飞：第一次调用发起，后续复用同一个 Promise） */
+    ensureRoot() {
+      if (!rootPromise) {
+        rootPromise = (async () => {
+          try {
+            const wm = await import('./workspace-manager.js');
+            const detail = await wm.getAgentStatusDetail(sessionId || undefined);
+            return detail && detail.workdir ? detail.workdir : null;
+          } catch {
+            return null;
+          }
+        })();
+      }
+      return rootPromise;
+    },
+  };
+}
+
 /** 把消息内有效文件路径包成可点击链接 */
-export async function applyFilePathLinks(messageEl, validPaths = []) {
+export async function applyFilePathLinks(messageEl, validPaths = [], linkCtx = null) {
   if (!messageEl) return;
   const body = messageEl.querySelector('.markdown-body') || messageEl;
   const validNorm = new Set((validPaths || []).map(normalizeForMatch));
@@ -1853,14 +1894,32 @@ export async function applyFilePathLinks(messageEl, validPaths = []) {
   const existSet = new Set();
   if (needCheck.length > 0) {
     try {
+      // 本轮已因切换会话而失效：旧 DOM 即将被替换，不再用旧会话的根做判定
+      if (linkCtx && typeof linkCtx.isStale === 'function' && linkCtx.isStale()) return;
       let root = null;
       // 用实时探测（不经模块级缓存）拿根路径：Agent 不可达时返回 null → 天然 fail-closed，
-      // 避免「曾连过→缓存 root→Agent 掉线→CHECK_FILES_EXIST fail-open」把不存在的路径误转链
-      try { const wm = await import('./workspace-manager.js'); const detail = await wm.getAgentStatusDetail(); if (detail && detail.workdir) root = detail.workdir; } catch { /* 未知根则不纳入非可信候选 */ }
+      // 避免「曾连过→缓存 root→Agent 掉线→CHECK_FILES_EXIST fail-open」把不存在的路径误转链。
+      // 批量渲染时由 linkCtx 把整轮的探测合并成一次（探测仍实时，语义不变）。
+      if (linkCtx && typeof linkCtx.ensureRoot === 'function') {
+        root = await linkCtx.ensureRoot();
+      } else {
+        try { const wm = await import('./workspace-manager.js'); const detail = await wm.getAgentStatusDetail(); if (detail && detail.workdir) root = detail.workdir; } catch { /* 未知根则不纳入非可信候选 */ }
+      }
       // 动态导入规避 markdown-render <-> workspace-panel 循环依赖
       const wp = await import('./workspace-panel.js');
       const normRoot = root ? normalizeForMatch(root) : null;
-      const resolved = await Promise.all(needCheck.map(c => wp.resolveWorkspaceAbsolutePath(c).catch(() => null)));
+      // 同一轮内相同 token 只解析一次（缓存 Promise，并发调用也能命中）
+      const resolveOne = (c) => {
+        if (linkCtx && linkCtx.pathCache) {
+          const cached = linkCtx.pathCache.get(c);
+          if (cached) return cached;
+          const p = wp.resolveWorkspaceAbsolutePath(c).catch(() => null);
+          linkCtx.pathCache.set(c, p);
+          return p;
+        }
+        return wp.resolveWorkspaceAbsolutePath(c).catch(() => null);
+      };
+      const resolved = await Promise.all(needCheck.map(resolveOne));
       const checkable = [];
       for (let i = 0; i < needCheck.length; i++) {
         const rp = resolved[i];

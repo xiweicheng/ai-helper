@@ -180,6 +180,10 @@ export function copyAssistantMessage(messageDiv, copyBtn, event) {
 }
 
 export function showCopySuccess(copyBtn, isRichText = false) {
+  // 底部工具条宽度不足时文案会被收起（footer-compact），只靠按钮文字无法分辨复制的是
+  // Markdown 还是富文本；统一用 Toast 明确告知当前复制的格式
+  showToast(isRichText ? t('chatCopy.copiedRich') : t('chatCopy.copiedMarkdown'));
+
   // 浮层工具条只展示图标：成功时把图标短暂换成勾选并做一次弹跳，文案交给 Toast，
   // 避免按钮内容变长把操作条挤到折行
   if (copyBtn && copyBtn.classList.contains('sap-turn-copy')) {
@@ -197,7 +201,6 @@ export function showCopySuccess(copyBtn, isRichText = false) {
         copyBtn.classList.remove('copied');
       }, 1400);
     }
-    showToast(isRichText ? t('chatCopy.copiedRich') : t('chatCopy.copiedMarkdown'));
     return;
   }
   const originalHTML = copyBtn.innerHTML;

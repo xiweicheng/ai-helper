@@ -763,6 +763,22 @@ function flushFileChecks() {
   }
 }
 
+/**
+ * 让出当前帧后再执行：先把画面画出来，再做非关键刷新。
+ * 用途：切换会话这类重渲染路径上，把网络探测 / 列表刷新排到下一帧之后，
+ * 避免它们和首屏渲染抢主线程（晚一拍用户感知不到）。
+ * @param {() => void} fn
+ */
+export function runAfterPaint(fn) {
+  if (typeof fn !== 'function') return;
+  if (typeof requestAnimationFrame === 'function') {
+    // rAF 回调仍在绘制前执行，再套一个 setTimeout 才能真正排到这一帧之后
+    requestAnimationFrame(() => { setTimeout(fn, 0); });
+    return;
+  }
+  setTimeout(fn, 0);
+}
+
 export function copyToClipboard(text, btn) {
   navigator.clipboard.writeText(text).then(() => {
     const originalHTML = btn.innerHTML;

@@ -325,6 +325,7 @@
     "invalidPath": "Target path escapes the project directory",
     "emptyContent": "Content cannot be empty",
     "contentTooLarge": "Content exceeds the 512KB limit",
+    "commitPromptTooLarge": "Commit message rules exceed the 20KB limit",
     "writeFailed": "Write failed: {message}",
     "deleteFailed": "Delete failed: {message}",
     "metaInvalid": "project.json is malformed; toggle state was not written. Fix the file first.",
@@ -333,6 +334,8 @@
     "missingName": "Missing skill name",
     "globalSkillNotFound": "Global skill \"{name}\" does not exist or is not an agent skill",
     "skillExists": "A project skill with the same name already exists",
+    "missingZipData": "Missing zip data (base64 encoded zip content)",
+    "zipImportFailed": "Zip import failed: {message}",
     "methodNotAllowed": "Unsupported request method",
     "symlinkNotAllowed": "The path contains a symbolic link; the operation was rejected to avoid writing outside the project",
     "toggleFailed": "Failed to toggle asset state"

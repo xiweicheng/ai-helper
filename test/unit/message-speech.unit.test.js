@@ -16,6 +16,7 @@ import {
   resetSpeakButton,
   toggleSpeech,
   stopSpeech,
+  stopSpeechWithin,
   isSpeechSupported,
 } from '../../src/side_panel/message-speech.js';
 
@@ -235,6 +236,18 @@ describe('createSpeakButton 朗读按钮', () => {
     expect(createSpeakButton(codeMsg)).toBeNull();
   });
 
+  it('iconOnly：只渲染图标，文案仅留在 title / aria-label（自定义问答操作条）', () => {
+    installFakeSpeech();
+    const msg = makeMessage();
+    const btn = createSpeakButton(msg, 'sap-turn-action sap-turn-speech', { iconOnly: true });
+    expect(btn).not.toBeNull();
+    expect(btn.className).toBe('speech-btn sap-turn-action sap-turn-speech');
+    expect(btn.querySelector('span')).toBeNull();
+    expect(btn.querySelectorAll('svg').length).toBe(3);
+    expect(btn.title).toBe('语音朗读回答');
+    expect(btn.getAttribute('aria-label')).toBe('语音朗读回答');
+  });
+
   it('resetSpeakButton 复用已有按钮：重绑点击并重置为可播放', () => {
     const synth = installFakeSpeech();
     const msg = makeMessage();
@@ -359,6 +372,72 @@ describe('toggleSpeech 播放状态机', () => {
     expect(btnB.classList.contains('speaking')).toBe(true);
   });
 
+  it('主会话与自定义问答窗口共用一条播放通道：按钮在正文节点之外也能互相打断', () => {
+    const synth = installFakeSpeech();
+
+    // 主会话消息：按钮在消息页脚（消息节点内）
+    const mainMsg = makeMessage();
+    const mainBtn = createSpeakButton(mainMsg);
+    mainMsg.appendChild(mainBtn);
+
+    // 自定义问答窗口：按钮在操作条里（与正文节点互为兄弟，不在正文子树内）
+    const popupRoot = document.createElement('div');
+    popupRoot.className = 'selection-answer-popup';
+    const answerEl = document.createElement('div');
+    answerEl.className = 'sap-turn-answer';
+    answerEl.innerHTML = `<div class="sap-content markdown-body"><p>${LONG_PROSE}</p></div>`;
+    const actionsEl = document.createElement('div');
+    actionsEl.className = 'sap-turn-actions';
+    popupRoot.append(answerEl, actionsEl);
+    document.body.appendChild(popupRoot);
+    const popupBtn = createSpeakButton(answerEl, 'sap-turn-action sap-turn-speech', { iconOnly: true });
+    actionsEl.appendChild(popupBtn);
+
+    mainBtn.click();
+    expect(mainBtn.classList.contains('speaking')).toBe(true);
+
+    // 播放浮层里的回答：主会话那条自动停掉
+    popupBtn.click();
+    expect(synth.cancelCount).toBe(1);
+    expect(mainBtn.classList.contains('speaking')).toBe(false);
+    expect(mainBtn.title).toBe('语音朗读回答');
+    expect(popupBtn.classList.contains('speaking')).toBe(true);
+
+    // 反向：再点主会话，浮层那条也自动停掉
+    mainBtn.click();
+    expect(popupBtn.classList.contains('speaking')).toBe(false);
+    expect(popupBtn.title).toBe('语音朗读回答');
+    expect(mainBtn.classList.contains('speaking')).toBe(true);
+  });
+
+  it('stopSpeechWithin 只停止属于指定区域的朗读', () => {
+    const synth = installFakeSpeech();
+    const mainMsg = makeMessage();
+    const mainBtn = createSpeakButton(mainMsg);
+    mainMsg.appendChild(mainBtn);
+    const popupRoot = document.createElement('div');
+    popupRoot.className = 'selection-answer-popup';
+    const answerEl = document.createElement('div');
+    answerEl.innerHTML = `<div class="markdown-body"><p>${LONG_PROSE}</p></div>`;
+    popupRoot.appendChild(answerEl);
+    document.body.appendChild(popupRoot);
+    const popupBtn = createSpeakButton(answerEl, '', { iconOnly: true });
+
+    // 主会话在播：停止浮层范围的朗读不应打断它（切主会话时浮层照常播）
+    mainBtn.click();
+    expect(mainBtn.classList.contains('speaking')).toBe(true);
+    stopSpeechWithin(popupRoot);
+    expect(mainBtn.classList.contains('speaking')).toBe(true);
+    expect(synth.cancelCount).toBe(0);
+
+    // 浮层在播：浮层关闭时按自身范围停止
+    popupBtn.click();
+    expect(popupBtn.classList.contains('speaking')).toBe(true);
+    stopSpeechWithin(popupRoot);
+    expect(popupBtn.classList.contains('speaking')).toBe(false);
+    expect(synth.cancelCount).toBe(2);
+  });
+
   it('外部 interrupted/canceled 错误会收尾，避免按钮残留播放态', () => {
     const synth = installFakeSpeech();
     const msg = makeMessage();
@@ -381,7 +460,8 @@ describe('toggleSpeech 播放状态机', () => {
 
     const indexSrc = readFileSync(path.resolve(process.cwd(), 'src/side_panel/index.js'), 'utf8');
     const switchStart = indexSrc.indexOf('const { sessionId, previousSessionId } = e.detail || {};');
-    expect(indexSrc.slice(switchStart, switchStart + 800)).toContain('stopSpeech();');
+    // 只停主会话容器里的朗读：自定义问答窗口的播报不应被切会话打断
+    expect(indexSrc.slice(switchStart, switchStart + 800)).toContain('stopSpeechWithin(chatContainerEl);');
   });
 
   it('消息被移除后不再继续下一片，并恢复按钮状态', () => {

@@ -5,16 +5,21 @@
 import { basename, isAbsolute } from 'path';
 import { statSync } from 'fs';
 import { buildProjectContext, invalidateProjectCache } from './context.js';
+import { getProjectPaths, readCommitPrompt } from './loader.js';
 import {
   initProject,
   saveAsset,
+  duplicateAsset,
   deleteAsset,
   toggleAsset,
   getTemplate,
   copySkillToProject,
+  saveCommitPrompt,
+  clearCommitPrompt,
   isValidSlug,
 } from './writer.js';
 import { getSkill } from '../skill/registry.js';
+import { importMarkdownSkillFromZip } from '../skill/markdown-loader.js';
 
 const PROJECT_API_PREFIX = '/api/project';
 
@@ -126,6 +131,11 @@ export async function handleProjectRequest({ method, pathname, url, body, scope,
       return ok({ asset });
     }
 
+    if (pathname === '/api/project/commit-prompt') {
+      const file = readCommitPrompt(getProjectPaths(workdir));
+      return ok({ exists: file.exists, content: file.content, truncated: file.truncated });
+    }
+
     if (pathname === '/api/project/template') {
       const kind = url.searchParams.get('kind') || 'rule';
       const slug = url.searchParams.get('slug') || 'example';
@@ -173,6 +183,33 @@ export async function handleProjectRequest({ method, pathname, url, body, scope,
       return ok(result);
     }
 
+    if (pathname === '/api/project/commit-prompt') {
+      const result = saveCommitPrompt({ workdir, content: body?.content });
+      if (!result.success) {
+        const status = result.error === 'writeFailed' ? 500 : 400;
+        return fail(status, t, result.error || 'writeFailed', { message: result.message });
+      }
+      return ok(result);
+    }
+
+    if (pathname === '/api/project/asset/duplicate') {
+      const result = duplicateAsset({
+        workdir,
+        kind: body?.kind,
+        fromSlug: body?.fromSlug,
+        toSlug: body?.toSlug,
+        markdown: body?.markdown,
+      });
+      if (!result.success) {
+        const status = result.error === 'notFound' ? 404
+          : (result.error === 'slugExists' ? 409
+            : (result.error === 'writeFailed' ? 500 : 400));
+        return fail(status, t, result.error || 'writeFailed', { message: result.message });
+      }
+      invalidateProjectCache(workdir);
+      return ok(result);
+    }
+
     if (pathname === '/api/project/asset/toggle') {
       const result = toggleAsset({ workdir, id: body?.id, enabled: body?.enabled !== false });
       if (!result.success) {
@@ -206,11 +243,43 @@ export async function handleProjectRequest({ method, pathname, url, body, scope,
       return ok(result);
     }
 
+    if (pathname === '/api/project/skill/import-zip') {
+      if (!body?.zipData) return fail(400, t, 'missingZipData');
+      const skillsDir = getProjectPaths(workdir).skillsDir;
+      const result = await importMarkdownSkillFromZip(
+        skillsDir,
+        Buffer.from(String(body.zipData), 'base64'),
+        body.name,
+        { overwrite: false }
+      );
+      if (!result.success) {
+        if (result.code === 'skillExists') return fail(409, t, 'skillExists');
+        return fail(400, t, 'zipImportFailed', { message: result.error || '' });
+      }
+      invalidateProjectCache(workdir);
+      return ok({
+        skill: {
+          name: result.skill?.name || '',
+          slug: result.skill?.name || '',
+          description: result.skill?.description || '',
+        },
+      });
+    }
+
     return fail(404, t, 'notFound');
   }
 
   // ---------- DELETE ----------
   if (method === 'DELETE') {
+    if (pathname === '/api/project/commit-prompt') {
+      const result = clearCommitPrompt(workdir);
+      if (!result.success) {
+        const status = result.error === 'writeFailed' ? 500 : 400;
+        return fail(status, t, result.error || 'writeFailed', { message: result.message });
+      }
+      return ok(result);
+    }
+
     if (pathname === '/api/project/asset') {
       const id = url.searchParams.get('id') || body?.id;
       const result = deleteAsset({ workdir, id });

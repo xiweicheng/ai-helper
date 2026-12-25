@@ -8,7 +8,7 @@ import { estimateTokens, getContextWindow, compressQuotedContext, normalizeCusto
 import { selectHistoryForSend, applyCompactionInjection } from '../shared/context-usage.js';
 import { addToInputHistory } from './input-history.js';
 import { initMessageToc } from './message-toc.js';
-import { initContextIndicator, runCompaction, computeCurrentUsage, updateContextIndicator, renderCompactionDivider } from './context-indicator.js';
+import { initContextIndicator, runCompaction, computeCurrentUsage, updateContextIndicator } from './context-indicator.js';
 import { runAutoCompactionBeforeSend } from './auto-compaction.js';
 import { initSideRail } from './side-rail.js';
 // 面板重启后重新接入「后台仍在跑」的任务（SW 被回收后点通知回来时唯一能看到实时输出的途径）
@@ -17,8 +17,9 @@ import { initSessionDock } from './session-dock.js';
 import { initBookmarkPanel } from './bookmark-panel.js';
 import { initMessageJumpNav } from './message-jump-nav.js';
 import { initMessageFullscreen, getSessionDOMSnapshot, isFullscreenActive, closeMessageFullscreen } from './message-fullscreen.js';
+import { estimateHtmlLowerBound } from './message-dataset.js';
 import { initSessionSwitcher } from './session-switcher.js';
-import { stopSpeech } from './message-speech.js';
+import { stopSpeechWithin } from './message-speech.js';
 import { isInSelectionScope } from './selection-scope.js';
 import { initSearchPanel } from './search-panel.js';
 import { initSessionFind } from './session-find.js';
@@ -306,8 +307,7 @@ import {
   showModal, hideModal, loadChatHistory, saveChatHistory,
   addMessage, addContextBubble, addLoadingMessage, removeLoadingMessage,
   callApi, clearSelectedContext, triggerSelectionSearch, fillSidePanelInput, directSend,
-  restorePendingSessionsFromStorage, restoreMessageFromHtml,
-  bindExecutionLogDelegate, bindReflectionBadgeDelegate,
+  restorePendingSessionsFromStorage, restoreMessageFromHtmlLite, finalizeRestoredHistory,
   rebindAllMessages, editAndResendMessage,
   compressAndAttachImage, openImagePreview, initImagePreviewOverlay,
   cancelStreamingTask, reconnectStreamingElement,
@@ -2449,7 +2449,12 @@ function invalidateSessionDOM(sessionId) {
 /** 重会话直接跳过快照：innerHTML 序列化本身会瞬间分配一份与 DOM 等量的字符串 */
 function takeSessionDOMSnapshot(container) {
   if (!container) return null;
-  if (container.getElementsByTagName('*').length > SESSION_DOM_CACHE_MAX_NODES) return null;
+  const nodeCount = container.getElementsByTagName('*').length;
+  if (nodeCount > SESSION_DOM_CACHE_MAX_NODES) return null;
+  // 序列化会分配一份与 DOM 等量的字符串，而超 3MB 的条目最终必然被 cacheSessionDOM 丢弃。
+  // 这里先用「textContent 长度 + 每个元素的最小标记开销」算一个必然 ≤ 真实 HTML 长度的下界：
+  // 下界都超预算就直接跳过，避免白造几 MB 字符串再丢掉（真实长度在 cacheSessionDOM 里仍会复核）。
+  if (estimateHtmlLowerBound(container, nodeCount) > SESSION_DOM_CACHE_MAX_ENTRY_CHARS) return null;
   return getSessionDOMSnapshot(container);
 }
 
@@ -3185,8 +3190,9 @@ document.addEventListener('DOMContentLoaded', async () => {
     const userInput = document.getElementById('userInput');
     if (!chatContainerEl) return;
 
-    // 切换会话时停止当前朗读：原消息节点会被缓存替换脱离文档，继续播报既无法操作也易残留播放态
-    stopSpeech();
+    // 切换会话时停止当前朗读：原消息节点会被缓存替换脱离文档，继续播报既无法操作也易残留播放态。
+    // 只清主会话里的朗读，自定义问答窗口各自独立，不应被会话切换打断
+    stopSpeechWithin(chatContainerEl);
 
     // 缓存离开的会话 DOM（无流式任务时缓存，流式元素已被 detach 不在 DOM 中）
     // 如果当前会话有 resumable 消息（恢复卡片），不缓存（避免缓存中包含不完整的恢复卡片）
@@ -3255,8 +3261,9 @@ document.addEventListener('DOMContentLoaded', async () => {
     } else {
       state.messageHistory.forEach(msg => {
         if (msg.htmlContent) {
-          // 分隔条由循环结束后统一渲染一次，避免逐条做 document 全表扫描
-          restoreMessageFromHtml(msg.htmlContent, msg.messageId, msg.resumable, true);
+          // 批量路径：这里只解析 + 追加，逐条修复与事件绑定由循环结束后的
+          // finalizeRestoredHistory 统一收口一次（长会话下避免 N 次 querySelectorAll/绑定）
+          restoreMessageFromHtmlLite(msg.htmlContent, msg.messageId, msg);
         } else {
           // resumable 必须透传：非流式（无 htmlContent）的软着陆/中断消息重建时
           // 写死 false 会把「继续执行」入口整条丢掉（预算软着陆在非流式下必然命中）
@@ -3269,12 +3276,10 @@ document.addEventListener('DOMContentLoaded', async () => {
           addMessage(msg.role, msg.content, false, msg.executionLog || [], msg.reflectionScore, msg.wasRevised, null, msg.messageId, [], msg.resumable || false, msg.timestamp ?? null, turnMeta);
         }
       });
-      // 统一绑定事件委托（避免逐条消息重复绑定）
-      bindExecutionLogDelegate();
-      bindReflectionBadgeDelegate();
+      // 统一收口：容器级修复 + 一次性重绑（与 sessionDOMCache 命中路径同一套实现）
+      finalizeRestoredHistory(chatContainerEl);
       renderMermaidCharts();
       addCodeCopyButtons();
-      renderCompactionDivider();
 
       // 初次构建后缓存当前会话 DOM
       const isStreamingSession = state.pendingCallApiSessionIds.has(sessionId);

@@ -333,17 +333,12 @@ describe('saveCurrentSession 并发与切换保护', () => {
 
   it('两个并发相同 callId 的追加只能保留一条合并后的消息', async () => {
     seed('A', { messageHistory: [{ role: 'user', content: 'old', messageId: 'm1' }] });
-    const staleA = JSON.parse(JSON.stringify(SESSIONS.get('A')));
-    let releaseFirst;
-    let releaseSecond;
-    getSession
-      .mockImplementationOnce(() => new Promise((resolve) => { releaseFirst = resolve; }))
-      .mockImplementationOnce(() => new Promise((resolve) => { releaseSecond = resolve; }));
 
+    // 并发两条同 callId 的追加：去重与合并必须在事务内完成（跨上下文幂等）。
+    // 注意：appendMessageToSession 已不再在事务外先 getSession，因此这里不能再用
+    // getSession 的 mock 去控制时序；串行化由 updateSession 事务本身保证。
     const first = appendMessageToSession('A', { role: 'assistant', content: 'first', callId: 'same-call' });
     const second = appendMessageToSession('A', { role: 'assistant', content: 'second', callId: 'same-call', messageId: 'final-id' });
-    releaseFirst(JSON.parse(JSON.stringify(staleA)));
-    releaseSecond(JSON.parse(JSON.stringify(staleA)));
     await Promise.all([first, second]);
 
     const matches = SESSIONS.get('A').messageHistory.filter((m) => m.callId === 'same-call');
@@ -436,25 +431,20 @@ describe('saveCurrentSession 并发与切换保护', () => {
     seed('A', {
       messageHistory: [{ role: 'user', content: 'old', messageId: 'm1' }],
     });
-    const staleA = JSON.parse(JSON.stringify(SESSIONS.get('A')));
     state.activeSessionId = 'A';
     state.messageHistory = [
       { role: 'user', content: 'old', messageId: 'm1' },
       { role: 'user', content: 'panel-new', messageId: 'u2' },
     ];
-    let releaseAppendRead;
-    let releaseSaveRead;
-    getSession
-      .mockImplementationOnce(() => new Promise((resolve) => { releaseAppendRead = resolve; }))
-      .mockImplementationOnce(() => new Promise((resolve) => { releaseSaveRead = resolve; }));
+    // 保存进入最终事务（updateSession）之前，后台任务刚追加了一条：
+    // 用 beforeUpdate 钩子注入，验证最终写入会与事务内最新记录合并，而不是覆盖。
+    beforeUpdate = () => {
+      const cur = JSON.parse(JSON.stringify(SESSIONS.get('A')));
+      cur.messageHistory.push({ role: 'assistant', content: 'background-new', messageId: 'a3' });
+      SESSIONS.set('A', cur);
+    };
 
-    const appending = appendMessageToSession('A', { role: 'assistant', content: 'background-new', messageId: 'a3' });
-    const saving = saveCurrentSession();
-    releaseAppendRead(JSON.parse(JSON.stringify(staleA)));
-    await appending;
-    releaseSaveRead(JSON.parse(JSON.stringify(staleA)));
-    await saving;
-    await new Promise((resolve) => setTimeout(resolve, 30));
+    await saveCurrentSession();
 
     expect(SESSIONS.get('A').messageHistory.map((m) => m.messageId)).toEqual(['m1', 'a3', 'u2']);
   });

@@ -12017,6 +12017,36 @@ body {
   flex-shrink: 0;
 }
 
+/* 朗读按钮：沿用主会话的喇叭/播报/继续图标状态机，浮层里只展示图标 */
+.selection-answer-popup .sap-turn-action.speech-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: none;
+  background: transparent;
+  color: var(--text-tertiary);
+  cursor: pointer;
+}
+
+.selection-answer-popup .sap-turn-action.speech-btn:hover {
+  background: rgba(var(--overlay-rgb), 0.07);
+  color: var(--text-primary);
+}
+
+.selection-answer-popup .sap-turn-action.speech-btn.speaking {
+  color: var(--brand-500);
+  background: rgba(var(--brand-rgb), 0.1);
+}
+
+.selection-answer-popup .sap-turn-action.speech-btn.paused {
+  background: transparent;
+}
+
+.selection-answer-popup .sap-turn-action.speech-btn .speech-icon {
+  width: 14px;
+  height: 14px;
+}
+
 .selection-answer-popup .sap-turn-regen:hover {
   color: var(--brand-violet-600);
 }
@@ -19404,12 +19434,21 @@ body {
 }
 
 /* AI 生成提交信息图标：位于输入框容器内、textarea 之外的独立槽位 */
+.workspace-git-ai-actions {
+  position: relative;
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  /* 输入框多行变高时图标固定在右上角，不随内容垂直居中 */
+  align-self: flex-start;
+  margin-top: 3px;
+  margin-right: 4px;
+}
+
 .workspace-git-ai-generate-btn {
   flex-shrink: 0;
-  align-self: center;
   width: 22px;
   height: 22px;
-  margin-right: 4px;
   padding: 0;
   background: transparent;
   border: none;
@@ -19449,6 +19488,246 @@ body {
 
 @keyframes ai-gen-spin {
   to { transform: rotate(360deg); }
+}
+
+/* AI 生成入口的下拉箭头：与生成按钮同槽位，点击展开菜单 */
+.workspace-git-ai-menu-btn {
+  flex-shrink: 0;
+  width: 14px;
+  height: 22px;
+  padding: 0;
+  background: transparent;
+  border: none;
+  border-radius: 4px;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--text-tertiary);
+  transition: color 0.15s, opacity 0.15s;
+}
+
+.workspace-git-ai-menu-btn svg {
+  width: 11px;
+  height: 11px;
+  transition: transform 0.15s;
+}
+
+.workspace-git-ai-menu-btn:hover:not(:disabled) {
+  color: var(--info-500);
+}
+
+.workspace-git-ai-menu-btn:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.workspace-git-ai-menu-btn.open {
+  color: var(--info-500);
+}
+
+.workspace-git-ai-menu-btn.open svg {
+  transform: rotate(180deg);
+}
+
+/* 菜单向上展开：提交区固定在面板底部，向下会被面板 overflow:hidden 裁切 */
+.workspace-git-ai-menu {
+  position: absolute;
+  right: 0;
+  bottom: calc(100% + 6px);
+  z-index: 30;
+  min-width: 176px;
+  padding: 4px;
+  display: flex;
+  flex-direction: column;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-default);
+  border-radius: 6px;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.18);
+}
+
+.workspace-git-ai-menu-item {
+  width: 100%;
+  padding: 6px 8px;
+  border: none;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--text-primary);
+  font-size: 12px;
+  font-family: inherit;
+  text-align: left;
+  white-space: nowrap;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+/* 菜单里的「当前生效来源」小标签 */
+.workspace-git-ai-menu-tag {
+  flex-shrink: 0;
+  padding: 0 4px;
+  border-radius: 3px;
+  background: var(--bg-subtle);
+  color: var(--text-tertiary);
+  font-size: 10px;
+  line-height: 16px;
+}
+
+.workspace-git-ai-menu-tag[data-source="project"] {
+  color: var(--info-500);
+}
+
+.workspace-git-ai-menu-tag:empty {
+  display: none;
+}
+
+.workspace-git-ai-menu-item:hover {
+  background: var(--bg-hover);
+}
+
+/* 提交信息生成规则弹窗 */
+.git-commit-prompt-dialog {
+  max-width: 560px;
+  width: 92%;
+  box-sizing: border-box;
+}
+
+/* 当前生效来源：项目 / 全局，打开弹窗第一眼就能看到 */
+.git-commit-prompt-status {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: -4px 0 10px;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--text-tertiary);
+}
+
+.git-commit-prompt-status-dot {
+  flex-shrink: 0;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--text-tertiary);
+}
+
+.git-commit-prompt-status[data-source="project"] {
+  color: var(--text-secondary);
+}
+
+.git-commit-prompt-status[data-source="project"] .git-commit-prompt-status-dot {
+  background: var(--info-500);
+}
+
+/* 作用域分段开关（胶囊）：全局 / 项目，下方内容随选中项原地联动 */
+.git-commit-prompt-switch {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px;
+  margin-bottom: 10px;
+  background: var(--bg-sunken);
+  border-radius: 999px;
+}
+
+.git-commit-prompt-tab {
+  padding: 3px 12px;
+  border: none;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 12px;
+  font-family: inherit;
+  line-height: 1.4;
+  cursor: pointer;
+  transition: background 0.15s, color 0.15s, box-shadow 0.15s;
+}
+
+.git-commit-prompt-tab:hover:not(:disabled):not(.active) {
+  color: var(--text-primary);
+}
+
+.git-commit-prompt-tab.active {
+  background: var(--bg-surface);
+  color: var(--info-500);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.12);
+}
+
+.git-commit-prompt-tab:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+/* 提示 + 编辑区：和上面的胶囊开关连成一个整体，切换时只换内容 */
+.git-commit-prompt-body {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px;
+  background: var(--bg-surface);
+  border: 1px solid var(--border-default);
+  border-radius: 8px;
+  transition: border-color 0.15s;
+}
+
+.git-commit-prompt-body:focus-within {
+  border-color: var(--info-500);
+}
+
+.git-commit-prompt-hint {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--text-tertiary);
+}
+
+.git-commit-prompt-textarea {
+  width: 100%;
+  min-height: 220px;
+  box-sizing: border-box;
+  padding: 0;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 12px;
+  line-height: 1.6;
+  color: var(--text-primary);
+  background: transparent;
+  border: none;
+  border-radius: 0;
+  outline: none;
+  resize: vertical;
+}
+
+.git-commit-prompt-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 12px;
+}
+
+.git-commit-prompt-reset {
+  margin-right: auto;
+  padding: 6px 12px;
+  border: 1px solid var(--border-default);
+  border-radius: 6px;
+  background: var(--bg-surface);
+  color: var(--text-secondary);
+  font-size: 13px;
+  font-family: inherit;
+  cursor: pointer;
+  transition: color 0.15s, border-color 0.15s, background 0.15s;
+}
+
+.git-commit-prompt-reset:hover:not(:disabled) {
+  color: var(--text-primary);
+  background: var(--bg-subtle);
+  border-color: var(--border-strong);
+}
+
+.git-commit-prompt-reset:disabled {
+  opacity: 0.45;
+  cursor: default;
 }
 
 /* Git 历史搜索框 */
@@ -28324,6 +28603,23 @@ mark.session-find-match.is-current {
   flex: none;
 }
 
+/* 关闭按钮：圆形衬底 + 粗一点的叉。浏览器侧边栏右上角是裸叉，靠「圆形 + 底色」
+   做出区分，避免用户把面板关闭点成整个插件关闭 */
+.project-icon-btn.project-drawer-close {
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  border: 1px solid var(--border-default);
+  background: var(--bg-subtle);
+  color: var(--text-secondary);
+}
+
+.project-icon-btn.project-drawer-close:hover {
+  background: var(--bg-surface);
+  border-color: var(--brand-500);
+  color: var(--brand-500);
+}
+
 .project-icon-btn {
   display: inline-flex;
   align-items: center;
@@ -28515,7 +28811,9 @@ mark.session-find-match.is-current {
 
 .project-section-footer {
   display: flex;
-  justify-content: flex-start;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
   margin-top: 6px;
 }
 
@@ -28713,6 +29011,57 @@ mark.session-find-match.is-current {
 .project-textarea:focus { border-color: var(--brand-500); }
 
 .project-input[readonly] { color: var(--text-tertiary); }
+
+/* 文件选择：整块虚线区域即投放区，点击或拖拽均可 */
+.project-drop-zone {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 18px 12px;
+  border: 1px dashed var(--border-default);
+  border-radius: 8px;
+  background: var(--bg-subtle);
+  color: var(--text-tertiary);
+  cursor: pointer;
+  transition: border-color 0.15s ease, background 0.15s ease, color 0.15s ease;
+}
+
+.project-drop-zone:hover,
+.project-drop-zone:focus-visible,
+.project-drop-zone.drag-over {
+  border-color: var(--brand-500);
+  background: var(--bg-surface);
+  color: var(--brand-500);
+  outline: none;
+}
+
+.project-drop-hint {
+  font-size: 11px;
+  line-height: 1.5;
+  text-align: center;
+}
+
+.project-drop-file {
+  max-width: 100%;
+  font-size: 11px;
+  color: var(--text-primary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.project-drop-file[hidden] {
+  display: none;
+}
+
+.project-import-desc {
+  margin: 0 0 10px;
+  font-size: 11px;
+  line-height: 1.6;
+  color: var(--text-tertiary);
+}
 
 .project-textarea {
   flex: 1 1 auto;

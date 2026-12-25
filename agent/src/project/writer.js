@@ -6,7 +6,7 @@
 //   - project.json 解析失败时拒绝写入开关状态（不覆盖用户手写内容）
 import { mkdirSync, writeFileSync, renameSync, unlinkSync, rmSync, existsSync, statSync, lstatSync, cpSync } from 'fs';
 import { join, resolve, sep, basename, dirname, extname } from 'path';
-import { getProjectPaths, readProjectMeta } from './loader.js';
+import { getProjectPaths, readProjectMeta, MAX_COMMIT_PROMPT_CHARS } from './loader.js';
 import {
   buildProjectMeta,
   instructionsTemplate,
@@ -18,6 +18,7 @@ import {
   RULES_DIR_NAME,
   COMMANDS_DIR_NAME,
   SKILLS_DIR_NAME,
+  COMMIT_PROMPT_FILE_NAME,
 } from './templates.js';
 
 // 单个资产内容上限：512KB（超出属于异常用法，避免把仓库塞进一个 md）
@@ -286,6 +287,54 @@ export function deleteAsset(payload) {
 }
 
 /**
+ * 保存项目级提交信息生成规则（.ai-helper/commit-message.md，单文件单语言）
+ * @param {{ workdir: string, content: string }} payload
+ */
+export function saveCommitPrompt(payload) {
+  const { workdir, content } = payload || {};
+  if (typeof content !== 'string' || !content.trim()) {
+    return { success: false, error: 'emptyContent' };
+  }
+  if (content.length > MAX_COMMIT_PROMPT_CHARS) {
+    return { success: false, error: 'commitPromptTooLarge' };
+  }
+
+  const paths = getProjectPaths(workdir);
+  try {
+    if (hasSymlinkComponent(paths.dir, paths.commitPromptFile)) {
+      return { success: false, error: 'symlinkNotAllowed' };
+    }
+    mkdirSync(paths.dir, { recursive: true });
+    // 与 saveAsset 保持一致：只有规则文件时也补一份 project.json，项目管理里才认得出这个目录
+    if (!existsSync(paths.projectFile)) {
+      writeProjectMeta(paths, buildProjectMeta(basename(paths.root)));
+    }
+    const body = content.endsWith('\n') ? content : `${content}\n`;
+    writeFileAtomic(paths.commitPromptFile, body);
+    return { success: true, file: COMMIT_PROMPT_FILE_NAME };
+  } catch (err) {
+    return { success: false, error: 'writeFailed', message: err.message };
+  }
+}
+
+/**
+ * 清除项目级提交信息生成规则（删除文件即恢复为跟随全局）
+ * @param {string} workdir
+ */
+export function clearCommitPrompt(workdir) {
+  const paths = getProjectPaths(workdir);
+  try {
+    if (hasSymlinkComponent(paths.dir, paths.commitPromptFile)) {
+      return { success: false, error: 'symlinkNotAllowed' };
+    }
+    if (existsSync(paths.commitPromptFile)) unlinkSync(paths.commitPromptFile);
+    return { success: true };
+  } catch (err) {
+    return { success: false, error: 'writeFailed', message: err.message };
+  }
+}
+
+/**
  * 从 project.json.disabled 中移除某个条目（best-effort）
  * @param {ReturnType<typeof getProjectPaths>} paths
  * @param {string} id
@@ -358,6 +407,64 @@ export function copySkillToProject(payload) {
       success: true,
       id: `${SKILLS_DIR_NAME}/${slug}`,
       path: join(destDir, 'SKILL.md'),
+    };
+  } catch (err) {
+    return { success: false, error: 'writeFailed', message: err.message };
+  }
+}
+
+/**
+ * 复制资产（技能会把整个目录连同 scripts/templates/assets/references 一起复制）
+ * @param {Object} payload
+ * @param {string} payload.workdir
+ * @param {'rule'|'command'|'skill'} payload.kind
+ * @param {string} payload.fromSlug - 来源资产 slug
+ * @param {string} payload.toSlug - 新资产 slug
+ * @param {string} payload.markdown - 复制件的 SKILL.md / md 内容（可能已被用户改过）
+ */
+export function duplicateAsset(payload) {
+  const { workdir, kind, fromSlug, toSlug, markdown } = payload || {};
+  if (!VALID_KINDS.has(kind) || kind === 'instructions') return { success: false, error: 'invalidKind' };
+  if (!isValidSlug(fromSlug) || !isValidSlug(toSlug)) return { success: false, error: 'invalidSlug' };
+  if (fromSlug === toSlug) return { success: false, error: 'slugExists' };
+  if (typeof markdown !== 'string' || !markdown.trim()) return { success: false, error: 'emptyContent' };
+  if (markdown.length > MAX_CONTENT_CHARS) return { success: false, error: 'contentTooLarge' };
+
+  const paths = getProjectPaths(workdir);
+  let fromPath;
+  let toPath;
+  if (kind === 'rule') {
+    fromPath = join(paths.rulesDir, `${fromSlug}.md`);
+    toPath = join(paths.rulesDir, `${toSlug}.md`);
+  } else if (kind === 'command') {
+    fromPath = join(paths.commandsDir, `${fromSlug}.md`);
+    toPath = join(paths.commandsDir, `${toSlug}.md`);
+  } else {
+    fromPath = join(paths.skillsDir, fromSlug, 'SKILL.md');
+    toPath = join(paths.skillsDir, toSlug, 'SKILL.md');
+  }
+
+  try {
+    if (hasSymlinkComponent(paths.dir, fromPath) || hasSymlinkComponent(paths.dir, toPath)) {
+      return { success: false, error: 'symlinkNotAllowed' };
+    }
+    if (!existsSync(fromPath)) return { success: false, error: 'notFound' };
+    // 目标存在时直接拒绝，绝不覆盖用户已有资产
+    if (existsSync(toPath)) return { success: false, error: 'slugExists' };
+
+    if (!existsSync(paths.projectFile)) {
+      writeProjectMeta(paths, buildProjectMeta(basename(paths.root)));
+    }
+
+    // 技能：先整目录复制（保留脚本/模板/资源），再用编辑器内容覆盖 SKILL.md
+    if (kind === 'skill') cpSync(dirname(fromPath), dirname(toPath), { recursive: true });
+    writeFileAtomic(toPath, markdown);
+
+    return {
+      success: true,
+      id: toRelPath(paths.dir, toPath),
+      path: toPath,
+      dirPath: kind === 'skill' ? dirname(toPath) : undefined,
     };
   } catch (err) {
     return { success: false, error: 'writeFailed', message: err.message };

@@ -288,7 +288,9 @@ describe('「继续执行」入口：单一实现 + 选择器兼容 budget 语�
 
   test('预算恢复在消息入历史前透传 msgEntry，保证原型按钮能读到被剥离的执行日志', () => {
     expect(CHAT_MANAGER_SRC).toMatch(/restoreMessageFromHtml\(htmlContent, messageId = null, resumable = false, suppressCompactionDivider = false, recordOverride = null\)/);
-    const fn = between(CHAT_MANAGER_SRC, 'export function restoreMessageFromHtml', 'repairEmptyThinkingDurations(messageEl)');
+    // 解析阶段（单条恢复与批量恢复共用同一份前半段）负责 recordOverride 与记录绑定
+    const fn = between(CHAT_MANAGER_SRC, 'function buildMessageElementFromHtml', 'export function restoreMessageFromHtml');
+    expect(fn.length).toBeGreaterThan(200);
     expect(fn).toMatch(/recordOverride \|\|/);
     expect(fn).toMatch(/if \(record\) attachMessageRecord\(messageEl, record\);/);
   });
@@ -300,9 +302,17 @@ describe('「继续执行」入口：单一实现 + 选择器兼容 budget 语�
   });
 
   test('会话重建路径透传 resumable（写死 false 会把入口整条丢掉）', () => {
-    // 第 4 个参数 suppressCompactionDivider 只控制分隔条渲染时机，不影响 resumable 透传
-    expect(PANEL_INDEX_SRC).toMatch(/restoreMessageFromHtml\(msg\.htmlContent, msg\.messageId, msg\.resumable(?:, true)?\)/);
-    expect(PANEL_INDEX_SRC).toMatch(/addMessage\([^;]*msg\.resumable \|\| false, msg\.timestamp \?\? null\);/);
+    // 全量重建走批量路径：解析阶段透传整条 msg，续跑入口在收口阶段按历史补齐
+    expect(PANEL_INDEX_SRC).toMatch(/restoreMessageFromHtmlLite\(msg\.htmlContent, msg\.messageId, msg\)/);
+    expect(PANEL_INDEX_SRC).toMatch(/finalizeRestoredHistory\(chatContainerEl\)/);
+    const finalize = between(CHAT_MANAGER_SRC, 'export function finalizeRestoredHistory', 'function repairThinkingBadgePlacement');
+    expect(finalize.length).toBeGreaterThan(100);
+    expect(finalize).toMatch(/mountResumeButtonsForHistory\(container\)/);
+    const mount = between(CHAT_MANAGER_SRC, 'function mountResumeButtonsForHistory(', 'export function rebindAllMessages');
+    expect(mount).toMatch(/m\.resumable && m\.messageId/);
+    expect(mount).toMatch(/_mountResumeButton\(el, msg\.resumable\)/);
+    // 非流式（无 htmlContent）仍走 addMessage，resumable 必须透传
+    expect(PANEL_INDEX_SRC).toMatch(/addMessage\([^;]*msg\.resumable \|\| false,/);
   });
 
   test('续跑取消分支按 t() 比较（中文以外的界面不得把用户取消误判为恢复失败）', () => {
@@ -311,7 +321,8 @@ describe('「继续执行」入口：单一实现 + 选择器兼容 budget 语�
   });
 
   test('restoreMessageFromHtml 复用 _mountResumeButton（budget 专属文案/校验不漂移）', () => {
-    const fn = between(CHAT_MANAGER_SRC, 'export function restoreMessageFromHtml', '// 移除 streaming 类');
+    const fn = between(CHAT_MANAGER_SRC, 'function bindRestoredMessageElement', 'const selfBoundMessageEls');
+    expect(fn.length).toBeGreaterThan(100);
     expect(fn).toMatch(/if \(resumable\) _mountResumeButton\(messageEl, resumable\);/);
     expect(fn).not.toMatch(/className = 'resume-task-btn'/);
   });

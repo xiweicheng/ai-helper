@@ -279,64 +279,53 @@ export async function _checkForAbandonedCheckpoint() {
     // 此时 checkpoint 是执行中的正常产物，不能提示「任务被中断」——
     // 否则用户一打开就在跑的任务里看到中断卡片，点「继续执行」还会双跑。
     if (resp?.running) return;
-    if (resp?.exists) {
-      logger.debug('[SidePanel] found abandoned  checkpoint,auto addrestorehint card');
+    if (!resp?.exists) return;
 
-      // 清除该会话的 DOM 缓存，确保下次切换会话时走全量重建路径
-      // 避免缓存中包含不完整的恢复卡片（没有按钮）导致重复
-      document.dispatchEvent(new CustomEvent('session-cache-invalidate', {
-        detail: { sessionId }
-      }));
+    // 用户主动停止留下的现场：停止当下已经写入「任务已被用户停止」消息，
+    // 这里再补一张「任务执行被中断」只会在每次切回会话时重复堆叠提示。
+    if (resp.checkpoint?.interruptedReason === 'user_cancelled') return;
 
-      const checkpoint = resp.checkpoint;
-      const duration = checkpoint.updatedAt ? formatDuration(Date.now() - checkpoint.updatedAt) : '';
-      const elapsedText = duration ? t('chatResume.interruptedAgo', { duration }) : '';
-
-      const content = t('chatResume.taskInterrupted', { elapsed: elapsedText });
-
-      // 如果 messageHistory 中已有 resumable 消息但 DOM 中没有按钮，更新消息内容并重新渲染
-      if (hasResumableMessage) {
-        const resumableMsg = state.messageHistory.find(msg => msg.resumable);
-        if (resumableMsg) {
-          resumableMsg.content = content;
-          saveChatHistory();
-        }
-        // 移除旧的 resumable 消息元素（用多种方式查找）
-        if (chatContainer) {
-          let oldResumableEl = chatContainer.querySelector('.message[data-resumable]:not([data-resumable="false"])');
-          if (!oldResumableEl) {
-            const messages = chatContainer.querySelectorAll('.message.assistant');
-            for (const msgEl of messages) {
-              const textContent = msgEl.textContent || '';
-              if (textContent.includes('任务执行被中断')) {
-                oldResumableEl = msgEl;
-                break;
-              }
-            }
-          }
-          if (oldResumableEl) {
-            oldResumableEl.remove();
-          }
-        }
+    // 已有可续跑消息但 DOM 缺按钮（缓存恢复的旧快照）：只给原消息补挂按钮，
+    // 绝不再新增一条提示——否则来回切会话会不断复现「任务执行被中断」。
+    if (hasResumableMessage) {
+      const resumableMsg = state.messageHistory.find(msg => msg.resumable);
+      const targetEl = resumableMsg?.messageId
+        ? chatContainer?.querySelector(`[data-message-id="${resumableMsg.messageId}"]`)
+        : null;
+      if (targetEl && !targetEl.querySelector('.resume-task-btn')) {
+        targetEl.dataset.resumable = String(resumableMsg.resumable);
+        _mountResumeButton(targetEl, resumableMsg.resumable);
       }
-
-      const { element: messageDiv, messageId } = addMessage('assistant', content, true, [], null, false, null, null, [], true);
-
-      // 如果之前没有 resumable 消息，添加到 messageHistory
-      if (!hasResumableMessage) {
-        state.messageHistory.push({
-          role: 'assistant',
-          content,
-          executionLog: [],
-          messageId,
-          resumable: true,
-          interrupted: true,
-        });
-        saveChatHistory();
-      }
-
-      _verifyCheckpointAndHideButton(messageDiv, sessionId);
+      return;
     }
+
+    logger.debug('[SidePanel] found abandoned  checkpoint,auto addrestorehint card');
+
+    // 清除该会话的 DOM 缓存，确保下次切换会话时走全量重建路径
+    // 避免缓存中包含不完整的恢复卡片（没有按钮）导致重复
+    document.dispatchEvent(new CustomEvent('session-cache-invalidate', {
+      detail: { sessionId }
+    }));
+
+    const checkpoint = resp.checkpoint;
+    const duration = checkpoint.updatedAt ? formatDuration(Date.now() - checkpoint.updatedAt) : '';
+    const elapsedText = duration ? t('chatResume.interruptedAgo', { duration }) : '';
+
+    const content = t('chatResume.taskInterrupted', { elapsed: elapsedText });
+
+    const { element: messageDiv, messageId } = addMessage('assistant', content, true, [], null, false, null, null, [], true);
+
+    state.messageHistory.push({
+      role: 'assistant',
+      content,
+      executionLog: [],
+      messageId,
+      resumable: true,
+      interrupted: true,
+    });
+    saveChatHistory();
+
+    _verifyCheckpointAndHideButton(messageDiv, sessionId);
   } catch (e) {
     logger.warn('[SidePanel] check abandoned  checkpoint failed:', e.message);
   }

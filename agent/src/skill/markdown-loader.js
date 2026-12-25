@@ -499,9 +499,10 @@ export async function exportMarkdownSkillToZip(skillDir) {
  * @param {string} skillsDir - skills 根目录
  * @param {Buffer} zipBuffer - zip 文件内容
  * @param {string} [skillName] - 可选，指定 skill 名称（覆盖压缩包目录名）
+ * @param {{ overwrite?: boolean }} [options] - overwrite=false 时同名技能不覆盖，直接返回 skillExists
  * @returns {Promise<{ success: boolean, error?: string, skill?: Object }>}
  */
-export async function importMarkdownSkillFromZip(skillsDir, zipBuffer, skillName) {
+export async function importMarkdownSkillFromZip(skillsDir, zipBuffer, skillName, options = {}) {
   const tmpDir = join(tmpdir(), `ai-helper-skill-import-${Date.now()}-${randomBytes(4).toString('hex')}`);
 
   try {
@@ -558,6 +559,10 @@ export async function importMarkdownSkillFromZip(skillsDir, zipBuffer, skillName
     }
 
     if (existsSync(destDir)) {
+      // 项目技能是用户手写内容：导入时同名不覆盖，交由调用方提示
+      if (options.overwrite === false) {
+        return { success: false, code: 'skillExists', error: tr('project.skillExists') };
+      }
       rmSync(destDir, { recursive: true, force: true });
     }
 

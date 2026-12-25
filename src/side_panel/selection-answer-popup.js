@@ -77,6 +77,7 @@ import {
   getMcpContextText,
 } from './skill-selector.js';
 import { PROMPT_ICON_SVG } from './prompt-manager.js';
+import { createSpeakButton, stopSpeechWithin } from './message-speech.js';
 
 // 浮层自有文案：模块自注册，保证独立可测（不依赖 index.js 的注册时机）
 registerTranslations('zh', {
@@ -2706,6 +2707,7 @@ function createPopupInstance() {
           content.insertAdjacentElement('afterend', note);
         }
         rebuildPopupHistory();
+        ensureTurnSpeakButton(turnData);
       } else {
         // 还没输出内容：用“已中断”替换加载条
         turnData.answer = '';
@@ -3081,6 +3083,8 @@ function createPopupInstance() {
 
   // 清空浮层问答历史流（选中内容块保留）
   function clearPopupTurns() {
+    // 本轮气泡即将被清掉：正在朗读这条回答时先停掉，避免播报串到新内容
+    stopSpeechWithin(popupEl);
     currentTurnEl = null;
     currentTurnAnswerEl = null;
     currentTurnData = null;
@@ -3216,6 +3220,22 @@ function createPopupInstance() {
       const regenBtn = turn.actionsEl.querySelector('.sap-turn-regen');
       if (regenBtn) regenBtn.style.display = (isLatest && turn.completed) ? '' : 'none';
     });
+  }
+
+  /**
+   * 为已完成轮次补挂语音播报按钮（与主会话页脚同一套图标与状态机）。
+   * 播报脚本取自渲染后的 .markdown-body，必须等该轮回答渲染完再创建；
+   * 全局同一时刻只有一条在播（message-speech 里的单例会话 + speechSynthesis），
+   * 因此主会话、多个自定义问答窗口之间互斥：点哪一条，正在播的那条自动停止。
+   */
+  function ensureTurnSpeakButton(turnData) {
+    if (!turnData?.actionsEl || !turnData.answerEl || !turnData.completed) return;
+    if (turnData.actionsEl.querySelector('.sap-turn-speech')) return;
+    const btn = createSpeakButton(turnData.answerEl, 'sap-turn-action sap-turn-speech', { iconOnly: true });
+    if (!btn) return;
+    const exportBtn = turnData.actionsEl.querySelector('.sap-turn-export');
+    if (exportBtn) turnData.actionsEl.insertBefore(btn, exportBtn);
+    else turnData.actionsEl.appendChild(btn);
   }
 
   // ==================== 导出（Word / PDF / 图片 / Markdown） ====================
@@ -3841,6 +3861,8 @@ function createPopupInstance() {
     }
     closeTurnExportMenu();
     if (popupEl) {
+      // 关闭前收尾：本窗口正在朗读的回答先停掉，再销毁 DOM（避免播放态残留）
+      stopSpeechWithin(popupEl);
       // 关闭前收尾浮层发起的语音，并归还录音条 / 输入目标 / 退出全屏
       if (popupVoiceOwned) {
         if (isVoiceRecording()) abortVoiceInput();
@@ -4315,6 +4337,7 @@ function createPopupInstance() {
     if (!currentSelectedText) return;
 
     // 仅移除最后一轮；之前的问答流不受影响
+    stopSpeechWithin(turnData.el);
     turnData.el?.remove();
     popupTurns.pop();
     currentTurnData = null;
@@ -4748,6 +4771,8 @@ function createPopupInstance() {
         pendingUserContent = '';
       }
       updatePopupContent(formatMessageContent(currentResult));
+      // 朗读按钮依赖渲染后的正文，放在本轮内容刷新之后补挂
+      if (currentTurnData?.completed) ensureTurnSpeakButton(currentTurnData);
       // 预置提问的浮层在答案出来后露出输入框，可继续追问；自定义模式本来就常显
       if (!isCustomMode) popupEl.classList.add('show-input');
       syncInputPlaceholder();
@@ -4819,6 +4844,7 @@ function createPopupInstance() {
     turnData.answerEl.classList.remove('is-pending');
     currentTurnAnswerEl = turnData.answerEl;
     updatePopupContent(formatMessageContent(turn.answer || ''), false);
+    ensureTurnSpeakButton(turnData);
     if (turn.tokenUsage) renderTurnTokenUsage(turnData, turn.tokenUsage);
   }
 

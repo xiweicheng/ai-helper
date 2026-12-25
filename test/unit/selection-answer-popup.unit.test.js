@@ -1032,6 +1032,25 @@ describe('操作条：图标化 + 导出（Word/PDF/图片/Markdown）+ 复制�
     expect(cssSrc).toContain('@keyframes sapCopyPop');
     expect(cssSrc).toContain('.selection-answer-popup .sap-turn-copy.copied .sap-turn-action-icon');
   });
+
+  it('语音播报：复用主会话朗读按钮（纯图标），与主会话/其他窗口全局互斥', () => {
+    expect(modSrc).toContain("import { createSpeakButton, stopSpeechWithin } from './message-speech.js';");
+    const body = fnBody(modSrc, 'function ensureTurnSpeakButton');
+    // 播报脚本取自渲染后的正文，必须在该轮完成后创建；已存在则复用，避免重复按钮
+    expect(body).toContain("querySelector('.sap-turn-speech')");
+    expect(body).toContain('{ iconOnly: true }');
+    expect(body).toContain('turnData.completed');
+    // 图标状态（喇叭/播报/继续）与主会话共用同一套 .speech-btn 规则
+    expect(cssSrc).toContain('.selection-answer-popup .sap-turn-action.speech-btn .speech-icon {');
+    expect(cssSrc).toContain('.selection-answer-popup .sap-turn-action.speech-btn.speaking {');
+    // 完成/中断/恢复历史三条路径都补挂按钮；关窗、清空、重新生成时停掉本窗口朗读
+    expect(fnBody(modSrc, 'function handleStreamMessage')).toContain('ensureTurnSpeakButton(currentTurnData);');
+    expect(fnBody(modSrc, 'function restoreTurn')).toContain('ensureTurnSpeakButton(turnData);');
+    expect(fnBody(modSrc, 'function stopPopupTask')).toContain('ensureTurnSpeakButton(turnData);');
+    expect(fnBody(modSrc, 'function closePopup')).toContain('stopSpeechWithin(popupEl);');
+    expect(fnBody(modSrc, 'function clearPopupTurns')).toContain('stopSpeechWithin(popupEl);');
+    expect(fnBody(modSrc, 'function handleRegenerateTurn')).toContain('stopSpeechWithin(turnData.el);');
+  });
 });
 
 describe('自定义问答留存、滚到底部与跳转主会话', () => {

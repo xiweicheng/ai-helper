@@ -8,9 +8,10 @@
 // Agent 不持有；插件端已有 chat-client 收口（含流式网关兼容），直接复用即可。
 import { callChatCompletion, readStreamEnabledFromStorage } from '../shared/chat-client.js';
 import { decodeSecret } from '../shared/secret.js';
-import { t, registerTranslations } from '../shared/i18n.js';
+import { t, registerTranslations, getLanguage } from '../shared/i18n.js';
 import logger from '../shared/logger.js';
 import { gitGetCommitDiff } from './workspace-manager.js';
+import { DEFAULT_COMMIT_PROMPT_TEMPLATES, normalizePromptLang, resolveCommitPromptTemplate } from './commit-prompt-store.js';
 
 registerTranslations('zh', {
   commitMsg: {
@@ -48,26 +49,21 @@ export async function readModelConfig() {
 }
 
 /**
- * 构建生成提交信息的提示词。强制 Conventional Commits 首行，允许多行要点补充细节。
+ * 构建生成提交信息的提示词：用户规则 + 自动附加的 diff。
+ * diff 由代码统一拼接，模板里不需要也不允许写占位符。
  * @param {string} diff
+ * @param {string} [template] 用户自定义模板；为空时用中文默认模板
  * @returns {string}
  */
-export function buildCommitMessagePrompt(diff) {
-  return `请根据以下 Git diff，生成一条标准化的提交信息。
-
-要求：
-1. 第一行为 <type>: <subject>，必要时可加 scope：<type>(<scope>): <subject>。
-2. type 只能取：feat / fix / refactor / docs / style / test / chore / perf / build / ci。
-3. subject 使用中文，简洁概括变更的核心意图，不超过 50 个汉字，句末不加句号。
-4. 若改动涉及多个方面，在 subject 下空一行，用 "- " 列出 3~5 条要点，每条一行，具体说明改了什么（可点名关键文件）。
-5. 不要描述 dist/、build/ 等构建产物目录的变更。
-6. 只输出最终的提交信息，不要输出任何解释、前后缀或代码块。
-
-Git diff：
-${diff}`;
+export function buildCommitMessagePrompt(diff, template) {
+  const body = String(diff ?? '');
+  const value = typeof template === 'string' ? template.trim() : '';
+  const tpl = value || DEFAULT_COMMIT_PROMPT_TEMPLATES.zh;
+  return `${tpl}\n\nGit diff:\n${body}`;
 }
 
-const SYSTEM_PROMPT = '你是一个 Git 提交信息生成器。根据给定的代码变更，输出符合 Conventional Commits 规范的提交信息（首行 subject，必要时补充要点列表）。只输出提交信息本身，不要解释、不要加引号、不要用代码块包裹。';
+const SYSTEM_PROMPT_ZH = '你是一个 Git 提交信息生成器。根据给定的代码变更，输出符合 Conventional Commits 规范的提交信息（首行 subject，必要时补充要点列表）。只输出提交信息本身，不要解释、不要加引号、不要用代码块包裹。';
+const SYSTEM_PROMPT_EN = 'You are a Git commit message generator. Given a code change, output a Conventional Commits style commit message (a subject line, plus a bullet list when useful). Output only the commit message itself — no explanations, quotes, or code fences.';
 
 /**
  * 从模型响应中取出文本内容，兼容 content 为字符串/数组以及 choices[0].text 的返回形态。
@@ -137,6 +133,10 @@ export async function generateCommitMessage(repoRoot, options = {}) {
     return { ok: false, error: t('commitMsg.noModelConfig') };
   }
 
+  // 提示词语境跟随界面语言；项目级规则优先，其次全局模板
+  const lang = normalizePromptLang(getLanguage());
+  const resolved = await resolveCommitPromptTemplate(lang, options.sessionId);
+
   const headers = { 'Content-Type': 'application/json' };
   if (apiKey) headers.Authorization = `Bearer ${apiKey}`;
 
@@ -148,8 +148,8 @@ export async function generateCommitMessage(repoRoot, options = {}) {
       max_tokens: attempt === 1 ? 1024 : 2048,
       temperature: 0.3,
       messages: [
-        { role: 'system', content: SYSTEM_PROMPT },
-        { role: 'user', content: buildCommitMessagePrompt(diff) },
+        { role: 'system', content: lang === 'en' ? SYSTEM_PROMPT_EN : SYSTEM_PROMPT_ZH },
+        { role: 'user', content: buildCommitMessagePrompt(diff, resolved.template) },
       ],
     },
     // 首轮跟随流式开关；空结果重试时改用非流式，规避只回思考增量的网关

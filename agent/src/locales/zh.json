@@ -325,6 +325,7 @@
     "invalidPath": "目标路径越界，拒绝写入",
     "emptyContent": "内容不能为空",
     "contentTooLarge": "内容超过 512KB 上限",
+    "commitPromptTooLarge": "提交信息生成规则超过 20KB 上限",
     "writeFailed": "写入失败: {message}",
     "deleteFailed": "删除失败: {message}",
     "metaInvalid": "project.json 格式有误，已拒绝写入开关状态，请先修复该文件",
@@ -333,6 +334,8 @@
     "missingName": "缺少技能名称",
     "globalSkillNotFound": "全局技能 \"{name}\" 不存在或不是 Agent 技能",
     "skillExists": "项目中已存在同名技能",
+    "missingZipData": "缺少 zip 数据（base64 编码的 zip 内容）",
+    "zipImportFailed": "Zip 导入失败: {message}",
     "methodNotAllowed": "不支持的请求方法",
     "symlinkNotAllowed": "路径中包含符号链接，为避免写到项目目录之外，已拒绝操作",
     "toggleFailed": "切换启用状态失败"

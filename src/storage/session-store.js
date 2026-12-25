@@ -300,6 +300,7 @@ export async function saveCurrentSession(options) {
   // 序列化推迟到确认有变化之后：历史里带有 htmlContent / 执行日志（MB 量级），
   // 纯切换时无条件复制一份等于每次切会话都多一份整段副本，是长任务期
   // 反复切会话时面板内存飙高的直接来源之一。
+  const compareStart = typeof performance !== 'undefined' ? performance.now() : 0;
   const sigChanged = historySignature(sessionSnapshot.messageHistory) !== sigBefore;
   let historyChanged = sigChanged || !samePersistedHistory(currentSession.messageHistory, sessionSnapshot.messageHistory);
   if (historyChanged) {
@@ -313,6 +314,20 @@ export async function saveCurrentSession(options) {
       if (historyChanged) {
         currentSession.messageHistory = serializeMessageHistory(mergedHistory);
       }
+    }
+  }
+  // 观测：纯切换（!historyChanged）时这段仍是 O(字节) 的指纹 + 深比较。
+  // 只在明显偏慢（>=50ms）时打 debug，用于判断是否值得改判据（改成脏标记/低成本比较），
+  // 正常使用不产生日志噪音。
+  if (compareStart) {
+    const compareCost = performance.now() - compareStart;
+    if (compareCost >= 50) {
+      const history = sessionSnapshot.messageHistory || [];
+      let htmlChars = 0;
+      for (const m of history) {
+        if (m && typeof m.htmlContent === 'string') htmlChars += m.htmlContent.length;
+      }
+      logger.debug(`[SessionStore] history compare cost ${compareCost.toFixed(0)}ms (messages=${history.length}, htmlChars=${htmlChars}, changed=${historyChanged})`);
     }
   }
 
@@ -654,11 +669,10 @@ export async function importSessions(sessionsData) {
  * @param {Object} message 消息对象 { role, content, executionLog }
  */
 export async function appendMessageToSession(sessionId, message) {
-  const session = await idb.getSession(sessionId);
-  if (!session) return false;
-  // 会话已进回收站：后台任务/定时任务的迟到写入不能再往里堆，避免“看不见却在长”的数据
-  if (session.deletedAt) return false;
-
+  // 不在事务外先整条读一次：会话是否存在、是否已进回收站，一律以 updateSession
+  // 事务内的最新记录为准（少一次 MB 级反序列化，每条消息落盘都会走这里）。
+  // 注意：updateSession 对「会话存在但 mutator 没写」仍返回 true，
+  // 所以「回收站会话必须返回 false」只能继续由 writeAllowed 把关。
   const entry = {
     role: message.role,
     content: message.content || '',

@@ -10,7 +10,7 @@ import { getAgent } from './agent-store.js';
 import { normalizeTurnOverrides, snapshotTurnOverrides, consumeTurnOverrides, clearTurnOverrideAgent, clearTurnOverrideModel, appendTurnOverrideTags } from './turn-override.js';
 import { getState as getModelProfilesState } from '../shared/model-profiles.js';
 import { addToInputHistory } from './input-history.js';
-import { formatMessageContent, addCodeCopyButtons, renderMessageMermaid, renderMermaidCharts, addTableToolbarEvents, applyFilePathLinks, bindFileLinkDelegate, stripArtifactMarkers } from './markdown-render.js';
+import { formatMessageContent, addCodeCopyButtons, renderMessageMermaid, renderMermaidCharts, addTableToolbarEvents, applyFilePathLinks, createFileLinkContext, bindFileLinkDelegate, stripArtifactMarkers } from './markdown-render.js';
 import { loadSessions, saveCurrentSession, createSession, archiveCurrentSession, appendMessageToSession, importSessions, markSessionCompleted, persistSessionState, hydrateSessionWorkdir } from './session-manager.js';
 import { renderSessionTabs, handleDuplicateSession } from './session-manager-ui.js';
 import { restoreChatScroll } from './scroll-memory.js';
@@ -2758,7 +2758,11 @@ export function addMessage(role, content, scroll = true, executionLog = [], refl
   if (role === 'assistant') {
     addCodeCopyButtons();
   }
-  
+
+  // 事件绑定已在上面逐项完成：登记到 WeakSet，批量收口（finalizeRestoredHistory）据此跳过，
+  // 避免同一按钮被绑两次。不能写成 DOM 属性——那会被 DOM 快照序列化，缓存恢复后全部按钮失效。
+  selfBoundMessageEls.add(messageDiv);
+
   return { element: messageDiv, messageId, timestamp };
 }
 
@@ -2983,7 +2987,7 @@ export function removeLoadingMessage(loadingId) {
  * 需要从消息元素上保存的 executionLog 重新提取产物并绑定点击事件。
  * @param {HTMLElement} messageEl - 消息元素
  */
-function rebindArtifactsButton(messageEl) {
+function rebindArtifactsButton(messageEl, linkCtx = null) {
   if (!messageEl) return;
   const artifacts0 = extractArtifactsFromExecutionLog(getMessageExecutionLog(messageEl));
   let declared = [];
@@ -2991,7 +2995,8 @@ function rebindArtifactsButton(messageEl) {
   const artifacts = declared.length ? mergeDeclaredArtifacts(artifacts0, declared) : artifacts0;
   // 同步预过滤已删除的产物
   preFilterDeletedArtifacts(artifacts);
-  applyFilePathLinks(messageEl, artifacts.map(a => a.path)).catch(() => {});
+  // linkCtx：批量重绑时整轮共享一次根路径探测，避免每条消息各发一次 /api/status/detail
+  applyFilePathLinks(messageEl, artifacts.map(a => a.path), linkCtx).catch(() => {});
   if (artifacts.length === 0) return;
 
   let btn = messageEl.querySelector('.artifacts-btn');
@@ -3053,12 +3058,18 @@ function ensureRestoredSpeakButton(messageEl, footer) {
 }
 
 /**
- * 从保存的 HTML 恢复消息（用于流式消息的持久化恢复）
+ * 把一条持久化 HTML 解析成消息元素（只做「必须逐条」的解析与瘦身，不绑定任何事件）
+ *
+ * 这里是单条恢复与批量恢复的公共前半段：剥离大体积 dataset（并回写瘦身后的 HTML）、
+ * 解析、对齐 messageId、绑定历史记录引用、清掉流式态。
+ * 逐条修复/事件绑定属于后半段（bindRestoredMessageElement / finalizeRestoredHistory）。
  * @param {string} htmlContent - 消息的 outerHTML
+ * @param {string|null} messageId - 历史里的 messageId（覆盖 HTML 内的旧值）
+ * @param {Object|null} recordOverride - 已确定的历史记录，避免逐条按 id 反查
+ * @returns {HTMLElement|null}
  */
-export function restoreMessageFromHtml(htmlContent, messageId = null, resumable = false, suppressCompactionDivider = false, recordOverride = null) {
-  const chatContainer = document.getElementById('chatContainer');
-  if (!chatContainer || !htmlContent) return;
+function buildMessageElementFromHtml(htmlContent, messageId = null, recordOverride = null) {
+  if (!htmlContent) return null;
 
   // 旧版快照把 executionLog / 原始内容也序列化进了 data-* 属性（HTML 转义后体积成倍放大），
   // 解析前先剥离再由会话历史按需回填，避免重会话恢复时一次性构造超大 DOM 属性
@@ -3074,7 +3085,7 @@ export function restoreMessageFromHtml(htmlContent, messageId = null, resumable 
   const tempDiv = document.createElement('div');
   tempDiv.innerHTML = cleanedHtml;
   const messageEl = tempDiv.firstElementChild;
-  if (!messageEl) return;
+  if (!messageEl) return null;
 
   // 使用传入的 messageId 覆盖 HTML 中的 ID（确保与 state.messageHistory 一致）
   if (messageId) {
@@ -3083,39 +3094,65 @@ export function restoreMessageFromHtml(htmlContent, messageId = null, resumable 
   // 绑定会话历史记录：大体积 dataset 属性按需从这里取，不再常驻 DOM
   if (record) attachMessageRecord(messageEl, record);
 
+  // 持久化 HTML 来自流式收口那一刻之前/旧版本时可能带着 .streaming：
+  // 恢复出来的不是流式节点，必须清掉，否则流式样式与 content-visibility 规则都会误判
+  messageEl.classList.remove('streaming');
+  return messageEl;
+}
+
+/**
+ * 从保存的 HTML 恢复消息（用于流式消息的持久化恢复）
+ *
+ * 单条路径：解析 + 逐条修复/绑定 + 追加。
+ * 批量路径（切会话全量重建、启动水合）请改用 restoreMessageFromHtmlLite + finalizeRestoredHistory：
+ * 逐条绑定在长会话里是 O(条数) 次 querySelectorAll + 逐元素 addEventListener，
+ * 批量路径统一收口到容器级一次。
+ * @param {string} htmlContent - 消息的 outerHTML
+ */
+export function restoreMessageFromHtml(htmlContent, messageId = null, resumable = false, suppressCompactionDivider = false, recordOverride = null) {
+  const chatContainer = document.getElementById('chatContainer');
+  if (!chatContainer || !htmlContent) return;
+  const messageEl = buildMessageElementFromHtml(htmlContent, messageId, recordOverride);
+  if (!messageEl) return;
+  bindRestoredMessageElement(messageEl, resumable);
+  chatContainer.appendChild(messageEl);
+  // 批量重建时由调用方在循环结束后统一调用一次，避免每条消息都做一次 document 全表扫描
+  if (!suppressCompactionDivider) renderCompactionDivider();
+  return messageEl;
+}
+
+/**
+ * 批量恢复用的单条半成品：只解析并追加，不做逐条修复与事件绑定。
+ *
+ * 调用方必须在整批追加结束后调用 finalizeRestoredHistory(container) 统一收口，
+ * 否则消息会「渲染出来但按钮点不动」。与 restoreMessageFromHtml 的区别只有这一步。
+ * @param {string} htmlContent - 消息的 outerHTML
+ * @param {string|null} messageId - 历史里的 messageId
+ * @param {Object|null} recordOverride - 已确定的历史记录（批量路径直接传 msg，避免 O(n) 反查）
+ * @returns {HTMLElement|null} 追加到聊天区的消息元素
+ */
+export function restoreMessageFromHtmlLite(htmlContent, messageId = null, recordOverride = null) {
+  const chatContainer = document.getElementById('chatContainer');
+  if (!chatContainer || !htmlContent) return null;
+  const messageEl = buildMessageElementFromHtml(htmlContent, messageId, recordOverride);
+  if (!messageEl) return null;
+  chatContainer.appendChild(messageEl);
+  return messageEl;
+}
+
+/**
+ * 单条恢复的修复与事件绑定（逐条调用成本高，仅供非批量路径使用）
+ * @param {HTMLElement} messageEl
+ * @param {boolean|string} resumable
+ */
+function bindRestoredMessageElement(messageEl, resumable) {
   // 修复旧快照里「空 thinking-content 挂了耗时」导致耗时跑到最右侧的问题
   repairEmptyThinkingDurations(messageEl);
 
   // 历史缓存里的思考标记是「浮动兄弟节点」：换行时浮动会把后续行挤出缩进。
   // 恢复时把耗时挪到正文右侧（首行末尾），标记并入首段内联，并清掉段落开头空白（含全角），
-  // 保证换行后顶头。
-  messageEl.querySelectorAll('.thinking-badge').forEach((badge) => {
-    const next = badge.nextElementSibling;
-    const insideContent = badge.closest('.thinking-content');
-    let content = next && next.classList.contains('thinking-content') ? next : insideContent;
-    // 紧跟的空正文容器不算正文：移除它，耗时留在左侧 badge 里
-    if (content && content === next && !thinkingContentHasContent(content)) {
-      content.remove();
-      content = null;
-    }
-    const durationEl = badge.querySelector('.thinking-duration');
-    if (durationEl && content) {
-      content.dataset.duration = durationEl.textContent.trim();
-      durationEl.remove();
-    }
-    // 已经在正文内部：原位保留
-    if (insideContent) return;
-    // 孤立标记：这一轮只发起了工具调用、没有正文，保留图标+耗时作为时间线痕迹
-    if (!content) return;
-    const body = content.querySelector('.markdown-body') || content;
-    const first = body.firstElementChild;
-    const host = first && /^(P|LI|H[1-6])$/.test(first.tagName) ? first : body;
-    host.insertBefore(badge, host.firstChild);
-  });
-  messageEl.querySelectorAll('.thinking-content p').forEach((p) => {
-    const first = p.firstChild;
-    if (first && first.nodeType === 3) first.nodeValue = first.nodeValue.replace(/^[\s\u3000]+/, '');
-  });
+  // 保证换行后顶头。与批量收口共用同一实现，避免两处逻辑漂移。
+  repairThinkingBadgePlacement(messageEl);
 
   // 连续工具卡片折叠分组（兼容旧快照：扁平连续的卡片恢复时补成分组）
   normalizeToolCallGroups(messageEl);
@@ -3410,11 +3447,104 @@ export function restoreMessageFromHtml(htmlContent, messageId = null, resumable 
   // PERF-10：代码块/表格按钮改走 document 捕获委托，恢复出的按钮（其 data-bound 旧标记
   // 随 HTML 一并带回但无人再读）点击即时生效，不再需要"清标志 + 重扫重绑"。
   
-  chatContainer.appendChild(messageEl);
-  // 渲染压缩分隔条（恢复渲染后）。批量重建时由调用方在循环结束后统一调用一次，
-  // 避免每条消息都做一次 document 全表扫描（O(n²)）。
-  if (!suppressCompactionDivider) renderCompactionDivider();
-  return messageEl;
+}
+
+// ============================================================
+// 批量恢复（切会话全量重建 / 启动水合）的统一收口
+// ============================================================
+//
+// 背景：逐条 restoreMessageFromHtml 会在每条消息上做十余次 querySelectorAll 与逐元素
+// addEventListener，重会话（几百条）切换时是主要的长任务来源。批量路径改为：
+//   restoreMessageFromHtmlLite 逐条「只解析 + 追加」 → finalizeRestoredHistory 一次收口
+// 逐条的解析/瘦身/位置修复仍然保留，只是从「每条各做一遍」提到「整容器做一遍」。
+
+// addMessage 自己已经完成了全部事件绑定与逐条修复：批量收口时必须跳过这些消息，
+// 否则同一按钮会绑两次（复制两次、收藏加了又删、导出下拉 toggle 两次等于没反应）。
+// 用 WeakSet 而不是 DOM 属性：属性会被缓存快照序列化进 HTML，缓存恢复后会导致「跳过绑定」
+// 从而整个会话的按钮全部失灵。
+const selfBoundMessageEls = new WeakSet();
+
+/** 该元素（或其所属消息根）是否由 addMessage 自行完成过绑定 */
+function isSelfBoundElement(el) {
+  if (!el) return false;
+  if (selfBoundMessageEls.has(el)) return true;
+  const root = typeof el.closest === 'function' ? el.closest('.message, .message-wrapper') : null;
+  return !!root && selfBoundMessageEls.has(root);
+}
+
+/**
+ * 承接待恢复的整批消息：补齐逐条修复里「必须做但不能逐条重复做」的三件事，
+ * 然后复用缓存恢复那套容器级重绑（rebindAllMessages），保证两条路径最终状态一致。
+ *
+ * 覆盖的逐条逻辑（原本只在 restoreMessageFromHtml 里）：
+ *   1. 旧快照残留的 .streaming 类清除
+ *   2. 思考标记位置修复（浮动兄弟节点挪进正文首段 + 段首空白清理）
+ *   3. resumable 消息补「继续执行」入口（HTML 里通常没有这个按钮）
+ * @param {HTMLElement} container - 聊天容器
+ */
+export function finalizeRestoredHistory(container) {
+  if (!container) return;
+  // 1. 旧版本持久化的 HTML 可能带着流式态
+  container.querySelectorAll('.message.streaming').forEach((el) => el.classList.remove('streaming'));
+  // 2. 思考耗时标记：历史缓存里是浮动兄弟节点，换行会把后续行挤出缩进
+  repairThinkingBadgePlacement(container);
+  // 3. 可续跑消息的入口（幂等：已有按钮时直接返回）
+  mountResumeButtonsForHistory(container);
+  // 4. 容器级一次性绑定（与 sessionDOMCache 命中路径同一套实现）
+  rebindAllMessages(container);
+}
+
+/**
+ * 把容器内所有思考耗时标记归位到正文里（批量版）
+ * @param {HTMLElement} container
+ */
+function repairThinkingBadgePlacement(container) {
+  container.querySelectorAll('.thinking-badge').forEach((badge) => {
+    const next = badge.nextElementSibling;
+    const insideContent = badge.closest('.thinking-content');
+    let content = next && next.classList.contains('thinking-content') ? next : insideContent;
+    // 紧跟的空正文容器不算正文：移除它，耗时留在左侧 badge 里
+    if (content && content === next && !thinkingContentHasContent(content)) {
+      content.remove();
+      content = null;
+    }
+    const durationEl = badge.querySelector('.thinking-duration');
+    if (durationEl && content) {
+      content.dataset.duration = durationEl.textContent.trim();
+      durationEl.remove();
+    }
+    // 已经在正文内部：原位保留
+    if (insideContent) return;
+    // 孤立标记：这一轮只发起了工具调用、没有正文，保留图标+耗时作为时间线痕迹
+    if (!content) return;
+    const body = content.querySelector('.markdown-body') || content;
+    const first = body.firstElementChild;
+    const host = first && /^(P|LI|H[1-6])$/.test(first.tagName) ? first : body;
+    host.insertBefore(badge, host.firstChild);
+  });
+  container.querySelectorAll('.thinking-content p').forEach((p) => {
+    const first = p.firstChild;
+    if (first && first.nodeType === 3) first.nodeValue = first.nodeValue.replace(/^[\s\u3000]+/, '');
+  });
+}
+
+/**
+ * 为标记了 resumable 的历史消息补「继续执行」按钮（批量版，幂等）
+ * @param {HTMLElement} container
+ */
+function mountResumeButtonsForHistory(container) {
+  const withResume = (state.messageHistory || []).filter((m) => m && m.resumable && m.messageId);
+  if (withResume.length === 0) return;
+  const byId = new Map();
+  container.querySelectorAll('.message[data-message-id]').forEach((el) => {
+    byId.set(el.dataset.messageId, el);
+  });
+  for (const msg of withResume) {
+    const el = byId.get(msg.messageId);
+    // 已被 addMessage 处理过（正在流式的轮次）或其他容器：交给各自路径
+    if (!el || isSelfBoundElement(el)) continue;
+    _mountResumeButton(el, msg.resumable);
+  }
 }
 
 /**
@@ -3423,6 +3553,12 @@ export function restoreMessageFromHtml(htmlContent, messageId = null, resumable 
  * @param {HTMLElement} container - chatContainer 元素
  */
 export function rebindAllMessages(container) {
+  // 整轮共享的文件链接探测上下文：批量重绑时把「每条消息各探测一次根路径」合并成一次
+  // （探测本身仍是实时请求，Agent 不可达时 fail-closed 行为不变）
+  const linkCtx = createFileLinkContext({
+    sessionId: state.activeSessionId || null,
+    getSessionId: () => state.activeSessionId || null,
+  });
   // DOM 快照里大体积 dataset 属性已被剥离，按当前会话历史重新绑定记录引用
   hydrateMessageDatasets(container, state.messageHistory);
   // 历史图片延迟解码，避免重会话一次性把全部原图解码进内存
@@ -3447,6 +3583,7 @@ export function rebindAllMessages(container) {
 
   // 思考过程折叠/展开 + 节点数点击筛选（共用绑定逻辑）
   container.querySelectorAll('.thinking-process-header').forEach(header => {
+    if (isSelfBoundElement(header)) return;
     bindProcessHeaderClick(header);
   });
 
@@ -3458,6 +3595,7 @@ export function rebindAllMessages(container) {
 
   // 工具卡片展开/折叠
   container.querySelectorAll('.tool-call-header').forEach(header => {
+    if (isSelfBoundElement(header)) return;
     header.addEventListener('click', (e) => {
       // Ctrl/Meta + Click 用于复制，不触发展开/折叠
       if (e.ctrlKey || e.metaKey) return;
@@ -3468,6 +3606,7 @@ export function rebindAllMessages(container) {
 
   // 重新绑定 tool-call-result 点击展开完整输出（流式折叠内容）
   container.querySelectorAll('.tool-call-result').forEach(resultDiv => {
+    if (isSelfBoundElement(resultDiv)) return;
     const codeBlock = resultDiv.querySelector('code');
     if (!codeBlock) return;
     // 从 data-full-content 属性获取完整内容（流式输出时存入）
@@ -3487,11 +3626,13 @@ export function rebindAllMessages(container) {
 
   // 重新绑定子任务进度折叠/展开 + 节点过滤（与实时渲染共用同一绑定，含幂等守卫）
   container.querySelectorAll('.subtask-progress').forEach(progressEl => {
+    if (isSelfBoundElement(progressEl)) return;
     bindSubtaskProgressClicks(progressEl);
   });
 
   // 重新绑定命令终止按钮（事件委托）
   container.querySelectorAll('.tool-call-terminate-btn, .agent-stream-terminate-btn').forEach(btn => {
+    if (isSelfBoundElement(btn)) return;
     btn.addEventListener('click', (e) => {
       e.stopPropagation();
       showCommandTerminateDialog(state.activeSessionId);
@@ -3500,6 +3641,7 @@ export function rebindAllMessages(container) {
 
   // 重新绑定终止等待按钮（事件委托）
   container.querySelectorAll('.tool-call-abort-btn').forEach(btn => {
+    if (isSelfBoundElement(btn)) return;
     btn.addEventListener('click', (e) => {
       e.stopPropagation();
       chrome.runtime.sendMessage({ type: 'ABORT_CURRENT_TOOL', sessionId: state.activeSessionId });
@@ -3512,6 +3654,14 @@ export function rebindAllMessages(container) {
   container.querySelectorAll('.message-footer').forEach(footer => {
     const messageEl = footer.closest('.message');
     if (!messageEl) return;
+
+    // addMessage 建出来的消息已经绑好全部按钮：只刷新收藏按钮的视觉状态，不重复绑定。
+    // （重复绑定会让收藏「加了又删」、导出下拉 toggle 两次等于没反应、复制执行两次）
+    if (isSelfBoundElement(messageEl)) {
+      const bookmarkBtn = footer.querySelector('.bookmark-btn');
+      if (bookmarkBtn) updateBookmarkBtnState(bookmarkBtn, state.activeSessionId, messageEl.dataset.messageId);
+      return;
+    }
 
     // 朗读按钮：事件监听与播放态都不会随 DOM 缓存持久化，重绑已有按钮并重置状态
     ensureRestoredSpeakButton(messageEl, footer);
@@ -3653,8 +3803,8 @@ export function rebindAllMessages(container) {
       });
     }
 
-    // 重新绑定文件产物按钮点击事件
-    rebindArtifactsButton(messageEl);
+    // 重新绑定文件产物按钮点击事件（本轮的根路径探测由 linkCtx 共享）
+    rebindArtifactsButton(messageEl, linkCtx);
 
     // 重新绑定 Token 消耗标签点击事件（历史消息恢复后事件丢失）
     const tokenTag = footer.querySelector('.token-usage-tag');
@@ -3678,6 +3828,8 @@ export function rebindAllMessages(container) {
   container.querySelectorAll('.message-toolbar').forEach(toolbar => {
     const messageEl = toolbar.closest('.message');
     if (!messageEl) return;
+    // addMessage 已绑好编辑/复制/删除，跳过避免重复执行
+    if (isSelfBoundElement(messageEl)) return;
 
     const editBtn = toolbar.querySelector('.edit-btn');
     if (editBtn) {
@@ -3706,6 +3858,7 @@ export function rebindAllMessages(container) {
 
   // 用户消息图片点击预览事件
   container.querySelectorAll('.user-message-image').forEach(imgEl => {
+    if (isSelfBoundElement(imgEl)) return;
     imgEl.addEventListener('click', () => {
       openImagePreview(imgEl.src, imgEl);
     });

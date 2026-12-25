@@ -86,6 +86,18 @@ describe('buildCommitMessagePrompt', () => {
     expect(p).toContain('dist/');
     expect(p).toContain('中文');
   });
+
+  it('自定义模板后面自动附加 diff', () => {
+    expect(buildCommitMessagePrompt('+x', '我的规则')).toBe('我的规则\n\nGit diff:\n+x');
+  });
+
+  it('默认模板不暴露 diff 占位符', () => {
+    expect(buildCommitMessagePrompt('+x')).not.toContain('{{diff}}');
+  });
+
+  it('空模板回退到默认中文模板', () => {
+    expect(buildCommitMessagePrompt('+x', '   ')).toContain('中文');
+  });
 });
 
 describe('generateCommitMessage', () => {
@@ -126,6 +138,26 @@ describe('generateCommitMessage', () => {
     expect(opts.body.model).toBe('gpt-4o');
     expect(opts.headers.Authorization).toBe('Bearer sk-xxx');
     expect(opts.useStream).toBe(true);
+  });
+
+  it('使用存储的自定义模板生成提示词', async () => {
+    mocks.gitGetCommitDiff.mockResolvedValue({ success: true, diff: '+x', staged: false, truncated: false });
+    setStorage({
+      apiBase: 'https://x',
+      modelName: 'm',
+      commitMessagePromptTemplates: { zh: '自定义规则' },
+    });
+    mocks.callChatCompletion.mockResolvedValue({
+      ok: true,
+      status: 200,
+      data: { choices: [{ message: { content: 'feat: 自定义' } }] },
+    });
+
+    const res = await generateCommitMessage('/repo');
+
+    expect(res.ok).toBe(true);
+    const [, opts] = mocks.callChatCompletion.mock.calls[0];
+    expect(opts.body.messages[1].content).toBe('自定义规则\n\nGit diff:\n+x');
   });
 
   it('空内容时以非流式重试一次，并透传 staged/truncated', async () => {

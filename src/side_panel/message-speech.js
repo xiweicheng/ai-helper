@@ -313,6 +313,18 @@ export function stopSpeech() {
   syncSessionButtons(prev, 'idle');
 }
 
+/**
+ * 仅当当前朗读属于 rootEl 子树时才停止。
+ * 主会话切会话只清自己的消息；自定义问答窗口各自独立，互不干扰。
+ * @param {HTMLElement|null} rootEl
+ */
+export function stopSpeechWithin(rootEl) {
+  if (!activeSession || !rootEl) return;
+  if (typeof rootEl.contains === 'function' && rootEl.contains(activeSession.messageEl)) {
+    stopSpeech();
+  }
+}
+
 function speakCurrent(session) {
   if (activeSession !== session) return;
   if (session.state !== 'playing') return;
@@ -481,15 +493,16 @@ export function resetSpeakButton(btn, messageEl) {
  * 创建朗读按钮；浏览器不支持或回答不值得朗读时返回 null
  * @param {HTMLElement} messageEl
  * @param {string} [extraClass] - 追加样式类（如全屏头栏按钮样式）
+ * @param {{iconOnly?: boolean}} [options] - iconOnly：只渲染图标（自定义问答浮层的操作条）
  * @returns {HTMLButtonElement|null}
  */
-export function createSpeakButton(messageEl, extraClass = '') {
+export function createSpeakButton(messageEl, extraClass = '', options = {}) {
   if (!isSpeechSupported()) return null;
   if (!isWorthSpeaking(extractSpeechFromMessage(messageEl))) return null;
   const btn = document.createElement('button');
   btn.className = extraClass ? `speech-btn ${extraClass}` : 'speech-btn';
   btn.type = 'button';
-  btn.innerHTML = `${SPEECH_ICONS}<span>${t('speech.label')}</span>`;
+  btn.innerHTML = options.iconOnly ? SPEECH_ICONS : `${SPEECH_ICONS}<span>${t('speech.label')}</span>`;
   // 若该消息正在朗读/暂停，新建的按钮（如全屏头栏）直接反映当前状态
   bindSpeakButton(btn, messageEl);
   return btn;
