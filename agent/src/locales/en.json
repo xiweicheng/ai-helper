@@ -322,6 +322,7 @@
     "workdirNotDirectory": "Working directory does not exist or is not a directory",
     "invalidKind": "Invalid asset type",
     "invalidSlug": "Invalid name (letters, digits, underscore, hyphen and dot only; must not start with a dot)",
+    "slugExists": "An asset with the same name already exists in this project",
     "invalidPath": "Target path escapes the project directory",
     "emptyContent": "Content cannot be empty",
     "contentTooLarge": "Content exceeds the 512KB limit",

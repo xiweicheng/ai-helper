@@ -136,14 +136,19 @@ export function captureContainerHtml(container) {
   }
 }
 
-/** 单个元素的最小标记开销（`<a></a>` 级别的保守下界） */
-export const MIN_MARKUP_CHARS_PER_ELEMENT = 7;
+/**
+ * 单个元素序列化后的最小标记开销（下界）
+ *
+ * 取 4：void 元素 `<br>` 是最短的合法序列化形态，任何元素都不会比它更短；
+ * 取更大的值（例如按 `<a></a>` 估 7）在大量 `<br>`/`<img>` 时会高估，就不再是下界。
+ */
+export const MIN_MARKUP_CHARS_PER_ELEMENT = 4;
 
 /**
  * 估算容器序列化后 HTML 长度的「必然下界」，用于在真正 innerHTML 之前决定是否值得序列化。
  *
  * 依据：textContent 的每个字符在 HTML 里至少占 1 个字符（转义只会更长），
- * 每个元素至少贡献 `<x></x>` 这类最小标记（取 7 作为保守下界）。
+ * 每个元素至少贡献 4 个字符的标记（见 MIN_MARKUP_CHARS_PER_ELEMENT）。
  * 因此返回值一定 ≤ 真实 HTML 长度：用它判超预算不会误杀「本可缓存」的会话。
  * @param {HTMLElement} container
  * @param {number} nodeCount 容器内元素数量（调用方已算过，避免重复遍历）

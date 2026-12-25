@@ -322,6 +322,7 @@
     "workdirNotDirectory": "工作目录不存在或不是目录",
     "invalidKind": "无效的资产类型",
     "invalidSlug": "名称不合法（仅允许字母、数字、下划线、短横线与点，且不能以点开头）",
+    "slugExists": "项目中已存在同名资产，请换一个名称",
     "invalidPath": "目标路径越界，拒绝写入",
     "emptyContent": "内容不能为空",
     "contentTooLarge": "内容超过 512KB 上限",

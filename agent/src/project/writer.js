@@ -449,8 +449,11 @@ export function duplicateAsset(payload) {
       return { success: false, error: 'symlinkNotAllowed' };
     }
     if (!existsSync(fromPath)) return { success: false, error: 'notFound' };
-    // 目标存在时直接拒绝，绝不覆盖用户已有资产
-    if (existsSync(toPath)) return { success: false, error: 'slugExists' };
+    // 目标存在时直接拒绝，绝不覆盖用户已有资产。
+    // 技能是目录资产：按目录判断，只看 SKILL.md 会漏掉「目录在、SKILL.md 被删」的残留目录，
+    // 那样 cpSync 会合并进已有目录并覆盖同名脚本/资源。
+    const targetTaken = kind === 'skill' ? existsSync(dirname(toPath)) : existsSync(toPath);
+    if (targetTaken) return { success: false, error: 'slugExists' };
 
     if (!existsSync(paths.projectFile)) {
       writeProjectMeta(paths, buildProjectMeta(basename(paths.root)));

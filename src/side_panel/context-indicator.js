@@ -197,20 +197,27 @@ export function scheduleContextUpdate() {
  */
 export async function refreshContextCaches(sessionId = null) {
   const targetSessionId = sessionId !== null ? sessionId : state.activeSessionId;
+  // 结果先落到局部变量，校验会话之后才写缓存：这两个缓存是模块级共享的，
+  // 只跳过 updateContextIndicator 不够 —— 旧会话的提示词一旦写进去，
+  // 下一次 computeCurrentUsage 就会按上一个会话的工作目录算占用。
+  let nextSystemPrompt = null;
   try {
     const agent = await getCurrentAgentPrompt();
-    systemPromptCache = await getSystemPrompt(agent, { sessionId: targetSessionId });
+    nextSystemPrompt = await getSystemPrompt(agent, { sessionId: targetSessionId });
   } catch (err) {
     logger.warn('[ContextIndicator] refresh system prompt failed:', err?.message);
   }
+  let nextMcpToolCount = 0;
   try {
-    mcpToolCountCache = await getEffectiveMcpToolCount();
+    nextMcpToolCount = await getEffectiveMcpToolCount();
   } catch {
-    mcpToolCountCache = 0;
+    nextMcpToolCount = 0;
   }
-  // 刷新期间用户已切走：本次结果属于上一个会话，不能拿来刷新当前会话的指示器
+  // 刷新期间用户已切走：本次结果属于上一个会话，连同缓存一起丢弃
   // （切过去时会有新一轮刷新，跳过是安全的）
   if (state.activeSessionId !== targetSessionId) return;
+  if (nextSystemPrompt !== null) systemPromptCache = nextSystemPrompt;
+  mcpToolCountCache = nextMcpToolCount;
   updateContextIndicator();
 }
 
