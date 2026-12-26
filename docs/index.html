@@ -1185,6 +1185,41 @@
       <h3 data-i18n="feat-notifications-title">Desktop Notifications &amp; Completion Feedback</h3>
       <p data-i18n="feat-notifications-desc">Get notified when a task completes or fails, a scheduled task finishes, or the AI waits for confirmation or clarification. Notifications respect side-panel visibility and avoid duplicates across instances; completion sounds and confetti can be toggled independently.</p>
     </div>
+    <div class="card">
+      <div class="card-icon">🖥️</div>
+      <h3 data-i18n="feat-terminal-title">Interactive Terminal in the Sidebar</h3>
+      <p data-i18n="feat-terminal-desc">A real PTY (node-pty) rendered with xterm and streamed over WebSocket — vim and top work. Multiple tabs with rename, a copy / paste / select-all / clear context menu, backoff auto-reconnect after the Agent drops, and an entry you can hide when you do not need it.</p>
+    </div>
+    <div class="card">
+      <div class="card-icon">🔌</div>
+      <h3 data-i18n="feat-external-title">External Task Open API &amp; Inbox</h3>
+      <p data-i18n="feat-external-desc">CI, scripts or other apps submit tasks through the Agent's /open/v1 API (or the CLI), and the extension runs them from an external-task inbox, writing results back via signed callbacks — the query endpoint stays authoritative. Install-level identity, revocable keys, SSRF-guarded callbacks, desktop notifications and failed / expired retries.</p>
+    </div>
+    <div class="card">
+      <div class="card-icon">🗃️</div>
+      <h3 data-i18n="feat-project-title">Project-Level Assets</h3>
+      <p data-i18n="feat-project-desc">Drop a .ai-helper directory into a project to hold its prompts, rules, skills and commit-message rules. They load per session working directory, so several projects never leak into each other, and the Git panel's AI commit message prefers the project rule.</p>
+    </div>
+    <div class="card">
+      <div class="card-icon">🌐</div>
+      <h3 data-i18n="feat-websearch-title">Web Search Tool</h3>
+      <p data-i18n="feat-websearch-desc">Built-in web_search with Tavily / Brave / Serper / SerpAPI / Bocha / Zhipu / DeepSeek / SearXNG or your own endpoint. Each provider keeps its own API key, results are treated as untrusted external content, and the tool only appears once a provider is configured.</p>
+    </div>
+    <div class="card">
+      <div class="card-icon">✍️</div>
+      <h3 data-i18n="feat-selection-plus-title">Selection Q&amp;A That Keeps Going</h3>
+      <p data-i18n="feat-selection-plus-desc">The in-page Q&amp;A overlay now keeps multi-turn history, passes edited images through, shows per-turn token usage and can save answers to a collection. Send a selection straight into the chat, override the model or agent for a single turn, or switch the whole selection feature off.</p>
+    </div>
+    <div class="card">
+      <div class="card-icon">🔊</div>
+      <h3 data-i18n="feat-readaloud-title">Read-Aloud &amp; Follow-up Suggestions</h3>
+      <p data-i18n="feat-readaloud-desc">Play any answer with the Web Speech API, chunked for long replies and stopped automatically when you switch sessions. After each answer, 2–3 clickable follow-up suggestions appear — send them directly, drop them into the input box, or shuffle for another set.</p>
+    </div>
+    <div class="card">
+      <div class="card-icon">🧭</div>
+      <h3 data-i18n="feat-nav-title">Faster Session Navigation</h3>
+      <p data-i18n="feat-nav-desc">Alt+W opens an Alt+Tab-style session switcher, Alt+Shift+F finds text inside the current session, Alt+Q closes it. Favorite the sessions you keep coming back to, open a per-session artifacts drawer, and collapse the list by today / yesterday / earlier.</p>
+    </div>
   </div>
 </section>
 
@@ -1848,7 +1883,7 @@
     'hero-title-1': { en: 'Make Your Browser', zh: '让你的浏览器' },
     'hero-title-2': { en: 'Think & Act', zh: '会思考、能行动' },
     'hero-subhead': { en: 'More Than Chat — A Real Action-Taking AI Assistant', zh: '不止是对话，更是能真正动手做事的 AI 助手' },
-    'hero-desc':    { en: 'A Chrome intelligent assistant extension built on the ReAct reasoning loop architecture. With 48 built-in tools, it supports browser automation, workspace management, multimodal Q&A, long-term memory, local knowledge base (RAG), on-device voice input, multi-agent collaboration, task checkpoint recovery, Skill system, and MCP protocol extension — control your browser and full local development workflow using natural language.', zh: '基于 ReAct 推理循环架构的 Chrome 智能助手扩展。48 个内置工具，支持浏览器自动化、工作目录管理、多模态问答、长期记忆、本地知识库（RAG）、本地语音输入、多智能体协作、任务断点续接、Skill 系统和 MCP 协议扩展，用自然语言操控浏览器和本地开发全流程。' },
+    'hero-desc':    { en: 'A Chrome intelligent assistant extension built on the ReAct reasoning loop architecture. With 48 built-in tools, it supports browser automation, workspace management, an interactive sidebar terminal, web search, multimodal Q&A, long-term memory, local knowledge base (RAG), on-device voice input, multi-agent collaboration, task checkpoint recovery, Skill system, MCP protocol extension — plus an open API that lets other systems hand it tasks. Control your browser and full local development workflow using natural language.', zh: '基于 ReAct 推理循环架构的 Chrome 智能助手扩展。48 个内置工具，支持浏览器自动化、工作目录管理、侧边栏交互式终端、联网搜索、多模态问答、长期记忆、本地知识库（RAG）、本地语音输入、多智能体协作、任务断点续接、Skill 系统和 MCP 协议扩展，还提供开放接口让其它系统直接投递任务，用自然语言操控浏览器和本地开发全流程。' },
     'hero-btn-exp':  { en: 'Try It Now', zh: '立即体验' },
     'hero-btn-chrome': { en: 'Chrome Web Store', zh: 'Chrome 应用商店' },
     'hero-btn-edge': { en: 'Edge Add-ons', zh: 'Edge 扩展商店' },
@@ -1958,6 +1993,20 @@
     'feat-selection-desc':   { en: 'Select text on any page to explain, translate, summarize, search, or run a custom prompt from a floating toolbar. Answers stream into an in-page panel with follow-up questions, page context, and tool calls — no forced jump into the main chat.', zh: '在任意网页选中文字，即可通过浮动工具栏解释、翻译、总结、搜索或运行自定义提示词。回答在页面浮层中流式呈现，支持持续追问、结合网页上下文与工具调用，不必跳回主对话。' },
     'feat-notifications-title': { en: 'Desktop Notifications & Completion Feedback', zh: '桌面通知与完成反馈' },
     'feat-notifications-desc':  { en: 'Get notified when a task completes or fails, a scheduled task finishes, or the AI waits for confirmation or clarification. Notifications respect side-panel visibility and avoid duplicates across instances; completion sounds and confetti can be toggled independently.', zh: '任务完成或失败、定时任务结束、AI 等待确认或澄清时都会发出桌面通知；通知会判断侧边栏可见性并避免多实例重复弹出，完成音效与成功彩带也可独立开关。' },
+    'feat-terminal-title':   { en: 'Interactive Terminal in the Sidebar', zh: '侧边栏交互式终端' },
+    'feat-terminal-desc':    { en: 'A real PTY (node-pty) rendered with xterm and streamed over WebSocket — vim and top work. Multiple tabs with rename, a copy / paste / select-all / clear context menu, backoff auto-reconnect after the Agent drops, and an entry you can hide when you do not need it.', zh: '侧边栏内嵌真 PTY（node-pty）+ xterm 渲染，WebSocket 双向传输，vim / top 等全屏程序可用。多标签可重命名，右键菜单支持复制 / 粘贴 / 全选 / 清屏，Agent 掉线按退避自动重连，不需要时可在侧栏入口隐藏。' },
+    'feat-external-title':   { en: 'External Task Open API & Inbox', zh: '外部任务开放接口与收件箱' },
+    'feat-external-desc':    { en: 'CI, scripts or other apps submit tasks through the Agent’s /open/v1 API (or the CLI), and the extension runs them from an external-task inbox, writing results back via signed callbacks — the query endpoint stays authoritative. Install-level identity, revocable keys, SSRF-guarded callbacks, desktop notifications and failed / expired retries.', zh: 'CI、脚本或其它应用通过 Agent 的 /open/v1 接口（或 CLI）提交任务，扩展到「外部任务」收件箱后执行，并通过签名回调写回结果，权威状态以查询接口为准。安装级身份、可吊销密钥、SSRF 防护、桌面通知与失败 / 过期重试。' },
+    'feat-project-title':    { en: 'Project-Level Assets', zh: '项目级资产' },
+    'feat-project-desc':     { en: 'Drop a .ai-helper directory into a project to hold its prompts, rules, skills and commit-message rules. They load per session working directory, so several projects never leak into each other, and the Git panel’s AI commit message prefers the project rule.', zh: '在项目里放一个 .ai-helper 目录，存放该项目的提示词、规则、技能与提交信息规范，按会话工作目录隔离加载，多个项目互不串味；Git 面板的 AI 生成提交信息优先套用项目规则。' },
+    'feat-websearch-title':  { en: 'Web Search Tool', zh: '联网搜索工具' },
+    'feat-websearch-desc':   { en: 'Built-in web_search with Tavily / Brave / Serper / SerpAPI / Bocha / Zhipu / DeepSeek / SearXNG or your own endpoint. Each provider keeps its own API key, results are treated as untrusted external content, and the tool only appears once a provider is configured.', zh: '内置 web_search，支持 Tavily / Brave / Serper / SerpAPI / 博查 / 智谱 / DeepSeek / SearXNG 或自定义接口；各供应商 Key 分别保存，结果按不可信外部内容处理，未配置供应商时工具不出现。' },
+    'feat-selection-plus-title': { en: 'Selection Q&A That Keeps Going', zh: '可续聊的划词问答' },
+    'feat-selection-plus-desc':  { en: 'The in-page Q&A overlay now keeps multi-turn history, passes edited images through, shows per-turn token usage and can save answers to a collection. Send a selection straight into the chat, override the model or agent for a single turn, or switch the whole selection feature off.', zh: '划词问答浮层支持多轮历史、图片编辑回传、单轮 Token 消耗展示，并可把回答存入收纳箱；选中内容可一键「添加到对话」，单轮临时指定模型 / 助手，整项划词功能也能一键关闭。' },
+    'feat-readaloud-title':  { en: 'Read-Aloud & Follow-up Suggestions', zh: '语音朗读与推荐追问' },
+    'feat-readaloud-desc':   { en: 'Play any answer with the Web Speech API, chunked for long replies and stopped automatically when you switch sessions. After each answer, 2–3 clickable follow-up suggestions appear — send them directly, drop them into the input box, or shuffle for another set.', zh: '基于 Web Speech API 朗读回答，长文本自动分片，切换会话自动停止；每条回答后给出 2–3 条可点推荐追问，可直接发送或带入输入框，也能「换一批」。' },
+    'feat-nav-title':        { en: 'Faster Session Navigation', zh: '更快的会话导航' },
+    'feat-nav-desc':         { en: 'Alt+W opens an Alt+Tab-style session switcher, Alt+Shift+F finds text inside the current session, Alt+Q closes it. Favorite the sessions you keep coming back to, open a per-session artifacts drawer, and collapse the list by today / yesterday / earlier.', zh: 'Alt+W 打开类 Alt+Tab 的会话切换器，Alt+Shift+F 在当前会话内查找，Alt+Q 关闭会话；常回访的会话可收藏，会话文件产物一抽屉查看，列表按今天 / 昨天 / 更早分组折叠。' },
     'scenarios-title':          { en: 'Typical Use Cases', zh: '典型使用场景' },
     'scenarios-desc':           { en: 'One assistant, covering every aspect of your daily work', zh: '一个助手，覆盖你日常工作的方方面面' },
     'scenario-dev-title':       { en: 'Full-Stack Development Assistant', zh: '全栈开发助手' },
@@ -2042,7 +2091,7 @@
     'sponsor-sicore-desc':    { en: 'OpenAI-compatible AI model API aggregator — one API key for Pangu / DeepSeek / Qwen / ERNIE / Doubao / GPT / Claude / Gemini and more', zh: 'OpenAI 兼容的 AI 大模型 API 聚合平台，一个密钥调用盘古 / DeepSeek / 通义千问 / 文心一言 / 豆包 / GPT / Claude / Gemini 等主流模型' },
     'sponsor-sicore-support': { en: 'LLM token credits', zh: '大模型 Token 额度赞助' },
     'sponsors-contact': { en: 'Interested in sponsoring or partnering? Contact us via <a href="mailto:xiwc87@yeah.net">email</a> or <a href="https://github.com/xiweicheng/ai-helper/discussions" target="_blank" rel="noopener">GitHub Discussions</a> — the project offers ongoing exposure in return.', zh: '有意赞助或合作？欢迎通过 <a href="mailto:xiwc87@yeah.net">邮箱</a> 或 <a href="https://github.com/xiweicheng/ai-helper/discussions" target="_blank" rel="noopener">GitHub 讨论组</a> 联系我们，项目将以持续曝光与引流作为回馈。' },
-    'meta-description': { en: 'AI Helper is an open-source Chrome browser intelligent assistant extension, supporting natural language conversations, 48 built-in tools, long-term memory system, local knowledge base (RAG), multi-agent collaboration, task checkpoint recovery, Skill system, MCP protocol extension, workspace management, message search & bookmark, file recycle bin, based on ReAct reasoning loop architecture.', zh: 'AI Helper 是一款开源的 Chrome 浏览器智能助手扩展，支持自然语言对话、48 内置工具、长期记忆系统、本地知识库（RAG）、多智能体协作、任务断点恢复、Skill 系统、MCP 协议扩展、工作目录管理、消息搜索与书签、文件回收站，基于 ReAct 推理循环架构。' }
+    'meta-description': { en: 'AI Helper is an open-source Chrome browser intelligent assistant extension, supporting natural language conversations, 48 built-in tools, interactive sidebar terminal, web search, external task open API, project-level assets, long-term memory, local knowledge base (RAG), multi-agent collaboration, task checkpoint recovery, Skill system, MCP protocol extension, workspace management, message search & bookmark, file recycle bin, based on ReAct reasoning loop architecture.', zh: 'AI Helper 是一款开源的 Chrome 浏览器智能助手扩展，支持自然语言对话、48 内置工具、侧边栏交互式终端、联网搜索、外部任务开放接口、项目级资产、长期记忆系统、本地知识库（RAG）、多智能体协作、任务断点恢复、Skill 系统、MCP 协议扩展、工作目录管理、消息搜索与书签、文件回收站，基于 ReAct 推理循环架构。' }
   };
 
   function getUrlLang() {
