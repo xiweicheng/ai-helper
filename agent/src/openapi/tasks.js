@@ -45,7 +45,7 @@ export function readAllTasks() {
 }
 
 /** 命中幂等键的历史任务（同密钥 24h 内） */
-function findByIdempotency(apiKeyId, idempotencyKey) {
+export function findByIdempotency(apiKeyId, idempotencyKey) {
   if (!idempotencyKey) return null;
   const since = Date.now() - DAY_MS;
   for (const task of readAllTasks()) {
@@ -195,21 +195,32 @@ async function mutateTask(taskId, mutator) {
 
 /**
  * 插件端抢占任务：pending → running（原子）
+ * @param {object} [options]
+ * @param {boolean} [options.retry] 允许 failed/expired → running（用户主动重试），默认只允许 pending
  * @returns {Promise<{ok: true, task: object} | {ok: false, code: string}>}
  */
-export async function beginTask(taskId, identityId, executor = {}) {
+export async function beginTask(taskId, identityId, executor = {}, { retry = false } = {}) {
   let failure = null;
   const task = await mutateTask(taskId, (current) => {
     if (current.identityId !== identityId) { failure = 'forbidden'; return null; }
-    if (current.state !== STATE.PENDING) {
+    // 重试只针对失败/过期：pending 走正常抢占，canceled（被拒绝/撤销）属于已终结语义，不复活
+    const retrying = retry && (current.state === STATE.FAILED || current.state === STATE.EXPIRED);
+    if (current.state !== STATE.PENDING && !retrying) {
       failure = current.state === STATE.EXPIRED ? 'expired' : 'not_pending';
       return null;
     }
-    if (current.expiresAt && Date.now() > current.expiresAt) {
+    if (!retrying && current.expiresAt && Date.now() > current.expiresAt) {
       current.state = STATE.EXPIRED;
       current.finishedAt = Date.now();
       failure = 'expired';
       return current;
+    }
+    if (retrying) {
+      // 重试等于重跑一轮：清掉上一轮终态与结果，避免提交方在 running 期间读到旧失败结果
+      current.finishedAt = null;
+      current.result = null;
+      current.rejectedReason = null;
+      current.progress = [];
     }
     current.state = STATE.RUNNING;
     current.startedAt = Date.now();
@@ -221,13 +232,16 @@ export async function beginTask(taskId, identityId, executor = {}) {
     };
     current.attempts = [...(current.attempts || []), {
       at: current.startedAt,
-      action: 'begin',
+      action: retrying ? 'retry' : 'begin',
       agentId: executor.agentId || null,
       sessionId: executor.sessionId || null,
     }].slice(-MAX_ATTEMPTS);
     return current;
   });
   if (!task) return { ok: false, code: failure || 'not_found' };
+  // 过期任务是在事务里被就地转成 expired 的，此时 mutateTask 仍会返回对象；
+  // 不判状态就会把「已过期」当抢占成功返回，调用方照常执行一条失效任务（结果写回必然 409）
+  if (task.state !== STATE.RUNNING) return { ok: false, code: failure || 'not_pending' };
   return { ok: true, task };
 }
 
@@ -319,14 +333,15 @@ export async function recordCallbackDelivery(taskId, delivery) {
 }
 
 /**
- * 过期与回收：pending 超期转 expired（触发回调），终态超保留期删文件
- * @returns {Promise<{expired: number, removed: number}>}
+ * 过期与回收：pending 超期转 expired、running 超期转 failed（中断兜底）、终态超保留期删文件（均触发回调）
+ * @returns {Promise<{expired: number, interrupted: number, removed: number}>}
  */
 export async function sweepTasks() {
   const settings = loadSettings();
   const now = Date.now();
   const keepMs = settings.keepDays * DAY_MS;
   let expired = 0;
+  let interrupted = 0;
   let removed = 0;
 
   for (const task of readAllTasks()) {
@@ -344,6 +359,26 @@ export async function sweepTasks() {
       }
       continue;
     }
+    // 兜底回收中断的执行：插件端正常会自己写回失败（见 healOrphanRuns），
+    // 但用户长期不开浏览器时没人回收，任务会永远停在 running（既不能重试也不被清理）
+    if (task.state === STATE.RUNNING) {
+      const started = task.startedAt || task.submittedAt || 0;
+      if (started && now - started > keepMs) {
+        const next = await mutateTask(task.id, (current) => {
+          if (current.state !== STATE.RUNNING) return null;
+          current.state = STATE.FAILED;
+          current.finishedAt = now;
+          current.result = { content: '', error: 'task_interrupted', usage: null, durationMs: now - started };
+          current.attempts = [...(current.attempts || []), { at: now, action: 'sweep_interrupted' }].slice(-MAX_ATTEMPTS);
+          return current;
+        });
+        if (next?.state === STATE.FAILED) {
+          interrupted++;
+          if (next.callback?.url) deliverCallback(next, (delivery) => recordCallbackDelivery(next.id, delivery));
+        }
+      }
+      continue;
+    }
     if (TERMINAL_STATES.includes(task.state)) {
       const finished = task.finishedAt || task.submittedAt || 0;
       if (finished && now - finished > keepMs) {
@@ -351,10 +386,10 @@ export async function sweepTasks() {
       }
     }
   }
-  if (expired || removed) {
-    console.log(`[OpenAPI] sweep: ${expired} expired, ${removed} removed`);
+  if (expired || interrupted || removed) {
+    console.log(`[OpenAPI] sweep: ${expired} expired, ${interrupted} interrupted, ${removed} removed`);
   }
-  return { expired, removed };
+  return { expired, interrupted, removed };
 }
 
 let sweepTimer = null;

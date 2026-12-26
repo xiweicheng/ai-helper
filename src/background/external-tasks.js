@@ -18,6 +18,7 @@ import { createExternalTaskSession, appendMessageToSession } from '../storage/se
 import { getSession, deleteSession } from '../storage/db.js';
 import { getEffectiveWorkdir } from '../shared/workdir-scope.js';
 import { getInstallIdentityId } from '../shared/install-identity.js';
+import { SIDE_RAIL_STORAGE_KEY, normalizeSideRailEntries } from '../shared/side-rail-entries.js';
 import { notifyTaskFeedback } from './notifier.js';
 import logger from '../shared/logger.js';
 import { t, registerTranslations, getLanguage } from '../shared/i18n.js';
@@ -43,6 +44,9 @@ registerTranslations('zh', {
     systemPrompt: '你是用户的 AI 助手，正在执行一条由第三方通过开放 API 提交的外部任务。请直接、准确地完成任务并返回结果，不要询问提交方。',
     workdirLine: '\n\n当前工作目录: {workdir}\n（相对路径均基于该目录。）',
     emptyResult: '（本次执行没有返回文本结果）',
+    progressStarted: '开始执行（模型：{model}，工具{tools}）',
+    progressToolsOn: '已启用',
+    progressToolsOff: '已关闭',
   },
 });
 registerTranslations('en', {
@@ -66,6 +70,9 @@ registerTranslations('en', {
     systemPrompt: 'You are the user\'s AI assistant, executing an external task submitted by a third party through the Open API. Complete it directly and accurately; do not ask the submitter questions.',
     workdirLine: '\n\nCurrent working directory: {workdir}\n(Resolve relative paths against it.)',
     emptyResult: '(This run produced no textual result)',
+    progressStarted: 'Started (model: {model}, tools {tools})',
+    progressToolsOn: 'enabled',
+    progressToolsOff: 'disabled',
   },
 });
 
@@ -73,9 +80,15 @@ const ALARM_NAME = 'externalTasksPoll';
 const CACHE_KEY = 'externalTasksCache';
 const SYNC_MIN_INTERVAL_MS = 15000;
 const REQUEST_TIMEOUT_MS = 20000;
+// 进度上报的最小间隔：reactLoop 的日志增量很密，节流后只保留有意义的步骤
+const PROGRESS_MIN_INTERVAL_MS = 2000;
 
 /** 本地执行中的任务：taskId → {agentId, sessionId, callId, startedAt} */
 const RUNNING = new Map();
+// 孤儿执行判定宽限期：避开「begin 成功」到「runTask 登记 RUNNING」之间的那一小段窗口
+const ORPHAN_RUNNING_GRACE_MS = 60 * 1000;
+/** 正在回收的孤儿任务：避免相邻两次同步重复写回 */
+const healingOrphans = new Set();
 let lastSyncAt = 0;
 let syncing = null;
 let alarmListenerBound = false;
@@ -147,16 +160,81 @@ async function maybeNotifyNewTasks(tasks) {
 }
 
 /**
+ * 是否需要轮询外部任务：入口被关掉、或没有任何可用的已配对代理时不做任何网络请求。
+ * 入口开关是用户的显式意图——关掉后连"新任务提醒"也不该继续轰炸。
+ * @returns {Promise<boolean>}
+ */
+async function shouldPollExternalTasks() {
+  try {
+    const stored = (await chrome.storage.local.get(SIDE_RAIL_STORAGE_KEY))?.[SIDE_RAIL_STORAGE_KEY];
+    if (normalizeSideRailEntries(stored).external === false) return false;
+  } catch { /* 读取失败按开启处理 */ }
+  const agents = await getPairedAgents().catch(() => []);
+  return agents.some((agent) => !agent.disabled);
+}
+
+/**
+ * 回收「孤儿执行」：代理端仍是 running，但本机（同一安装身份）已经没有任何执行在跑。
+ * 典型成因：浏览器/SW 被杀、写回结果时断网。不回收就会永久停在 running ——
+ * 既不能再触发执行（begin 会判 not_pending），也不会被过期/保留策略清理。
+ * 判定只认本进程的 RUNNING 表：SW 重启后表为空，此时 running 必然已经没有执行者。
+ * @param {Array} tasks 本次同步到的任务（会被就地改写为失败态）
+ * @param {Map<string, object>} agentById
+ */
+async function healOrphanRuns(tasks, agentById) {
+  const now = Date.now();
+  for (const task of tasks) {
+    if (task.state !== 'running' || RUNNING.has(task.task_id)) continue;
+    if (!task.started_at || now - task.started_at < ORPHAN_RUNNING_GRACE_MS) continue;
+    const agent = agentById.get(task.agentId);
+    if (!agent || healingOrphans.has(task.task_id)) continue;
+    healingOrphans.add(task.task_id);
+    try {
+      const res = await agentFetch(agent, `/api/ext/external-tasks/${task.task_id}/finish`, {
+        method: 'POST',
+        body: {
+          success: false,
+          content: '',
+          error: 'task_interrupted',
+          durationMs: now - (task.started_at || now),
+        },
+      });
+      if (res?.success) {
+        task.state = 'failed';
+        task.finished_at = now;
+        task.result = { content: '', error: 'task_interrupted', usage: null, duration_ms: now - (task.started_at || now) };
+        logger.warn('[ExternalTask] orphan run recovered:', task.task_id);
+      } else {
+        logger.debug('[ExternalTask] orphan run recovery failed:', task.task_id, res?.error);
+      }
+    } finally {
+      healingOrphans.delete(task.task_id);
+    }
+  }
+}
+
+/**
  * 同步所有已配对代理端的外部任务到缓存
  * @param {{force?: boolean}} [options]
  */
 export async function syncExternalTasks({ force = false } = {}) {
   if (!force && Date.now() - lastSyncAt < SYNC_MIN_INTERVAL_MS) return getCachedExternalTasks();
   if (syncing) return syncing;
+  // 入口关闭 / 没有可用代理：不发请求，直接回上次缓存（面板仍能看到历史任务）
+  if (!(await shouldPollExternalTasks())) return getCachedExternalTasks();
 
   syncing = (async () => {
     const agents = (await getPairedAgents()).filter((agent) => !agent.disabled);
     const tasks = [];
+    const agentById = new Map(agents.map((agent) => [agent.id, agent]));
+    // 某个代理本轮拉取失败时沿用它上一轮的缓存，避免任务在面板上整块消失（网络抖动而已）
+    const prevCache = await getCachedExternalTasks();
+    const prevByAgent = new Map();
+    for (const prev of prevCache.tasks || []) {
+      if (!prev?.agentId) continue;
+      if (!prevByAgent.has(prev.agentId)) prevByAgent.set(prev.agentId, []);
+      prevByAgent.get(prev.agentId).push(prev);
+    }
     // 各代理端的过滤后总数：用来判断列表是否被 limit 截断（未终态任务不会被截掉）
     let total = 0;
     for (const agent of agents) {
@@ -164,8 +242,13 @@ export async function syncExternalTasks({ force = false } = {}) {
       // 不指定的话「已完成」里永远是空的（跑完的任务会直接从列表消失）
       const res = await agentFetch(agent, '/api/ext/external-tasks?limit=200&state=pending,running,succeeded,failed,canceled,expired');
       if (!res?.success) {
-        // 老版本代理端没有该路由：静默跳过，不影响其他代理
-        if (res?.httpStatus === 404) continue;
+        // 老版本代理端没有该路由：保持静默跳过，不影响其他代理
+        if (res?.httpStatus !== 404) {
+          const kept = prevByAgent.get(agent.id) || [];
+          tasks.push(...kept);
+          total += kept.length;
+          logger.debug('[ExternalTask] keep cached tasks for unreachable agent:', agent.id, kept.length);
+        }
         continue;
       }
       total += Number(res.total) || (res.tasks || []).length;
@@ -173,6 +256,7 @@ export async function syncExternalTasks({ force = false } = {}) {
         tasks.push({ ...task, agentId: agent.id, agentName: agent.name || agent.url });
       }
     }
+    await healOrphanRuns(tasks, agentById);
     const cache = {
       updatedAt: Date.now(),
       tasks,
@@ -208,6 +292,42 @@ async function findAgent(agentId) {
   // 此时回落到第一个可用代理，避免密钥管理因为一个空键直接不可用
   if (active && !active.disabled) return active;
   return agents[0] || null;
+}
+
+/**
+ * 生成进度上报器：把执行过程中的关键步骤写到代理端任务里（收件箱「执行进度」用）。
+ * 纯展示用途：节流 + 去重 + 失败静默，绝不阻塞或影响执行结果。
+ * @param {object} agent
+ * @param {string} taskId
+ * @returns {(text: string, opts?: {force?: boolean}) => Promise<void>}
+ */
+function makeProgressReporter(agent, taskId) {
+  let lastAt = 0;
+  let lastText = '';
+  return async (text, { force = false } = {}) => {
+    const message = String(text || '').trim();
+    if (!message || message === lastText) return;
+    const now = Date.now();
+    if (!force && now - lastAt < PROGRESS_MIN_INTERVAL_MS) return;
+    lastAt = now;
+    lastText = message;
+    await agentFetch(agent, `/api/ext/external-tasks/${taskId}/progress`, {
+      method: 'POST',
+      body: { text: message },
+    }).catch(() => {});
+  };
+}
+
+/** 从执行日志里挑一条最有信息量的步骤文案（跳过仍在 processing 的节点） */
+function describeLogStep(log) {
+  const entries = Array.isArray(log) ? log : [];
+  for (let i = entries.length - 1; i >= 0; i--) {
+    const entry = entries[i];
+    if (!entry || !entry.nodeName) continue;
+    if (entry.status === 'processing') continue;
+    return entry.nodeName;
+  }
+  return '';
 }
 
 /** 构造本轮执行的消息体 */
@@ -261,13 +381,31 @@ async function runTask({ agent, task, sessionId, model, useTools, providerProfil
 
     const tools = useTools ? await getTools(null, null, null) : [];
     const reattachOptions = { reattachable: true };
+    const reportProgress = makeProgressReporter(agent, taskId);
+    await reportProgress(t('extTask.progressStarted', {
+      model: useModel || '—',
+      tools: tools.length > 0 ? t('extTask.progressToolsOn') : t('extTask.progressToolsOff'),
+    }), { force: true });
     let result;
     if (tools.length > 0) {
-      const r = await reactLoop(msgs, useModel, tools, null, apiParams, sessionId, null, null, { value: 0 }, [], callId, null, reattachOptions);
+      // reactLoop 的 onLogUpdate 能拿到执行日志增量：据此把「正在调用哪个工具」同步给收件箱面板
+      const r = await reactLoop(msgs, useModel, tools, null, apiParams, sessionId, null, (log) => {
+        reportProgress(describeLogStep(log));
+      }, { value: 0 }, [], callId, null, reattachOptions);
       result = { content: r.content !== undefined ? r.content : r, executionLog: r.executionLog || [], usage: r.usage || null };
     } else {
       const r = await callApiNonStream(msgs, useModel, apiParams, sessionId, {}, callId, reattachOptions);
-      result = { content: r.content !== undefined ? r.content : r, executionLog: r.executionLog || [], usage: r.usage || null };
+      // callApiNonStream 不返回 executionLog，token 用量在顶层 r.usage，
+      // 需包装成 api_call 日志节点，否则会话结果底部不显示 token 消耗（与定时任务同一处理）
+      const executionLog = r.usage ? [{
+        id: `et_api_${Date.now().toString(36)}`,
+        iteration: 1,
+        timestamp: new Date().toISOString(),
+        status: 'success',
+        nodeType: 'api_call',
+        apiResponse: { tokenUsage: r.usage },
+      }] : [];
+      result = { content: r.content !== undefined ? r.content : r, executionLog, usage: r.usage || null };
     }
 
     content = typeof result.content === 'string' ? result.content : JSON.stringify(result.content ?? '');
@@ -321,13 +459,16 @@ async function runTask({ agent, task, sessionId, model, useTools, providerProfil
     RUNNING.delete(taskId);
     chrome.runtime.sendMessage({ type: 'EXTERNAL_TASK_RUN_STATE', taskId, agentId: agent.id, running: false }).catch(() => {});
     chrome.runtime.sendMessage({ type: 'EXTERNAL_TASKS_CHANGED' }).catch(() => {});
+    // 执行结束（不带 phase）：与定时任务同构。面板据此重载已打开的会话，
+    // 并对「已切走」的会话失效 DOM 缓存 —— 否则后台写回的结果在切回该会话时看不到
+    chrome.runtime.sendMessage({ type: 'EXTERNAL_TASK_SESSION_UPDATED', sessionId, taskId }).catch(() => {});
     notifyTaskFeedback({
       success: ok,
       sessionId,
       name: task.title || taskId,
       error: ok ? '' : (error || ''),
-      // 外部任务由后台执行，与定时任务同样不做可见性抑制
-      source: 'scheduled',
+      // 外部任务与定时任务同为后台执行：不做可见性抑制；通知开关独立（外部任务通知）
+      source: 'external',
     }).catch(() => {});
     syncExternalTasks({ force: true }).catch(() => {});
   }
@@ -336,9 +477,10 @@ async function runTask({ agent, task, sessionId, model, useTools, providerProfil
 /**
  * 用户手动触发执行
  * @param {{taskId: string, agentId?: string, mode?: 'new'|'current', sessionId?: string,
- *          model?: string, useTools?: boolean}} options
+ *          model?: string, providerOverrideId?: string, useTools?: boolean, retry?: boolean}} options
+ *        retry=true 表示对「失败任务」主动重试（代理端只允许 failed → running）
  */
-export async function executeExternalTask({ taskId, agentId, mode = 'new', sessionId, model, providerProfileId, useTools = false }) {
+export async function executeExternalTask({ taskId, agentId, mode = 'new', sessionId, model, providerProfileId, useTools = false, retry = false }) {
   if (RUNNING.has(taskId)) return { success: false, error: t('extTask.alreadyRunning') };
   const task = await findCachedTask(agentId, taskId);
   if (!task) return { success: false, error: t('extTask.taskMissing') };
@@ -356,11 +498,12 @@ export async function executeExternalTask({ taskId, agentId, mode = 'new', sessi
     targetSessionId = createdSession.id;
   }
 
-  // 抢占（pending → running）：失败说明任务已被别的设备执行/已过期，
+  // 抢占（pending → running；重试时 failed → running）：失败说明任务已被别的设备执行/已过期，
   // 此时把刚建的空会话删掉，避免留下孤儿会话
   const begin = await agentFetch(agent, `/api/ext/external-tasks/${taskId}/begin`, {
     method: 'POST',
     body: {
+      retry: retry === true,
       executor: {
         agentId: agent.id,
         sessionId: targetSessionId,
@@ -477,6 +620,7 @@ export function handleExternalTaskCommand(message, sendResponse) {
           model: message.model,
           providerProfileId: message.providerProfileId,
           useTools: message.useTools === true,
+          retry: message.retry === true,
         }));
       } catch (err) {
         sendResponse({ success: false, error: err?.message || String(err) });
@@ -519,21 +663,40 @@ export function handleExternalTaskCommand(message, sendResponse) {
   return false;
 }
 
-/** SW 启动时挂上闹钟与监听（幂等） */
-export function initExternalTasks() {
+/**
+ * 按当前条件重算轮询排期：入口开启且存在可用代理时挂闹钟并立刻同步一次，
+ * 否则清掉闹钟（不再无条件每 30 秒请求代理端）
+ */
+async function refreshExternalTasksPolling() {
+  const needed = await shouldPollExternalTasks();
   try {
-    // 30 秒一拍：Chrome 120+ 的 alarms 下限就是 0.5 分钟，更小的值会被浏览器夹回；
-    // 老版本 Chrome 仍会夹到 1 分钟，属于可接受的降级。重复 create 同名闹钟即覆盖周期。
-    chrome.alarms.create(ALARM_NAME, { periodInMinutes: 0.5 });
+    if (needed) {
+      // 30 秒一拍：Chrome 120+ 的 alarms 下限就是 0.5 分钟，更小的值会被浏览器夹回；
+      // 老版本 Chrome 仍会夹到 1 分钟，属于可接受的降级。重复 create 同名闹钟即覆盖周期。
+      chrome.alarms.create(ALARM_NAME, { periodInMinutes: 0.5 });
+    } else {
+      chrome.alarms.clear(ALARM_NAME);
+    }
   } catch (err) {
-    logger.debug('[ExternalTask] create alarm failed:', err?.message || err);
+    logger.debug('[ExternalTask] schedule alarm failed:', err?.message || err);
   }
+  if (needed) await syncExternalTasks({ force: true }).catch(() => {});
+}
+
+/** SW 启动时挂上闹钟与监听（幂等）；开关/配对变化后重新排期 */
+export function initExternalTasks() {
   if (!alarmListenerBound) {
     alarmListenerBound = true;
     chrome.alarms.onAlarm.addListener((alarm) => {
       if (alarm.name !== ALARM_NAME) return;
       syncExternalTasks().catch(() => {});
     });
+    // 入口开关或配对列表变化 → 重新决定是否轮询（关掉入口后立刻静默）
+    chrome.storage.onChanged.addListener((changes, areaName) => {
+      if (areaName !== 'local') return;
+      if (!changes[SIDE_RAIL_STORAGE_KEY] && !changes.pairedAgents) return;
+      refreshExternalTasksPolling().catch(() => {});
+    });
   }
-  syncExternalTasks({ force: true }).catch(() => {});
+  refreshExternalTasksPolling().catch(() => {});
 }

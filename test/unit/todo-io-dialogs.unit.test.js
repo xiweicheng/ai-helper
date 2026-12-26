@@ -82,11 +82,12 @@ describe('导入选项弹窗', () => {
 });
 
 describe('头部菜单收敛成一个导出入口 + 一个导入入口', () => {
-  test('菜单只剩 统计 / 导出… / 导入…', () => {
+  test('菜单只剩 置顶新增 / 统计 / 导出… / 导入…', () => {
     const header = PANEL.slice(PANEL.indexOf('function headerMenuItems('));
     const body = header.slice(0, header.indexOf('\n}\n'));
     const actions = [...body.matchAll(/action: '([a-z-]+)'/g)].map(m => m[1]);
-    expect(actions).toEqual(['stats', 'export-options', 'import-options']);
+    // 置顶新增只是个设置开关，导出与导入各自只留一个入口（不套二级格式菜单）
+    expect(actions).toEqual(['toggle-add-top', 'stats', 'export-options', 'import-options']);
   });
 
   test('二级格式菜单已删（导出不再套两层）', () => {

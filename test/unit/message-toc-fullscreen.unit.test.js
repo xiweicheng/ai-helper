@@ -151,6 +151,12 @@ describe('目录面板锁定与关闭', () => {
     getSideRailSlot('toc').querySelector('.message-toc-container')
     || document.querySelector('.message-toc-container');
 
+  // 面板头部两个按钮共用 .message-toc-lock 样式类：全屏按钮（.panel-fullscreen-btn）插在锁按钮之前，
+  // 直接用 .message-toc-lock 会点到全屏（面板被挪到 body，容器内查询随即落空）
+  const lockBtnOf = (container) =>
+    [...container.querySelectorAll('.message-toc-lock')]
+      .find((btn) => !btn.classList.contains('panel-fullscreen-btn'));
+
   // 防御性复位：确保用例之间不残留锁定态
   afterEach(() => {
     const lockedBtn = document.querySelector('.message-toc-lock.locked') || getSideRailSlot('toc').querySelector('.message-toc-lock.locked');
@@ -170,16 +176,18 @@ describe('目录面板锁定与关闭', () => {
     openTocOnMessage();
     const container = containerOf();
     expect(container).toBeTruthy();
-    expect(container.querySelector('.message-toc-lock')).toBeTruthy();
+    // 全屏按钮与锁按钮同时存在，且锁按钮未被全屏样式类顶替
+    expect(container.querySelector('.panel-fullscreen-btn')).toBeTruthy();
+    expect(lockBtnOf(container)).toBeTruthy();
     expect(container.querySelector('.message-toc-close')).toBeTruthy();
-    expect(container.querySelector('.message-toc-lock').classList.contains('locked')).toBe(false);
+    expect(lockBtnOf(container).classList.contains('locked')).toBe(false);
     expect(container.querySelector('.message-toc-panel').classList.contains('expanded')).toBe(false);
   });
 
   test('锁定后目录常驻展开，鼠标移出消息区不自动收起', () => {
     vi.useFakeTimers();
     const msg = openTocOnMessage();
-    containerOf().querySelector('.message-toc-lock').click();
+    lockBtnOf(containerOf()).click();
 
     const panel = containerOf().querySelector('.message-toc-panel');
     expect(panel.classList.contains('expanded')).toBe(true);
@@ -205,7 +213,7 @@ describe('目录面板锁定与关闭', () => {
 
   test('点关闭叉：锁定态下收起目录并自动解锁', () => {
     openTocOnMessage();
-    containerOf().querySelector('.message-toc-lock').click();
+    lockBtnOf(containerOf()).click();
     containerOf().querySelector('.message-toc-close').click();
 
     expect(containerOf()).toBeFalsy();
@@ -219,7 +227,7 @@ describe('目录面板锁定与关闭', () => {
 
   test('锁定态跨场景保持：切到工作目录预览重建后目录依旧展开', () => {
     openTocOnMessage();
-    containerOf().querySelector('.message-toc-lock').click();
+    lockBtnOf(containerOf()).click();
     toc.hideMessageToc();
 
     const md = document.getElementById('wsMd');

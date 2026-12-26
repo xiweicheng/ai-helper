@@ -38,6 +38,7 @@ registerTranslations('zh', {
     emptyFiltered: '当前筛选下没有任务',
     back: '返回',
     run: '执行',
+    retry: '重试',
     detail: '详情',
     progress: '查看进度',
     result: '查看结果',
@@ -147,6 +148,7 @@ registerTranslations('en', {
     emptyFiltered: 'No tasks under this filter',
     back: 'Back',
     run: 'Run',
+    retry: 'Retry',
     detail: 'Details',
     progress: 'View progress',
     result: 'View result',
@@ -695,10 +697,15 @@ export function initExternalTasksPanel() {
     listEl.innerHTML = list.map((task) => {
       const running = task.state === 'running';
       const pending = task.state === 'pending';
+      // 失败/过期（含「执行中断」被回收的）允许手动重试：等于用户主动再跑一次同一任务
+      const retryable = task.state === 'failed' || task.state === 'expired';
       const actions = pending
         ? `<button class="primary" data-act="run" data-id="${escapeHtml(task.task_id)}">${t('extTaskPanel.run')}</button>
            <button data-act="open" data-id="${escapeHtml(task.task_id)}">${t('extTaskPanel.detail')}</button>`
-        : `<button data-act="open" data-id="${escapeHtml(task.task_id)}">${running ? t('extTaskPanel.progress') : t('extTaskPanel.result')}</button>`;
+        : retryable
+          ? `<button class="primary" data-act="run" data-id="${escapeHtml(task.task_id)}">${t('extTaskPanel.retry')}</button>
+             <button data-act="open" data-id="${escapeHtml(task.task_id)}">${t('extTaskPanel.result')}</button>`
+          : `<button data-act="open" data-id="${escapeHtml(task.task_id)}">${running ? t('extTaskPanel.progress') : t('extTaskPanel.result')}</button>`;
       return `
         <div class="ext-item" data-act="open" data-id="${escapeHtml(task.task_id)}">
           <div class="row1">
@@ -732,6 +739,13 @@ export function initExternalTasksPanel() {
       actions = `
         <button class="danger" data-act="reject" data-id="${escapeHtml(task.task_id)}">${t('extTaskPanel.reject')}</button>
         <button class="primary" data-act="run" data-id="${escapeHtml(task.task_id)}">${t('extTaskPanel.run')}</button>
+      `;
+    } else if (task.state === 'failed' || task.state === 'expired') {
+      // 失败/过期任务：主操作是重试（重新建会话跑一轮），原始失败结果仍可回看
+      actions = `
+        <button class="primary" data-act="run" data-id="${escapeHtml(task.task_id)}">${t('extTaskPanel.retry')}</button>
+        ${hasSession ? `<button data-act="session" data-id="${escapeHtml(task.task_id)}">${t('extTaskPanel.viewInSession')}</button>` : ''}
+        ${result?.content ? `<button data-act="copy" data-id="${escapeHtml(task.task_id)}">${t('extTaskPanel.copyResult')}</button>` : ''}
       `;
     } else if (hasSession) {
       actions = `<button data-act="session" data-id="${escapeHtml(task.task_id)}">${t('extTaskPanel.viewInSession')}</button>
@@ -993,6 +1007,8 @@ export function initExternalTasksPanel() {
       model,
       providerProfileId,
       useTools: execUseTools,
+      // 失败/过期任务走重试通道（代理端只放开 failed/expired → running）
+      retry: pendingExecuteTask.state === 'failed' || pendingExecuteTask.state === 'expired',
     });
     if (!res?.success) {
       showToast(t('extTaskPanel.actionFailed', { error: res?.error || '—' }), 'error');

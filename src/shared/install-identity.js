@@ -33,9 +33,16 @@ export async function getInstallIdentityId() {
   } catch { /* 存储不可用时继续生成，至少本次会话内一致 */ }
 
   const id = generateIdentityId();
-  cached = id;
   try {
     await chrome.storage.local.set({ [STORAGE_KEY]: id });
+    // 并发的首次初始化（SW 与设置页/侧边栏同时冷启动）可能各写一份：
+    // 回读一次，以已落盘的值为准，避免同一安装出现两个身份、密钥与任务对不上
+    const stored = (await chrome.storage.local.get(STORAGE_KEY))?.[STORAGE_KEY];
+    if (typeof stored === 'string' && IDENTITY_RE.test(stored)) {
+      cached = stored;
+      return cached;
+    }
   } catch { /* 落盘失败：本次会话仍可用，下次会重新生成 */ }
-  return id;
+  cached = id;
+  return cached;
 }

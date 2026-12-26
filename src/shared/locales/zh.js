@@ -205,6 +205,8 @@ export default {
     completionNotificationHint: '仅在看不到侧边栏时弹出；成功自动消失，失败停留至手动关闭；点击通知打开侧边栏',
     scheduledNotification: '定时任务完成或失败时弹出桌面通知',
     scheduledNotificationHint: '定时任务在后台执行、无声音等其他提醒渠道，开关开启时总是弹出；默认开启，可手动关闭',
+    externalTaskNotification: '外部任务到达、完成或失败时弹出桌面通知',
+    externalTaskNotificationHint: '外部任务由第三方提交、需你手动触发，开关同时控制「新任务到达」与「执行结束」通知；默认开启，可手动关闭',
     // 交互提醒
     interactionNotification: 'AI 需要你确认或澄清时提醒我',
     interactionNotificationHint: '推理循环等待你操作时弹桌面提醒；仅在看得到侧边栏时不打扰，点击通知打开侧边栏',

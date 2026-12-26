@@ -997,6 +997,7 @@ export function loadConfig() {
     'streamExpandTools',
     'completionSoundEnabled', 'completionConfettiEnabled',
     'completionNotificationEnabled', 'scheduledNotificationEnabled', 'interactionNotificationEnabled',
+    'externalTaskNotifyEnabled',
     'showMessageTimestamp', 'enableFollowupSuggestions', 'sidePanelScope', 'autoGroupTabs',
     'queueAutoCarry', 'queueAutoCarryEveryNIterations',
     'usageTipsEnabled'
@@ -1158,9 +1159,11 @@ export function loadConfig() {
     const completionNotificationEl = document.getElementById('completionNotificationEnabled');
     const scheduledNotificationEl = document.getElementById('scheduledNotificationEnabled');
     const interactionNotificationEl = document.getElementById('interactionNotificationEnabled');
+    const externalTaskNotifyEl = document.getElementById('externalTaskNotifyEnabled');
     if (completionNotificationEl) completionNotificationEl.checked = result.completionNotificationEnabled !== false;
     if (scheduledNotificationEl) scheduledNotificationEl.checked = result.scheduledNotificationEnabled !== false;
     if (interactionNotificationEl) interactionNotificationEl.checked = result.interactionNotificationEnabled !== false;
+    if (externalTaskNotifyEl) externalTaskNotifyEl.checked = result.externalTaskNotifyEnabled !== false;
 
     // 加载消息时间戳开关（默认开启，undefined 视为 true）
     const showMessageTimestampEl = document.getElementById('showMessageTimestamp');
@@ -1281,6 +1284,7 @@ export function saveConfig() {
   const completionNotificationEnabled = document.getElementById('completionNotificationEnabled')?.checked !== false;
   const scheduledNotificationEnabled = document.getElementById('scheduledNotificationEnabled')?.checked !== false;
   const interactionNotificationEnabled = document.getElementById('interactionNotificationEnabled')?.checked !== false;
+  const externalTaskNotifyEnabled = document.getElementById('externalTaskNotifyEnabled')?.checked !== false;
   const showMessageTimestamp = document.getElementById('showMessageTimestamp')?.checked !== false;
   const enableFollowupSuggestions = document.getElementById('enableFollowupSuggestions')?.checked !== false;
   
@@ -1363,6 +1367,7 @@ export function saveConfig() {
     completionNotificationEnabled: completionNotificationEnabled,
     scheduledNotificationEnabled: scheduledNotificationEnabled,
     interactionNotificationEnabled: interactionNotificationEnabled,
+    externalTaskNotifyEnabled: externalTaskNotifyEnabled,
     showMessageTimestamp: showMessageTimestamp,
     enableFollowupSuggestions: enableFollowupSuggestions,
     // 侧边栏作用域模式

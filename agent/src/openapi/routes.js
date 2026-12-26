@@ -26,6 +26,7 @@ import {
   cancelTask,
   appendProgress,
   countPendingByKey,
+  findByIdempotency,
   submitterView,
   executorView,
 } from './tasks.js';
@@ -159,7 +160,11 @@ export async function openApiRouter(req, res, pathname, url, t) {
         return fail(res, 400, err.code || 'invalid_callback_url', messageOf(t, err.code || 'invalid_callback_url'), false);
       }
     }
-    if (countPendingByKey(key.id) >= settings.maxPendingPerKey) {
+    const idempotencyKey = typeof body.idempotency_key === 'string' ? body.idempotency_key.slice(0, 120) : null;
+    // 幂等命中优先于「待处理上限」：提交方网络重试应拿回原任务，
+    // 否则 Key 已满时重试会被 429 挡住，看起来像提交失败
+    const dedupHit = findByIdempotency(key.id, idempotencyKey);
+    if (!dedupHit && countPendingByKey(key.id) >= settings.maxPendingPerKey) {
       return fail(res, 429, 'too_many_pending', messageOf(t, 'too_many_pending'), false);
     }
 
@@ -169,7 +174,7 @@ export async function openApiRouter(req, res, pathname, url, t) {
       input: { title: body.title || text.slice(0, 40), text, metadata: body.metadata || null },
       callbackUrl,
       expiresInDays: body.expires_in_days,
-      idempotencyKey: typeof body.idempotency_key === 'string' ? body.idempotency_key.slice(0, 120) : null,
+      idempotencyKey,
     });
     return respond(res, 202, {
       task_id: task.id,
@@ -281,7 +286,8 @@ export async function extApiRouter(req, res, pathname, url, t, extId, requestBod
   if (req.method === 'POST' && action) {
     const [, taskId, verb] = action;
     if (verb === 'begin') {
-      const result = await beginTask(taskId, identityId, body.executor || {});
+      // retry=true：用户对失败任务主动重试（failed → running），其余状态一律不允许复活
+      const result = await beginTask(taskId, identityId, body.executor || {}, { retry: body.retry === true });
       if (!result.ok) {
         const status = result.code === 'not_found' || result.code === 'forbidden' ? 404 : 409;
         return respond(res, status, { success: false, code: result.code, error: messageOf(t, result.code) });

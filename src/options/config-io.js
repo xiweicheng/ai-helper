@@ -27,8 +27,8 @@ const EXPORT_KEYS = [
   'streamExpandTools',
   // 完成反馈（声音 + 彩带开关）
   'completionSoundEnabled', 'completionConfettiEnabled',
-  // 桌面通知开关（任务完成/失败、定时任务、交互提醒）
-  'completionNotificationEnabled', 'scheduledNotificationEnabled', 'interactionNotificationEnabled',
+  // 桌面通知开关（任务完成/失败、定时任务、外部任务、交互提醒）
+  'completionNotificationEnabled', 'scheduledNotificationEnabled', 'externalTaskNotifyEnabled', 'interactionNotificationEnabled',
   // 消息时间戳显示开关
   'showMessageTimestamp',
   // AI 回答后生成推荐追问
