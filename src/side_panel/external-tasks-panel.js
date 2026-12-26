@@ -12,13 +12,29 @@ import { enablePanelFloat } from './panel-float.js';
 import { switchToSession } from './session-manager.js';
 import { getState as getProfilesState, normalizeModels, compareByName } from '../shared/model-profiles.js';
 import { t, registerTranslations } from '../shared/i18n.js';
+import { DOCS_URL } from './onboarding-core.js';
 import state from './state.js';
+
+/** 接入指引：文档站「本地代理服务 → 外部任务接入指南」（创建密钥 / curl / 命令行 / 触发） */
+const GUIDE_URL = `${DOCS_URL}wiki/本地代理服务/外部任务接入指南/`;
+
+function openGuide() {
+  const url = encodeURI(GUIDE_URL);
+  if (globalThis.chrome?.tabs?.create) {
+    globalThis.chrome.tabs.create({ url });
+    return;
+  }
+  try { globalThis.open(url, '_blank', 'noopener'); } catch { /* 环境不支持时静默 */ }
+}
 
 registerTranslations('zh', {
   extTaskPanel: {
     toggleTitle: '外部任务',
     title: '外部任务',
     subtitle: '第三方系统或命令行提交 · 需你手动执行',
+    guide: '如何接入',
+    guideTitle: '查看接入指引：创建密钥、用 curl 或命令行提交、查询结果',
+    emptyGuideHint: '外部任务由第三方系统或命令行提交，需先在「密钥」里创建开放 API 密钥',
     keys: '密钥',
     refresh: '立即同步',
     synced: '已同步（{count} 条任务）',
@@ -129,6 +145,9 @@ registerTranslations('en', {
     toggleTitle: 'External tasks',
     title: 'External tasks',
     subtitle: 'Submitted by external systems or CLI · run manually',
+    guide: 'How to integrate',
+    guideTitle: 'Open the integration guide: create a key, submit with curl or CLI, fetch results',
+    emptyGuideHint: 'External tasks are submitted by external systems or CLI; create an Open API key under "Keys" first',
     keys: 'Keys',
     refresh: 'Sync now',
     synced: 'Synced ({count} tasks)',
@@ -372,6 +391,9 @@ export function initExternalTasksPanel() {
       .ext-badge.failed { background: var(--danger-soft-bg); color: var(--danger-strong); }
       .ext-badge.canceled { background: var(--border-subtle); color: var(--text-tertiary); }
       .ext-empty { text-align: center; color: var(--text-tertiary); font-size: 12px; padding: 26px 0; }
+      .ext-guide-link { border: none; background: transparent; padding: 0; font-size: 11px; color: var(--brand-500); cursor: pointer; }
+      .ext-guide-link:hover, .ext-guide-link:focus-visible { text-decoration: underline; }
+      .ext-empty .ext-guide-link { display: block; margin: 8px auto 0; }
       .ext-detail { flex: 1; min-height: 0; overflow-y: auto; padding: 10px 12px 12px; }
       .ext-detail .kv { display: grid; grid-template-columns: 76px 1fr; gap: 4px 8px; font-size: 11px; margin: 0 0 10px; }
       .ext-detail .kv dt { color: var(--text-tertiary); }
@@ -692,7 +714,13 @@ export function initExternalTasksPanel() {
     if (view !== 'list') return;
     const list = visibleTasks();
     if (!list.length) {
-      listEl.innerHTML = `<div class="ext-empty">${tasks.length ? t('extTaskPanel.emptyFiltered') : t('extTaskPanel.empty')}</div>`;
+      // 空收件箱是最需要指引的时刻：说清任务从哪来，并给出接入指引入口
+      const emptyText = tasks.length ? t('extTaskPanel.emptyFiltered') : t('extTaskPanel.empty');
+      const guide = tasks.length
+        ? ''
+        : `<div class="ext-hint" style="margin-top:6px;">${t('extTaskPanel.emptyGuideHint')}</div>
+           <button type="button" class="ext-guide-link" data-act="guide" title="${escapeHtml(t('extTaskPanel.guideTitle'))}">${t('extTaskPanel.guide')} ↗</button>`;
+      listEl.innerHTML = `<div class="ext-empty">${emptyText}${guide}</div>`;
       return;
     }
     listEl.innerHTML = list.map((task) => {
@@ -799,6 +827,8 @@ export function initExternalTasksPanel() {
       <div class="ext-detail">
         <div style="display:flex;align-items:center;gap:6px;margin-bottom:8px;">
           <button type="button" data-act="back" style="border:none;background:transparent;cursor:pointer;color:var(--text-secondary);font-size:12px;padding:2px 4px;">← ${t('extTaskPanel.back')}</button>
+          <span style="flex:1"></span>
+          <button type="button" class="ext-guide-link" data-act="guide" title="${escapeHtml(t('extTaskPanel.guideTitle'))}">${t('extTaskPanel.guide')} ↗</button>
         </div>
         <div class="ext-identity">
           <div class="row">
@@ -1072,6 +1102,7 @@ export function initExternalTasksPanel() {
     const task = tasks.find((x) => x.task_id === taskId);
 
     if (act === 'back') { setView('list'); return; }
+    if (act === 'guide') { openGuide(); return; }
     if (act === 'open') {
       detailTaskId = taskId;
       setView('detail');
