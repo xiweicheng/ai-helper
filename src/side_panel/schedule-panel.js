@@ -244,7 +244,7 @@ export function initSchedulePanel() {
       .schedule-panel-toggle.running { animation: sched-btn-glow 1.4s ease-in-out infinite; }
       @keyframes sched-icon-spin { to { transform: rotate(360deg); } }
       @keyframes sched-btn-glow { 0%, 100% { box-shadow: -2px 2px 8px rgba(var(--brand-rgb), 0.3); } 50% { box-shadow: -2px 2px 18px rgba(var(--brand-rgb), 0.85); } }
-      .schedule-panel { position: absolute; right: 26px; bottom: -40px; width: 360px; max-height: 70vh; background: rgba(var(--surface-rgb), 1); backdrop-filter: blur(20px); -webkit-backdrop-filter: blur(20px); border: 1px solid var(--border-strong); border-radius: 12px; box-shadow: 0 8px 32px rgba(var(--overlay-rgb), 0.18); display: none; flex-direction: column; overflow: visible; transform: translateY(var(--clamp-y, 0px)); }
+      .schedule-panel { position: absolute; right: 26px; bottom: -40px; width: min(360px, calc(100vw - 36px)); box-sizing: border-box; max-height: 70vh; background: rgba(var(--surface-rgb), 1); backdrop-filter: blur(20px); -webkit-backdrop-filter: blur(20px); border: 1px solid var(--border-strong); border-radius: 12px; box-shadow: 0 8px 32px rgba(var(--overlay-rgb), 0.18); display: none; flex-direction: column; overflow: visible; transform: translateY(var(--clamp-y, 0px)); }
       .schedule-panel.open { display: flex; }
       .schedule-panel-header { display: flex; align-items: center; gap: 6px; padding: 10px 14px; border-bottom: 1px solid var(--border-subtle); flex-shrink: 0; }
       .schedule-panel-header .title { display: flex; align-items: center; gap: 4px; font-weight: 600; font-size: 13px; color: var(--text-primary); flex: 1; }
@@ -258,7 +258,7 @@ export function initSchedulePanel() {
       .schedule-panel-header button { border: none; background: transparent; cursor: pointer; font-size: 13px; padding: 4px 8px; border-radius: 6px; }
       .schedule-panel-header .new-btn { color: var(--text-inverse); background: var(--info-500); }
       .schedule-panel-header .close-btn { color: var(--text-tertiary); }
-      .sched-toolbar { display: flex; align-items: center; gap: 6px; padding: 8px 12px; border-bottom: 1px solid var(--border-subtle); flex-shrink: 0; }
+      .sched-toolbar { display: flex; align-items: center; gap: 6px; row-gap: 6px; flex-wrap: wrap; padding: 8px 12px; border-bottom: 1px solid var(--border-subtle); flex-shrink: 0; }
       .sched-filter-group { display: flex; gap: 2px; background: var(--bg-subtle); border-radius: 6px; padding: 2px; }
       .sched-filter-btn { border: none; background: transparent; color: var(--text-secondary); font-size: 11px; padding: 3px 8px; border-radius: 4px; cursor: pointer; white-space: nowrap; }
       .sched-filter-btn:hover { color: var(--text-primary); }
@@ -293,9 +293,9 @@ export function initSchedulePanel() {
       .sched-run .dot.failed { background: var(--danger-strong); }
       .sched-run .dot.running { background: var(--info-500); }
       .sched-history-btn { border: none; background: transparent; color: var(--text-tertiary); font-size: 11px; cursor: pointer; padding: 0; }
-      .sched-modal-overlay { position: fixed; inset: 0; background: var(--shadow-lg); display: none; align-items: center; justify-content: center; z-index: 10020; }
+      .sched-modal-overlay { position: fixed; inset: 0; padding: 12px; box-sizing: border-box; background: var(--shadow-lg); display: none; align-items: center; justify-content: center; z-index: 10020; }
       .sched-modal-overlay.open { display: flex; }
-      .sched-modal { width: 400px; max-width: 90vw; background: var(--bg-surface); border-radius: 12px; max-height: 80vh; display: flex; flex-direction: column; overflow: hidden; }
+      .sched-modal { width: 400px; max-width: 100%; background: var(--bg-surface); border-radius: 12px; max-height: 80vh; display: flex; flex-direction: column; overflow: hidden; }
       .sched-modal-header { display: flex; align-items: center; justify-content: space-between; padding: 16px 16px 12px; border-bottom: 1px solid var(--border-subtle); flex-shrink: 0; }
       .sched-modal-header h3 { margin: 0; font-size: 15px; }
       .sched-modal-close { border: none; background: transparent; cursor: pointer; font-size: 14px; color: var(--text-tertiary); padding: 2px 4px; border-radius: 4px; line-height: 1; }

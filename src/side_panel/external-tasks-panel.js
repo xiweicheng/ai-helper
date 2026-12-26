@@ -351,7 +351,7 @@ export function initExternalTasksPanel() {
       @keyframes ext-glow { 0%,100% { box-shadow: -2px 2px 8px rgba(var(--brand-rgb), 0.25); } 50% { box-shadow: -2px 2px 16px rgba(var(--brand-rgb), 0.7); } }
       .ext-panel-badge { position: absolute; top: -4px; right: 0; min-width: 14px; height: 14px; padding: 0 3px; border-radius: 7px; background: var(--danger-500); color: #fff; font-size: 9px; line-height: 14px; font-weight: 700; text-align: center; display: none; box-shadow: 0 1px 3px var(--shadow-md); }
       .ext-panel-badge.show { display: block; }
-      .ext-panel { position: absolute; right: 26px; bottom: -40px; width: 372px; max-height: 72vh; background: rgba(var(--surface-rgb), 1); backdrop-filter: blur(20px); -webkit-backdrop-filter: blur(20px); border: 1px solid var(--border-strong); border-radius: 12px; box-shadow: 0 8px 32px rgba(var(--overlay-rgb), 0.18); display: none; flex-direction: column; overflow: visible; transform: translateY(var(--clamp-y, 0px)); }
+      .ext-panel { position: absolute; right: 26px; bottom: -40px; width: min(372px, calc(100vw - 36px)); box-sizing: border-box; max-height: 72vh; background: rgba(var(--surface-rgb), 1); backdrop-filter: blur(20px); -webkit-backdrop-filter: blur(20px); border: 1px solid var(--border-strong); border-radius: 12px; box-shadow: 0 8px 32px rgba(var(--overlay-rgb), 0.18); display: none; flex-direction: column; overflow: visible; transform: translateY(var(--clamp-y, 0px)); }
       .ext-panel.open { display: flex; }
       .ext-panel-header { display: flex; align-items: center; gap: 6px; padding: 10px 12px; border-bottom: 1px solid var(--border-subtle); flex-shrink: 0; }
       .ext-panel-header .title-wrap { display: flex; flex-direction: column; min-width: 0; flex: 1; }
@@ -422,9 +422,9 @@ export function initExternalTasksPanel() {
       .ext-key .actions { display: flex; gap: 6px; margin-top: 6px; }
       .ext-key .actions button { border: 1px solid var(--border-default); background: var(--bg-surface); border-radius: 6px; padding: 3px 8px; font-size: 11px; cursor: pointer; color: var(--text-secondary); }
       .ext-key .actions button.danger { color: var(--danger-500); }
-      .ext-modal-overlay { position: fixed; inset: 0; background: var(--scrim); display: none; align-items: center; justify-content: center; z-index: 10020; }
+      .ext-modal-overlay { position: fixed; inset: 0; padding: 12px; box-sizing: border-box; background: var(--scrim); display: none; align-items: center; justify-content: center; z-index: 10020; }
       .ext-modal-overlay.open { display: flex; }
-      .ext-modal { width: 400px; max-width: 90vw; background: var(--elev-surface); border-radius: 12px; max-height: 82vh; display: flex; flex-direction: column; overflow: hidden; box-shadow: var(--elev-float); }
+      .ext-modal { width: 400px; max-width: 100%; background: var(--elev-surface); border-radius: 12px; max-height: 82vh; display: flex; flex-direction: column; overflow: hidden; box-shadow: var(--elev-float); }
       .ext-modal-header { display: flex; align-items: center; justify-content: space-between; padding: 14px 16px 10px; border-bottom: 1px solid var(--border-subtle); flex-shrink: 0; }
       .ext-modal-header h3 { margin: 0; font-size: 14px; }
       .ext-modal-close { border: none; background: transparent; cursor: pointer; font-size: 13px; color: var(--text-tertiary); padding: 2px 4px; border-radius: 4px; line-height: 1; }
