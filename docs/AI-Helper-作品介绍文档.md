@@ -12,7 +12,7 @@
 | **项目负责人** | 席维成 |
 | **所在单位** | 平安 |
 | **开源协议** | MIT License |
-| **版本号** | v2.10.0（已上架 Chrome / Edge 双商店） |
+| **版本号** | v2.11.18（已上架 Chrome / Edge 双商店） |
 
 **2026 上海开源软件应用创新大赛**
 
@@ -40,7 +40,7 @@
 
 AI Helper 是一款基于大语言模型（LLM）的 Chrome 浏览器智能助手扩展，采用 ReAct（Reasoning + Acting）推理循环架构。它不只是一个被动问答的聊天工具，而是一个能真正理解网页内容、自主操作浏览器、执行文件系统操作、并具备多级质量保障体系的智能 Agent 平台。
 
-项目核心目标是将浏览器转化为 AI 的操作系统——LLM 通过 46 项内建工具和 MCP 动态扩展工具，像人类一样操作网页：点击、填表、拖拽、滚动、截图、提取数据，同时通过本地代理服务获得文件读写、命令执行、Skill 技能系统、本地知识库（RAG）检索和跨会话长期记忆能力，实现真正的浏览器端 AI 办公助手。
+项目核心目标是将浏览器转化为 AI 的操作系统——LLM 通过 48 项内建工具和 MCP 动态扩展工具，像人类一样操作网页：点击、填表、拖拽、滚动、截图、提取数据，同时通过本地代理服务获得文件读写、命令执行、Skill 技能系统、本地知识库（RAG）检索和跨会话长期记忆能力，实现真正的浏览器端 AI 办公助手。
 
 ### 1.3 目标用户
 
@@ -112,7 +112,7 @@ ReAct（Reasoning + Acting）是项目的核心推理引擎，让 AI 具备自�
 | 机制 | 说明 |
 |:---|:---|
 | MCP 工具动态注入 | 每次推理前自动从 Agent 拉取最新 MCP 工具列表，注入到工具池 |
-| 工具预筛选（默认关闭） | 正式调用主力模型前用一次轻量 API 预判所需工具，把 46 个工具缩减为 5-10 个以节省 Token；该开关已撤出设置页、出厂为关，需要时通过配置导入写入 `enableToolPreselect: true`，且工具数超过 10 个才会触发 |
+| 工具预筛选（默认关闭） | 正式调用主力模型前用一次轻量 API 预判所需工具，把 48 个工具缩减为 5-10 个以节省 Token；该开关已撤出设置页、出厂为关，需要时通过配置导入写入 `enableToolPreselect: true`，且工具数超过 10 个才会触发 |
 | 推理循环 | LLM 思考 -> 决定调用工具 -> 执行工具 -> 结果反馈 -> 继续推理，直至生成最终答案 |
 | Token 预算管理 | 按模型上下文窗口动态计算可用预算（80%），按 Token 数而非消息数智能截断 |
 | 任务状态锚点 | plan_task 拆解后维护 taskState，每次 API 调用前瞬态回灌计划进度，长任务被压缩/摘要后不丢失目标 |
@@ -138,9 +138,9 @@ AI Helper 创新性地引入反思系统，从工具执行到最终答案全链�
 
 *图 3: 反思系统配置界面*
 
-### 2.5 工具系统（46 内建 + MCP 动态扩展）
+### 2.5 工具系统（48 内建 + MCP 动态扩展）
 
-AI Helper 内建 46 项工具，覆盖内容提取、页面交互、表单与输入、标签页管理、书签与历史、存储管理、网络请求、媒体与输出、调试与开发、AI 协作、Agent 服务（含长期记忆）、知识库 RAG 等 12 大类别。同时通过 MCP（Model Context Protocol）协议支持动态扩展第三方工具，实现无限能力延伸。
+AI Helper 内建 48 项工具，覆盖内容提取、页面交互、表单与输入、标签页管理、书签与历史、存储管理、网络请求、媒体与输出、调试与开发、AI 协作、Agent 服务（含长期记忆）、知识库 RAG 等 12 大类别。同时通过 MCP（Model Context Protocol）协议支持动态扩展第三方工具，实现无限能力延伸。
 
 ![工具选择面板](./images/new/ai-helper-input-06-工具配置弹窗.png)
 
@@ -148,16 +148,17 @@ AI Helper 内建 46 项工具，覆盖内容提取、页面交互、表单与输
 
 | 工具类别 | 数量 | 代表性工具 |
 |:---|:---:|:---|
-| 内容提取 | 6 | page_content, extract_data, query_elements, search_in_page, iframe_content, scroll_collect |
-| 页面交互 | 5 | interact_element, drag_drop, scroll_to, wait_element, wait_navigation |
-| 表单与输入 | 5 | fill_form, keyboard_input, file_upload, select_dropdown, handle_dialog |
-| 标签页与浏览器数据 | 3 | manage_tab, list_tabs, search_browser_data |
-| 存储与网络 | 4 | manage_cookies, manage_storage, clear_data, fetch_url (超时/重试/指数退避) |
-| 媒体与输出 | 7 | capture_page, clipboard, qrcode, download_file, notify, inject_css, browser_info |
-| 调试与开发 | 2 | debug_page, highlight_text |
-| AI 协作 | 6 | clarify_question, plan_task, preview_ui, search_chats, dispatch_task, exec_log |
-| Agent 服务 | 5 | agent_file, agent_exec, agent_search, agent_skill, manage_agent |
-| 长期记忆 | 1 | agent_memory (store/recall/manage) |
+| 内容提取 | 7 | page_content, extract_data, query_elements, search_in_page, iframe_content, scroll_collect, read_image |
+| 页面交互 | 5 | interact_element, scroll_to, wait_element, wait_navigation, handle_dialog |
+| 表单与输入 | 4 | fill_form, keyboard_input, file_upload, select_dropdown |
+| 标签页管理 | 2 | manage_tab, list_tabs |
+| 书签与历史 | 1 | search_browser_data |
+| 存储管理 | 2 | manage_cookies, manage_storage |
+| 网络请求 | 2 | fetch_url（超时/重试/指数退避）, web_search（多供应商联网搜索） |
+| 媒体与输出 | 5 | capture_page, clipboard, qrcode, download_file（含下载管理）, notify |
+| 调试与开发 | 2 | debug_page（含 Console 录制）, inject_css |
+| AI 协作 | 10 | clarify_question, plan_task, preview_ui, search_chats, dispatch_task, manage_agent, exec_log, take_note, manage_todo, manage_schedule |
+| Agent 服务（含长期记忆） | 5 | agent_file（含回收站）, agent_exec, agent_search, agent_skill, agent_memory (store/recall/manage) |
 | 知识库检索 | 3 | knowledge_search, knowledge_ingest, knowledge_list |
 
 ### 2.6 上下文管理与 Token 优化
@@ -327,6 +328,14 @@ AI Helper 具备跨会话的长期记忆能力：重要信息可通过 agent_mem
 
 同时跑多个任务时，会话标签会被挤满，而「暂时不想看」和「可以删」是两件事——归档只写 `session.archivedAt`，消息、工作目录绑定与 ReAct checkpoint 原样保留，随时可恢复；左侧边缘的执行中会话停靠条用竖排芯片显示其他会话的「执行中 / 排队中 / 已完成」，点一下跳过去并定位高亮。
 
+### 3.16 侧边栏交互式终端
+
+工作区、Git、待办都在侧边栏里之后，最后一段「跑条命令看看」也不必切到编辑器：侧边栏内嵌真 PTY 的交互式 shell，前端用 xterm 渲染，Agent 端用 node-pty 提供伪终端，WebSocket 双向传输，`vim`、`top` 这类全屏程序同样可用。多标签可重命名，终端区右键给出复制 / 粘贴 / 全选 / 清屏；Agent 掉线后按退避自动重连，切换会话立即失效工作目录缓存，不会跑在旧目录里。不需要终端的用户可以在侧栏入口配置里关掉它。
+
+### 3.17 外部任务开放接口
+
+AI Helper 不只在侧边栏里等人提问，也能被别的系统调用：Agent 端提供 `/open/v1` 开放接口与 CLI，CI、脚本或其它应用提交任务后，扩展在「外部任务」收件箱里接收并执行，结果通过回调与查询接口写回。任务按文件存储，待处理 7 天过期、终态保留 7 天、单 Key 待处理上限 50；身份用安装级 `identityId` 区分同一扩展 ID 的多台设备，API 密钥可随时吊销；回调带 HMAC-SHA256 签名、指数退避重试与 SSRF 防护，而**查询接口才是权威状态**。收件箱支持 30 秒轮询、桌面通知、手动触发执行、拒绝、失败重试与搜索筛选，入口随代理连接态显隐。
+
 
 ---
 
@@ -342,7 +351,7 @@ AI Helper 具备跨会话的长期记忆能力：重要信息可通过 agent_mem
 
 ### 4.3 工具预筛选与 Token 成本优化
 
-46 个工具定义会消耗大量 Token。AI Helper 提供了可选的工具预筛选：在每次调用主力模型前用一次轻量 API 预判所需工具，把工具池缩减为 5-10 个相关项以节省成本——该开关已从设置页撤出、出厂默认关闭，可通过配置导入写入 `enableToolPreselect: true` 启用，且工具数超过 10 个才会真正触发。常态下的成本控制来自 Token 预算管理（按模型上下文窗口动态计算）、上下文压力三级监测（safe/warning/critical）、增量摘要与阈值批量压缩，实现长对话质量不下滑。
+48 个工具定义会消耗大量 Token。AI Helper 提供了可选的工具预筛选：在每次调用主力模型前用一次轻量 API 预判所需工具，把工具池缩减为 5-10 个相关项以节省成本——该开关已从设置页撤出、出厂默认关闭，可通过配置导入写入 `enableToolPreselect: true` 启用，且工具数超过 10 个才会真正触发。常态下的成本控制来自 Token 预算管理（按模型上下文窗口动态计算）、上下文压力三级监测（safe/warning/critical）、增量摘要与阈值批量压缩，实现长对话质量不下滑。
 
 ### 4.4 多 Agent 协作与任务拆解
 
@@ -372,17 +381,21 @@ ReAct Checkpoint 系统在每轮推理后自动保存断点到 IndexedDB，任�
 
 语音输入把「可选性」做成了硬约束：运行时依赖约 300MB+，只作为可选依赖安装（`npm i -g` 不会自动拉取），模型包按目录分发自带 manifest 校验与 sha256；未启用时零成本——不加载运行时、不预热引擎、按钮直接隐藏。工程上有三点值得一提：定稿推理放在独立 worker 线程，避免同步原生调用阻塞 Agent 事件循环（否则心跳、取消帧、聊天流全部排队）；会话在发起定稿的一刻就归还并发名额，final 帧等 worker 回来再补发；RSS 超阈值或 worker 超时自动退化为流式文本，任何异常都不让整段录音白说。句级精修则把「能听清」和「能直接发」分开：先把每句话单独送 offline 模型精修回填，再把断句交给逐句结果，整段重转只负责词与数字的权威校正；队列满时按背压丢弃未开始的句子，连续 3 次精修过慢自动降回流式草稿，用户手改过的句子加锁后永不被覆盖。
 
+### 4.11 侧边栏终端与外部任务生态
+
+把「操作」和「被调用」两端都补齐：侧边栏内嵌真 PTY 终端（xterm 渲染 + WebSocket 双向传输 + 多标签 + 掉线自动重连），本地任务不必离开侧边栏；同时 Agent 开放 `/open/v1` 接口与 CLI，CI、脚本或其它系统可提交任务，扩展在外部任务收件箱中执行并回调写回，密钥可吊销、回调带 HMAC 签名与 SSRF 防护，权威状态以查询接口为准。配合项目级资产目录 `.ai-helper`（按工作目录隔离项目提示词 / 规则 / 技能 / 提交信息规范），让 AI 助手能嵌入真实研发流程而不互相污染。
+
 ---
 
 ## 五、功能完成度
 
-AI Helper 已完成 v2.10.0 版本的全部核心功能开发（已上架 Chrome / Edge 双商店），当前功能完成度如下：
+AI Helper 已完成 v2.11.18 版本的全部核心功能开发（已上架 Chrome / Edge 双商店），当前功能完成度如下：
 
 | 功能模块 | 完成状态 | 完成度 | 备注 |
 |:---|:---:|:---:|:---|
 | ReAct 推理循环 | 已完成 | 100% | 含工具预筛选、任务锚点、部分并行、Checkpoint 断点 |
 | 二级反思系统 | 已完成 | 100% | 子任务/后置反思 + 零成本工具观察提示，7 维度评分 |
-| 46 项内建工具 | 已完成 | 100% | 12 大类别，含敏感操作确认 |
+| 48 项内建工具 | 已完成 | 100% | 12 大类别，含敏感操作确认、action 级并行与统一错误结果协议 |
 | 多 Agent 管理 | 已完成 | 100% | 5 种模板 + 自定义 + 子任务分派与计划视图 |
 | MCP 协议扩展 | 已完成 | 100% | 多 Server + 动态注入 + 环境变量 |
 | Skill 系统 | 已完成 | 100% | Workflow + Agent 两种类型 |
@@ -406,6 +419,15 @@ AI Helper 已完成 v2.10.0 版本的全部核心功能开发（已上架 Chrome
 | Git 源代码管理面板 | 已完成 | 100% | 更改/历史双 Tab + 分支全生命周期 + AI 生成提交信息 + GPG 签名显示 + .gitignore/本地忽略 + stash/reflog/标签/worktree/远程地址 |
 | 会话回收站 | 已完成 | 100% | 软删除 deletedAt + 30 天到期后台自动清理 + 恢复并进入/彻底删除/清空 |
 | 首次使用配置向导 | 已完成 | 100% | 未配置模型引导 + 限宽居中 + 右上角显式关闭（点遮罩不自动关闭） |
+| 侧边栏交互式终端 | 已完成 | 100% | 真 PTY + xterm 渲染 + WebSocket + 多标签 + 右键菜单 + 掉线自动重连 |
+| 外部任务开放接口 | 已完成 | 100% | /open/v1 + 收件箱 + HMAC 回调 + 失败重试 + 可吊销密钥 + 配对窗口 |
+| 项目级资产 | 已完成 | 100% | `.ai-helper` 按工作目录隔离项目提示词/规则/技能 + 项目提交信息规则 |
+| 联网搜索（WebSearch） | 已完成 | 100% | 8 家供应商 + 自定义接口 + 各供应商独立 Key + 不可信内容处理 |
+| 划词能力增强 | 已完成 | 100% | 添加到对话 + 单轮模型/助手 + 多轮浮层 + Token 展示 + 收纳箱 + 可关闭 |
+| 语音朗读与推荐追问 | 已完成 | 100% | Web Speech 分片朗读 + 2~3 条可点追问 + 换一批 + 持久化 |
+| 会话效率套件 | 已完成 | 100% | Alt+W 切换器 + Alt+Shift+F 会话内查找 + 会话收藏 + 文件产物抽屉 + 分组折叠 |
+| 输入队列 | 已完成 | 100% | 插队/顺序逐条切换 + 多选合并 + 拖拽排序 + 状态落盘 |
+| 面板浮窗与工具治理 | 已完成 | 100% | 6 个面板浮窗拖拽缩放 + 标题栏双击全屏 + 工具使用统计 + 连续调用不跳屏 |
 
 > **说明**：项目已完成从 Chrome 扩展到「扩展 + Agent 双进程」的架构演进：知识库、长期记忆等重逻辑均下推 Agent 端，扩展保持轻量；未连接 Agent 时相关功能自动降级隐藏，核心对话与网页操控能力不受影响。
 
@@ -518,7 +540,7 @@ npm run test:e2e     # Playwright E2E 测试
 
 AI Helper 通过深度集成浏览器能力与 LLM 推理引擎，打造了一个真正能理解网页内容、自主操作浏览器、执行文件系统操作的智能办公助手。项目的核心价值在于：
 
-- **浏览器即操作系统**：46 工具让 LLM 在浏览器中拥有完整的操作能力，从内容提取到表单填写，从截图到文件下载
+- **浏览器即操作系统**：48 工具让 LLM 在浏览器中拥有完整的操作能力，从内容提取到表单填写，从截图到文件下载
 - **质量优先**：二级反思（子任务 + 后置）与零成本工具观察提示确保输出质量，不是简单返回 LLM 原始结果，而是经过多维度评估和自动修订
 - **成本可控**：工具预筛选和 Token 预算管理大幅降低 API 成本，长对话质量不下滑
 - **无限扩展**：MCP 协议和 Skill 系统让工具能力无限延伸，从数据库到 API 调用，从代码执行到文件转换
