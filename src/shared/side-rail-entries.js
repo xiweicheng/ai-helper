@@ -9,7 +9,7 @@
 export const SIDE_RAIL_STORAGE_KEY = 'sideRailEntries';
 
 /** 槽位标识，与 side-rail.js 的 SLOT_ORDER 保持一致 */
-export const SIDE_RAIL_ENTRY_IDS = ['workspace', 'bookmark', 'toc', 'search', 'todo', 'schedule', 'terminal'];
+export const SIDE_RAIL_ENTRY_IDS = ['workspace', 'bookmark', 'toc', 'search', 'todo', 'schedule', 'external', 'terminal'];
 
 export const DEFAULT_SIDE_RAIL_ENTRIES = {
   workspace: true,
@@ -18,6 +18,7 @@ export const DEFAULT_SIDE_RAIL_ENTRIES = {
   search: true,
   todo: true,
   schedule: true,
+  external: true,
   terminal: true,
 };
 

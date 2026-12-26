@@ -53,9 +53,10 @@ ai-helper-agent start --workdir /path/to/your/project --port 18911
 | `stop` | 停止正在运行的 Agent |
 | `restart` | 重启代理服务（支持 -b 后台重启） |
 | `status` | 查看运行状态 |
-| `paircode` | 查看配对码提示 |
+| `paircode` | 查看配对码；`--open [分钟]` 开启配对窗口（给已配对代理添加新设备），`--close` 关闭窗口 |
 | `config` | 查看当前配置 |
 | `rag status` / `rag install` | 检测 RAG 依赖可用性 / 一键安装 RAG 依赖 |
+| `task <submit\|list\|get\|wait\|cancel>` | 外部任务命令行（Open API 封装），见下文「外部任务命令行」 |
 | `update` | 检查并更新到最新版本（`--check` 仅查看） |
 | `uninstall` | 一键卸载（保留用户数据） |
 | `autostart on` / `autostart off` | 开启 / 关闭开机自启（用户登录时自动运行，无需管理员权限） |
@@ -97,6 +98,52 @@ Agent 通过 PID 文件（`~/.ai-helper-agent/agent.pid`）管理进程生命周
 
 命令终止按**整棵进程树**清理 —— `npm` 等派生出的孙进程（下载 / 编译子任务）一并终止，停止命令（`/api/exec/stop`）或超时终止后不会留下孤儿进程继续写磁盘；POSIX 对进程组发信号，Windows 使用 `taskkill /T`。
 
+### 外部任务命令行（`task`）
+
+对代理端 Open API（`/open/v1`）的薄封装，适合同机脚本、CI、本地定时器下发任务。
+
+它不引入任何本地特权通道：**鉴权仍然使用插件端创建的 API Key**，任务因此会落到该密钥绑定的插件身份收件箱里，由你在插件端手动触发执行。
+
+```bash
+# 提交任务（正文也可以从标准输入管道读入）
+ai-helper-agent task submit --title "整理本周周报" --text "..."
+cat prompt.md | ai-helper-agent task submit --title "把这份文档整理成要点"
+
+# 提交后直接等结果（脚本/CI 最常用）
+ai-helper-agent task submit --title "..." --text "..." --wait --timeout 600
+
+# 查询与等待
+ai-helper-agent task list --state pending,running --limit 20
+ai-helper-agent task get <task_id>
+ai-helper-agent task wait <task_id> --timeout 600 --interval 3
+
+# 撤销（仅待处理可撤销）
+ai-helper-agent task cancel <task_id>
+```
+
+| 子命令 | 说明 | 主要参数 |
+|--------|------|----------|
+| `submit` | 提交任务 | `--title` `--text`（或 stdin）`--callback-url` `--expires-days` `--idempotency-key` `--wait` |
+| `list` | 列出本 Key 的任务 | `--state pending,running` `--limit 20` |
+| `get` | 查看任务详情与结果正文 | `<task_id>` |
+| `wait` | 轮询直到终态 | `<task_id>` `--timeout 600` `--interval 3` |
+| `cancel` | 撤销任务（仅 pending） | `<task_id>` |
+
+**API Key 来源优先级**
+
+1. `--key <token>`
+2. 环境变量 `AIH_API_KEY`
+3. 文件 `~/.ai-helper-agent/cli-key`（建议 `chmod 600`）
+
+服务地址默认取本地配置的 `host:port`，可用环境变量 `AIH_BASE_URL` 覆盖（也可指向另一台机器上的代理端）。
+
+**输出与退出码**
+
+- 默认输出人类可读摘要；加 `--json` 输出接口原始报文，便于 `jq` 处理；
+- `task wait` / `submit --wait`：`0` 成功、`1` 失败/取消/过期、`2` 等待超时；其他命令出错统一返回 `1`。
+
+**边界**：第三方系统 / 命令行 / 脚本无法指定模型、厂商、工具与工作目录；任务不会自动执行，需在插件端收件箱手动触发；结果可通过 `GET /open/v1/tasks/{id}` 查询或按提交时的 `callback_url` 回调获取。
+
 ## 安全机制
 
 ### 文件沙箱
@@ -130,6 +177,16 @@ Agent 通过 PID 文件（`~/.ai-helper-agent/agent.pid`）管理进程生命周
 ### 认证机制
 
 首次配对时用户在扩展中输入终端显示的 6 位配对码完成配对。配对码每 30 秒轮换。配对成功后使用 HMAC token 做后续请求认证，存储在 `~/.ai-helper-agent/pairings.json`。
+
+已有设备在线时（5 分钟内有过认证）代理端会停止下发配对码，避免已配对的设备横向拿到码。此时若要添加第二台设备，显式开启一个配对窗口：
+
+```bash
+ai-helper-agent paircode --open 5   # 开启 5 分钟窗口，终端打印配对码
+ai-helper-agent paircode            # 查看当前窗口剩余时间与配对码
+ai-helper-agent paircode --close    # 提前关闭窗口
+```
+
+扩展设置页「代理 → 添加新代理」里的「生成配对码（5 分钟）」按钮等价于 `--open 5`，码会直接填入输入框并显示倒计时。窗口到期或配对成功后配对码立即回收，代理端默认策略不变。
 
 ## 配置
 
@@ -233,6 +290,9 @@ GET /api/logs/dates
 | POST | `/api/pair` | 配对认证 |
 | GET | `/api/status` | 健康检查（版本号、平台信息、搜索工具可用性） |
 | POST | `/api/shutdown` | 关闭代理服务（仅限本地访问） |
+| POST | `/api/pair/window` | 开启配对窗口（`{minutes}`，默认 5、最大 60），返回配对码与到期时间；仅限本地访问，远程需已配对 token |
+| GET | `/api/pair/window` | 查询配对窗口状态与剩余时间；访问限制同上 |
+| DELETE | `/api/pair/window` | 关闭配对窗口并回收配对码；访问限制同上 |
 
 ### 需要认证（Bearer Token）
 
@@ -259,6 +319,34 @@ GET /api/logs/dates
 | GET | `/api/status/detail` | 详细信息（含工作目录、配对码、搜索工具） |
 | GET | `/api/logs` | 查询审计日志（支持 date/category/limit/offset 参数） |
 | GET | `/api/logs/dates` | 获取可用日志日期列表 |
+
+### 外部任务（开放 API，API Key 鉴权）
+
+公开接口，第三方系统调用；鉴权头 `Authorization: Bearer aih_live_<keyId>_<secret>`，不返回 CORS 头（仅服务端/命令行调用）。由配置项 `openapi.enabled` 控制开关，关闭时统一返回 `503 openapi_disabled`。
+
+| 方法 | 路径 | 说明 |
+|------|------|------|
+| GET | `/open/v1/capabilities` | 能力与策略探测（状态枚举、TTL、并发上限、回调重试节奏） |
+| POST | `/open/v1/tasks` | 提交任务，`202` 返回 `task_id`；支持 `callback_url`、`idempotency_key`、`expires_in_days`、`metadata` |
+| GET | `/open/v1/tasks` | 列出本 Key 的任务（`state` / `since` / `limit`，按提交时间倒序） |
+| GET | `/open/v1/tasks/{id}` | 任务详情与结果（权威状态） |
+| POST | `/open/v1/tasks/{id}/cancel` | 撤销任务（仅 `pending`） |
+
+### 外部任务（插件接口，配对 Token + `X-AIH-Identity` 鉴权）
+
+供插件端收件箱与密钥管理使用，`X-AIH-Identity` 为插件安装级身份标识（同名扩展的多台设备靠它区分收件箱）。
+
+| 方法 | 路径 | 说明 |
+|------|------|------|
+| GET | `/api/ext/identity` | 当前插件身份、密钥列表与全局策略 |
+| GET | `/api/ext/external-tasks` | 收件箱列表（`state` / `since` / `limit`）；未终态任务优先保留，返回 `total` |
+| POST | `/api/ext/external-tasks/{id}/begin` | 原子抢占 `pending → running`（多设备仅一个成功） |
+| POST | `/api/ext/external-tasks/{id}/progress` | 上报执行进度 |
+| POST | `/api/ext/external-tasks/{id}/finish` | 写回结果（成功/失败、正文、用量、耗时） |
+| POST | `/api/ext/external-tasks/{id}/reject` | 拒绝任务并回传原因 |
+| GET | `/api/ext/openapi/keys` | 列出当前身份的 API Key（脱敏） |
+| POST | `/api/ext/openapi/keys` | 创建 Key 并绑定调用方身份，明文仅返回一次 |
+| DELETE | `/api/ext/openapi/keys/{id}` | 吊销 Key |
 
 ### WebSocket
 

@@ -176,7 +176,9 @@
     "activeConnectionDetected": "检测到活跃连接，停止配对码轮换",
     "tooManyFailedAttempts": "配对失败次数过多，已锁定 60 秒并轮换配对码",
     "codeVerifiedRotated": "配对码验证成功，配对码已轮换（一次性使用）",
-    "pairSuccessRotated": "配对成功，配对码已轮换（一次性使用）"
+    "pairSuccessRotated": "配对成功，配对码已轮换（一次性使用）",
+    "pairWindowOpened": "配对窗口已开启（{minutes} 分钟），配对码: {code}",
+    "pairWindowClosed": "配对窗口已关闭，配对码已回收"
   },
   "exec": {
     "requestTimeout": "请求超时 ({ms}ms)",
@@ -562,5 +564,29 @@
     "unstageFailed": "取消暂存失败: {message}",
     "discardFailed": "撤销改动失败: {message}",
     "commitFailed": "提交失败: {message}"
+  },
+  "openApi": {
+    "openapi_disabled": "开放 API 已关闭",
+    "missing_api_key": "缺少 API 密钥",
+    "invalid_api_key": "API 密钥无效",
+    "key_revoked": "API 密钥已撤销",
+    "key_expired": "API 密钥已过期",
+    "text_required": "任务内容不能为空",
+    "invalid_metadata": "metadata 必须是对象",
+    "invalid_callback_url": "回调地址格式无效",
+    "callback_url_private": "回调地址不允许指向内网或本机",
+    "too_many_pending": "待处理任务过多，请等待处理后再提交",
+    "task_not_found": "任务不存在",
+    "not_pending": "任务当前不是待处理状态",
+    "expired": "任务已过期",
+    "not_running": "任务当前不在执行中",
+    "forbidden": "无权操作该任务",
+    "not_found": "任务不存在",
+    "invalid_identity": "插件身份无效",
+    "key_not_found": "密钥不存在",
+    "unknown_path": "未知接口路径",
+    "invalid_json": "请求体不是合法 JSON",
+    "body_too_large": "请求体过大",
+    "read_failed": "读取请求体失败"
   }
 }

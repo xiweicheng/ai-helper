@@ -32,11 +32,11 @@ function rule(src, selector) {
 }
 
 describe('入口轨道', () => {
-  test('槽位为 7 个，待办排在搜索之后、定时任务之前，终端在末尾', () => {
+  test('槽位为 8 个，待办排在搜索之后、定时任务之前，终端在末尾', () => {
     const slots = RAIL.match(/const SLOT_ORDER = \[(.*?)\]/s);
     expect(slots).toBeTruthy();
     const names = slots[1].split(',').map(s => s.trim().replace(/['"]/g, '')).filter(Boolean);
-    expect(names).toEqual(['workspace', 'bookmark', 'toc', 'search', 'todo', 'schedule', 'terminal']);
+    expect(names).toEqual(['workspace', 'bookmark', 'toc', 'search', 'todo', 'schedule', 'external', 'terminal']);
   });
 
   test('入口容器真的挂进 todo 槽位（只建不挂，入口永远不出现）', () => {
@@ -57,6 +57,9 @@ describe('入口轨道', () => {
     const block = rule(STYLES, '.side-rail .workspace-panel-toggle,');
     expect(block).toContain('.side-rail .todo-panel-toggle');
     expect(block).toContain('.side-rail .todo-panel,');
+    // 新增入口同样要登记：漏登记时按钮不可点、连 title 提示都不会出现
+    expect(block).toContain('.side-rail .ext-panel-toggle,');
+    expect(block).toContain('.side-rail .ext-panel,');
   });
 
   test('矮窗口兜底：6 个入口压缩槽高与间距，避免与聊天区挤压', () => {
@@ -72,7 +75,8 @@ describe('入口 tinted 风格', () => {
   test('待办入口与其它入口统一用品牌蓝 tinted，且不是实心块/硬编码色值', () => {
     const block = rule(STYLES, '.todo-panel-toggle {');
     expect(block).toContain('rgba(var(--brand-rgb), 0.1');
-    expect(block).toContain('var(--brand-600)');
+    // 图标/文案用半透明品牌蓝，hover 才提亮成 --brand-600
+    expect(block).toContain('color: rgba(var(--brand-rgb), 0.8)');
     expect(block).not.toContain('0.85');
     expect(block).not.toMatch(/#[0-9a-f]{3,6}/i);
   });

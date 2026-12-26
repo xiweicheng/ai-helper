@@ -176,7 +176,9 @@
     "activeConnectionDetected": "Active connection detected, stopping pairing code rotation",
     "tooManyFailedAttempts": "Too many failed pairing attempts, locked for 60s and pairing code rotated",
     "codeVerifiedRotated": "Pairing code verified, code rotated (one-time use)",
-    "pairSuccessRotated": "Pairing successful, pairing code rotated (one-time use)"
+    "pairSuccessRotated": "Pairing successful, pairing code rotated (one-time use)",
+    "pairWindowOpened": "Pairing window opened ({minutes} min), pairing code: {code}",
+    "pairWindowClosed": "Pairing window closed, pairing code retracted"
   },
   "exec": {
     "requestTimeout": "Request timeout ({ms}ms)",
@@ -562,5 +564,29 @@
     "unstageFailed": "Failed to unstage files: {message}",
     "discardFailed": "Failed to discard changes: {message}",
     "commitFailed": "Commit failed: {message}"
+  },
+  "openApi": {
+    "openapi_disabled": "Open API is disabled",
+    "missing_api_key": "Missing API key",
+    "invalid_api_key": "Invalid API key",
+    "key_revoked": "API key has been revoked",
+    "key_expired": "API key has expired",
+    "text_required": "Task text is required",
+    "invalid_metadata": "metadata must be an object",
+    "invalid_callback_url": "Invalid callback URL",
+    "callback_url_private": "Callback URL must not point to a private or local address",
+    "too_many_pending": "Too many pending tasks, please wait for them to be processed",
+    "task_not_found": "Task not found",
+    "not_pending": "Task is not pending",
+    "expired": "Task has expired",
+    "not_running": "Task is not running",
+    "forbidden": "Not allowed to operate this task",
+    "not_found": "Task not found",
+    "invalid_identity": "Invalid plugin identity",
+    "key_not_found": "Key not found",
+    "unknown_path": "Unknown API path",
+    "invalid_json": "Request body is not valid JSON",
+    "body_too_large": "Request body too large",
+    "read_failed": "Failed to read request body"
   }
 }

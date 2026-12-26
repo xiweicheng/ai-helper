@@ -368,6 +368,11 @@
         <span class="toggle-text" data-i18n="settings.scheduledNotification">定时任务完成或失败时弹出桌面通知</span>
       </label>
       <span class="hint" style="display:block;margin:4px 0 0 50px;font-size:12px;color:var(--text-secondary);line-height:1.5;" data-i18n="settings.scheduledNotificationHint">定时任务在后台执行、无声音等其他提醒渠道，开关开启时总是弹出；默认开启，可手动关闭</span>
+      <label class="toggle-label" style="margin-top:10px;">
+        <input type="checkbox" id="externalTaskNotifyEnabled">
+        <span class="toggle-text" data-i18n="settings.externalTaskNotification">外部任务到达、完成或失败时弹出桌面通知</span>
+      </label>
+      <span class="hint" style="display:block;margin:4px 0 0 50px;font-size:12px;color:var(--text-secondary);line-height:1.5;" data-i18n="settings.externalTaskNotificationHint">外部任务由第三方系统或命令行提交、需你手动触发，开关同时控制「新任务到达」与「执行结束」通知；默认开启，可手动关闭</span>
     </div>
 
     <div class="form-group">
@@ -467,6 +472,10 @@
         <label class="toggle-label">
           <input type="checkbox" class="side-rail-entry-toggle" data-entry="schedule" checked>
           <span class="toggle-text" data-i18n="settings.sideRailEntrySchedule">定时任务</span>
+        </label>
+        <label class="toggle-label">
+          <input type="checkbox" class="side-rail-entry-toggle" data-entry="external" checked>
+          <span class="toggle-text" data-i18n="settings.sideRailEntryExternal">外部任务</span>
         </label>
         <label class="toggle-label">
           <input type="checkbox" class="side-rail-entry-toggle" data-entry="terminal" checked>
@@ -840,10 +849,14 @@
         </div>
 
         <div class="form-group" id="pairCodeGroup">
-          <label><span data-i18n="agentConfig.pairCode">配对码</span> <span class="hint" data-i18n="agentConfig.pairCodeHint">（在 Agent 终端窗口中查看）</span></label>
+          <label><span data-i18n="agentConfig.pairCode">配对码</span> <span class="hint" data-i18n="agentConfig.pairCodeHint">（点下方「生成配对码」，或查看 Agent 终端）</span></label>
           <div style="display: flex; gap: 8px;">
             <input type="text" id="agentPairCode" data-i18n-placeholder="agentConfig.pairCodePlaceholder" placeholder="6位配对码" maxlength="6" style="flex: 1; text-align: center; font-size: 20px; letter-spacing: 8px;" autocomplete="off">
             <button class="btn btn-primary" id="agentConnectBtn" style="width: auto; flex-shrink: 0; min-width: 80px;" data-i18n="agentConfig.connect">连接</button>
+          </div>
+          <div style="display: flex; align-items: center; gap: 8px; margin-top: 8px;">
+            <button type="button" class="btn btn-secondary" id="agentPairWindowBtn" style="width: auto; flex-shrink: 0;" data-i18n="agentConfig.pairWindowBtn">生成配对码（5 分钟）</button>
+            <span class="hint" id="agentPairWindowStatus" data-i18n="agentConfig.pairWindowHint">已配对的代理默认不显示配对码，添加新设备时点此生成</span>
           </div>
         </div>
       </div>

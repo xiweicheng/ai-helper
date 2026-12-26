@@ -208,7 +208,7 @@ describe('左栏列表复用与联动（源码守卫）', () => {
   });
 
   it('底部不展示数量：归档区与关闭全部都只显示文案，避免语言切换后数字丢失', () => {
-    const refresh = sliceFrom('async function refreshArchiveEntryCount', 900);
+    const refresh = sliceFrom('async function refreshArchiveEntryCount', 1100);
     // 两处文字入口（全屏列表底部 + 展开面板底部）同源，且不带计数
     expect(refresh).toContain('sessionArchiveEntryLabel');
     expect(refresh).toContain('sessionSidebarArchiveLabel');

@@ -2,7 +2,7 @@
 
 # AI Helper — Full Documentation
 
-Complete technical reference for AI Helper: architecture, all 41 feature areas, the 46 built-in tools, the optional Agent service, configuration options, state management design, and the FAQ.
+Complete technical reference for AI Helper: architecture, all 49 feature areas, the 48 built-in tools, the optional Agent service, configuration options, state management design, and the FAQ.
 
 For a quick overview of what AI Helper can do and how to install it, head back to the [README](../../README.md).
 
@@ -12,7 +12,7 @@ For a quick overview of what AI Helper can do and how to install it, head back t
 - [Core Data Flow](#core-data-flow)
 - [Project Structure](#project-structure)
 - [Core Features](#core-features)
-- [Built-in Tools](#built-in-tools-40-configurable--mcp-dynamic-extensions)
+- [Built-in Tools](#built-in-tools-48-configurable--mcp-dynamic-extensions)
 - [Tech Stack](#tech-stack)
 - [Agent Service](#agent-service)
 - [Getting Started](#getting-started)
@@ -208,7 +208,7 @@ ai-helper/
 │   │   ├── stream-controller.js        # Stream response controller
 │   │   ├── token-recorder.js           # Token usage stats recorder
 │   │   ├── config.js                    # Config R/W
-│   │   ├── constants.js                # Defaults, 46 built-in tools, category mapping
+│   │   ├── constants.js                # Defaults, 48 built-in tools, category mapping
 │   │   ├── state.js                    # Multi-session cancel control, API counter
 │   │   └── tools/                       # Tool definitions by category
 │   │       ├── browser-tools.js        │ Page interaction + Form + Content (15)
@@ -384,7 +384,7 @@ Create and manage multiple custom AI agents, each with independent system prompt
 The project uses the ReAct (Reasoning + Acting) pattern as its core inference engine:
 
 1. **MCP Tool Dynamic Injection**: Before each inference cycle, automatically pulls the latest MCP tool list from Agent and injects it into RAW_TOOLS
-2. **Tool Preselection** (off by default): before the main model call, a lightweight API pre-check determines which tools are needed, narrowing 46 built-in tools down to 5-10 relevant ones to cut token usage. Simple questions can be answered directly, skipping the inference loop. The switch has been removed from the options page and ships disabled; enable it by importing a config with `enableToolPreselect: true`, and it only kicks in once more than 10 tools are in play (fixed threshold constant)
+2. **Tool Preselection** (off by default): before the main model call, a lightweight API pre-check determines which tools are needed, narrowing 48 built-in tools down to 5-10 relevant ones to cut token usage. Simple questions can be answered directly, skipping the inference loop. The switch has been removed from the options page and ships disabled; enable it by importing a config with `enableToolPreselect: true`, and it only kicks in once more than 10 tools are in play (fixed threshold constant)
 3. **Inference Loop**: LLM thinks → decides to call tools → executes tools → results fed back → continues reasoning
 4. **Token Budget Management**: Dynamically calculates available token budget per model context window (80%), truncates by token count, retains tool_calls/tool message pairing integrity
 5. **Context Pressure Monitoring**: Three-level monitoring (safe/warning/critical), auto-triggers summary compression
@@ -859,7 +859,51 @@ Deleting a session is no longer permanent — it is a soft delete into a recycle
 - On first use with no model configured, an onboarding wizard (`src/side_panel/onboarding-wizard.js` / `onboarding-core.js`) guides the user through API key / model / endpoint setup; with no model configured the chat entry shows explicit guidance instead of failing silently.
 - The wizard is width-limited and centered, with an explicit close button in the top-right (clicking the mask does not auto-close, preventing accidental dismissal that is hard to recover).
 
-## Built-in Tools (46 Configurable + MCP Dynamic Extensions)
+### 42. Interactive Sidebar Terminal
+
+- A real PTY in the sidebar: `@xterm/xterm` + `addon-fit` on the front end, `@homebridge/node-pty-prebuilt-multiarch` in the Agent, WebSocket transport — `vim` / `top` work.
+- Multiple tabs (rename / create / close) and a terminal context menu (copy / paste / select all / clear); `Cmd/Ctrl+C` copies with a selection and `Cmd/Ctrl+V` pastes (bracketed paste, not executed line by line).
+- Backoff auto-reconnect after an Agent drop, working-directory cache invalidated on session switch, optional entry, on-demand dependency install.
+
+### 43. External Task Open API & Inbox
+
+- `/open/v1` (submit / detail / list / cancel / capabilities) and `/api/ext` (extension side); tasks are file-backed, pending expire in 7 days, terminal states are kept 7 days, at most 50 pending per key.
+- Install-level `identityId` separates devices sharing one extension ID; keys are identity-bound and revocable; callbacks use HMAC-SHA256 with exponential backoff and SSRF protection, and the query endpoint is authoritative.
+- Inbox: 30-second polling, desktop notifications, manual run (new / current session, optional provider), reject and result write-back, key management, search / sort / filter, sync-now and badge; retry failed or expired tasks.
+
+### 44. Project-Level Assets & Project Prompts
+
+- A `.ai-helper` project directory holds prompts, rules, preset commands and skills, loaded per session working directory.
+- "Project preset commands" are renamed **project prompts**; `commit-message.md` defines AI-generated commit message style.
+- Zip project-skill import, with directory-based duplicate detection.
+
+### 45. Web Search
+
+- `web_search` supports Tavily / Brave / Serper / SerpAPI / Bocha / Zhipu / DeepSeek / SearXNG and custom endpoints; results are untrusted external content.
+- Each provider's key is stored separately; the tool is not registered until a provider is configured.
+
+### 46. Selection Enhancements
+
+- Add-to-chat, one-turn model/agent override, a pinned footer in the menu, multi-turn overlay history with image editing and per-turn token usage, trimmed context, saved Q&A, and a master switch to disable selection features.
+
+### 47. Voice Reading & Follow-up Suggestions
+
+- Voice reading via the Web Speech API with chunking, play / pause / resume, auto-stop on session switch and layout adaptation.
+- Follow-up suggestions with click-to-send or fill-the-box, shuffle, persistence and an on/off switch.
+
+### 48. Session Efficiency & Panels
+
+- `Alt+W` session switcher, `Alt+Q` close, `Alt+Shift+F` in-session find, session favorites, session artifacts drawer, collapsible date groups.
+- Six panels float and resize; double-click a title bar for full screen; detached windows no longer steal focus.
+- Consecutive tool calls reuse the card title for round status instead of inserting a dedicated row.
+
+### 49. Tool Governance & Usage Stats
+
+- Action-level parallelism for read-only actions; serialized writes.
+- Unified `makeErrorResult` with codes and retryability.
+- Tool usage stats panel (calls / success rate / average duration, `src/background/activity-store.js`).
+
+## Built-in Tools (48 Configurable + MCP Dynamic Extensions)
 
 ### Content Extraction (7)
 | Tool | Description |
@@ -906,10 +950,11 @@ Deleting a session is no longer permanent — it is a soft delete into a recycle
 | `manage_cookies` | Cookie management (CRUD + bulk clear by domain, requires confirmation) |
 | `manage_storage` | localStorage/sessionStorage management (clear requires confirmation) |
 
-### Network Request (1)
+### Network Request (2)
 | Tool | Description |
 |------|-------------|
 | `fetch_url` | HTTP requests (timeout, retry, exponential backoff, AbortSignal cancellation) |
+| `web_search` | Web search (requires a configured provider: Tavily / Brave / Serper / SerpAPI / Bocha / Zhipu / DeepSeek / SearXNG / custom endpoint; results treated as untrusted external content) |
 
 ### Media & Output (5)
 | Tool | Description |
@@ -917,16 +962,16 @@ Deleting a session is no longer permanent — it is a soft delete into a recycle
 | `capture_page` | Page screenshot (download/visual analysis/download+analysis three modes, viewport only) |
 | `clipboard` | Clipboard operations (copy/paste/get page selection) |
 | `qrcode` | Generate QR code (QRCode library + Canvas fallback) |
-| `download_file` | Download files (requires confirmation) |
+| `download_file` | File downloads and download management (start/list/status/cancel; start requires confirmation) |
 | `notify` | Desktop notifications |
 
 ### Debug & Dev (2)
 | Tool | Description |
 |------|-------------|
 | `inject_css` | Modify page appearance (inject stylesheet / inline style / highlight text) |
-| `debug_page` | Advanced page debugging over Chrome DevTools Protocol (attach → operate → detach): native input events, XHR/fetch interception, page-context evaluation, full-page screenshots, device emulation |
+| `debug_page` | Advanced page debugging over Chrome DevTools Protocol (attach → operate → detach): native input events, XHR/fetch interception, console recording (including uncaught exceptions), page-context evaluation, full-page screenshots, device emulation |
 
-### AI Collaboration (8)
+### AI Collaboration (10)
 | Tool | Description |
 |------|-------------|
 | `clarify_question` | Show clarification dialog (suggestions, countdown, audio alert; concurrent requests queue and show one at a time) |
@@ -937,6 +982,8 @@ Deleting a session is no longer permanent — it is a soft delete into a recycle
 | `manage_agent` | Manage paired agents (query status, switch agent) |
 | `exec_log` | Extract historical execution logs, analyze success paths and failure lessons |
 | `take_note` | Keep a short working note (decision / finding / constraint / blocker) that survives compaction via an anchor message |
+| `manage_todo` | Todo list management (add / update / complete / delete / query with priority, due date, note and link) |
+| `manage_schedule` | Scheduled-task management (one-shot / interval / Cron; create, enable, run now, view history) |
 
 ### Agent (4) — Requires Agent Service
 | Tool | Description |

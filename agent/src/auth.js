@@ -37,6 +37,12 @@ let lastAuthTime = 0;
 // 判定"活跃"的时间窗口：此时间内有过认证则认为仍有扩展连接
 const ACTIVE_WINDOW_MS = 5 * 60 * 1000; // 5 分钟
 
+// 配对窗口：显式开启的限时窗口，窗口内即使已有活跃设备也保留配对码
+// 用于「已经配对过的用户要再加一台设备」——默认策略下这种情况拿不到配对码
+let pairWindowUntil = 0;
+const PAIR_WINDOW_DEFAULT_MINUTES = 5;
+const PAIR_WINDOW_MAX_MINUTES = 60;
+
 // 配对码字符表：排除易混淆字符（0/O、1/I/l）；6 位字母数字（≈21亿种，抗暴破）
 const PAIR_CODE_CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 const PAIR_CODE_LEN = 6;
@@ -67,6 +73,58 @@ function getCurrentPairCode() {
 }
 
 /**
+ * 配对窗口是否仍开放
+ */
+function isPairWindowOpen() {
+  return Date.now() < pairWindowUntil;
+}
+
+/**
+ * 开启配对窗口：立即生成配对码并在窗口期内保持可见
+ * @param {number} [minutes] - 窗口时长（分钟），默认 5，最大 60
+ * @returns {{code: string, expiresAt: number, minutes: number}}
+ */
+function openPairWindow(minutes) {
+  const parsed = Number(minutes);
+  const m = Math.min(PAIR_WINDOW_MAX_MINUTES, Math.max(1, Number.isFinite(parsed) && parsed > 0 ? Math.floor(parsed) : PAIR_WINDOW_DEFAULT_MINUTES));
+  pairWindowUntil = Date.now() + m * 60 * 1000;
+  currentPairCode = generatePairCode();
+  console.log(`\n[Agent] ${tr('auth.pairWindowOpened', { code: currentPairCode, minutes: m })}\n`);
+  return { code: currentPairCode, expiresAt: pairWindowUntil, minutes: m };
+}
+
+/**
+ * 关闭配对窗口：回到默认策略（已配对且活跃 → 不再暴露配对码）
+ * @returns {{code: string|null, expiresAt: number, wasOpen: boolean}}
+ */
+function closePairWindow() {
+  const wasOpen = isPairWindowOpen();
+  pairWindowUntil = 0;
+  if (!wasOpen) return { code: currentPairCode, expiresAt: 0, wasOpen };
+
+  const pairings = loadPairings();
+  const active = Object.keys(pairings).length > 0 && (Date.now() - lastAuthTime) < ACTIVE_WINDOW_MS;
+  if (active) {
+    currentPairCode = null;
+    console.log(`[Agent] ${tr('auth.pairWindowClosed')}`);
+  } else {
+    currentPairCode = generatePairCode();
+    console.log(`[Agent] ${tr('auth.pairCodeUpdated', { code: currentPairCode })}`);
+  }
+  return { code: currentPairCode, expiresAt: 0, wasOpen };
+}
+
+/**
+ * 查询配对窗口状态
+ * @returns {{open: boolean, expiresAt: number, remainingMs: number, code: string|null}}
+ */
+function getPairWindow() {
+  const remainingMs = Math.max(0, pairWindowUntil - Date.now());
+  const open = remainingMs > 0;
+  return { open, expiresAt: open ? pairWindowUntil : 0, remainingMs, code: open ? currentPairCode : null };
+}
+
+/**
  * 启动配对码定时刷新（运行中持续重新评估）
  * - 每个 tick 检查：有配对记录且最近有活跃认证（5分钟内）→ 停止刷新配对码
  * - 否则（无配对 / 插件离线超时）→ 刷新配对码，允许新扩展配对
@@ -82,6 +140,15 @@ function startPairCodeRotation() {
 
   if (pairCodeTimer) clearInterval(pairCodeTimer);
   pairCodeTimer = setInterval(() => {
+    // 配对窗口开放期间：保持当前配对码不变（用户正在输入，轮换会让刚显示的码失效）
+    if (isPairWindowOpen()) return;
+
+    // 窗口刚过期：清理标记，回落到默认策略
+    if (pairWindowUntil) {
+      pairWindowUntil = 0;
+      console.log(`[Agent] ${tr('auth.pairWindowClosed')}`);
+    }
+
     const pairings = loadPairings();
     const hasPairings = Object.keys(pairings).length > 0;
     const isRecentlyActive = (Date.now() - lastAuthTime) < ACTIVE_WINDOW_MS;
@@ -156,6 +223,8 @@ async function handlePairRequest(code, extensionId, tFn) {
   }
   // 配对码正确：重置失败计数
   pairFailCount = 0;
+  // 配对成功即回收配对窗口（一次性使用，避免窗口继续暴露配对码）
+  pairWindowUntil = 0;
 
   // 检查是否已有配对
   const pairings = loadPairings();
@@ -183,5 +252,8 @@ export {
   getCurrentPairCode,
   startPairCodeRotation,
   stopPairCodeRotation,
-  handlePairRequest
+  handlePairRequest,
+  openPairWindow,
+  closePairWindow,
+  getPairWindow
 };

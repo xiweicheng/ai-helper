@@ -53,9 +53,10 @@ After startup, the terminal will display a 6-digit pairing code. Enter it in the
 | `stop` | Stop the running agent |
 | `restart` | Restart the agent service (supports -b for background restart) |
 | `status` | Check running status |
-| `paircode` | Show pairing code |
+| `paircode` | Show the pairing code; `--open [minutes]` opens a pairing window (add a device to a paired agent), `--close` closes it |
 | `config` | View current configuration |
 | `rag status` / `rag install` | Check RAG dependency availability / one-click install |
+| `task <submit\|list\|get\|wait\|cancel>` | External tasks CLI (Open API wrapper), see "External Tasks CLI" below |
 | `update` | Check and update to latest version (`--check` for info only) |
 | `uninstall` | One-click uninstall (keeps user data) |
 | `autostart on` / `autostart off` | Enable / disable auto-start at user login (no admin required) |
@@ -96,6 +97,52 @@ The agent manages process lifecycle via a PID file (`~/.ai-helper-agent/agent.pi
 - Automatically cleans up PID file on normal shutdown
 
 Command termination targets the **entire process tree** — grandchild processes spawned by `npm` etc. (download / build subtasks) are cleaned up together, so stopping a command (`/api/exec/stop`) or timing out never leaves orphan processes writing to disk; POSIX signals the process group, Windows uses `taskkill /T`.
+
+### External Tasks CLI (`task`)
+
+A thin wrapper over the agent's Open API (`/open/v1`), intended for scripts, CI jobs and local schedulers on the same machine.
+
+It adds no local privileged channel: **authentication still uses the API key created in the extension UI**, so tasks land in the inbox of the identity that key is bound to and are executed only when you trigger them manually in the extension.
+
+```bash
+# Submit (the body can also come from stdin)
+ai-helper-agent task submit --title "Summarize this week" --text "..."
+cat prompt.md | ai-helper-agent task submit --title "Turn this doc into bullet points"
+
+# Submit and wait for the result (common in scripts / CI)
+ai-helper-agent task submit --title "..." --text "..." --wait --timeout 600
+
+# Query and wait
+ai-helper-agent task list --state pending,running --limit 20
+ai-helper-agent task get <task_id>
+ai-helper-agent task wait <task_id> --timeout 600 --interval 3
+
+# Cancel (pending only)
+ai-helper-agent task cancel <task_id>
+```
+
+| Subcommand | Description | Main options |
+|------------|-------------|--------------|
+| `submit` | Submit a task | `--title` `--text` (or stdin) `--callback-url` `--expires-days` `--idempotency-key` `--wait` |
+| `list` | List tasks created by this key | `--state pending,running` `--limit 20` |
+| `get` | Show task detail and result text | `<task_id>` |
+| `wait` | Poll until a terminal state | `<task_id>` `--timeout 600` `--interval 3` |
+| `cancel` | Cancel a task (pending only) | `<task_id>` |
+
+**API key resolution order**
+
+1. `--key <token>`
+2. `AIH_API_KEY` environment variable
+3. `~/.ai-helper-agent/cli-key` (set `chmod 600`)
+
+The endpoint defaults to the local `host:port` from the agent config; override it with `AIH_BASE_URL` (it may point at an agent on another machine).
+
+**Output and exit codes**
+
+- Human-readable summary by default; `--json` prints the raw API payload for `jq`;
+- `task wait` / `submit --wait`: `0` succeeded, `1` failed/canceled/expired, `2` timeout; other commands return `1` on error.
+
+**Limits**: third-party systems / CLI / scripts cannot choose the model, provider, tools or work directory; tasks are never executed automatically — you trigger them from the extension inbox; results are available via `GET /open/v1/tasks/{id}` or the `callback_url` given at submission.
 
 ## Security
 
@@ -140,6 +187,16 @@ All file operations are restricted to directories listed in the `allowedPaths` w
 ### Authentication
 
 Pairing is completed by entering the 6-digit pairing code displayed in the terminal into the extension. The pairing code rotates every 30 seconds. After successful pairing, an HMAC token is used for subsequent request authentication, stored in `~/.ai-helper-agent/pairings.json`.
+
+When a device is already online (authenticated within the last 5 minutes) the agent stops exposing the pairing code, so a paired device cannot hand out codes sideways. To add a second device, open a pairing window explicitly:
+
+```bash
+ai-helper-agent paircode --open 5   # open a 5-minute window and print the code
+ai-helper-agent paircode            # show remaining time and the current code
+ai-helper-agent paircode --close    # close the window early
+```
+
+The "Generate pairing code (5 min)" button under Settings → Agent → Add new agent is equivalent to `--open 5`: the code is filled into the input with a countdown. The code is retracted as soon as the window expires or pairing succeeds — the default policy is unchanged.
 
 ## Configuration
 
@@ -243,6 +300,9 @@ Results are returned in reverse chronological order (newest first).
 | POST | `/api/pair` | Pairing authentication |
 | GET | `/api/status` | Health check (version, platform info, search tool availability) |
 | POST | `/api/shutdown` | Shut down the agent service (local access only) |
+| POST | `/api/pair/window` | Open a pairing window (`{minutes}`, default 5, max 60) and return the code with its expiry; local access only, remote callers need a paired token |
+| GET | `/api/pair/window` | Query window state and remaining time; same access rules |
+| DELETE | `/api/pair/window` | Close the window and retract the code; same access rules |
 
 ### Authentication Required (Bearer Token)
 
@@ -269,6 +329,34 @@ Results are returned in reverse chronological order (newest first).
 | GET | `/api/status/detail` | Detailed info (work directory, pairing code, search tools) |
 | GET | `/api/logs` | Query audit logs (supports date/category/limit/offset params) |
 | GET | `/api/logs/dates` | Get available log date list |
+
+### External tasks (Open API, API key auth)
+
+Public endpoints for third-party systems. Auth header `Authorization: Bearer aih_live_<keyId>_<secret>`; no CORS headers are returned (server-side / CLI use only). Gated by `openapi.enabled` — everything returns `503 openapi_disabled` when off.
+
+| Method | Path | Description |
+|--------|------|-------------|
+| GET | `/open/v1/capabilities` | Capability and policy probe (states, TTLs, pending cap, callback retry schedule) |
+| POST | `/open/v1/tasks` | Submit a task; `202` returns `task_id`; supports `callback_url`, `idempotency_key`, `expires_in_days`, `metadata` |
+| GET | `/open/v1/tasks` | List tasks created by this key (`state` / `since` / `limit`, newest first) |
+| GET | `/open/v1/tasks/{id}` | Task detail and result (authoritative state) |
+| POST | `/open/v1/tasks/{id}/cancel` | Cancel a task (`pending` only) |
+
+### External tasks (extension endpoints, pairing token + `X-AIH-Identity`)
+
+Used by the extension inbox and key management. `X-AIH-Identity` is an install-level identity, so multiple devices sharing the same extension ID keep separate inboxes.
+
+| Method | Path | Description |
+|--------|------|-------------|
+| GET | `/api/ext/identity` | Current extension identity, key list and global policy |
+| GET | `/api/ext/external-tasks` | Inbox list (`state` / `since` / `limit`); non-terminal tasks are kept first, returns `total` |
+| POST | `/api/ext/external-tasks/{id}/begin` | Atomically claim `pending → running` (only one device wins) |
+| POST | `/api/ext/external-tasks/{id}/progress` | Report execution progress |
+| POST | `/api/ext/external-tasks/{id}/finish` | Write back the result (success/failure, content, usage, duration) |
+| POST | `/api/ext/external-tasks/{id}/reject` | Reject with a reason |
+| GET | `/api/ext/openapi/keys` | List API keys of this identity (masked) |
+| POST | `/api/ext/openapi/keys` | Create a key bound to the caller identity; plaintext returned once |
+| DELETE | `/api/ext/openapi/keys/{id}` | Revoke a key |
 
 ### WebSocket
 

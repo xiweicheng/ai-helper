@@ -1467,6 +1467,14 @@ document.addEventListener('DOMContentLoaded', async function() {
     });
   }
 
+  // 桌面通知：外部任务通知开关（新任务到达 + 执行结束，切换即写入 storage）
+  const externalTaskNotifyEl = document.getElementById('externalTaskNotifyEnabled');
+  if (externalTaskNotifyEl) {
+    externalTaskNotifyEl.addEventListener('change', function() {
+      chrome.storage.local.set({ externalTaskNotifyEnabled: this.checked });
+    });
+  }
+
   // 桌面通知：交互提醒开关（切换即写入 storage，无需点保存按钮）
   const interactionNotificationEl = document.getElementById('interactionNotificationEnabled');
   if (interactionNotificationEl) {
@@ -1586,6 +1594,8 @@ function initAgentConfig() {
   const statusText = document.getElementById('agentStatusText');
   const agentStatus = document.getElementById('agentStatus');
   const pairCodeGroup = document.getElementById('pairCodeGroup');
+  const pairWindowBtn = document.getElementById('agentPairWindowBtn');
+  const pairWindowStatus = document.getElementById('agentPairWindowStatus');
   const agentInfo = document.getElementById('agentInfo');
   const agentWorkdirEl = document.getElementById('agentWorkdir');
   const agentDetailToggle = document.getElementById('agentDetailToggle');
@@ -2185,6 +2195,85 @@ function initAgentConfig() {
     };
   }
 
+  // ========== 配对窗口（给已配对的代理添加新设备） ==========
+
+  let pairWindowTimer = null;
+  let pairWindowExpiresAt = 0;
+
+  /** 停止倒计时；clearCode 为真时同时清空输入框里的配对码 */
+  function stopPairWindowCountdown(clearCode) {
+    if (pairWindowTimer) {
+      clearInterval(pairWindowTimer);
+      pairWindowTimer = null;
+    }
+    pairWindowExpiresAt = 0;
+    if (pairWindowStatus) {
+      pairWindowStatus.textContent = t('agentConfig.pairWindowHint');
+    }
+    if (clearCode && pairCodeInput) pairCodeInput.value = '';
+  }
+
+  /** 启动倒计时（代理端过期后自动回收配对码，这里同步清空） */
+  function startPairWindowCountdown(expiresAt) {
+    // 重复点「生成配对码」时先清掉上一轮定时器，否则旧 interval 不会被回收，永久每秒空转
+    if (pairWindowTimer) {
+      clearInterval(pairWindowTimer);
+      pairWindowTimer = null;
+    }
+    pairWindowExpiresAt = expiresAt;
+    const tick = () => {
+      const remain = Math.max(0, pairWindowExpiresAt - Date.now());
+      if (remain <= 0) {
+        stopPairWindowCountdown(true);
+        return;
+      }
+      const total = Math.ceil(remain / 1000);
+      const time = `${String(Math.floor(total / 60)).padStart(2, '0')}:${String(total % 60).padStart(2, '0')}`;
+      if (pairWindowStatus) pairWindowStatus.textContent = t('agentConfig.pairWindowRemaining', { time });
+    };
+    tick();
+    pairWindowTimer = setInterval(tick, 1000);
+  }
+
+  /** 复用同地址已配对的 token：代理监听在非本机可达地址时，配对窗口接口要求配对 token */
+  async function findPairedToken(url) {
+    try {
+      const storage = await chrome.storage.local.get('pairedAgents');
+      const normalize = (value) => String(value || '').trim().replace(/\/+$/, '');
+      const agent = (storage.pairedAgents || []).find((item) => normalize(item.url) === normalize(url));
+      return agent?.token ? decodeSecret(agent.token) : null;
+    } catch {
+      return null;
+    }
+  }
+
+  pairWindowBtn?.addEventListener('click', async () => {
+    const url = agentUrlInput.value.trim() || 'http://127.0.0.1:18910';
+    pairWindowBtn.disabled = true;
+    try {
+      const headers = { 'Content-Type': 'application/json' };
+      // 本机来源代理端直接放行；通过局域网地址访问（remoteAddress 非本机回环）时需带已配对 token
+      const token = await findPairedToken(url);
+      if (token) headers.Authorization = `Bearer ${token}`;
+      const response = await fetch(`${url}/api/pair/window`, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({ minutes: 5 })
+      });
+      const data = await response.json();
+      if (!response.ok || !data.success) {
+        throw new Error(data.error || `HTTP ${response.status}`);
+      }
+      pairCodeInput.value = data.code;
+      startPairWindowCountdown(data.expiresAt);
+      showToast(t('agentConfig.pairWindowReady'), 'success');
+    } catch (err) {
+      showToast(t('agentConfig.pairWindowFailed', { error: err.message }), 'error');
+    } finally {
+      pairWindowBtn.disabled = false;
+    }
+  });
+
   // ========== 连接 / 断开 ==========
 
   async function connectToAgent() {
@@ -2241,6 +2330,7 @@ function initAgentConfig() {
         await chrome.storage.local.set({ pairedAgents: agents, activeAgentId: id });
 
         pairCodeInput.value = '';
+        stopPairWindowCountdown(false);
         if (agentNameInput) agentNameInput.value = '';
         showToast(t('agentConfig.pairSuccess', { name }), 'success');
 

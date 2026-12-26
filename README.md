@@ -26,7 +26,7 @@ Chromium users without a store account: see the developer-mode load step in the 
 
 ## Demo Videos
 
-**AI Helper product introduction** (~4 min · narrated): complete walkthrough of the ReAct reasoning loop, 46 built-in tools, multi-agent collaboration, workspace management, Skill system and MCP protocol — see how the browser assistant thinks and acts.
+**AI Helper product introduction** (~4 min · narrated): complete walkthrough of the ReAct reasoning loop, 48 built-in tools, multi-agent collaboration, workspace management, Skill system and MCP protocol — see how the browser assistant thinks and acts.
 
 - ▶️ English: [Watch on YouTube](https://www.youtube.com/watch?v=6UtuvmZ1Pm8)
 - ▶️ 中文版：[在线观看（Bilibili）](https://www.bilibili.com/video/BV1tZHZ6NEAr/)
@@ -52,6 +52,13 @@ Chromium users without a store account: see the developer-mode load step in the 
 - **Run several sessions at once without flipping between them** — a rail on the left edge shows every other session as running / queued / done, with the current node and sub-task progress. The tooltip leads with the question you actually asked, and one click scrolls to it and highlights it. Finished sessions stay until you have seen them, a long list collapses into `+N`, and a wedged status greys out and becomes removable. Sessions you are done with but cannot bring yourself to delete go to the archive area: messages and workspace binding are kept intact, restore or delete permanently whenever you like, and the tab bar, session list and global search all hide them together.
 - **Version control without leaving the sidebar** — a built-in **Git source-control panel** (File / Git switch on the workspace panel): stage & commit with an **AI-generated commit message**, full branch lifecycle (switch / create / merge / rename / delete / set upstream), history with GPG signature badges and per-commit right-click actions (revert / cherry-pick), `.gitignore` + local ignore management, stash, tags, reflog recovery, worktrees, and remote editing — plus repo-discovery caching and a Git-availability recheck. Requires the local Agent.
 - **Undelete sessions for 30 days** — deleting a session is now a **soft delete into a recycle bin** (kept 30 days, auto-purged by a background sweeper): restore-and-jump-in, permanently delete, or empty it anytime. Distinct from the archive area, which keeps sessions forever.
+- **A real terminal inside the sidebar** — an interactive shell on a real PTY (xterm rendering + WebSocket transport) with tabs, a context menu and backoff auto-reconnect; full-screen programs like `vim` or `top` work, and the entry can be hidden if you do not need it.
+- **Let other systems hand you tasks** — the Agent exposes `/open/v1` (submit / query / cancel) plus `ai-helper-agent task ...` on the CLI: CI, scripts or other apps submit a task, the extension runs it from its **external-task inbox** and writes the result back through callbacks, with desktop notifications, failed/expired retries and revocable API keys.
+- **Projects stay separate** — drop a `.ai-helper` directory into a project to hold that project's prompts, rules, skills and commit-message rules; they load per session working directory, and the Git panel's AI commit message prefers the project rule.
+- **Search the web when needed** — built-in `web_search` with Tavily / Brave / Serper / SerpAPI / Bocha / Zhipu / DeepSeek / SearXNG or a custom endpoint, each provider's key stored separately; results are treated as untrusted external content.
+- **Selection Q&A that keeps going** — multi-turn history, image editing and per-turn token usage in the overlay, answers saved to a collection, "add to chat" for the selection, a one-turn model/agent override, and a single switch to turn the whole feature off.
+- **Answers you can listen to** — voice reading with play / stop and automatic chunking, plus clickable follow-up suggestions with a shuffle action.
+- **Faster session navigation** — `Alt+W` session switcher (Alt+Tab style), `Alt+Shift+F` in-session find, session favorites, a session artifacts drawer, and a collapsible list grouped by today / yesterday / earlier.
 - **Light / Dark / Follow-system theme** — a semantic-token redesign across the whole UI, switchable instantly from the sidebar "More" menu and the Options "Appearance" card; a change anywhere syncs every page without a reload.
 
 ## How it compares
@@ -69,13 +76,15 @@ Chromium users without a store account: see the developer-mode load step in the 
 | Tool preselection + token-budget savings | No | DIY | No | **Yes** (opt-in) |
 | Reflection quality assurance | No | DIY | No | **Yes** |
 | Scheduled tasks + checkpoint resume | Few | DIY | No | **Yes** |
+| Interactive terminal inside the sidebar | No | DIY | No | **Yes (optional Agent)** |
+| External task open API (third-party submit) | No | DIY | No | **Yes (optional Agent)** |
 | Data stays local / under your control | No | Yes | Partial | **Yes** |
 
 ## Why not just use another AI sidebar?
 
 - **Reflection quality assurance.** Zero-cost tool observation hint → sub-task reflection → post-reflection. Every final answer is scored on 7 dimensions; below-threshold runs get revised or re-executed automatically. (The old tool-level reflection has been folded into the observation hint and no longer makes its own LLM call.)
 - **Objective sub-task completion checks.** Sub-tasks from `plan_task` can declare `doneCriteria` acceptance checks verified with real DOM / command evidence (penetrating Shadow DOM and same-origin iframes) instead of trusting the model's self-report; an optional auto-rerun loop drives unmet sub-tasks back through four gates (fully byte-for-byte unchanged when left off).
-- **Tool preselection saves tokens (off by default).** 46 tool definitions would blow up every call. A lightweight API pre-pass can narrow them down to the 5–10 that actually matter before the main model runs. The switch left the options page and ships disabled (it only kicks in above 10 tools); turn it on by importing a config with `enableToolPreselect: true`.
+- **Tool preselection saves tokens (off by default).** 48 tool definitions would blow up every call. A lightweight API pre-pass can narrow them down to the 5–10 that actually matter before the main model runs. The switch left the options page and ships disabled (it only kicks in above 10 tools); turn it on by importing a config with `enableToolPreselect: true`.
 - **Token-budget management.** Truncation is by token count, not message count, so `tool_calls` / `tool` message pairs never get split apart.
 - **Long-quote auto-compression.** Big page selections are summarized instead of squatting in your context forever.
 - **Built-in knowledge base (RAG).** Import your own documents and get hybrid-retrieval answers with source citations — the index lives on your machine and the files never leave it.
@@ -109,8 +118,8 @@ Requires Chrome / Edge / Chromium 114+ (Side Panel API).
 
 Everything below the quickstart lives in the full technical reference:
 
-- **English** — architecture, all 41 features, 46 tools, Agent service, configuration, state management, FAQ → [`docs/en/DOCUMENTATION.md`](docs/en/DOCUMENTATION.md)
-- **中文** — 架构总览、41 项功能、46 工具、代理服务、配置说明、状态管理、常见问题 → [`docs/zh/DOCUMENTATION.md`](docs/zh/DOCUMENTATION.md)
+- **English** — architecture, all 49 features, 48 tools, Agent service, configuration, state management, FAQ → [`docs/en/DOCUMENTATION.md`](docs/en/DOCUMENTATION.md)
+- **中文** — 架构总览、49 项功能、48 工具、代理服务、配置说明、状态管理、常见问题 → [`docs/zh/DOCUMENTATION.md`](docs/zh/DOCUMENTATION.md)
 - **Wiki** — installation, features, tools, Agent, configuration → [中文](https://github.com/xiweicheng/ai-helper/wiki) · [English](https://github.com/xiweicheng/ai-helper/wiki/Home-EN)
 - **Website** — <https://xiweicheng.github.io/ai-helper/>
 - **Tech docs site** (Chinese only) — full RepoWiki technical documentation (offline full-text search + sidebar tree navigation) <https://xiweicheng.github.io/ai-helper/wiki/> · maintainers refresh it with `npm run build:docsite` (local preview `npm run preview:docsite`)

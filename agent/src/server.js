@@ -12,7 +12,7 @@ import { randomBytes } from 'crypto';
 import os from 'os';
 import { loadConfig, saveConfig, setConfigLang } from './config.js';
 import { getSessionWorkdir, bindSessionWorkdir, unbindSessionWorkdir, isValidSessionId, getBaseSessionId } from './session-workdirs.js';
-import { verifyToken, startPairCodeRotation, stopPairCodeRotation, handlePairRequest, setAuthLang } from './auth.js';
+import { verifyToken, startPairCodeRotation, stopPairCodeRotation, handlePairRequest, openPairWindow, closePairWindow, getPairWindow, setAuthLang } from './auth.js';
 import { checkPath, checkCommand, normalizePathFormat, setSecurityLang, isHardBlocked } from './security.js';
 import { moveToTrash, restoreFromTrash, listTrash, startPeriodicCleanup, stopPeriodicCleanup, setTrashLang } from './trash.js';
 import { executeCommand, executeCommandSync, addWsClient, disconnectWsClient, killProcess, detachProcess, getRunningProcesses, setExecutorLang } from './executor.js';
@@ -85,6 +85,8 @@ import { saveMarkdownSkill, importMarkdownSkillFromZip, importMarkdownSkillFromU
 import { setSkillExecutorLang } from './skill/executor.js';
 import { exportMarkdownSkillToZip, setMarkdownLoaderLang } from './skill/markdown-loader.js';
 import { handleProjectRequest, isProjectApiPath } from './project/routes.js';
+import { openApiRouter, extApiRouter } from './openapi/routes.js';
+import { startTaskSweeper } from './openapi/tasks.js';
 import { setProjectLang, getProjectSkillPrompt } from './project/context.js';
 import { setMcpClientLang } from './mcp/client.js';
 import { getRequestI18n, t, parseAcceptLanguage } from './i18n.js';
@@ -739,6 +741,9 @@ export function startServer() {
     if (!available) maybeAutoRestoreRagDeps();
   });
 
+  // 外部任务（Open API）保留策略：启动即跑一次，之后每 30 分钟清理过期/超保留期任务
+  startTaskSweeper();
+
   // 防止 shutdown 并发执行
   let shuttingDown = false;
   // restart/update/shutdown 防重入 + 频率限制
@@ -778,7 +783,7 @@ export function startServer() {
     // CORS 预检（仅放行 Chrome 扩展来源）
     if (req.method === 'OPTIONS') {
       const optHeaders = {
-        'Access-Control-Allow-Headers': 'Content-Type, Authorization, X-Memory-Caller, X-AIH-Session-Id, X-AIH-Workdir',
+        'Access-Control-Allow-Headers': 'Content-Type, Authorization, X-Memory-Caller, X-AIH-Session-Id, X-AIH-Workdir, X-AIH-Identity',
         'Access-Control-Allow-Methods': 'GET, POST, PUT, DELETE, OPTIONS'
       };
       const allowedOrigin = getAllowedOrigin(req);
@@ -816,6 +821,37 @@ export function startServer() {
         logAuth('pair_failed', { extensionId: body.extensionId, reason: result.error });
       }
       return jsonResponse(res, result.success ? 200 : 400, result);
+    }
+
+    // 配对窗口：显式开启一段限时窗口，让「已配对且在线」的用户也能拿到配对码添加新设备
+    // 本机来源（CLI / 本机扩展）免认证；非本机来源需已配对 token，避免 0.0.0.0 监听时被白拿配对码
+    if (pathname === '/api/pair/window' && (req.method === 'GET' || req.method === 'POST' || req.method === 'DELETE')) {
+      const remoteIp = req.socket.remoteAddress || '';
+      const isLocal = remoteIp === '127.0.0.1' || remoteIp === '::1' || remoteIp === '::ffff:127.0.0.1' || remoteIp === 'localhost';
+      if (!isLocal) {
+        const authHeader = req.headers.authorization;
+        if (!authHeader || !authHeader.startsWith('Bearer ')) {
+          logSecurity('pair_window_auth_missing', { remote: remoteIp });
+          return jsonResponse(res, 401, { success: false, error: t('error.noToken') });
+        }
+        if (!verifyToken(authHeader.slice(7))) {
+          logSecurity('pair_window_auth_invalid', { remote: remoteIp });
+          return jsonResponse(res, 403, { success: false, error: t('error.invalidToken') });
+        }
+      }
+      if (req.method === 'POST') {
+        let body = {};
+        try { body = await parseBody(req); } catch { body = {}; }
+        const opened = openPairWindow(body.minutes);
+        logAuth('pair_window_opened', { minutes: opened.minutes, local: isLocal });
+        return jsonResponse(res, 200, { success: true, ...opened });
+      }
+      if (req.method === 'DELETE') {
+        const closed = closePairWindow();
+        logAuth('pair_window_closed', { local: isLocal });
+        return jsonResponse(res, 200, { success: true, ...closed });
+      }
+      return jsonResponse(res, 200, { success: true, ...getPairWindow() });
     }
 
     // 健康检查 + 平台信息（无认证：仅返回必要的平台标识，不泄露 hostname/homeDir/shell 等宿主敏感信息）
@@ -869,6 +905,12 @@ export function startServer() {
       // 延迟 200ms 再关闭，确保响应数据已送达客户端（res.end() 仅写入缓冲区，不保证客户端已接收）
       setTimeout(() => shutdown(), 200);
       return;
+    }
+
+    // ---------- 外部任务开放 API（第三方用 API 密钥提交，无需配对 token） ----------
+    // 必须位于配对鉴权之前：第三方调用方没有也不需要插件端的配对 token。
+    if (pathname.startsWith('/open/v1')) {
+      return openApiRouter(req, res, pathname, url, t);
     }
 
     // ---------- 需要认证的接口 ----------
@@ -3606,6 +3648,11 @@ export function startServer() {
         logSystem('mcp_tool_call', { serverId: body.serverId, toolName: body.toolName, success: result.success });
         return jsonResponse(res, result.success ? 200 : 500, result);
       }
+    }
+
+    // ========== 外部任务插件接口（配对 token + X-AIH-Identity 声明安装身份） ==========
+    if (pathname.startsWith('/api/ext/')) {
+      return extApiRouter(req, res, pathname, url, t, extId, requestBody);
     }
 
     // ========== Skill 管理接口（仅 GET 路由） ==========

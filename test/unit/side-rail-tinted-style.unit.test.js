@@ -29,14 +29,17 @@ describe('side-rail 入口统一 tinted 风格', () => {
     '.todo-panel-toggle {',
   ];
 
-  test.each(cssToggles)('%s 使用品牌蓝 tinted 底与品牌色图标', (selector) => {
+  test.each(cssToggles)('%s 使用品牌蓝 tinted 底与半透明品牌色图标', (selector) => {
     const block = rule(STYLES, selector);
     expect(block).toContain('rgba(var(--brand-rgb), 0.1');
-    expect(block).toContain('var(--brand-600)');
+    // 图标/文案用半透明品牌蓝，hover 才提亮成 --brand-600（在各自的 :hover 规则里）
+    expect(block).toContain('color: rgba(var(--brand-rgb), 0.8)');
     // 不允许回退为 0.85 实心块
     expect(block).not.toContain('0.85');
     // 不再依赖整体透明度
     expect(block).not.toMatch(/opacity:\s*0\.85/);
+    // 也不允许重新引入硬编码色值
+    expect(block).not.toMatch(/#[0-9a-f]{3,6}/i);
   });
 
   test.each(cssToggles)('%s 不再使用各自语义色族', (selector) => {
@@ -48,8 +51,8 @@ describe('side-rail 入口统一 tinted 风格', () => {
 
   test('定时任务入口（内联样式）同样统一为品牌蓝且无硬编码色值', () => {
     const block = rule(SCHED, '.schedule-panel-toggle {');
-    expect(block).toContain('rgba(var(--brand-rgb), 0.14)');
-    expect(block).toContain('var(--brand-600)');
+    expect(block).toContain('rgba(var(--brand-rgb), 0.1');
+    expect(block).toContain('color: rgba(var(--brand-rgb), 0.8)');
     expect(block).not.toContain('var(--success');
     expect(block).not.toContain('0.85');
     expect(block).not.toContain('rgba(31, 145, 80');

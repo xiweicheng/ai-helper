@@ -10,6 +10,7 @@ import { goalIsRunning } from '../shared/goal.js';
 import { preselectTools } from './tool-preselector.js';
 import { recordTokenUsage } from './token-recorder.js';
 import { rehydrateAlarms, handleScheduledTaskCommand, finishScheduledRunFromResume, isScheduledSessionRunning } from './scheduler.js';
+import { initExternalTasks, handleExternalTaskCommand } from './external-tasks.js';
 import { initTrashSweeper } from './session-trash-sweeper.js';
 import { initTodoReminder } from './todo-reminder.js';
 import { restoreDetachWindowId } from './detach-window.js';
@@ -2798,6 +2799,10 @@ chrome.runtime?.onMessage?.addListener?.((message, sender, sendResponse) => {
   if (message.type?.startsWith('SCHEDULED_TASK_')) {
     return handleScheduledTaskCommand(message, sendResponse);
   }
+  // 外部任务（第三方任务）：同步 / 执行 / 拒绝 / 密钥管理
+  if (message.type?.startsWith('EXTERNAL_TASK')) {
+    return handleExternalTaskCommand(message, sendResponse);
+  }
   // 查询审计日志
   if (message.type === 'QUERY_AUDIT_LOGS') {
     AgentClient.queryAuditLogs({ category: message.category, limit: message.limit }).then(result => {
@@ -3134,3 +3139,6 @@ function stopAgentHeartbeat() {
 
 // SW 启动时自动开始健康检查
 startAgentHealthCheck();
+
+// 外部任务：挂上轮询闹钟并立刻同步一次（漏拍由 alarm 兜住）
+initExternalTasks();

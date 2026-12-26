@@ -342,6 +342,7 @@ function printHelp() {
   console.log(t('cmdConfig'));
   console.log(t('cmdRag'));
   console.log(t('cmdAsr'));
+  console.log(t('cmdTask'));
   console.log(t('cmdUpdate'));
   console.log(t('cmdUninstall'));
   console.log(t('cmdAutostart'));
@@ -393,6 +394,233 @@ function applyCliArgs(config, args) {
 const rawArgs = process.argv.slice(2);
 const command = rawArgs[0] || 'help';
 const passArgs = filterLangArgs(rawArgs.slice(1));
+
+// ==================== task：Open API 命令行客户端 ====================
+// 定位：现有 /open/v1 的薄封装（同机脚本/CI 用），鉴权仍是 API Key，
+// 不新增本地特权通道；Key 来源优先级：--key > AIH_API_KEY > ~/.ai-helper-agent/cli-key
+const CLI_KEY_FILE = join(AGENT_DIR, 'cli-key');
+
+function parseTaskArgs(args) {
+  const out = { _: [], json: false };
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i];
+    if (!arg.startsWith('--')) { out._.push(arg); continue; }
+    const eq = arg.indexOf('=');
+    if (eq > 2) { out[arg.slice(2, eq)] = arg.slice(eq + 1); continue; }
+    const name = arg.slice(2);
+    const next = args[i + 1];
+    if (next === undefined || next.startsWith('--')) { out[name] = true; continue; }
+    out[name] = next;
+    i++;
+  }
+  return out;
+}
+
+function readCliKey(opts) {
+  if (typeof opts?.key === 'string' && opts.key) return opts.key.trim();
+  const envKey = process.env.AIH_API_KEY;
+  if (envKey) return envKey.trim();
+  try {
+    if (existsSync(CLI_KEY_FILE)) return readFileSync(CLI_KEY_FILE, 'utf-8').trim();
+  } catch { /* 读不到就当作未配置 */ }
+  return '';
+}
+
+function readStdinText() {
+  return new Promise((resolve) => {
+    if (process.stdin.isTTY) return resolve('');
+    let buf = '';
+    process.stdin.setEncoding('utf-8');
+    process.stdin.on('data', (chunk) => { buf += chunk; });
+    process.stdin.on('end', () => resolve(buf));
+    process.stdin.on('error', () => resolve(buf));
+  });
+}
+
+function openApiBase(config) {
+  const fromEnv = process.env.AIH_BASE_URL;
+  if (fromEnv) return fromEnv.replace(/\/+$/, '');
+  return `http://${config.host}:${config.port}`;
+}
+
+/** 调用开放 API；返回 { ok, status, data } */
+async function openApiRequest(config, key, path, { method = 'GET', body } = {}) {
+  const headers = { Authorization: `Bearer ${key}` };
+  if (body !== undefined) headers['Content-Type'] = 'application/json';
+  let resp;
+  try {
+    resp = await fetch(`${openApiBase(config)}${path}`, {
+      method,
+      headers,
+      body: body === undefined ? undefined : JSON.stringify(body),
+    });
+  } catch (err) {
+    return { ok: false, status: 0, data: { error: err.message } };
+  }
+  let data = {};
+  try { data = await resp.json(); } catch { data = {}; }
+  return { ok: resp.ok, status: resp.status, data };
+}
+
+function fmtCliTime(ms) {
+  if (!ms) return '—';
+  return new Date(ms).toLocaleString();
+}
+
+function printTaskRow(task) {
+  const id = task.task_id || task.id || '';
+  const state = (task.state || '').padEnd(9);
+  console.log(`  ${id}  ${state}  ${fmtCliTime(task.submitted_at)}  ${task.title || ''}`);
+}
+
+function requireKey(opts) {
+  const key = readCliKey(opts);
+  if (key) return key;
+  console.error(`[Agent] ${t('taskMissingKey')}`);
+  return '';
+}
+
+async function runTaskCommand(args) {
+  const opts = parseTaskArgs(args);
+  const sub = opts._[0] || 'help';
+  const config = readAgentConfig();
+
+  if (sub === 'help' || opts.help) {
+    console.log(t('taskHelp'));
+    console.log(t('taskHelpSubmit'));
+    console.log(t('taskHelpList'));
+    console.log(t('taskHelpGet'));
+    console.log(t('taskHelpWait'));
+    console.log(t('taskHelpCancel'));
+    console.log(t('taskHelpOptions'));
+    return;
+  }
+
+  const key = requireKey(opts);
+  if (!key) { process.exitCode = 1; return; }
+
+  if (sub === 'submit') {
+    let text = typeof opts.text === 'string' ? opts.text : '';
+    if (!text) text = (await readStdinText()).trim();
+    if (!text) {
+      console.error(`[Agent] ${t('taskTextRequired')}`);
+      process.exitCode = 1;
+      return;
+    }
+    const payload = { text };
+    if (typeof opts.title === 'string' && opts.title) payload.title = opts.title;
+    if (typeof opts['callback-url'] === 'string' && opts['callback-url']) payload.callback_url = opts['callback-url'];
+    if (opts['expires-days']) payload.expires_in_days = Number(opts['expires-days']);
+    if (typeof opts['idempotency-key'] === 'string' && opts['idempotency-key']) payload.idempotency_key = opts['idempotency-key'];
+    const res = await openApiRequest(config, key, '/open/v1/tasks', { method: 'POST', body: payload });
+    if (!res.ok) {
+      console.error(`[Agent] ${t('taskRequestFailed', { status: res.status, error: res.data?.error || res.data?.code || '' })}`);
+      process.exitCode = 1;
+      return;
+    }
+    if (opts.json) { console.log(JSON.stringify(res.data, null, 2)); return; }
+    console.log(`[Agent] ${t('taskSubmitted', { id: res.data.task_id })}`);
+    if (res.data.deduped) console.log(`[Agent] ${t('taskDeduped')}`);
+    console.log(`[Agent] ${t('taskExpiresAt', { time: fmtCliTime(res.data.expires_at) })}`);
+    // submit --wait：提交后直接等结果，脚本里最常见的一步式用法
+    if (opts.wait) await waitForTask(config, key, res.data.task_id, opts);
+    return;
+  }
+
+  if (sub === 'list') {
+    const params = new URLSearchParams();
+    if (typeof opts.state === 'string' && opts.state) params.set('state', opts.state);
+    if (opts.limit) params.set('limit', String(Number(opts.limit) || 20));
+    const res = await openApiRequest(config, key, `/open/v1/tasks?${params.toString()}`);
+    if (!res.ok) {
+      console.error(`[Agent] ${t('taskRequestFailed', { status: res.status, error: res.data?.error || res.data?.code || '' })}`);
+      process.exitCode = 1;
+      return;
+    }
+    if (opts.json) { console.log(JSON.stringify(res.data, null, 2)); return; }
+    const tasks = res.data.tasks || [];
+    if (!tasks.length) { console.log(`[Agent] ${t('taskNone')}`); return; }
+    for (const task of tasks) printTaskRow(task);
+    return;
+  }
+
+  if (sub === 'get' || sub === 'wait' || sub === 'cancel') {
+    const taskId = opts._[1];
+    if (!taskId) {
+      console.error(`[Agent] ${t('taskIdRequired')}`);
+      process.exitCode = 1;
+      return;
+    }
+    if (sub === 'cancel') {
+      const res = await openApiRequest(config, key, `/open/v1/tasks/${taskId}/cancel`, { method: 'POST', body: {} });
+      if (!res.ok) {
+        console.error(`[Agent] ${t('taskRequestFailed', { status: res.status, error: res.data?.error || res.data?.code || '' })}`);
+        process.exitCode = 1;
+        return;
+      }
+      if (opts.json) { console.log(JSON.stringify(res.data, null, 2)); return; }
+      console.log(`[Agent] ${t('taskCanceled', { id: taskId })}`);
+      return;
+    }
+    if (sub === 'wait') { await waitForTask(config, key, taskId, opts); return; }
+    const res = await openApiRequest(config, key, `/open/v1/tasks/${taskId}`);
+    if (!res.ok) {
+      console.error(`[Agent] ${t('taskRequestFailed', { status: res.status, error: res.data?.error || res.data?.code || '' })}`);
+      process.exitCode = 1;
+      return;
+    }
+    if (opts.json) { console.log(JSON.stringify(res.data, null, 2)); return; }
+    printTaskDetail(res.data);
+    return;
+  }
+
+  console.error(`[Agent] ${t('taskUnknownSub', { sub })}`);
+  process.exitCode = 1;
+}
+
+function printTaskDetail(task) {
+  console.log(`[Agent] ${t('taskIdLabel')}: ${task.task_id}`);
+  console.log(`[Agent] ${t('taskStateLabel')}: ${task.state}`);
+  if (task.title) console.log(`[Agent] ${t('taskTitleLabel')}: ${task.title}`);
+  console.log(`[Agent] ${t('taskSubmittedLabel')}: ${fmtCliTime(task.submitted_at)}`);
+  if (task.started_at) console.log(`[Agent] ${t('taskStartedLabel')}: ${fmtCliTime(task.started_at)}`);
+  if (task.finished_at) console.log(`[Agent] ${t('taskFinishedLabel')}: ${fmtCliTime(task.finished_at)}`);
+  const content = task.result?.content;
+  const error = task.result?.error || task.rejected_reason;
+  if (content) console.log(`\n${content}`);
+  else if (error) console.log(`\n${t('taskFailedLabel')}: ${error}`);
+}
+
+/** 轮询到终态；退出码 0=成功 1=失败/取消/过期 2=超时 */
+async function waitForTask(config, key, taskId, opts) {
+  const timeoutMs = (Number(opts.timeout) || 600) * 1000;
+  const intervalMs = (Number(opts.interval) || 3) * 1000;
+  const startedAt = Date.now();
+  const terminal = new Set(['succeeded', 'failed', 'canceled', 'expired']);
+  console.log(`[Agent] ${t('taskWaiting', { id: taskId })}`);
+  for (;;) {
+    const res = await openApiRequest(config, key, `/open/v1/tasks/${taskId}`);
+    if (!res.ok) {
+      console.error(`[Agent] ${t('taskRequestFailed', { status: res.status, error: res.data?.error || '' })}`);
+      process.exitCode = 1;
+      return;
+    }
+    const task = res.data;
+    if (terminal.has(task.state)) {
+      if (opts.json) { console.log(JSON.stringify(task, null, 2)); }
+      else printTaskDetail(task);
+      process.exitCode = task.state === 'succeeded' ? 0 : 1;
+      return;
+    }
+    if (Date.now() - startedAt > timeoutMs) {
+      console.error(`[Agent] ${t('taskWaitTimeout', { id: taskId, seconds: Math.round(timeoutMs / 1000) })}`);
+      process.exitCode = 2;
+      return;
+    }
+    await new Promise((r) => setTimeout(r, intervalMs));
+  }
+}
+
 
 // --version / -v
 if (command === '--version' || command === '-v') {
@@ -788,19 +1016,74 @@ if (command === 'start') {
     process.exit(1);
   }
 
-  console.log(`[Agent] ${t('paircodeInTerminal')}`);
-  console.log(`[Agent] ${t('checkPaircodeInTerminal')}`);
-  console.log('');
-  console.log(`[Agent] ${t('orCheckStatus')}`);
+  const opts = parseTaskArgs(passArgs);
+  const windowUrl = `http://${config.host}:${config.port}/api/pair/window`;
+  // 本机来源免认证：CLI 与代理端同机，和 `stop` 的本地通道同级别
+  const requestWindow = async (method, body) => {
+    const resp = await fetch(windowUrl, {
+      method,
+      headers: body ? { 'Content-Type': 'application/json' } : undefined,
+      body: body ? JSON.stringify(body) : undefined
+    });
+    const data = await resp.json().catch(() => ({}));
+    if (!resp.ok || data.success === false) {
+      throw new Error(data.error || `HTTP ${resp.status}`);
+    }
+    return data;
+  };
+  const formatRemaining = (ms) => {
+    const total = Math.max(0, Math.ceil(ms / 1000));
+    return `${String(Math.floor(total / 60)).padStart(2, '0')}:${String(total % 60).padStart(2, '0')}`;
+  };
+
   try {
-    const resp = await fetch(`http://${config.host}:${config.port}/api/status`);
-    if (resp.ok) {
-      const data = await resp.json();
-      console.log(`[Agent] ${t('version')}: ${data.version}`);
+    if (opts.open) {
+      const minutes = opts.open === true ? 5 : Number(opts.open);
+      const data = await requestWindow('POST', { minutes: Number.isFinite(minutes) ? minutes : 5 });
+      if (opts.json) {
+        console.log(JSON.stringify(data, null, 2));
+      } else {
+        console.log(`[Agent] ${t('pairWindowOpened', { minutes: data.minutes, time: new Date(data.expiresAt).toLocaleTimeString() })}`);
+        console.log('');
+        console.log(`    ${data.code}`);
+        console.log('');
+        console.log(`[Agent] ${t('checkPaircodeInTerminal')}`);
+      }
+      process.exit(0);
+    }
+
+    if (opts.close) {
+      const data = await requestWindow('DELETE');
+      if (opts.json) {
+        console.log(JSON.stringify(data, null, 2));
+      } else {
+        console.log(`[Agent] ${t(data.wasOpen ? 'pairWindowClosed' : 'pairWindowAlreadyClosed')}`);
+      }
+      process.exit(0);
+    }
+
+    const state = await requestWindow('GET');
+    if (opts.json) {
+      console.log(JSON.stringify(state, null, 2));
+      process.exit(0);
+    }
+    if (state.open) {
+      console.log(`[Agent] ${t('pairWindowState', { remaining: formatRemaining(state.remainingMs) })}`);
+      console.log('');
+      console.log(`    ${state.code}`);
+    } else {
+      console.log(`[Agent] ${t('pairWindowNone')}`);
+      console.log('');
+      console.log(`[Agent] ${t('checkPaircodeInTerminal')}`);
     }
   } catch (err) {
-    console.error(`[Agent] ${t('getStatusFailed')}: ${err.message}`);
+    console.error(`[Agent] ${t('pairWindowRequestFailed', { message: err.message })}`);
+    process.exit(1);
   }
+
+// ==================== task（外部任务命令行） ====================
+} else if (command === 'task') {
+  await runTaskCommand(passArgs);
 
 // ==================== config ====================
 } else if (command === 'config') {
