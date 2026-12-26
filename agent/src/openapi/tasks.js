@@ -8,8 +8,11 @@
 //  - 第三方只能创建、查询、撤销「待处理」任务，不能选择模型/工具/工作目录；
 //  - 结果以任务文件为唯一权威来源，回调只是通知。
 
-import { readJson, writeJson, taskFile, withTaskLock, listTaskIds, removeTaskFile, loadSettings, newId } from './store.js';
+import { readJson, writeJson, taskFile, withTaskLock, listTaskIds, removeTaskFile, loadSettings, newId, TASKS_DIR } from './store.js';
+import { readdirSync, statSync, unlinkSync } from 'fs';
+import { join } from 'path';
 import { deliverCallback } from './callbacks.js';
+import { getKeyName } from './registry.js';
 
 export const STATE = {
   PENDING: 'pending',
@@ -91,6 +94,10 @@ export function submitterView(task) {
 export function executorView(task) {
   return {
     ...submitterView(task),
+    // 任务文件只存 apiKeyId：插件端要能看出「这是哪个密钥提交的」，
+    // 名称按 id 从密钥注册表解析（撤销的密钥仍保留名称），解析不到时给空串
+    api_key_id: task.apiKeyId || null,
+    api_key_name: getKeyName(task.apiKeyId),
     progress: task.progress || [],
     executor: task.executor || null,
     attempts: task.attempts || [],
@@ -332,6 +339,41 @@ export async function recordCallbackDelivery(taskId, delivery) {
   });
 }
 
+/** 残留临时文件超过这个时长才允许清理（避免删掉正在写入的那一份） */
+const STALE_TMP_MS = 60 * 60 * 1000;
+/** 任务文件坏掉超过这个时长才允许清理（给手工修复/同步工具留出窗口） */
+const CORRUPT_GRACE_MS = 5 * 60 * 1000;
+
+/**
+ * 清理任务目录里的「永久垃圾」：不可解析的任务文件与写失败残留的 .tmp。
+ * 坏文件不会出现在任何列表里，却会在每次轮询反序列化时刷一条错误日志、永远不被回收；
+ * 长期运行的进程必须自己把它们扫掉，否则日志与磁盘只会单向增长。
+ * @returns {number} 清理条数
+ */
+function cleanupOrphanTaskFiles() {
+  let entries = [];
+  try {
+    entries = readdirSync(TASKS_DIR);
+  } catch {
+    return 0;
+  }
+  const now = Date.now();
+  let removed = 0;
+  for (const name of entries) {
+    const file = join(TASKS_DIR, name);
+    const isTmp = name.endsWith('.tmp');
+    if (!isTmp && !name.endsWith('.json')) continue;
+    try {
+      const age = now - statSync(file).mtimeMs;
+      if (age < (isTmp ? STALE_TMP_MS : CORRUPT_GRACE_MS)) continue;
+      if (!isTmp && readJson(file, null)?.id) continue;
+      unlinkSync(file);
+      removed += 1;
+    } catch { /* 单个文件失败不影响其它清理 */ }
+  }
+  return removed;
+}
+
 /**
  * 过期与回收：pending 超期转 expired、running 超期转 failed（中断兜底）、终态超保留期删文件（均触发回调）
  * @returns {Promise<{expired: number, interrupted: number, removed: number}>}
@@ -342,7 +384,8 @@ export async function sweepTasks() {
   const keepMs = settings.keepDays * DAY_MS;
   let expired = 0;
   let interrupted = 0;
-  let removed = 0;
+  // 先清不可解析的文件与残留临时文件，再把正常任务按策略流转/回收
+  let removed = cleanupOrphanTaskFiles();
 
   for (const task of readAllTasks()) {
     if (task.state === STATE.PENDING && task.expiresAt && now > task.expiresAt) {

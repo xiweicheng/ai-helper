@@ -37,7 +37,12 @@ function withLock(key, fn) {
   const prev = locks.get(key) || Promise.resolve();
   const next = prev.then(() => fn());
   // 用 catch 兜住尾部 rejection，否则一次失败会让后续同 key 的写入全部被拒
-  locks.set(key, next.catch(() => {}));
+  const tail = next.catch(() => {});
+  locks.set(key, tail);
+  // 队列排空后移除条目：任务 id 无上限，长期运行的进程不能为每个历史任务常驻一个 Promise
+  tail.then(() => {
+    if (locks.get(key) === tail) locks.delete(key);
+  });
   return next;
 }
 
@@ -77,8 +82,14 @@ export function readJson(file, fallback) {
 export function writeJson(file, data) {
   ensureOpenApiDirs();
   const tmp = `${file}.${process.pid}.${Date.now().toString(36)}.tmp`;
-  writeFileSync(tmp, JSON.stringify(data, null, 2), { encoding: 'utf-8', mode: 0o600 });
-  renameSync(tmp, file);
+  try {
+    writeFileSync(tmp, JSON.stringify(data, null, 2), { encoding: 'utf-8', mode: 0o600 });
+    renameSync(tmp, file);
+  } catch (err) {
+    // 写失败（磁盘满/权限）时清掉半截临时文件，否则会在数据目录里越积越多
+    try { if (existsSync(tmp)) unlinkSync(tmp); } catch { /* 清理失败不影响主流程 */ }
+    throw err;
+  }
   try { chmodSync(file, 0o600); } catch { /* Windows 上可能不支持 */ }
 }
 

@@ -69,6 +69,8 @@ registerTranslations('zh', {
     submittedAt: '提交时间',
     expiresAt: '过期时间',
     sourceAgent: '来源代理',
+    sourceKey: '来源密钥',
+    sourceKeyUnknown: '未知密钥',
     callback: '回调',
     callbackOn: '已配置，完成后自动回调',
     callbackOff: '未配置，提交方主动查询',
@@ -182,6 +184,8 @@ registerTranslations('en', {
     submittedAt: 'Submitted',
     expiresAt: 'Expires',
     sourceAgent: 'Agent',
+    sourceKey: 'Key',
+    sourceKeyUnknown: 'Unknown key',
     callback: 'Callback',
     callbackOn: 'Configured, will be called on completion',
     callbackOff: 'Not configured, submitter polls for the result',
@@ -313,6 +317,11 @@ function stateBadge(taskState) {
 
 function taskTitle(task) {
   return task.title || (task.text || '').slice(0, 40) || t('extTaskPanel.untitled');
+}
+
+/** 提交该任务的密钥名称：代理端按 apiKeyId 解析后随任务下发（老任务/密钥已删时可能为空） */
+function keyNameOf(task) {
+  return typeof task?.api_key_name === 'string' ? task.api_key_name.trim() : '';
 }
 
 /** 切到执行会话并滚动到底部（与定时任务「立即执行」同体验） */
@@ -745,6 +754,7 @@ export function initExternalTasksPanel() {
           <div class="meta">
             <span>${escapeHtml(task.agentName || '')}</span>
             <span>·</span>
+            ${keyNameOf(task) ? `<span>${escapeHtml(t('extTaskPanel.sourceKey'))}：${escapeHtml(keyNameOf(task))}</span><span>·</span>` : ''}
             <span>${fmtTime(task.submitted_at)}</span>
             ${task.callback_url ? `<span>· ${t('extTaskPanel.metaCallback')}</span>` : ''}
           </div>
@@ -793,6 +803,7 @@ export function initExternalTasksPanel() {
           <dt>${t('extTaskPanel.submittedAt')}</dt><dd>${fmtTime(task.submitted_at)}</dd>
           <dt>${t('extTaskPanel.expiresAt')}</dt><dd>${fmtTime(task.expires_at)}</dd>
           <dt>${t('extTaskPanel.sourceAgent')}</dt><dd>${escapeHtml(task.agentName || '—')}</dd>
+          <dt>${t('extTaskPanel.sourceKey')}</dt><dd>${escapeHtml(keyNameOf(task) || (task.api_key_id ? t('extTaskPanel.sourceKeyUnknown') : '—'))}</dd>
           <dt>${t('extTaskPanel.session')}</dt><dd>${escapeHtml(task.executor?.sessionTitle || task.executor?.sessionId || '—')}</dd>
           <dt>${t('extTaskPanel.callback')}</dt><dd>${task.callback_url ? t('extTaskPanel.callbackOn') : t('extTaskPanel.callbackOff')}</dd>
         </dl>
@@ -1079,6 +1090,9 @@ export function initExternalTasksPanel() {
     const btn = e.target.closest('.ext-filter');
     if (!btn) return;
     filter = btn.dataset.filter;
+    // 详情/密钥页会占满工具栏下方区域：切筛选时先退回列表，
+    // 否则筛选虽已生效，用户看到的还是详情，像点了没反应
+    if (view !== 'list') { setView('list'); return; }
     render();
   });
 
@@ -1086,11 +1100,13 @@ export function initExternalTasksPanel() {
   toolbarEl.addEventListener('input', (e) => {
     if (e.target.id !== 'extSearchInput') return;
     searchQuery = e.target.value;
+    if (view !== 'list') { setView('list'); return; }
     renderList();
   });
   toolbarEl.addEventListener('change', (e) => {
     if (e.target.id !== 'extSortSelect') return;
     sortMode = e.target.value;
+    if (view !== 'list') { setView('list'); return; }
     renderList();
   });
 

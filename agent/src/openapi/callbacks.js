@@ -118,6 +118,9 @@ async function deliverOnce(task, attempt) {
       body,
       signal: controller.signal,
     });
+    // 响应体必须消费或取消：undici 未读完的 body 会一直占住连接，
+    // 长期运行的进程里反复投递（尤其是对方返回大响应）会积累句柄
+    try { await res.body?.cancel(); } catch { /* 忽略 */ }
     // 2xx 视为成功；3xx/4xx/5xx 都继续重试（很多网关会临时 502）
     if (res.status >= 200 && res.status < 300) {
       return { ok: true, status: res.status, at, attempt };
@@ -142,7 +145,8 @@ export function deliverCallback(task, onDelivery) {
     try {
       await onDelivery?.(delivery);
     } catch { /* 记录失败不影响投递 */ }
-    if (!delivery.ok && attempt < RETRY_DELAYS.length) {
+    // 5 个退避间隔全部用上（10s/30s/2m/10m/30m），第 6 次投递仍是最后一次重试
+    if (!delivery.ok && attempt - 1 < RETRY_DELAYS.length) {
       const delay = RETRY_DELAYS[attempt - 1];
       const timer = setTimeout(() => {
         run(attempt + 1).catch(() => {});

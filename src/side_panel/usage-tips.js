@@ -122,6 +122,24 @@ const TIPS = [
     en: 'Select text on a page and click the floating button to ask about just that selection.',
   },
   {
+    id: 'selection-keep',
+    scene: 'plugin',
+    zh: '划词问答关掉也不会丢：到「收纳箱 → 自定义问答」可以重新打开，接着往下问。',
+    en: 'Closed a selection Q&A? Reopen it under "Storage → Custom Q&A" and keep asking.',
+  },
+  {
+    id: 'followup-refresh',
+    scene: 'plugin',
+    zh: '回答下方的追问建议不满意时，点「换一批」会重新生成，不会重复已出现过的建议。',
+    en: 'If the suggested follow-ups are not useful, click "Refresh" to regenerate a fresh set without repeats.',
+  },
+  {
+    id: 'session-last-question',
+    scene: 'plugin',
+    zh: '会话列表、切会话下拉、「收纳箱」和 Alt+W 切换器都会显示「最近提问」，一眼认出每个会话在聊什么。',
+    en: 'Session lists, the switch dropdown, "Storage", and the Alt+W switcher show the latest question, so you can tell sessions apart at a glance.',
+  },
+  {
     id: 'voice',
     scene: 'plugin',
     zh: '点麦克风用语音输入，说完自动转成文字，长问题不必手打。',
@@ -380,6 +398,18 @@ const TIPS = [
     scene: 'agent',
     zh: '说「把这个文件下载到浏览器」，代理端文件会直接下载到本机。',
     en: 'Say "Download this file to the browser" and the agent transfers it locally.',
+  },
+  {
+    id: 'external-task-api',
+    scene: 'agent',
+    zh: '外部任务可被外部系统调用：在「外部任务 → 密钥」创建 API Key，然后用 curl 或命令行 ai-helper-agent task submit 提交（面板里「如何接入 ↗」有完整示例）。',
+    en: 'External tasks can be submitted programmatically: create an API key in "External tasks → Keys", then submit with curl or "ai-helper-agent task submit" (see "How to integrate ↗" in the panel).',
+  },
+  {
+    id: 'external-task-run',
+    scene: 'agent',
+    zh: '外部任务不会自动执行：在「外部任务」面板手动点「执行」或用「拒绝」回传原因，每条任务都会显示来源密钥名称。',
+    en: 'External tasks never run on their own: in the "External tasks" panel click "Run", or "Reject" with a reason; each task shows the submitting key name.',
   },
 ];
 

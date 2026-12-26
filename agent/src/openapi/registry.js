@@ -157,6 +157,20 @@ export function listKeys(identityId) {
 }
 
 /**
+ * 按 id 取密钥名称：任务只存 apiKeyId，展示时据此还原「是哪个密钥提交的」。
+ * 密钥不支持改名，撤销后名称仍保留，因此历史任务也能一直解析出名称。
+ * @param {string} keyId
+ * @returns {string} 密钥不存在时返回空串；有密钥但没填名称时用前缀兜底
+ */
+export function getKeyName(keyId) {
+  if (typeof keyId !== 'string' || !keyId) return '';
+  const key = readKeys()[keyId];
+  if (!key) return '';
+  const name = typeof key.name === 'string' ? key.name.trim() : '';
+  return name || key.prefix || '';
+}
+
+/**
  * 撤销密钥（只能撤销自己身份下的）
  * @returns {Promise<boolean>}
  */
