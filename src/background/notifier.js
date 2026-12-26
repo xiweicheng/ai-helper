@@ -171,7 +171,7 @@ function _iconUrl() {
  * @param {string|null} [opts.sessionId] 会话 id（可见性判定、显示名、通知 id）
  * @param {string} [opts.name] 显示名（优先于会话 title）
  * @param {string} [opts.error] 失败原因（失败时展示，截断）
- * @param {'chat'|'scheduled'|'external'} [opts.source] chat：看不到发起实例面板时才弹；scheduled/external：不受可见性抑制，各自独立开关
+ * @param {'chat'|'scheduled'|'external'} [opts.source] chat：看不到发起实例面板时才弹；external：有面板实例应答「正在展示该会话」且判定可见时不弹；scheduled：不做可见性抑制。各自独立开关
  * @param {Object|null} [opts.panelSnapshot] 发起面板随消息携带的可见性快照（优先于 keepalive 身份，判定不依赖身份存活）
  */
 export async function notifyTaskFeedback({ success, sessionId = null, name = '', error = '', source = 'chat', panelSnapshot = null } = {}) {
@@ -183,9 +183,11 @@ export async function notifyTaskFeedback({ success, sessionId = null, name = '',
         : 'completionNotificationEnabled';
     if (!(await _readEnabled(enabledKey))) return;
     // 聊天任务：只在“看不到发起实例的面板”时弹（按发起实例身份判定，多实例互不误判）；
+    // 外部任务：由后台执行、没有发起实例端口，快照来自「正在展示该会话」的面板实例应答
+    //          （没人应答则快照为空，按不可见处理 → 照常弹）；
     // 定时任务：后台执行无面板实例、无音效等其他提醒渠道 → 不做可见性抑制
     // await 结果：判定方可能因冷启动补水而异步，不 await 会把返回的 Promise 当真值恒抑制
-    if (source === 'chat' && sessionId && _isPanelVisible && await _isPanelVisible(sessionId, panelSnapshot)) return;
+    if ((source === 'chat' || source === 'external') && sessionId && _isPanelVisible && await _isPanelVisible(sessionId, panelSnapshot)) return;
 
     // 显示名优先用调用方传入的 name（聊天=本次用户问题，定时任务=任务名），
     // 而非会话标题：一个会话可能问多个问题，标题通常只反映首个问题，

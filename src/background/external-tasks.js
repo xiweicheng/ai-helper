@@ -47,6 +47,8 @@ registerTranslations('zh', {
     progressStarted: '开始执行（模型：{model}，工具{tools}）',
     progressToolsOn: '已启用',
     progressToolsOff: '已关闭',
+    noToolsLine: '\n\n本次执行未启用任何工具：你无法读写文件、执行命令或访问网络。请直接用文字完成任务，不要输出任何工具调用语法（例如 invoke / parameter 之类的标记）。',
+    toolCallBlocked: '（模型尝试调用工具，但本次执行未启用工具，因此没有产出文本结果。如需读写文件或执行命令，请重试并勾选「允许使用工具」。）',
   },
 });
 registerTranslations('en', {
@@ -73,6 +75,8 @@ registerTranslations('en', {
     progressStarted: 'Started (model: {model}, tools {tools})',
     progressToolsOn: 'enabled',
     progressToolsOff: 'disabled',
+    noToolsLine: '\n\nNo tools are enabled for this run: you cannot read or write files, run commands, or access the network. Answer directly in text and do not emit any tool-call markup (such as invoke / parameter tags).',
+    toolCallBlocked: '(The model tried to call a tool, but tools are disabled for this run, so no textual result was produced. If file or command access is needed, retry with "Allow tools" enabled.)',
   },
 });
 
@@ -330,14 +334,37 @@ function describeLogStep(log) {
   return '';
 }
 
+/**
+ * 去掉模型原样输出的「工具调用标记」。
+ * 未启用工具时模型仍可能按训练习惯吐出 DSML / XML 伪调用（<|DSML| … / <invoke name="…">），
+ * 这些步骤根本没执行过，直接当结果返回给提交方就是垃圾内容。
+ * @param {string} text
+ * @returns {string}
+ */
+function stripToolCallMarkup(text) {
+  if (!text) return '';
+  let out = String(text);
+  // DeepSeek DSML 特殊标记：管道符在渲染层可能显示为全角 ｜
+  out = out.replace(/<[|｜]{1,2}\s*DSML\s*[|｜]{1,2}[\s\S]*$/i, '');
+  // 通用 XML 伪工具调用块（模型自创或跨协议串味）
+  out = out
+    .replace(/<function_calls>[\s\S]*?<\/function_calls>/gi, '')
+    .replace(/<tool_calls?>[\s\S]*?<\/tool_calls?>/gi, '')
+    .replace(/<invoke\b[^>]*>[\s\S]*?<\/invoke>/gi, '');
+  return out.replace(/[ \t]+\n/g, '\n').trim();
+}
+
 /** 构造本轮执行的消息体 */
-async function buildMessages(task, sessionId) {
+async function buildMessages(task, sessionId, useTools = false) {
   let workdir = '';
   try {
     workdir = (await getEffectiveWorkdir(sessionId)) || '';
   } catch { /* 目录解析失败不阻塞执行 */ }
   const system = t('extTask.systemPrompt')
     + `\n\nCurrent time: ${new Date().toLocaleString()}`
+    // 未启用工具时必须显式告知：否则模型容易按训练习惯吐出工具调用标记，
+    // 而本轮没传 tools，标记会原样落进结果里（提交方拿到一堆 XML/DSML）
+    + (useTools ? '' : t('extTask.noToolsLine'))
     + (workdir ? t('extTask.workdirLine', { workdir }) : '');
   // 会话里要能一眼看出「这是哪个任务、问的是什么」：
   // 标题 + 任务号 + 提交方/时间 + 正文，全部落在这一条用户消息里
@@ -356,6 +383,28 @@ async function buildMessages(task, sessionId) {
     { role: 'system', content: system },
     { role: 'user', content: userContent },
   ];
+}
+
+/**
+ * 询问面板：结果此刻是不是已经展现在用户眼前（可见 + 当前会话正是该任务的执行会话）。
+ * 外部任务在后台跑、没有「发起实例端口」可查，只能反过来问面板实例；
+ * 只有「确实展示着该会话」的实例才应答，并把自身可见性快照带回来，
+ * 由通知中心用权威的窗口焦点 / 活跃 tab 镜像最终裁决（没人应答 → 快照为空 → 照常弹）。
+ * @param {string|null} sessionId
+ * @returns {Promise<object|null>} 面板快照；无实例应答时为 null
+ */
+async function queryResultViewSnapshot(sessionId) {
+  if (!sessionId) return null;
+  try {
+    const reply = await Promise.race([
+      chrome.runtime.sendMessage({ type: 'EXTERNAL_TASK_RESULT_VISIBLE', sessionId }),
+      new Promise((resolve) => setTimeout(() => resolve(null), 500)),
+    ]);
+    return reply?.visible === true ? (reply.snapshot || {}) : null;
+  } catch {
+    // 没有面板实例（页面已卸载）时 sendMessage 会 reject
+    return null;
+  }
 }
 
 /** 真正跑一轮对话并把结果写回代理端（后台独立执行，不关心面板是否还在） */
@@ -377,7 +426,7 @@ async function runTask({ agent, task, sessionId, model, useTools, providerProfil
     // 执行时可按任务临时指定厂商：请求级生效，不改当前激活配置（与「临时模型」同一机制）
     if (providerProfileId && useModel) apiParams.providerProfileId = providerProfileId;
     // 用户问题已由 executeExternalTask 先行落库（保证面板切到会话时就能看到提问）
-    const msgs = messages || await buildMessages(task, sessionId);
+    const msgs = messages || await buildMessages(task, sessionId, useTools);
 
     const tools = useTools ? await getTools(null, null, null) : [];
     const reattachOptions = { reattachable: true };
@@ -408,8 +457,13 @@ async function runTask({ agent, task, sessionId, model, useTools, providerProfil
       result = { content: r.content !== undefined ? r.content : r, executionLog, usage: r.usage || null };
     }
 
-    content = typeof result.content === 'string' ? result.content : JSON.stringify(result.content ?? '');
-    if (!content) content = t('extTask.emptyResult');
+    const rawContent = typeof result.content === 'string' ? result.content : JSON.stringify(result.content ?? '');
+    const withoutMarkup = stripToolCallMarkup(rawContent);
+    const hadMarkup = withoutMarkup !== rawContent.trim();
+    if (hadMarkup) logger.warn('[ExternalTask] stripped tool-call markup from result:', taskId, useTools);
+    content = withoutMarkup;
+    // 只剩伪工具调用、没有可用文本时给出可操作提示（而不是把标记当结果交出去或只说"没有结果"）
+    if (!content) content = (hadMarkup && tools.length === 0) ? t('extTask.toolCallBlocked') : t('extTask.emptyResult');
     usage = result.usage || null;
 
     await appendMessageToSession(sessionId, {
@@ -462,13 +516,17 @@ async function runTask({ agent, task, sessionId, model, useTools, providerProfil
     // 执行结束（不带 phase）：与定时任务同构。面板据此重载已打开的会话，
     // 并对「已切走」的会话失效 DOM 缓存 —— 否则后台写回的结果在切回该会话时看不到
     chrome.runtime.sendMessage({ type: 'EXTERNAL_TASK_SESSION_UPDATED', sessionId, taskId }).catch(() => {});
+    // 结果是否正展现在用户眼前：有面板应答「正在展示该会话」并把可见性快照带回来，
+    // 通知中心再按权威的窗口焦点 / 活跃 tab 裁决，能看到就不打扰
+    const viewerSnapshot = await queryResultViewSnapshot(sessionId);
     notifyTaskFeedback({
       success: ok,
       sessionId,
       name: task.title || taskId,
       error: ok ? '' : (error || ''),
-      // 外部任务与定时任务同为后台执行：不做可见性抑制；通知开关独立（外部任务通知）
+      // 外部任务由后台执行、无发起实例端口；通知开关独立（外部任务通知）
       source: 'external',
+      panelSnapshot: viewerSnapshot,
     }).catch(() => {});
     syncExternalTasks({ force: true }).catch(() => {});
   }
@@ -524,7 +582,7 @@ export async function executeExternalTask({ taskId, agentId, mode = 'new', sessi
   // 若落库晚于切换，就会出现「只有结果、没有提问」的会话（上下文串不起来）
   let preparedMessages = null;
   try {
-    preparedMessages = await buildMessages(task, targetSessionId);
+    preparedMessages = await buildMessages(task, targetSessionId, useTools);
     await appendMessageToSession(targetSessionId, {
       role: 'user',
       content: preparedMessages[1].content,

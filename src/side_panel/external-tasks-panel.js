@@ -7,6 +7,7 @@
 import { escapeHtml, showToast, clampPanelToViewport, releasePanelClamp } from './utils.js';
 import { bindFullscreenButton, createFullscreenButton, exitPanelFullscreen } from './panel-fullscreen.js';
 import { getSideRailSlot } from './side-rail.js';
+import { getFeedbackSnapshot } from './panel-context.js';
 import { enablePanelFloat } from './panel-float.js';
 import { switchToSession } from './session-manager.js';
 import { getState as getProfilesState, normalizeModels, compareByName } from '../shared/model-profiles.js';
@@ -1188,7 +1189,20 @@ export function initExternalTasksPanel() {
     );
   });
 
-  chrome.runtime.onMessage.addListener((message) => {
+  chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
+    // 后台执行结束前会问一句：这个任务的结果是不是正展现在用户眼前？
+    // 只有「当前会话就是该任务的会话且面板可见」的实例才应答（并把可见性快照带回来，
+    // 由后台用权威的窗口焦点 / 活跃 tab 镜像最终裁决）；其余实例静默，避免多面板抢答
+    if (message.type === 'EXTERNAL_TASK_RESULT_VISIBLE') {
+      const showing = !!message.sessionId
+        && message.sessionId === state.activeSessionId
+        && document.visibilityState === 'visible';
+      if (!showing) return false;
+      try {
+        sendResponse({ visible: true, snapshot: getFeedbackSnapshot(message.sessionId) });
+      } catch { /* 面板已卸载 */ }
+      return true;
+    }
     if (message.type === 'EXTERNAL_TASK_RUN_STATE' && message.taskId) {
       if (message.running) runningTaskIds.add(message.taskId);
       else runningTaskIds.delete(message.taskId);
