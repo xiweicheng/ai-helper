@@ -25,6 +25,7 @@ registerTranslations('zh', {
     forkSuffix: '分叉',
     sourceNotFound: '源会话不存在',
     scheduledSession: '定时任务',
+    externalTaskSession: '外部任务',
   },
 });
 registerTranslations('en', {
@@ -36,6 +37,7 @@ registerTranslations('en', {
     forkSuffix: 'Fork',
     sourceNotFound: 'Source session not found',
     scheduledSession: 'Scheduled task',
+    externalTaskSession: 'External task',
   },
 });
 
@@ -795,8 +797,9 @@ export async function switchToSession(sessionId) {
   // 会话切换时从会话恢复 model/temperature
   // 如果会话绑定了 Agent，优先使用 Agent 配置；否则使用会话存储的值
   state.currentModel = targetSession.model || state.currentModel;
-  state.temperature = targetSession.temperature !== undefined ? targetSession.temperature : state.temperature;
-  state.topP = targetSession.topP !== undefined ? targetSession.topP : state.topP;
+  // 采样参数为 null 的会话（历史外部任务会话）不能把全局值覆盖成 null，否则切过去 UI 取值报错
+  state.temperature = targetSession.temperature != null ? targetSession.temperature : state.temperature;
+  state.topP = targetSession.topP != null ? targetSession.topP : state.topP;
   state.useTools = targetSession.useTools !== undefined ? targetSession.useTools : state.useTools;
   // 目标模式开关随之切换（老会话无此字段 → false）
   state.goalMode = !!targetSession.goalMode;
@@ -1577,6 +1580,41 @@ export async function createScheduledSession(task) {
     // 定时任务新建宿主会话：目标会话未提供绑定则跟随默认
     workdir: task.workdir || null,
     workdirAgentId: task.workdir ? (task.workdirAgentId || null) : null,
+  };
+
+  await idb.putSession(newSession);
+  return newSession;
+}
+
+/**
+ * 为外部任务创建专属会话（执行过程与结果都留在会话里，便于回看与追溯）
+ * 与定时任务会话同构：不写入面板占位配置，null 表示执行时继承全局
+ * @param {{id: string, title?: string, model?: string|null, useTools?: boolean|null}} task
+ * @returns {Promise<Object>} 新会话对象
+ */
+export async function createExternalTaskSession(task) {
+  await init();
+  // 采样参数落具体值：会话里留 null 会让切换到该会话的 UI（温度展示）抛错
+  const cfg = await chrome.storage.local.get(['temperature', 'topP']).catch(() => ({}));
+  const newSession = {
+    id: generateSessionId(),
+    title: task.title || t('session.externalTaskSession'),
+    model: task.model || null,
+    useTools: task.useTools != null ? task.useTools : null,
+    enabledTools: null,
+    agentId: null,
+    temperature: typeof cfg?.temperature === 'number' ? cfg.temperature : 0.2,
+    topP: typeof cfg?.topP === 'number' ? cfg.topP : 1.0,
+    messageHistory: [],
+    scrollPosition: 0,
+    createdAt: new Date().toISOString(),
+    updatedAt: new Date().toISOString(),
+    order: Date.now(),
+    isGenerating: false,
+    lastExecutionLog: [],
+    externalTaskId: task.id,
+    workdir: null,
+    workdirAgentId: null,
   };
 
   await idb.putSession(newSession);

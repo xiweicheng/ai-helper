@@ -236,6 +236,7 @@ export default {
     sideRailEntrySearch: 'Search',
     sideRailEntryTodo: 'To-dos',
     sideRailEntrySchedule: 'Schedules',
+    sideRailEntryExternal: 'External tasks',
     sideRailEntryTerminal: 'Terminal',
   },
 

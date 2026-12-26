@@ -236,6 +236,7 @@ export default {
     sideRailEntrySearch: '检索',
     sideRailEntryTodo: '待办',
     sideRailEntrySchedule: '定时任务',
+    sideRailEntryExternal: '外部任务',
     sideRailEntryTerminal: '终端',
   },
 

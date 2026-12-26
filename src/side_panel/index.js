@@ -25,6 +25,7 @@ import { initSearchPanel } from './search-panel.js';
 import { initSessionFind } from './session-find.js';
 import { initSessionArtifactsPanel } from './session-artifacts-panel.js';
 import { initSchedulePanel } from './schedule-panel.js';
+import { initExternalTasksPanel, updateExternalTasksPanelVisibility } from './external-tasks-panel.js';
 import { initWorkspacePanel, updateWorkspacePanelVisibility, resetAndRefreshWorkspace, attachFilesForQuestion } from './workspace-panel.js';
 import { initTerminalPanel, updateTerminalPanelVisibility, resetTerminalContext } from './terminal-panel.js';
 import { loadBookmarks } from './bookmark-manager.js';
@@ -1552,6 +1553,8 @@ async function updateAgentIndicator(platformInfo, skipPing = false) {
   // 同步更新工作目录与终端面板入口可见性（代理未连接时都隐藏）
   updateWorkspacePanelVisibility(connected);
   updateTerminalPanelVisibility(connected);
+  // 外部任务同样依赖代理端（任务存在代理机器上），连不上时隐藏入口
+  updateExternalTasksPanelVisibility(connected);
   // 目录 chip 与连接态/代理信息绑定，一起刷新
   updateWorkdirTag();
   // 自动检测兼容区间内的新版本（内部 1h 缓存，老代理 404 时静默）
@@ -2493,7 +2496,8 @@ document.addEventListener('DOMContentLoaded', async () => {
 
   // 监听选中文本 AI 搜索消息（来自 background）
   chrome.runtime.onMessage.addListener((message) => {
-    if (message.type === 'SCHEDULED_SESSION_UPDATED') {
+    // 外部任务与定时任务同构：后台在会话里补写用户问题/结果时，已打开的会话必须重载内容
+    if (message.type === 'SCHEDULED_SESSION_UPDATED' || message.type === 'EXTERNAL_TASK_SESSION_UPDATED') {
       // 定时任务在后台执行完成（可能新建了专属会话并写入消息），刷新会话标签与内容展示
       const sid = message.sessionId;
       // phase=started：本轮用户问题刚落库，任务还在跑。只刷新内容，不能标「已完成待查看」，
@@ -5329,6 +5333,7 @@ document.addEventListener('DOMContentLoaded', async () => {
   // 划词浮层解答：注册流式消息监听（浮层 UI 按需惰性创建）
   initSelectionAnswerPopup();
   initSchedulePanel();
+  initExternalTasksPanel();
   initAgentDropdown();
   initWorkspacePanel();
   initTerminalPanel();

@@ -22859,8 +22859,8 @@ body {
   width: 100%;
 }
 
-/* 矮窗口兜底：7 个入口（7×34 + 6×10 = 298px）可能挤压聊天区，
-   把槽高与间距一起压缩到 30/8（258px），保持等距且不重叠 */
+/* 矮窗口兜底：8 个入口（8×34 + 7×10 = 342px）可能挤压聊天区，
+   把槽高与间距一起压缩到 30/8（296px），保持等距且不重叠 */
 @media (max-height: 620px) {
   .side-rail {
     gap: 8px;
@@ -22870,7 +22870,7 @@ body {
   }
 }
 
-/* 极矮窗口：再压一档，避免 7 个入口溢出轨道 */
+/* 极矮窗口：再压一档，避免 8 个入口溢出轨道 */
 @media (max-height: 540px) {
   .side-rail {
     gap: 4px;
@@ -22887,6 +22887,7 @@ body {
 .side-rail .search-panel-toggle,
 .side-rail .todo-panel-toggle,
 .side-rail .schedule-panel-toggle,
+.side-rail .ext-panel-toggle,
 .side-rail .terminal-panel-toggle,
 .side-rail .workspace-panel,
 .side-rail .bookmark-panel,
@@ -22894,6 +22895,7 @@ body {
 .side-rail .search-panel,
 .side-rail .todo-panel,
 .side-rail .schedule-panel,
+.side-rail .ext-panel,
 .side-rail .terminal-panel {
   pointer-events: auto;
 }
@@ -23361,6 +23363,7 @@ body.voice-recording-active .input-container {
 .message-toc-panel.panel-fullscreen,
 .schedule-panel.panel-fullscreen,
 .terminal-panel.panel-fullscreen,
+.ext-panel.panel-fullscreen,
 .session-artifacts-drawer.panel-fullscreen,
 .workspace-panel.panel-fullscreen {
   position: fixed;

@@ -85,6 +85,8 @@ import { saveMarkdownSkill, importMarkdownSkillFromZip, importMarkdownSkillFromU
 import { setSkillExecutorLang } from './skill/executor.js';
 import { exportMarkdownSkillToZip, setMarkdownLoaderLang } from './skill/markdown-loader.js';
 import { handleProjectRequest, isProjectApiPath } from './project/routes.js';
+import { openApiRouter, extApiRouter } from './openapi/routes.js';
+import { startTaskSweeper } from './openapi/tasks.js';
 import { setProjectLang, getProjectSkillPrompt } from './project/context.js';
 import { setMcpClientLang } from './mcp/client.js';
 import { getRequestI18n, t, parseAcceptLanguage } from './i18n.js';
@@ -739,6 +741,9 @@ export function startServer() {
     if (!available) maybeAutoRestoreRagDeps();
   });
 
+  // 外部任务（Open API）保留策略：启动即跑一次，之后每 30 分钟清理过期/超保留期任务
+  startTaskSweeper();
+
   // 防止 shutdown 并发执行
   let shuttingDown = false;
   // restart/update/shutdown 防重入 + 频率限制
@@ -778,7 +783,7 @@ export function startServer() {
     // CORS 预检（仅放行 Chrome 扩展来源）
     if (req.method === 'OPTIONS') {
       const optHeaders = {
-        'Access-Control-Allow-Headers': 'Content-Type, Authorization, X-Memory-Caller, X-AIH-Session-Id, X-AIH-Workdir',
+        'Access-Control-Allow-Headers': 'Content-Type, Authorization, X-Memory-Caller, X-AIH-Session-Id, X-AIH-Workdir, X-AIH-Identity',
         'Access-Control-Allow-Methods': 'GET, POST, PUT, DELETE, OPTIONS'
       };
       const allowedOrigin = getAllowedOrigin(req);
@@ -869,6 +874,12 @@ export function startServer() {
       // 延迟 200ms 再关闭，确保响应数据已送达客户端（res.end() 仅写入缓冲区，不保证客户端已接收）
       setTimeout(() => shutdown(), 200);
       return;
+    }
+
+    // ---------- 外部任务开放 API（第三方用 API 密钥提交，无需配对 token） ----------
+    // 必须位于配对鉴权之前：第三方调用方没有也不需要插件端的配对 token。
+    if (pathname.startsWith('/open/v1')) {
+      return openApiRouter(req, res, pathname, url, t);
     }
 
     // ---------- 需要认证的接口 ----------
@@ -3606,6 +3617,11 @@ export function startServer() {
         logSystem('mcp_tool_call', { serverId: body.serverId, toolName: body.toolName, success: result.success });
         return jsonResponse(res, result.success ? 200 : 500, result);
       }
+    }
+
+    // ========== 外部任务插件接口（配对 token + X-AIH-Identity 声明安装身份） ==========
+    if (pathname.startsWith('/api/ext/')) {
+      return extApiRouter(req, res, pathname, url, t, extId, requestBody);
     }
 
     // ========== Skill 管理接口（仅 GET 路由） ==========

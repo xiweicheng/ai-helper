@@ -1,0 +1,1194 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<meta name="color-scheme" content="light" />
+<title>AI Helper · 外部任务（第三方任务）交互原型</title>
+<style>
+:root{
+  --canvas:#F5F7FA;
+  --surface:#FFFFFF;
+  --surface-2:#F8F9FC;
+  --ink:#171A24;
+  --ink-2:#333949;
+  --muted:#5E6476;
+  --faint:#8E93A3;
+  --line:#E6E9F0;
+  --line-soft:#EFF1F6;
+  --brand:#4C5BD4;
+  --brand-600:#3F4CC0;
+  --brand-soft:#EEF0FF;
+  --brand-line:#C9CFF7;
+  --violet:#764BA2;
+  --amber:#A16207;
+  --amber-bg:#FFF9EC;
+  --amber-line:#F0DFBC;
+  --green:#16794C;
+  --green-bg:#F0FBF5;
+  --green-line:#CBEDD9;
+  --red:#C02626;
+  --red-bg:#FEF2F2;
+  --red-line:#FBD5D5;
+  --font:-apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+  --mono:"SF Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  --shadow-card:0 1px 2px rgba(18,22,40,.04), 0 10px 26px -18px rgba(18,22,40,.18);
+  --shadow-pop:0 24px 60px -20px rgba(18,22,40,.28), 0 2px 8px rgba(18,22,40,.06);
+}
+*,*::before,*::after{box-sizing:border-box;}
+html,body{margin:0;padding:0;}
+body{
+  font-family:var(--font);color:var(--ink);background:#EEF0F5;
+  -webkit-font-smoothing:antialiased;
+}
+button{font:inherit;color:inherit;background:none;border:none;padding:0;cursor:pointer;}
+button:disabled{cursor:not-allowed;}
+input,textarea,select{font:inherit;color:inherit;}
+svg{display:block;}
+.hidden{display:none !important;}
+
+/* ============ 舞台 ============ */
+.stage{
+  min-height:100dvh;display:flex;align-items:flex-start;justify-content:center;gap:28px;
+  padding:28px 20px 40px;
+  background:
+    radial-gradient(900px 620px at 6% -10%, #E6E9FF 0%, rgba(230,233,255,0) 58%),
+    radial-gradient(820px 560px at 104% 106%, #F2E7FF 0%, rgba(242,231,255,0) 56%),
+    #EEF0F5;
+}
+.harness{display:flex;flex-direction:column;gap:14px;}
+.harness-bar{
+  display:flex;align-items:center;gap:8px;flex-wrap:wrap;
+  padding:8px;background:rgba(255,255,255,.72);border:1px solid var(--line);
+  border-radius:12px;backdrop-filter:blur(8px);
+}
+.harness-label{font-size:11px;color:var(--faint);padding:0 6px;letter-spacing:.04em;}
+.chip{
+  padding:6px 10px;border-radius:8px;font-size:12px;color:var(--muted);
+  border:1px solid transparent;transition:.16s;
+}
+.chip:hover{background:var(--surface-2);color:var(--ink-2);}
+.chip.active{background:var(--brand-soft);border-color:var(--brand-line);color:var(--brand-600);font-weight:600;}
+.chip.ghost{border-color:var(--line);color:var(--muted);}
+.chip.ghost:hover{border-color:var(--brand-line);color:var(--brand-600);}
+
+/* ============ 侧边栏窗口 ============ */
+.panel{
+  position:relative;width:442px;height:min(886px,calc(100dvh - 132px));min-height:720px;
+  display:flex;flex-direction:column;background:var(--surface);
+  border:1px solid rgba(22,26,48,.10);border-radius:16px;overflow:hidden;
+  box-shadow:0 40px 90px -40px rgba(20,24,46,.45), 0 8px 24px -14px rgba(20,24,46,.18);
+  isolation:isolate;
+}
+.topbar{
+  height:46px;flex:none;display:flex;align-items:center;gap:8px;padding:0 10px 0 14px;
+  background:linear-gradient(104deg,#191B26 0%,#1E2031 48%,#262141 100%);color:#fff;
+}
+.brand{display:flex;align-items:center;gap:8px;min-width:0;}
+.brand-mark{
+  width:20px;height:20px;border-radius:6px;display:grid;place-items:center;
+  background:linear-gradient(135deg,#667eea,#764ba2);color:#fff;flex:none;
+}
+.brand-name{font-size:13px;font-weight:700;letter-spacing:.01em;white-space:nowrap;}
+.brand-ver{font-size:9px;color:rgba(255,255,255,.5);padding:1px 4px;border:1px solid rgba(255,255,255,.16);border-radius:4px;}
+.topbar-spacer{flex:1;}
+.conn{
+  display:flex;align-items:center;gap:6px;padding:4px 8px;border-radius:7px;
+  background:rgba(255,255,255,.07);color:rgba(255,255,255,.82);font-size:11px;
+}
+.conn-dot{width:6px;height:6px;border-radius:50%;background:#4ade80;box-shadow:0 0 0 3px rgba(74,222,128,.16);}
+.topbar-actions{display:flex;gap:2px;}
+.icon-btn{
+  width:28px;height:28px;border-radius:7px;display:grid;place-items:center;color:rgba(255,255,255,.62);
+}
+.icon-btn:hover{background:rgba(255,255,255,.1);color:#fff;}
+.icon{width:15px;height:15px;stroke:currentColor;fill:none;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round;}
+.icon.sm{width:13px;height:13px;}
+
+/* 会话 tabbar */
+.tabbar{height:34px;flex:none;display:flex;align-items:center;gap:6px;padding:0 8px;background:var(--surface-2);border-bottom:1px solid var(--line);}
+.tab{display:flex;align-items:center;gap:5px;padding:4px 8px;border-radius:6px;font-size:11px;color:var(--muted);white-space:nowrap;}
+.tab.active{background:#fff;border:1px solid var(--line);color:var(--ink-2);box-shadow:0 1px 2px rgba(18,22,40,.04);}
+.tab .icon{width:12px;height:12px;color:var(--faint);}
+
+/* 主体：聊天区 + 右侧图标轨 */
+.body{flex:1;display:flex;min-height:0;position:relative;}
+.chat{flex:1;min-width:0;display:flex;flex-direction:column;background:var(--canvas);}
+.chat-fake{padding:18px 16px 8px;display:flex;flex-direction:column;gap:12px;opacity:.55;}
+.bubble{max-width:86%;padding:9px 12px;border-radius:12px;font-size:12px;line-height:1.6;background:#fff;border:1px solid var(--line);}
+.bubble.user{align-self:flex-end;background:#CFDAFF;border-color:#B3C4FA;color:#1B2559;}
+.chat-mask{
+  position:absolute;inset:0;background:linear-gradient(180deg,rgba(245,247,250,.2),rgba(245,247,250,.9));
+  pointer-events:none;
+}
+.rail{
+  width:44px;flex:none;border-left:1px solid var(--line);background:var(--surface);
+  display:flex;flex-direction:column;align-items:center;gap:4px;padding:8px 0;
+}
+.rail-btn{
+  position:relative;width:30px;height:30px;border-radius:8px;display:grid;place-items:center;color:var(--faint);
+}
+.rail-btn:hover{background:var(--surface-2);color:var(--muted);}
+.rail-btn.active{background:var(--brand-soft);color:var(--brand-600);}
+.rail-badge{
+  position:absolute;top:2px;right:1px;min-width:13px;height:13px;padding:0 3px;border-radius:7px;
+  background:var(--brand);color:#fff;font-size:9px;font-weight:700;display:grid;place-items:center;
+  border:1.5px solid #fff;
+}
+
+/* ============ 覆盖面板 ============ */
+.screen{
+  position:absolute;inset:0 44px 0 0;background:var(--surface);z-index:5;
+  display:flex;flex-direction:column;min-height:0;
+  animation:slideIn .18s ease-out;
+}
+@keyframes slideIn{from{opacity:.6;transform:translateX(10px);}to{opacity:1;transform:none;}}
+.screen-head{
+  flex:none;display:flex;align-items:center;gap:8px;padding:10px 10px 10px 12px;border-bottom:1px solid var(--line-soft);
+}
+.screen-head .title{font-size:13px;font-weight:700;letter-spacing:.01em;}
+.screen-head .sub{font-size:10px;color:var(--faint);margin-top:1px;}
+.screen-head .grow{flex:1;}
+.head-btn{
+  height:26px;padding:0 8px;border-radius:7px;border:1px solid var(--line);
+  display:inline-flex;align-items:center;gap:4px;font-size:11px;color:var(--muted);background:#fff;
+}
+.head-btn:hover{border-color:var(--brand-line);color:var(--brand-600);background:var(--brand-soft);}
+.head-icon{width:26px;height:26px;border-radius:7px;display:grid;place-items:center;color:var(--faint);}
+.head-icon:hover{background:var(--surface-2);color:var(--ink-2);}
+
+.filters{flex:none;display:flex;gap:4px;padding:8px 10px;border-bottom:1px solid var(--line-soft);overflow-x:auto;}
+.filters::-webkit-scrollbar{display:none;}
+.filter{padding:5px 9px;border-radius:7px;font-size:11px;color:var(--muted);white-space:nowrap;}
+.filter:hover{background:var(--surface-2);}
+.filter.active{background:var(--brand-soft);color:var(--brand-600);font-weight:600;}
+.filter .n{font-variant-numeric:tabular-nums;opacity:.75;}
+
+.list{flex:1;overflow-y:auto;padding:10px;display:flex;flex-direction:column;gap:8px;}
+.list::-webkit-scrollbar{width:6px;}
+.list::-webkit-scrollbar-thumb{background:#DDE1EA;border-radius:3px;}
+.group-label{font-size:10px;color:var(--faint);letter-spacing:.06em;padding:2px 4px 0;}
+
+.card{
+  border:1px solid var(--line);border-radius:10px;background:#fff;padding:10px 11px;
+  display:flex;flex-direction:column;gap:6px;cursor:pointer;position:relative;
+  transition:border-color .16s,box-shadow .16s,transform .16s;
+}
+.card:hover{border-color:var(--brand-line);box-shadow:var(--shadow-card);transform:translateY(-1px);}
+.card.unread::before{
+  content:"";position:absolute;left:-1px;top:11px;bottom:11px;width:3px;border-radius:2px;background:var(--brand);
+}
+.card-top{display:flex;align-items:center;gap:6px;min-width:0;}
+.source{display:flex;align-items:center;gap:5px;font-size:11px;color:var(--ink-2);font-weight:600;min-width:0;}
+.source .dot{width:5px;height:5px;border-radius:50%;background:var(--violet);flex:none;}
+.source .name{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+.card-top .grow{flex:1;}
+.badge{font-size:10px;padding:2px 6px;border-radius:5px;border:1px solid transparent;white-space:nowrap;font-weight:600;}
+.badge.pending{color:var(--amber);background:var(--amber-bg);border-color:var(--amber-line);}
+.badge.running{color:#1D4ED8;background:#EFF4FF;border-color:#D3E0FB;}
+.badge.success{color:var(--green);background:var(--green-bg);border-color:var(--green-line);}
+.badge.failed{color:var(--red);background:var(--red-bg);border-color:var(--red-line);}
+.badge.canceled{color:var(--muted);background:var(--surface-2);border-color:var(--line);}
+.badge.expired{color:var(--muted);background:var(--surface-2);border-color:var(--line);}
+.badge.soft{color:var(--muted);background:var(--surface-2);border-color:var(--line);font-weight:500;}
+.card-title{font-size:12px;font-weight:600;color:var(--ink);line-height:1.45;overflow:hidden;display:-webkit-box;-webkit-line-clamp:1;-webkit-box-orient:vertical;}
+.card-excerpt{font-size:11px;color:var(--muted);line-height:1.55;overflow:hidden;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;}
+.card-meta{display:flex;align-items:center;gap:8px;font-size:10px;color:var(--faint);flex-wrap:wrap;}
+.card-meta .sep{width:2px;height:2px;border-radius:50%;background:#CBD1DE;}
+.card-meta .cb{display:inline-flex;align-items:center;gap:3px;}
+.card-actions{display:flex;gap:6px;padding-top:2px;}
+.btn{
+  height:26px;padding:0 10px;border-radius:7px;font-size:11px;font-weight:600;
+  display:inline-flex;align-items:center;justify-content:center;gap:4px;border:1px solid transparent;
+}
+.btn.primary{background:var(--brand);color:#fff;}
+.btn.primary:hover{background:var(--brand-600);}
+.btn.ghost{border-color:var(--line);color:var(--ink-2);background:#fff;}
+.btn.ghost:hover{border-color:var(--brand-line);color:var(--brand-600);background:var(--brand-soft);}
+.btn.danger{color:var(--red);border-color:var(--red-line);background:var(--red-bg);}
+.btn.danger:hover{background:#FDE8E8;}
+.btn.block{width:100%;height:34px;font-size:12px;}
+.btn.sm{height:24px;padding:0 8px;font-size:10px;}
+.btn:disabled{opacity:.45;}
+.link{font-size:11px;color:var(--brand-600);}
+.link:hover{text-decoration:underline;}
+
+/* 空状态 */
+.empty{padding:40px 20px;text-align:center;color:var(--faint);font-size:12px;line-height:1.8;}
+.empty .icon{width:28px;height:28px;margin:0 auto 10px;color:#C9CFDC;}
+
+/* ============ 详情 ============ */
+.detail{flex:1;overflow-y:auto;padding:12px 12px 0;display:flex;flex-direction:column;gap:10px;}
+.detail::-webkit-scrollbar{width:6px;}
+.detail::-webkit-scrollbar-thumb{background:#DDE1EA;border-radius:3px;}
+.section{border:1px solid var(--line);border-radius:10px;background:#fff;padding:10px 11px;}
+.section-h{display:flex;align-items:center;gap:6px;font-size:10px;color:var(--faint);letter-spacing:.06em;margin-bottom:7px;}
+.section-h .grow{flex:1;}
+.kv{display:grid;grid-template-columns:78px 1fr;gap:6px 8px;font-size:11px;line-height:1.6;}
+.kv dt{color:var(--faint);}
+.kv dd{margin:0;color:var(--ink-2);min-width:0;overflow-wrap:anywhere;}
+.mono{font-family:var(--mono);font-size:10.5px;}
+.question{font-size:12.5px;line-height:1.75;color:var(--ink-2);white-space:pre-wrap;}
+.chips{display:flex;flex-wrap:wrap;gap:5px;margin-top:8px;}
+.tag{font-size:10px;padding:2px 6px;border-radius:5px;background:var(--surface-2);border:1px solid var(--line);color:var(--muted);}
+.timeline{display:flex;flex-direction:column;gap:0;}
+.step{display:flex;gap:8px;position:relative;padding-bottom:10px;}
+.step:last-child{padding-bottom:0;}
+.step .node{width:14px;flex:none;display:flex;justify-content:center;position:relative;}
+.step .node i{
+  width:7px;height:7px;border-radius:50%;background:#D6DBE6;margin-top:4px;z-index:1;
+}
+.step:not(:last-child) .node::after{content:"";position:absolute;top:11px;bottom:-4px;width:1px;background:var(--line);}
+.step.done .node i{background:var(--green);}
+.step.current .node i{background:var(--brand);box-shadow:0 0 0 3px rgba(76,91,212,.14);}
+.step .txt{font-size:11px;color:var(--muted);line-height:1.5;}
+.step.done .txt{color:var(--ink-2);}
+.step.current .txt{color:var(--brand-600);font-weight:600;}
+.step .time{font-size:10px;color:var(--faint);margin-top:1px;}
+.result{font-size:12px;line-height:1.75;color:var(--ink-2);white-space:pre-wrap;}
+.usage{display:flex;gap:12px;flex-wrap:wrap;font-size:10px;color:var(--faint);padding-top:8px;margin-top:8px;border-top:1px dashed var(--line);}
+.usage b{color:var(--ink-2);font-weight:600;font-variant-numeric:tabular-nums;}
+.detail-foot{
+  flex:none;display:flex;gap:8px;padding:10px 12px;border-top:1px solid var(--line);
+  background:rgba(255,255,255,.94);backdrop-filter:blur(6px);
+}
+.detail-foot .btn{flex:1;}
+.detail-foot .btn.danger{flex:none;width:34px;padding:0;}
+
+/* ============ 弹窗 ============ */
+.overlay{
+  position:absolute;inset:0;background:rgba(18,22,40,.34);z-index:20;
+  display:flex;align-items:flex-end;justify-content:center;
+}
+.overlay.center{align-items:center;}
+.modal{
+  width:100%;background:#fff;border-radius:14px 14px 0 0;box-shadow:var(--shadow-pop);
+  animation:up .18s ease-out;max-height:92%;display:flex;flex-direction:column;
+}
+.overlay.center .modal{width:calc(100% - 24px);border-radius:14px;}
+@keyframes up{from{transform:translateY(14px);opacity:.7;}to{transform:none;opacity:1;}}
+.modal-h{display:flex;align-items:center;gap:8px;padding:13px 14px 8px;}
+.modal-h .t{font-size:13px;font-weight:700;}
+.modal-h .grow{flex:1;}
+.modal-b{padding:4px 14px 12px;overflow-y:auto;}
+.modal-f{display:flex;gap:8px;padding:10px 14px 14px;}
+.modal-f .btn{flex:1;height:34px;}
+.radio{
+  display:flex;gap:9px;padding:10px;border:1px solid var(--line);border-radius:10px;margin-bottom:8px;cursor:pointer;
+  transition:.15s;
+}
+.radio:hover{border-color:var(--brand-line);background:#FCFCFF;}
+.radio.on{border-color:var(--brand);background:var(--brand-soft);box-shadow:0 0 0 1px var(--brand) inset;}
+.radio.disabled{opacity:.5;pointer-events:none;}
+.radio .mark{
+  width:15px;height:15px;border-radius:50%;border:1.5px solid #C7CDDB;flex:none;margin-top:1px;display:grid;place-items:center;
+}
+.radio.on .mark{border-color:var(--brand);}
+.radio.on .mark::after{content:"";width:7px;height:7px;border-radius:50%;background:var(--brand);}
+.radio .rt{font-size:12px;font-weight:600;color:var(--ink);}
+.radio .rd{font-size:10.5px;color:var(--muted);line-height:1.5;margin-top:2px;}
+.form-row{margin-bottom:10px;}
+.form-label{display:flex;align-items:center;gap:5px;font-size:11px;color:var(--muted);margin-bottom:5px;}
+.form-label .grow{flex:1;}
+.select{
+  width:100%;height:32px;border:1px solid var(--line);border-radius:8px;background:#fff;
+  padding:0 9px;font-size:11.5px;color:var(--ink-2);appearance:none;
+  background-image:url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='10' height='10' viewBox='0 0 24 24' fill='none' stroke='%235E6476' stroke-width='2'><path d='M6 9l6 6 6-6'/></svg>");
+  background-repeat:no-repeat;background-position:right 9px center;
+}
+.field{
+  width:100%;height:32px;border:1px solid var(--line);border-radius:8px;background:#fff;
+  padding:0 9px;font-size:11.5px;color:var(--ink-2);
+}
+.field:focus{outline:none;border-color:var(--brand);box-shadow:0 0 0 2px rgba(76,91,212,.12);}
+.field::placeholder{color:#B4BAC8;}
+.switch-row{display:flex;align-items:center;gap:8px;padding:9px 10px;border:1px solid var(--line);border-radius:9px;}
+.switch-row .grow{flex:1;}
+.switch-row .st{font-size:11.5px;font-weight:600;}
+.switch-row .sd{font-size:10px;color:var(--faint);line-height:1.5;margin-top:2px;}
+.switch{width:32px;height:18px;border-radius:9px;background:#D9DEE9;position:relative;flex:none;transition:.18s;}
+.switch::after{content:"";position:absolute;top:2px;left:2px;width:14px;height:14px;border-radius:50%;background:#fff;box-shadow:0 1px 2px rgba(0,0,0,.18);transition:.18s;}
+.switch.on{background:var(--brand);}
+.switch.on::after{transform:translateX(14px);}
+.hint{font-size:10px;color:var(--faint);line-height:1.6;padding:8px 2px 0;display:flex;gap:5px;}
+.hint .icon{width:12px;height:12px;flex:none;margin-top:1px;}
+
+/* ============ 密钥页 ============ */
+.identity{
+  margin:10px 10px 0;border:1px solid var(--brand-line);background:var(--brand-soft);border-radius:10px;padding:10px 11px;
+}
+.identity .row{display:flex;align-items:center;gap:6px;}
+.identity .id{font-family:var(--mono);font-size:11px;color:var(--brand-600);font-weight:600;}
+.identity .desc{font-size:10px;color:var(--muted);line-height:1.6;margin-top:4px;}
+.key{
+  border:1px solid var(--line);border-radius:10px;padding:10px 11px;display:flex;flex-direction:column;gap:6px;
+}
+.key-top{display:flex;align-items:center;gap:6px;}
+.key .name{font-size:12px;font-weight:600;}
+.key .grow{flex:1;}
+.key .prefix{font-family:var(--mono);font-size:10.5px;color:var(--muted);background:var(--surface-2);border:1px solid var(--line);border-radius:5px;padding:2px 5px;}
+.key .meta{font-size:10px;color:var(--faint);display:flex;gap:8px;flex-wrap:wrap;}
+.secret{
+  display:flex;align-items:center;gap:6px;padding:8px 9px;border:1px dashed var(--brand-line);
+  background:#F7F8FF;border-radius:8px;font-family:var(--mono);font-size:10.5px;color:var(--ink-2);
+  overflow-wrap:anywhere;
+}
+.secret .grow{flex:1;}
+
+/* ============ Toast ============ */
+.toasts{position:absolute;left:10px;right:10px;bottom:64px;z-index:40;display:flex;flex-direction:column;gap:6px;pointer-events:none;}
+.toast{
+  pointer-events:auto;display:flex;align-items:center;gap:8px;padding:9px 10px;border-radius:9px;
+  background:#1F2231;color:#fff;font-size:11px;box-shadow:var(--shadow-pop);
+  animation:toastIn .2s ease-out;
+}
+.toast .icon{width:14px;height:14px;color:#8BE0B0;flex:none;}
+.toast .grow{flex:1;line-height:1.5;}
+.toast .act{font-size:11px;color:#B9C4FF;font-weight:600;}
+@keyframes toastIn{from{transform:translateY(8px);opacity:0;}to{transform:none;opacity:1;}}
+
+/* ============ 右侧说明 ============ */
+.notes{
+  width:352px;flex:none;padding:6px 4px 0;color:var(--muted);
+  display:flex;flex-direction:column;gap:12px;
+}
+.notes h1{font-size:15px;margin:0 0 2px;color:var(--ink);letter-spacing:.01em;}
+.notes .lede{font-size:12px;line-height:1.75;margin:0;}
+.note-card{background:rgba(255,255,255,.78);border:1px solid var(--line);border-radius:12px;padding:12px 13px;backdrop-filter:blur(8px);}
+.note-card h2{font-size:11px;letter-spacing:.06em;color:var(--faint);margin:0 0 8px;font-weight:700;}
+.note-card ul{margin:0;padding-left:15px;font-size:11.5px;line-height:1.8;}
+.note-card li::marker{color:#B9C0D0;}
+.note-card b{color:var(--ink-2);font-weight:600;}
+.note-card code{font-family:var(--mono);font-size:10.5px;background:var(--surface-2);border:1px solid var(--line);border-radius:4px;padding:1px 4px;}
+.legend{display:flex;flex-wrap:wrap;gap:6px;}
+@media (max-width: 980px){
+  .stage{flex-direction:column;align-items:center;}
+  .notes{width:442px;max-width:100%;}
+}
+</style>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <symbol id="i-spark" viewBox="0 0 24 24"><path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9z"/></symbol>
+  <symbol id="i-dots" viewBox="0 0 24 24"><circle cx="5" cy="12" r="1.4"/><circle cx="12" cy="12" r="1.4"/><circle cx="19" cy="12" r="1.4"/></symbol>
+  <symbol id="i-expand" viewBox="0 0 24 24"><path d="M9 4H4v5M15 20h5v-5M20 9V4h-5M4 15v5h5"/></symbol>
+  <symbol id="i-settings" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.9l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.9-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.9.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.9 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1A1.7 1.7 0 0 0 4.6 9a1.7 1.7 0 0 0-.3-1.9l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.9.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.9-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.9V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></symbol>
+  <symbol id="i-menu" viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h16"/></symbol>
+  <symbol id="i-x" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></symbol>
+  <symbol id="i-back" viewBox="0 0 24 24"><path d="M15 18l-6-6 6-6"/></symbol>
+  <symbol id="i-inbox" viewBox="0 0 24 24"><path d="M4 13l2-7h12l2 7v6H4z"/><path d="M4 13h5l1 2h4l1-2h5"/></symbol>
+  <symbol id="i-chat" viewBox="0 0 24 24"><path d="M21 12a8 8 0 1 1-3.3-6.5L21 4l-1.3 3.6A8 8 0 0 1 21 12z"/></symbol>
+  <symbol id="i-folder" viewBox="0 0 24 24"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></symbol>
+  <symbol id="i-bookmark" viewBox="0 0 24 24"><path d="M6 4h12v17l-6-4-6 4z"/></symbol>
+  <symbol id="i-list" viewBox="0 0 24 24"><path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01"/></symbol>
+  <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></symbol>
+  <symbol id="i-check" viewBox="0 0 24 24"><path d="M20 6L9 17l-5-5"/></symbol>
+  <symbol id="i-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><path d="M12 8v4l2.5 2.5"/></symbol>
+  <symbol id="i-terminal" viewBox="0 0 24 24"><path d="M4 5h16v14H4z"/><path d="M7 10l2 2-2 2M12 14h5"/></symbol>
+  <symbol id="i-calendar" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M8 3v4M16 3v4M3 10h18"/></symbol>
+  <symbol id="i-todo" viewBox="0 0 24 24"><path d="M9 6h11M9 12h11M9 18h11M4 6l1 1 2-2M4 12l1 1 2-2M4 18l1 1 2-2"/></symbol>
+  <symbol id="i-key" viewBox="0 0 24 24"><circle cx="8" cy="15" r="4"/><path d="M11 12l8-8M17 6l2 2M14 9l2 2"/></symbol>
+  <symbol id="i-link" viewBox="0 0 24 24"><path d="M10 13a5 5 0 0 0 7 0l2-2a5 5 0 0 0-7-7l-1 1"/><path d="M14 11a5 5 0 0 0-7 0l-2 2a5 5 0 0 0 7 7l1-1"/></symbol>
+  <symbol id="i-copy" viewBox="0 0 24 24"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V5a2 2 0 0 1 2-2h8"/></symbol>
+  <symbol id="i-info" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 8h.01"/></symbol>
+  <symbol id="i-trash" viewBox="0 0 24 24"><path d="M4 7h16M9 7V5h6v2M7 7l1 13h8l1-13"/></symbol>
+  <symbol id="i-play" viewBox="0 0 24 24"><path d="M8 6l10 6-10 6z"/></symbol>
+  <symbol id="i-refresh" viewBox="0 0 24 24"><path d="M20 12a8 8 0 1 1-2.3-5.6M20 4v4h-4"/></symbol>
+</svg>
+
+<div class="stage">
+  <div class="harness">
+    <div class="harness-bar">
+      <span class="harness-label">原型导航</span>
+      <button class="chip active" data-screen="inbox">任务收件箱</button>
+      <button class="chip" data-screen="detail">任务详情 / 执行</button>
+      <button class="chip" data-screen="keys">开放 API 密钥</button>
+      <span style="width:1px;height:18px;background:var(--line);margin:0 4px"></span>
+      <button class="chip ghost" id="simulateBtn">模拟新任务到达</button>
+      <button class="chip ghost" id="resetBtn">重置演示</button>
+    </div>
+
+    <div class="panel" id="panel">
+      <!-- 顶栏 -->
+      <div class="topbar">
+        <div class="brand">
+          <span class="brand-mark"><svg class="icon" style="width:12px;height:12px"><use href="#i-spark"/></svg></span>
+          <span class="brand-name">AI Helper</span>
+          <span class="brand-ver">v2.12</span>
+        </div>
+        <div class="topbar-spacer"></div>
+        <button class="conn"><span class="conn-dot"></span><span>macOS arm64 · 已连接</span></button>
+        <div class="topbar-actions">
+          <button class="icon-btn"><svg class="icon"><use href="#i-dots"/></svg></button>
+          <button class="icon-btn"><svg class="icon"><use href="#i-expand"/></svg></button>
+          <button class="icon-btn"><svg class="icon"><use href="#i-settings"/></svg></button>
+        </div>
+      </div>
+
+      <!-- 会话标签 -->
+      <div class="tabbar">
+        <button class="icon-btn" style="width:22px;height:22px;color:var(--faint)"><svg class="icon sm"><use href="#i-menu"/></svg></button>
+        <div class="tab active"><svg class="icon"><use href="#i-chat"/></svg><span>订单 88231 咨询</span></div>
+        <div class="tab"><svg class="icon"><use href="#i-chat"/></svg><span>周报生成</span></div>
+        <div class="tab"><svg class="icon"><use href="#i-terminal"/></svg><span>接口联调</span></div>
+      </div>
+
+      <!-- 聊天区（背景） -->
+      <div class="body">
+        <div class="chat">
+          <div class="chat-fake">
+            <div class="bubble user">帮我看一下这个报错，是不是依赖版本冲突？</div>
+            <div class="bubble">从堆栈看是 <b>ws</b> 被解析到了两个版本，我先查一下锁文件里的实际版本。</div>
+            <div class="bubble user">好，顺手把修复方案写进 README。</div>
+          </div>
+          <div class="chat-mask"></div>
+        </div>
+
+        <!-- 右侧图标轨 -->
+        <div class="rail">
+          <button class="rail-btn" title="会话"><svg class="icon"><use href="#i-chat"/></svg></button>
+          <button class="rail-btn" title="工作目录"><svg class="icon"><use href="#i-folder"/></svg></button>
+          <button class="rail-btn" title="收藏"><svg class="icon"><use href="#i-bookmark"/></svg></button>
+          <button class="rail-btn" title="目录"><svg class="icon"><use href="#i-list"/></svg></button>
+          <button class="rail-btn" title="搜索"><svg class="icon"><use href="#i-search"/></svg></button>
+          <button class="rail-btn" title="待办"><svg class="icon"><use href="#i-todo"/></svg></button>
+          <button class="rail-btn" title="定时任务"><svg class="icon"><use href="#i-calendar"/></svg></button>
+          <button class="rail-btn active" title="外部任务"><svg class="icon"><use href="#i-inbox"/></svg><span class="rail-badge" id="railBadge">3</span></button>
+          <button class="rail-btn" title="终端"><svg class="icon"><use href="#i-terminal"/></svg></button>
+        </div>
+
+        <!-- ================= 任务收件箱 ================= -->
+        <div class="screen" id="screen-inbox">
+          <div class="screen-head">
+            <div>
+              <div class="title">外部任务</div>
+              <div class="sub">第三方通过 Open API 提交 · 需你手动执行</div>
+            </div>
+            <div class="grow"></div>
+            <button class="head-btn" data-go="keys"><svg class="icon sm"><use href="#i-key"/></svg>密钥</button>
+            <button class="head-icon" title="刷新"><svg class="icon"><use href="#i-refresh"/></svg></button>
+            <button class="head-icon" title="关闭"><svg class="icon"><use href="#i-x"/></svg></button>
+          </div>
+          <div class="filters" id="filters">
+            <button class="filter active" data-filter="pending">待处理 <span class="n">(3)</span></button>
+            <button class="filter" data-filter="running">执行中 <span class="n">(1)</span></button>
+            <button class="filter" data-filter="finished">已完成 <span class="n">(3)</span></button>
+            <button class="filter" data-filter="all">全部 <span class="n">(7)</span></button>
+          </div>
+          <div class="list" id="taskList"></div>
+        </div>
+
+        <!-- ================= 详情 ================= -->
+        <div class="screen hidden" id="screen-detail">
+          <div class="screen-head">
+            <button class="head-icon" data-go="inbox" title="返回"><svg class="icon"><use href="#i-back"/></svg></button>
+            <div>
+              <div class="title">任务详情</div>
+              <div class="sub mono" id="detailId">task_01J8X4P2…</div>
+            </div>
+            <div class="grow"></div>
+            <button class="head-icon" title="复制任务号"><svg class="icon"><use href="#i-copy"/></svg></button>
+            <button class="head-icon" title="关闭"><svg class="icon"><use href="#i-x"/></svg></button>
+          </div>
+          <div class="detail" id="detailBody"></div>
+          <div class="detail-foot" id="detailFoot"></div>
+        </div>
+
+        <!-- ================= 密钥页 ================= -->
+        <div class="screen hidden" id="screen-keys">
+          <div class="screen-head">
+            <button class="head-icon" data-go="inbox" title="返回"><svg class="icon"><use href="#i-back"/></svg></button>
+            <div>
+              <div class="title">开放 API</div>
+              <div class="sub">密钥保存在代理端，并与本插件身份绑定</div>
+            </div>
+            <div class="grow"></div>
+            <button class="head-btn" id="createKeyBtn"><svg class="icon sm"><use href="#i-key"/></svg>创建密钥</button>
+            <button class="head-icon" title="关闭"><svg class="icon"><use href="#i-x"/></svg></button>
+          </div>
+
+          <div class="identity">
+            <div class="row">
+              <span class="conn-dot" style="background:#22c55e"></span>
+              <span style="font-size:11px;font-weight:600">当前插件身份</span>
+              <span class="grow" style="flex:1"></span>
+              <span class="mono" style="font-size:10px;color:var(--faint)">已连接</span>
+            </div>
+            <div class="id" style="margin-top:5px">id_7f3c9a2e51b8d4</div>
+            <div class="desc">Chrome · macOS arm64 · v2.12.18<br/>只有绑定到该身份的密钥提交的任务，才会出现在本设备的收件箱里。</div>
+          </div>
+
+          <div class="list" id="keyList" style="padding-top:10px"></div>
+        </div>
+
+        <!-- Toast 容器 -->
+        <div class="toasts" id="toasts"></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- 说明 -->
+  <aside class="notes">
+    <div>
+      <h1>外部任务 · 交互原型</h1>
+      <p class="lede">第三方提交的任务先进入收件箱，不自动执行。你看到提醒后自己决定：在当前会话执行，还是新建会话执行。结果由插件写回代理端的任务文件，提交方再查询或接收回调。</p>
+    </div>
+
+    <div class="note-card">
+      <h2>核心规则</h2>
+      <ul>
+        <li><b>身份先于密钥</b>：密钥绑定的是「这台插件」的安装身份，不是扩展 ID。</li>
+        <li><b>只投递，不执行</b>：代理端负责存储与路由，插件端负责人工触发与执行。</li>
+        <li><b>结果单一来源</b>：任务文件在代理端，插件写回答案、状态、用量与执行会话。</li>
+        <li><b>回调只是通知</b>：查询接口才是权威；回调失败可重试、可重放。</li>
+      </ul>
+    </div>
+
+    <div class="note-card">
+      <h2>状态图例</h2>
+      <div class="legend">
+        <span class="badge pending">待处理</span>
+        <span class="badge running">执行中</span>
+        <span class="badge success">成功</span>
+        <span class="badge failed">失败</span>
+        <span class="badge canceled">已拒绝</span>
+        <span class="badge expired">已过期</span>
+      </div>
+      <ul style="margin-top:10px">
+        <li>待处理超过保留期自动转<b>过期</b>，并通知提交方。</li>
+        <li>执行中由代理端做<b>原子抢占</b>，同一密钥多设备也只会跑一次。</li>
+        <li>用户拒绝时可选填原因，随状态一起回传。</li>
+      </ul>
+    </div>
+
+    <div class="note-card">
+      <h2>可以点的地方</h2>
+      <ul>
+        <li>切筛选、点任务卡进入详情。</li>
+        <li>详情里点「新建会话执行」走完整执行流程。</li>
+        <li>密钥页可以创建密钥并查看一次性明文。</li>
+        <li>顶部「模拟新任务到达」演示角标与提醒。</li>
+      </ul>
+    </div>
+  </aside>
+</div>
+
+<script>
+const state = {
+  screen: 'inbox',
+  filter: 'pending',
+  detailId: null,
+  tasks: [],
+  keys: [],
+  seq: 0,
+};
+
+function seed() {
+  state.tasks = [
+    {
+      id: 'task_01J8X4P2K7Q9M3', title: '订单 88231 咨询',
+      text: '用户反馈：下单后 20 分钟仍未收到确认邮件，但支付已成功。\n\n请根据以下两条客服记录判断可能原因，并给出对客回复（中文，语气克制，不要承诺具体到账时间）：\n1. 支付渠道 10:02 返回 success；\n2. 邮件服务 10:05 记录投递失败（soft bounce）。',
+      source: 'OpenClaw 客服', keyName: 'aih_live_k3f9', agent: '公司服务器',
+      created: '10:02', createdAt: '2026-12-26 10:02:16', status: 'pending',
+      callback: true, unread: true, expire: '6 天 23 小时后过期',
+      meta: { ticketId: '88231', channel: 'web', priority: 'high' },
+      identity: 'id_7f3c9a2e51b8d4',
+    },
+    {
+      id: 'task_01J8X3T9B2N6R1', title: '根据会议记录生成周报',
+      text: '把下面这段会议记录整理成周报，按「本周进展 / 风险 / 下周计划」三段输出，每段不超过 5 条。',
+      source: '内部工具台', keyName: 'aih_live_p2m7', agent: '公司服务器',
+      created: '09:41', createdAt: '2026-12-26 09:41:02', status: 'pending',
+      callback: false, unread: true, expire: '6 天 23 小时后过期',
+      meta: { meeting: 'weekly-sync-1226' },
+      identity: 'id_7f3c9a2e51b8d4',
+    },
+    {
+      id: 'task_01J8X2M4C8V5D7', title: '核对三段文案的事实性错误',
+      text: '下面三段产品文案里可能存在与事实不符的描述，请逐段指出问题并给出修改建议，不要重写整段。',
+      source: '内容团队', keyName: 'aih_live_r8q1', agent: '家用 Mac mini',
+      created: '08:57', createdAt: '2026-12-26 08:57:44', status: 'pending',
+      callback: true, unread: false, expire: '6 天 23 小时后过期',
+      meta: { doc: 'landing-copy-v3' },
+      identity: 'id_7f3c9a2e51b8d4',
+    },
+    {
+      id: 'task_01J8X1R7D3F9G2', title: '总结本周 GitHub issue 并分类',
+      text: '拉取仓库本周新增的 issue，按「缺陷 / 体验 / 文档」分类，给出每类数量与最需要优先处理的三条。',
+      source: 'DevBot', keyName: 'aih_live_d4t6', agent: '公司服务器',
+      created: '09:55', createdAt: '2026-12-26 09:55:10', status: 'running',
+      callback: true, unread: false, expire: '执行中',
+      meta: { repo: 'ai-helper', since: '7d' },
+      identity: 'id_7f3c9a2e51b8d4',
+      startedAt: '10:06',
+      sessionTitle: '外部任务 · GitHub issue 总结',
+      phase: 3,
+    },
+    {
+      id: 'task_01J8WZ8S5H1J4K', title: '对比两个技术方案的优缺点',
+      text: '对比「本地向量库」与「云端检索服务」在成本、延迟、隐私、运维复杂度四个维度的差异，最后给一个面向个人开发者的建议。',
+      source: '架构组', keyName: 'aih_live_k3f9', agent: '公司服务器',
+      created: '昨天 17:20', createdAt: '2026-12-25 17:20:31', status: 'success',
+      callback: true, unread: false, expire: '3 天后清理',
+      meta: { topic: 'rag-storage' },
+      identity: 'id_7f3c9a2e51b8d4',
+      answer: '结论：个人开发者优先本地向量库（vectra / sqlite-vec），把云端检索留作规模化后的迁移路径。\n\n1. 成本：本地无按次费用，只有磁盘与首次 embedding 开销；云端按查询计费，长尾请求成本不可控。\n2. 延迟：本地 5–20ms，云端 80–300ms，且受网络抖动影响。\n3. 隐私：本地不出口文档内容，合规压力最小。\n4. 运维：本地需要自己处理索引损坏与备份；云端省心但被供应商锁定。\n\n建议：先用本地库跑通检索质量，把 embedding 模型与 chunk 策略稳定下来，再评估是否上云。',
+      usage: { model: 'claude-sonnet-4.5', tokens: '3.2k', duration: '18.4s', tools: 0 },
+      callbackStatus: 'delivered', sessionTitle: '外部任务 · 存储方案对比',
+      finishedAt: '昨天 17:21',
+    },
+    {
+      id: 'task_01J8WY2Q6L8M0N', title: '翻译产品说明书（日文 → 中文）',
+      text: '把附件中的说明书翻译成中文，保留原有编号层级。',
+      source: '海外渠道', keyName: 'aih_live_t9y3', agent: '公司服务器',
+      created: '昨天 14:03', createdAt: '2026-12-25 14:03:22', status: 'failed',
+      callback: false, unread: false, expire: '6 天后清理',
+      meta: { file: 'manual-ja-v2.pdf' },
+      identity: 'id_7f3c9a2e51b8d4',
+      error: '执行失败：模型调用超时（180s），已自动重试 1 次。',
+      finishedAt: '昨天 14:08',
+    },
+    {
+      id: 'task_01J8WX5N1P3Q7R', title: '生成 10 条广告语',
+      text: '围绕「本地优先的 AI 助手」生成 10 条短广告语，每条不超过 14 字。',
+      source: '市场部', keyName: 'aih_live_m5c8', agent: '家用 Mac mini',
+      created: '昨天 11:12', createdAt: '2026-12-25 11:12:05', status: 'canceled',
+      callback: true, unread: false, expire: '3 天后清理',
+      meta: {},
+      identity: 'id_7f3c9a2e51b8d4',
+      error: '已拒绝：不符合当前使用范围。',
+      finishedAt: '昨天 11:30',
+    },
+  ];
+  state.keys = [
+    { id: 'k3f9', name: 'OpenClaw 客服', prefix: 'aih_live_k3f9', scopes: '提交任务 · 查询结果', created: '2026-12-20', lastUsed: '10:02', status: 'active' },
+    { id: 'd4t6', name: 'DevBot', prefix: 'aih_live_d4t6', scopes: '提交任务 · 查询结果', created: '2026-12-18', lastUsed: '09:55', status: 'active' },
+    { id: 'r8q1', name: '内容团队（只提交）', prefix: 'aih_live_r8q1', scopes: '提交任务', created: '2026-12-11', lastUsed: '08:57', status: 'active' },
+    { id: 'm5c8', name: '市场部（已撤销）', prefix: 'aih_live_m5c8', scopes: '提交任务', created: '2026-11-30', lastUsed: '昨天', status: 'revoked' },
+  ];
+}
+
+const $ = (sel, root = document) => root.querySelector(sel);
+const $$ = (sel, root = document) => [...root.querySelectorAll(sel)];
+
+const statusText = {
+  pending: '待处理', running: '执行中', success: '成功', failed: '失败', canceled: '已拒绝', expired: '已过期',
+};
+
+function badge(status) {
+  return `<span class="badge ${status}">${statusText[status] || status}</span>`;
+}
+
+function esc(s) {
+  return String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+}
+
+function filteredTasks() {
+  const f = state.filter;
+  if (f === 'all') return state.tasks;
+  if (f === 'finished') return state.tasks.filter((t) => ['success', 'failed', 'canceled', 'expired'].includes(t.status));
+  return state.tasks.filter((t) => t.status === f);
+}
+
+function renderFilters() {
+  const counts = {
+    pending: state.tasks.filter((t) => t.status === 'pending').length,
+    running: state.tasks.filter((t) => t.status === 'running').length,
+    finished: state.tasks.filter((t) => ['success', 'failed', 'canceled', 'expired'].includes(t.status)).length,
+    all: state.tasks.length,
+  };
+  const map = { pending: '待处理', running: '执行中', finished: '已完成', all: '全部' };
+  $$('#filters .filter').forEach((b) => {
+    const k = b.dataset.filter;
+    b.classList.toggle('active', state.filter === k);
+    b.innerHTML = `${map[k]} <span class="n">(${counts[k]})</span>`;
+  });
+  const badgeEl = $('#railBadge');
+  if (counts.pending > 0) {
+    badgeEl.textContent = String(counts.pending);
+    badgeEl.classList.remove('hidden');
+  } else {
+    badgeEl.classList.add('hidden');
+  }
+}
+
+function renderList() {
+  const list = $('#taskList');
+  const items = filteredTasks();
+  if (!items.length) {
+    list.innerHTML = `<div class="empty"><svg class="icon"><use href="#i-inbox"/></svg>${state.filter === 'pending' ? '没有待处理的外部任务' : '这个分组里还没有任务'}</div>`;
+    return;
+  }
+  list.innerHTML = items.map((t) => {
+    const actions = t.status === 'pending'
+      ? `<div class="card-actions">
+           <button class="btn primary sm" data-run="${t.id}"><svg class="icon sm" style="color:#fff"><use href="#i-play"/></svg>执行</button>
+           <button class="btn ghost sm" data-open="${t.id}">详情</button>
+         </div>`
+      : t.status === 'running'
+        ? `<div class="card-actions">
+             <button class="btn ghost sm" data-open="${t.id}"><svg class="icon sm"><use href="#i-chat"/></svg>查看进度</button>
+           </div>`
+        : `<div class="card-actions">
+             <button class="btn ghost sm" data-open="${t.id}">查看结果</button>
+           </div>`;
+    return `<article class="card ${t.unread ? 'unread' : ''}" data-open="${t.id}">
+      <div class="card-top">
+        <div class="source"><span class="dot"></span><span class="name">${esc(t.source)}</span></div>
+        <div class="grow"></div>
+        ${badge(t.status)}
+      </div>
+      <div class="card-title">${esc(t.title)}</div>
+      <div class="card-excerpt">${esc(t.text)}</div>
+      <div class="card-meta">
+        <span>${esc(t.created)}</span>
+        <span class="sep"></span>
+        <span class="mono">${esc(t.keyName)}</span>
+        <span class="sep"></span>
+        <span>${esc(t.agent)}</span>
+        ${t.callback ? `<span class="sep"></span><span class="cb"><svg class="icon" style="width:11px;height:11px"><use href="#i-link"/></svg>有回调</span>` : ''}
+      </div>
+      ${actions}
+    </article>`;
+  }).join('');
+}
+
+function renderDetail() {
+  const t = state.tasks.find((x) => x.id === state.detailId);
+  if (!t) return;
+  $('#detailId').textContent = t.id;
+  const rows = [
+    ['提交方', `${esc(t.source)} · <span class="mono">${esc(t.keyName)}…</span>`],
+    ['来源代理', esc(t.agent)],
+    ['提交时间', esc(t.createdAt)],
+    ['绑定身份', `<span class="mono">${esc(t.identity)}</span>`],
+    ['回调', t.callback ? '<span style="color:var(--green)">已配置</span>，完成后自动回调' : '未配置，提交方主动查询'],
+    ['保留', esc(t.expire)],
+  ];
+  const metaChips = Object.entries(t.meta || {}).map(([k, v]) => `<span class="tag mono">${esc(k)}=${esc(v)}</span>`).join('');
+
+  let statusBlock = '';
+  if (t.status === 'running') {
+    const steps = ['已领取任务', '构建上下文', '调用模型', '生成回答', '写回代理端', '回调提交方'];
+    const labels = ['已领取任务', '构建上下文', '调用模型（进行中）', '生成回答', '写回代理端', '回调提交方'];
+    statusBlock = `<div class="section">
+      <div class="section-h">执行进度<span class="grow"></span><span class="mono" style="font-size:10px">${esc(t.sessionTitle || '')}</span></div>
+      <div class="timeline">
+        ${steps.map((s, i) => {
+          const done = i < t.phase - 1;
+          const current = i === t.phase - 1;
+          return `<div class="step ${done ? 'done' : current ? 'current' : ''}">
+            <div class="node"><i></i></div>
+            <div><div class="txt">${esc(current ? labels[i] : s)}</div>${done ? '<div class="time">完成</div>' : ''}</div>
+          </div>`;
+        }).join('')}
+      </div>
+    </div>`;
+  } else if (t.status === 'success') {
+    statusBlock = `<div class="section">
+      <div class="section-h">执行结果<span class="grow"></span>${badge('success')}</div>
+      <div class="result">${esc(t.answer)}</div>
+      <div class="usage">
+        <span>模型 <b>${esc(t.usage.model)}</b></span>
+        <span>Token <b>${esc(t.usage.tokens)}</b></span>
+        <span>耗时 <b>${esc(t.usage.duration)}</b></span>
+        <span>工具调用 <b>${esc(t.usage.tools)}</b></span>
+      </div>
+      <div class="hint" style="padding-top:10px">
+        <svg class="icon"><use href="#i-check"/></svg>
+        <span>已写回代理端任务文件；${t.callbackStatus === 'delivered' ? '提交方回调已送达（HTTP 200）。' : '提交方未配置回调，可主动查询。'}</span>
+      </div>
+    </div>`;
+  } else if (t.status === 'failed') {
+    statusBlock = `<div class="section">
+      <div class="section-h">执行结果<span class="grow"></span>${badge('failed')}</div>
+      <div class="result" style="color:var(--red)">${esc(t.error)}</div>
+      <div class="hint"><svg class="icon"><use href="#i-info"/></svg><span>失败原因已写回代理端，提交方查询时会看到同样的错误码与说明。</span></div>
+    </div>`;
+  } else if (t.status === 'canceled' || t.status === 'expired') {
+    statusBlock = `<div class="section">
+      <div class="section-h">任务状态<span class="grow"></span>${badge(t.status)}</div>
+      <div class="result">${esc(t.error || '任务已过期，未执行。')}</div>
+    </div>`;
+  }
+
+  $('#detailBody').innerHTML = `
+    <div class="section">
+      <div class="section-h">任务信息<span class="grow"></span>${badge(t.status)}</div>
+      <dl class="kv">${rows.map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join('')}</dl>
+    </div>
+    <div class="section">
+      <div class="section-h">问题内容</div>
+      <div class="question">${esc(t.text)}</div>
+      ${metaChips ? `<div class="chips">${metaChips}</div>` : ''}
+    </div>
+    ${statusBlock}
+    <div style="height:8px"></div>
+  `;
+
+  const foot = $('#detailFoot');
+  if (t.status === 'pending') {
+    foot.innerHTML = `
+      <button class="btn ghost" data-run-current="${t.id}">在当前会话执行</button>
+      <button class="btn primary" data-run-new="${t.id}"><svg class="icon sm" style="color:#fff"><use href="#i-play"/></svg>新建会话执行</button>
+      <button class="btn danger" data-reject="${t.id}" title="拒绝任务"><svg class="icon sm"><use href="#i-trash"/></svg></button>`;
+  } else if (t.status === 'running') {
+    foot.innerHTML = `
+      <button class="btn ghost" data-open-session="${t.id}"><svg class="icon sm"><use href="#i-chat"/></svg>在会话中查看</button>
+      <button class="btn ghost" style="color:var(--red)" data-cancel-run="${t.id}">取消执行</button>`;
+  } else if (t.status === 'failed') {
+    foot.innerHTML = `
+      <button class="btn ghost" data-copy-result="${t.id}"><svg class="icon sm"><use href="#i-copy"/></svg>复制错误</button>
+      <button class="btn primary" data-run-new="${t.id}"><svg class="icon sm" style="color:#fff"><use href="#i-play"/></svg>重新执行</button>`;
+  } else {
+    foot.innerHTML = `
+      <button class="btn ghost" data-copy-result="${t.id}"><svg class="icon sm"><use href="#i-copy"/></svg>复制结果</button>
+      <button class="btn primary" data-open-session="${t.id}"><svg class="icon sm" style="color:#fff"><use href="#i-chat"/></svg>在会话中查看</button>`;
+  }
+}
+
+function renderKeys() {
+  const list = $('#keyList');
+  list.innerHTML = state.keys.map((k) => `
+    <div class="key">
+      <div class="key-top">
+        <svg class="icon sm" style="color:var(--faint)"><use href="#i-key"/></svg>
+        <span class="name">${esc(k.name)}</span>
+        <span class="grow"></span>
+        ${k.status === 'active' ? '<span class="badge success">生效中</span>' : '<span class="badge canceled">已撤销</span>'}
+      </div>
+      <div><span class="prefix">${esc(k.prefix)}••••••••</span></div>
+      <div class="meta">
+        <span>${esc(k.scopes)}</span><span>·</span><span>创建于 ${esc(k.created)}</span><span>·</span><span>最近使用 ${esc(k.lastUsed)}</span>
+      </div>
+      <div style="display:flex;gap:6px;">
+        <button class="btn ghost sm" data-copy-key="${k.id}" ${k.status === 'revoked' ? 'disabled' : ''}><svg class="icon sm"><use href="#i-copy"/></svg>复制前缀</button>
+        <button class="btn danger sm" data-revoke-key="${k.id}" ${k.status === 'revoked' ? 'disabled' : ''}>撤销</button>
+      </div>
+    </div>
+  `).join('');
+}
+
+function showScreen(name) {
+  state.screen = name;
+  ['inbox', 'detail', 'keys'].forEach((n) => {
+    $(`#screen-${n}`).classList.toggle('hidden', n !== name);
+  });
+  $$('.harness-bar .chip[data-screen]').forEach((b) => b.classList.toggle('active', b.dataset.screen === name));
+}
+
+function openDetail(id) {
+  state.detailId = id;
+  const t = state.tasks.find((x) => x.id === id);
+  if (t) t.unread = false;
+  renderList();
+  renderFilters();
+  renderDetail();
+  showScreen('detail');
+}
+
+function toast(text, actionText, onAction) {
+  const el = document.createElement('div');
+  el.className = 'toast';
+  el.innerHTML = `<svg class="icon"><use href="#i-inbox"/></svg><span class="grow">${esc(text)}</span>${actionText ? `<button class="act">${esc(actionText)}</button>` : ''}`;
+  $('#toasts').append(el);
+  if (actionText) {
+    $('.act', el).onclick = () => { onAction && onAction(); el.remove(); };
+  }
+  setTimeout(() => el.remove(), 6000);
+}
+
+/* ---------- 执行流程 ---------- */
+let execTimer = null;
+
+function openExecModal(id, mode) {
+  const t = state.tasks.find((x) => x.id === id);
+  if (!t) return;
+  const overlay = document.createElement('div');
+  overlay.className = 'overlay';
+  overlay.innerHTML = `
+    <div class="modal">
+      <div class="modal-h">
+        <div class="t">执行外部任务</div>
+        <div class="grow"></div>
+        <button class="head-icon" data-close><svg class="icon"><use href="#i-x"/></svg></button>
+      </div>
+      <div class="modal-b">
+        <div class="radio ${mode === 'new' ? 'on' : ''}" data-mode="new">
+          <span class="mark"></span>
+          <div>
+            <div class="rt">新建会话执行</div>
+            <div class="rd">创建一个专属会话，执行过程与结果都留在这里，便于回看与追溯。</div>
+          </div>
+        </div>
+        <div class="radio disabled" data-mode="current">
+          <span class="mark"></span>
+          <div>
+            <div class="rt">在当前会话执行 <span class="tag" style="margin-left:4px">不可用</span></div>
+            <div class="rd">当前会话正在生成回答，结束或停止后才能继续执行外部任务。</div>
+          </div>
+        </div>
+        <div class="form-row" style="margin-top:12px">
+          <div class="form-label">执行模型<span class="grow"></span><span style="font-size:10px;color:var(--faint)">默认跟随当前配置</span></div>
+          <select class="select">
+            <option>claude-sonnet-4.5（当前默认）</option>
+            <option>gpt-4o</option>
+            <option>deepseek-chat</option>
+          </select>
+        </div>
+        <div class="switch-row">
+          <div class="grow">
+            <div class="st">允许使用工具</div>
+            <div class="sd">外部任务默认关闭工具，避免未经确认的文件读写与命令执行。</div>
+          </div>
+          <span class="switch" id="toolSwitch"></span>
+        </div>
+        <div class="hint">
+          <svg class="icon"><use href="#i-info"/></svg>
+          <span>任务结果会写回代理端，并按提交方配置回调。执行过程中产生的文件仍受当前工作目录与权限确认约束。</span>
+        </div>
+      </div>
+      <div class="modal-f">
+        <button class="btn ghost" data-close>取消</button>
+        <button class="btn primary" data-confirm><svg class="icon sm" style="color:#fff"><use href="#i-play"/></svg>开始执行</button>
+      </div>
+    </div>`;
+  $('#panel').append(overlay);
+  const close = () => overlay.remove();
+  $$('[data-close]', overlay).forEach((b) => b.onclick = close);
+  $('[data-mode="new"]', overlay).onclick = () => {
+    $$('.radio', overlay).forEach((r) => r.classList.toggle('on', r.dataset.mode === 'new'));
+  };
+  $('#toolSwitch', overlay).onclick = (e) => e.currentTarget.classList.toggle('on');
+  $('[data-confirm]', overlay).onclick = () => { close(); startExecution(t.id); };
+}
+
+function startExecution(id) {
+  const t = state.tasks.find((x) => x.id === id);
+  if (!t) return;
+  state.detailId = id;
+  t.status = 'running';
+  t.phase = 1;
+  t.sessionTitle = t.sessionTitle || ('外部任务 · ' + t.title);
+  t.startedAt = '刚刚';
+  renderList(); renderFilters(); renderDetail(); showScreen('detail');
+  toast('已开始执行，可在会话中查看过程', '查看', () => showScreen('detail'));
+
+  clearInterval(execTimer);
+  execTimer = setInterval(() => {
+    const cur = state.tasks.find((x) => x.id === id);
+    if (!cur || cur.status !== 'running') { clearInterval(execTimer); return; }
+    cur.phase += 1;
+    if (cur.phase > 6) {
+      clearInterval(execTimer);
+      cur.status = 'success';
+      cur.finishedAt = '刚刚';
+      cur.answer = '已完成任务：这里展示模型回答的正文。实际产品中会保留完整 Markdown，并附带工具调用摘要与 token 用量。\n\n本次原型只演示交互流转：领取任务 → 构建上下文 → 调用模型 → 生成回答 → 写回代理端 → 回调提交方。';
+      cur.usage = { model: 'claude-sonnet-4.5', tokens: '1.8k', duration: '12.6s', tools: 0 };
+      cur.callbackStatus = 'delivered';
+      cur.expire = '3 天后清理';
+      renderList(); renderFilters(); renderDetail();
+      if (cur.callback) toast('任务已完成，结果已回调提交方', '查看', () => openDetail(cur.id));
+      else toast('任务已完成，结果已写回代理端', '查看', () => openDetail(cur.id));
+      return;
+    }
+    renderDetail();
+  }, 1100);
+}
+
+function rejectTask(id) {
+  const t = state.tasks.find((x) => x.id === id);
+  if (!t) return;
+  const overlay = document.createElement('div');
+  overlay.className = 'overlay center';
+  overlay.innerHTML = `
+    <div class="modal">
+      <div class="modal-h"><div class="t">拒绝这个外部任务？</div><div class="grow"></div>
+        <button class="head-icon" data-close><svg class="icon"><use href="#i-x"/></svg></button>
+      </div>
+      <div class="modal-b">
+        <div class="section" style="border:none;padding:0">
+          <div class="question" style="font-size:12px">拒绝后任务状态会变为「已拒绝」，并按提交方配置回调。提交方仍可通过接口查询到拒绝状态与原因。</div>
+          <div class="form-row" style="margin-top:10px">
+            <div class="form-label">原因（可选，会回传给提交方）</div>
+            <select class="select">
+              <option>不符合当前使用范围</option>
+              <option>信息不足，无法执行</option>
+              <option>涉及敏感内容</option>
+              <option>暂不处理</option>
+            </select>
+          </div>
+        </div>
+      </div>
+      <div class="modal-f">
+        <button class="btn ghost" data-close>取消</button>
+        <button class="btn danger" data-confirm>确认拒绝</button>
+      </div>
+    </div>`;
+  $('#panel').append(overlay);
+  const close = () => overlay.remove();
+  $$('[data-close]', overlay).forEach((b) => b.onclick = close);
+  $('[data-confirm]', overlay).onclick = () => {
+    close();
+    t.status = 'canceled';
+    t.expire = '3 天后清理';
+    t.error = '已拒绝：不符合当前使用范围。';
+    t.finishedAt = '刚刚';
+    renderList(); renderFilters(); renderDetail();
+    toast('已拒绝该任务，状态已写回代理端');
+  };
+}
+
+function createKeyModal() {
+  const overlay = document.createElement('div');
+  overlay.className = 'overlay';
+  overlay.innerHTML = `
+    <div class="modal">
+      <div class="modal-h"><div class="t">创建开放 API 密钥</div><div class="grow"></div>
+        <button class="head-icon" data-close><svg class="icon"><use href="#i-x"/></svg></button>
+      </div>
+      <div class="modal-b">
+        <div class="form-row">
+          <div class="form-label">名称<span class="grow"></span><span style="font-size:10px;color:var(--faint)">用于识别提交方</span></div>
+          <input class="field" id="keyName" placeholder="例如：OpenClaw 客服" />
+        </div>
+        <div class="form-row">
+          <div class="form-label">作用域</div>
+          <div class="switch-row" style="margin-bottom:6px"><div class="grow"><div class="st">提交任务</div><div class="sd">允许创建外部任务</div></div><span class="switch on"></span></div>
+          <div class="switch-row"><div class="grow"><div class="st">查询结果</div><div class="sd">允许查询任务状态与结果</div></div><span class="switch on"></span></div>
+        </div>
+        <div class="form-row">
+          <div class="form-label">有效期</div>
+          <select class="select"><option>90 天</option><option>30 天</option><option>永久（可随时撤销）</option></select>
+        </div>
+        <div class="hint"><svg class="icon"><use href="#i-info"/></svg><span>密钥保存在代理端，并自动绑定到当前插件身份。明文只在创建成功时展示一次。</span></div>
+      </div>
+      <div class="modal-f">
+        <button class="btn ghost" data-close>取消</button>
+        <button class="btn primary" data-confirm>创建</button>
+      </div>
+    </div>`;
+  $('#panel').append(overlay);
+  const close = () => overlay.remove();
+  $$('[data-close]', overlay).forEach((b) => b.onclick = close);
+  $('[data-confirm]', overlay).onclick = () => {
+    const name = ($('#keyName', overlay).value || '').trim() || '未命名密钥';
+    close();
+    const key = {
+      id: 'n' + (++state.seq), name, prefix: 'aih_live_n' + state.seq + 'x' + Math.random().toString(36).slice(2, 5),
+      scopes: '提交任务 · 查询结果', created: '2026-12-26', lastUsed: '尚未使用', status: 'active',
+    };
+    state.keys.unshift(key);
+    renderKeys();
+    showKeySecret(`${key.prefix}_${Math.random().toString(36).slice(2, 14)}${Math.random().toString(36).slice(2, 14)}`);
+  };
+}
+
+function showKeySecret(secret) {
+  const overlay = document.createElement('div');
+  overlay.className = 'overlay center';
+  overlay.innerHTML = `
+    <div class="modal">
+      <div class="modal-h"><div class="t">密钥已创建</div><div class="grow"></div>
+        <button class="head-icon" data-close><svg class="icon"><use href="#i-x"/></svg></button>
+      </div>
+      <div class="modal-b">
+        <div class="hint" style="padding:0 0 8px"><svg class="icon"><use href="#i-info"/></svg><span>这是唯一一次展示明文，请立即复制并交给提交方。代理端只保存哈希。</span></div>
+        <div class="secret"><span class="grow">${esc(secret)}</span>
+          <button class="btn ghost sm" data-copy>复制</button>
+        </div>
+      </div>
+      <div class="modal-f"><button class="btn primary" data-close>我已保存</button></div>
+    </div>`;
+  $('#panel').append(overlay);
+  const close = () => overlay.remove();
+  $$('[data-close]', overlay).forEach((b) => b.onclick = close);
+  $('[data-copy]', overlay).onclick = () => {
+    navigator.clipboard?.writeText(secret).catch(() => {});
+    toast('已复制到剪贴板');
+  };
+}
+
+/* ---------- 事件绑定 ---------- */
+document.addEventListener('click', (e) => {
+  const run = e.target.closest('[data-run]');
+  if (run) { e.stopPropagation(); openExecModal(run.dataset.run, 'new'); return; }
+  const t = e.target.closest('[data-open]');
+  if (t) { openDetail(t.dataset.open); return; }
+  const runNew = e.target.closest('[data-run-new]');
+  if (runNew) { openExecModal(runNew.dataset.runNew, 'new'); return; }
+  const runCur = e.target.closest('[data-run-current]');
+  if (runCur) {
+    toast('当前会话正在生成回答，暂时不能执行外部任务');
+    return;
+  }
+  const rej = e.target.closest('[data-reject]');
+  if (rej) { rejectTask(rej.dataset.reject); return; }
+  const cancelRun = e.target.closest('[data-cancel-run]');
+  if (cancelRun) {
+    const task = state.tasks.find((x) => x.id === cancelRun.dataset.cancelRun);
+    if (task) { task.status = 'canceled'; task.error = '执行被用户取消。'; renderList(); renderFilters(); renderDetail(); toast('已取消执行，状态已写回代理端'); }
+    return;
+  }
+  const copyBtn = e.target.closest('[data-copy-result]');
+  if (copyBtn) { toast('结果已复制'); return; }
+  const openSession = e.target.closest('[data-open-session]');
+  if (openSession) { toast('已切换到执行该任务的会话'); return; }
+  const copyKey = e.target.closest('[data-copy-key]');
+  if (copyKey) { toast('密钥前缀已复制'); return; }
+  const revoke = e.target.closest('[data-revoke-key]');
+  if (revoke) {
+    const k = state.keys.find((x) => x.id === revoke.dataset.revokeKey);
+    if (k) { k.status = 'revoked'; renderKeys(); toast('密钥已撤销，后续请求将立即失效'); }
+    return;
+  }
+  const go = e.target.closest('[data-go]');
+  if (go) { showScreen(go.dataset.go); if (go.dataset.go === 'keys') renderKeys(); return; }
+  const screenBtn = e.target.closest('[data-screen]');
+  if (screenBtn) {
+    const s = screenBtn.dataset.screen;
+    if (s === 'detail') { openDetail(state.tasks[0].id); return; }
+    if (s === 'keys') { showScreen('keys'); renderKeys(); return; }
+    showScreen('inbox');
+    return;
+  }
+});
+
+$$('#filters .filter').forEach((b) => b.onclick = () => {
+  state.filter = b.dataset.filter;
+  renderFilters();
+  renderList();
+});
+
+$('#createKeyBtn').onclick = createKeyModal;
+
+$('#simulateBtn').onclick = () => {
+  const task = {
+    id: 'task_' + Math.random().toString(36).slice(2, 10).toUpperCase(),
+    title: '把这份 PRD 拆成开发任务',
+    text: '把 PRD 里的需求拆成可执行的开发任务，按前端 / 后端 / 测试分组，并标注依赖关系。',
+    source: '产品助手', keyName: 'aih_live_q7w2', agent: '公司服务器',
+    created: '刚刚', createdAt: '2026-12-26 10:12:03', status: 'pending',
+    callback: true, unread: true, expire: '7 天后过期',
+    meta: { doc: 'prd-v1.4' }, identity: 'id_7f3c9a2e51b8d4',
+  };
+  state.tasks.unshift(task);
+  state.filter = 'pending';
+  renderFilters(); renderList();
+  toast('收到新的外部任务：产品助手', '查看', () => openDetail(task.id));
+};
+
+$('#resetBtn').onclick = () => {
+  clearInterval(execTimer);
+  seed();
+  state.filter = 'pending';
+  state.detailId = null;
+  renderFilters(); renderList(); showScreen('inbox');
+};
+
+seed();
+renderFilters();
+renderList();
+</script>
+</body>
+</html>
