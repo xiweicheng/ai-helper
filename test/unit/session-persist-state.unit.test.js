@@ -317,6 +317,32 @@ describe('saveCurrentSession 并发与切换保护', () => {
     ]);
   });
 
+  it('磁盘已有更新的用户提问时，「最近提问」按合并后的历史重算', async () => {
+    seed('A', {
+      messageHistory: [
+        { role: 'user', content: 'q1', messageId: 'm1' },
+        { role: 'assistant', content: 'a1', messageId: 'm2' },
+      ],
+      lastUserMessage: 'q1',
+    });
+    state.activeSessionId = 'A';
+    // 面板内存有本轮流式回答，但还没回填其它上下文追加的新提问
+    state.messageHistory = [
+      { role: 'user', content: 'q1', messageId: 'm1' },
+      { role: 'assistant', content: 'a1', messageId: 'm2' },
+      { role: 'assistant', content: 'a2', messageId: 'm3' },
+    ];
+    SESSIONS.get('A').messageHistory.push({ role: 'user', content: 'q2', messageId: 'm4' });
+    SESSIONS.get('A').lastUserMessage = 'q2';
+
+    await saveCurrentSession();
+    await new Promise((resolve) => setTimeout(resolve, 30));
+
+    // 合并结果是 [m1, m2, m4, m3]：最近一次提问必须是磁盘追加的 q2，而不是快照里的 q1
+    expect(SESSIONS.get('A').messageHistory.map((m) => m.messageId)).toEqual(['m1', 'm2', 'm4', 'm3']);
+    expect(SESSIONS.get('A').lastUserMessage).toBe('q2');
+  });
+
   it.each([
     { name: '尾部', disk: ['m1', 'm2', 'm3'], memory: ['m1', 'm2'], expected: ['m1', 'm2'] },
     { name: '中间', disk: ['m1', 'm2', 'm3'], memory: ['m1', 'm3'], expected: ['m1', 'm3'] },

@@ -218,7 +218,8 @@ describe('会话摘要索引（列表读库不随消息总量增长）', () => {
     expect(db).toContain('const { messageHistory, ...rest } = session;');
     expect(db).toContain('messageCount: Array.isArray(messageHistory) ? messageHistory.length : 0');
     // 老库升级时用游标逐条回填，不允许 getAll 一次性把历史读进内存
-    expect(db).toContain('if (event.oldVersion < 8)');
+    // v10 起摘要额外带「最近一次用户提问」，回填条件随版本推进
+    expect(db).toContain('if (event.oldVersion < 10)');
     expect(db).toContain('openCursor().onsuccess');
   });
 
@@ -233,6 +234,12 @@ describe('会话摘要索引（列表读库不随消息总量增长）', () => {
     expect(load).toContain('if (!summaries)');
     expect(load).toContain('withActiveHistory');
     expect(load).toContain('const full = await idb.getSession(activeId);');
+    // 激活会话的完整记录可能不带「最近提问」（老库只回填了摘要）：必须用同一份历史补算，
+    // 否则左栏里当前会话的副标题会时有时无
+    expect(load).toContain('full.lastUserMessage === undefined');
+    expect(load).toContain('full.lastUserMessage = buildLastUserText(full.messageHistory)');
+    // 摘要缺值时的自愈入口（不阻塞列表返回）
+    expect(load).toContain('scheduleLastQuestionRepair(list)');
     // 高频列表刷新不带历史，避免反复读大记录
     expect(read('src/side_panel/session-manager-ui.js'))
       .toContain('await loadSessions({ withActiveHistory: false })');

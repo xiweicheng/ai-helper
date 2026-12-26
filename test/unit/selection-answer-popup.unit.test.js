@@ -978,6 +978,14 @@ describe('自定义问答：多窗口与执行状态（接线守卫）', () => {
     const insertBody = fnBody(modSrc, 'function insertFollowupToPopupInput');
     expect(insertBody).toContain("current.endsWith('\\n') ? '' : '\\n'");
     expect(insertBody).toContain('autoResizeInput()');
+    // 换一批：右上角刷新图标重新生成三条追问（与主会话同一交互），已展示的追问作为排除项
+    const refreshBody = fnBody(modSrc, 'async function refreshPopupFollowups');
+    expect(refreshBody).toContain('generateFollowups({');
+    expect(refreshBody).toContain('.sap-followups .followup-text');
+    expect(refreshBody).toContain('mountPopupFollowups(turnData, items.slice(0, 3))');
+    expect(mountBody).toContain("refreshBtn.className = 'followup-refresh-btn'");
+    expect(mountBody).toContain("t('followupSuggestions.refreshTitle')");
+    expect(mountBody).toContain('refreshPopupFollowups(turnData, refreshBtn)');
     expect(modSrc).toContain('renderPopupFollowups(currentTurnData);');
     expect(cssSrc).toContain('.selection-answer-popup .sap-followups');
   });

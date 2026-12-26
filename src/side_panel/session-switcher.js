@@ -310,6 +310,15 @@ function renderOverlay() {
     title.textContent = session.title || t('session.newSession');
     title.title = title.textContent;
     titleWrap.appendChild(title);
+    // 最近提问：与左栏 / 切会话列表一致，切换时能先确认最近聊的是什么
+    const lastQuestion = typeof session.lastUserMessage === 'string' ? session.lastUserMessage.trim() : '';
+    if (lastQuestion) {
+      const question = document.createElement('span');
+      question.className = 'session-switcher-question';
+      question.textContent = lastQuestion;
+      question.title = lastQuestion;
+      titleWrap.appendChild(question);
+    }
     // 目录行常驻：绑定值优先，未绑定回落到代理默认目录（异步拿到前先留空）
     const workdirText = resolveSessionWorkdir(session);
     const meta = document.createElement('span');

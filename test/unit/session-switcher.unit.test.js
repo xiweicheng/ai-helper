@@ -104,6 +104,26 @@ describe('session-switcher', () => {
     expect(persisted['aiHelper.sessionSwitcherMru'][0]).toBe('b1');
   });
 
+  test('条目展示最近提问：标题下方多一行，未记录时省略', async () => {
+    state.sessions = [
+      { id: 'q1', title: 'A', lastUserMessage: '最近问的问题' },
+      { id: 'q2', title: 'B' },
+    ];
+    state.activeSessionId = 'q1';
+
+    pressSwitch();
+    const overlay = document.querySelector('.session-switcher-overlay');
+    const items = Array.from(overlay.querySelectorAll('.session-switcher-item'));
+    const first = items.find(el => el.dataset.sessionId === 'q1');
+    const second = items.find(el => el.dataset.sessionId === 'q2');
+    expect(first.querySelector('.session-switcher-question').textContent).toBe('最近问的问题');
+    expect(second.querySelector('.session-switcher-question')).toBeNull();
+    // 最近提问不挤掉目录行
+    expect(first.querySelector('.session-switcher-meta')).not.toBeNull();
+
+    keydown({ key: 'Escape', code: 'Escape', altKey: true });
+  });
+
   test('按住 Alt 连按循环，Shift 反向', async () => {
     state.sessions = [
       { id: 'a2', title: 'A' },

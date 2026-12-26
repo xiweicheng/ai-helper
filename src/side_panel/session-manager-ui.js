@@ -825,6 +825,8 @@ function renderDropdownList() {
     highlightIndex: dropdownState.highlightIndex,
     onSelect: (sessionId) => handleDropdownSelectSession(sessionId),
     ignoreCollapsed: !!keyword.trim(),
+    // 切会话列表与左栏一致：标题下带最近提问，方便认出最近聊的是什么
+    showLastQuestion: true,
     emptyText: emptyListText(keyword),
   });
 }
@@ -874,9 +876,10 @@ function createGroupHeader(groupKey, groupLabel, count, { ignoreCollapsed = fals
  * @param {boolean} [options.grouped=true] - 是否渲染「今天/昨天」时间分组标题（含折叠与分组批量关闭）
  * @param {boolean} [options.draggable=false] - 是否允许拖拽调整顺序（仅左栏的「手动排序」模式）
  * @param {boolean} [options.ignoreCollapsed=false] - 搜索时忽略折叠态，直接展示匹配项
+ * @param {boolean} [options.showLastQuestion=false] - 是否在标题下显示最近一次提问（仅左栏）
  * @param {string} [options.emptyText=''] - 空列表文案（收藏过滤态与普通搜索的空态语义不同）
  */
-function renderSessionListView({ listEl, filteredSessions, highlightIndex, onSelect, grouped = true, draggable = false, ignoreCollapsed = false, emptyText = '' }) {
+function renderSessionListView({ listEl, filteredSessions, highlightIndex, onSelect, grouped = true, draggable = false, ignoreCollapsed = false, showLastQuestion = false, emptyText = '' }) {
   if (!listEl) return;
 
   // 列表重绘会丢弃菜单所依附的行：先收起行内「更多」菜单，避免浮空菜单指向已不存在的行
@@ -922,7 +925,7 @@ function renderSessionListView({ listEl, filteredSessions, highlightIndex, onSel
     }
 
     const index = itemIndex++;
-    const item = createSessionListItem(session, { index, highlightIndex, onSelect, grouped });
+    const item = createSessionListItem(session, { index, highlightIndex, onSelect, grouped, showLastQuestion });
     if (draggable) bindListDrag(item, session.id);
     listEl.appendChild(item);
   });
@@ -997,7 +1000,7 @@ async function handleSidebarDrop(draggedId, targetId) {
  * 行操作后的刷新：数据变化最终都会走 renderSessionTabs → refreshSidebarView 同步左栏，
  * 这里顺带刷新全屏列表的过滤态即可（面板隐藏时调用无副作用）。
  */
-function createSessionListItem(session, { index, highlightIndex, onSelect, grouped = false }) {
+function createSessionListItem(session, { index, highlightIndex, onSelect, grouped = false, showLastQuestion = false }) {
   const item = document.createElement('div');
   item.className = 'session-dropdown-item';
   item.dataset.sessionId = session.id;
@@ -1058,9 +1061,27 @@ function createSessionListItem(session, { index, highlightIndex, onSelect, group
   // 标题
   const titleSpan = document.createElement('span');
   titleSpan.className = 'session-dropdown-item-title';
-  titleSpan.textContent = session.title || t('session.newSession');
-  titleSpan.title = session.title || t('session.newSession');
-  item.appendChild(titleSpan);
+  const titleText = session.title || t('session.newSession');
+  titleSpan.textContent = titleText;
+  titleSpan.title = titleText;
+  if (showLastQuestion) {
+    // 左栏：标题 + 最近一次提问副标题，两行都从摘要字段取，不读会话历史
+    const main = document.createElement('div');
+    main.className = 'session-dropdown-item-main';
+    main.appendChild(titleSpan);
+    const lastQuestion = typeof session.lastUserMessage === 'string' ? session.lastUserMessage.trim() : '';
+    // 只有一轮问答时会话名就是这条提问本身，仍照常展示（用户明确要求不做去重）
+    if (lastQuestion) {
+      const subtitle = document.createElement('span');
+      subtitle.className = 'session-dropdown-item-subtitle';
+      subtitle.textContent = lastQuestion;
+      subtitle.title = lastQuestion;
+      main.appendChild(subtitle);
+    }
+    item.appendChild(main);
+  } else {
+    item.appendChild(titleSpan);
+  }
 
   // 当前会话打勾标记
   if (session.id === state.activeSessionId) {
@@ -1718,6 +1739,8 @@ function renderSidebarList() {
     grouped: isRecent,
     draggable: !isRecent && !hasSearch,
     ignoreCollapsed: !!keyword.trim(),
+    // 左栏带「最近提问」副标题，方便在凌乱的会话名之间认出最近聊的是什么
+    showLastQuestion: true,
     emptyText: emptyListText(keyword),
   });
   if (listEl && prevScrollTop > 0) listEl.scrollTop = prevScrollTop;
@@ -2055,6 +2078,15 @@ function ensureTabHoverCard() {
   const titleEl = document.createElement('span');
   titleEl.className = 'session-tab-hover-title';
 
+  // 最近提问：横向标签放不下第二行，收进悬停浮层展示（完整标题下面）
+  const questionEl = document.createElement('span');
+  questionEl.className = 'session-tab-hover-question';
+  questionEl.hidden = true;
+
+  const mainEl = document.createElement('div');
+  mainEl.className = 'session-tab-hover-main';
+  mainEl.append(titleEl, questionEl);
+
   const searchBtn = document.createElement('button');
   searchBtn.type = 'button';
   searchBtn.className = 'session-tab-hover-search';
@@ -2081,7 +2113,7 @@ function ensureTabHoverCard() {
     if (sid) void openArtifactsInSession(sid);
   });
 
-  tabHoverEl.appendChild(titleEl);
+  tabHoverEl.appendChild(mainEl);
   tabHoverEl.appendChild(searchBtn);
   tabHoverEl.appendChild(filesBtn);
   tabHoverEl.addEventListener('mouseenter', cancelTabHoverHide);
@@ -2130,6 +2162,12 @@ function showTabHoverCard(tab, session) {
   tabHoverSessionId = session.id;
   const titleEl = tabHoverEl.querySelector('.session-tab-hover-title');
   if (titleEl) titleEl.textContent = session.title || t('session.newSession');
+  const questionEl = tabHoverEl.querySelector('.session-tab-hover-question');
+  if (questionEl) {
+    const lastQuestion = typeof session.lastUserMessage === 'string' ? session.lastUserMessage.trim() : '';
+    questionEl.textContent = lastQuestion;
+    questionEl.hidden = !lastQuestion;
+  }
   if (session.id === state.activeSessionId) syncSessionFilesBadge();
   refreshTabHoverFilesCount(session);
   tabHoverEl.classList.add('show');
@@ -2448,6 +2486,30 @@ async function renderFavoriteList() {
   filtered.forEach((session) => listEl.appendChild(createFavoriteItem(session)));
 }
 
+/**
+ * 收纳箱列表行：标题 + 最近提问副标题。
+ * 数据来自摘要字段（会话 lastUserMessage / 自定义问答 lastQuestion），不读正文；
+ * 没有最近提问时保持单行标题，布局与改造前一致。
+ */
+function appendTitleWithLastQuestion(item, titleSpan, rawQuestion) {
+  const question = typeof rawQuestion === 'string' ? rawQuestion.trim() : '';
+  if (!question) {
+    item.appendChild(titleSpan);
+    return;
+  }
+  const main = document.createElement('div');
+  main.className = 'session-dropdown-item-main';
+  main.appendChild(titleSpan);
+  const subtitle = document.createElement('span');
+  subtitle.className = 'session-dropdown-item-subtitle';
+  subtitle.textContent = question;
+  subtitle.title = question;
+  main.appendChild(subtitle);
+  item.appendChild(main);
+  // 原生 tooltip 补上最近提问：被省略号截断时 hover 仍能看全
+  item.title = item.title ? `${item.title}\n${question}` : question;
+}
+
 /** 收藏行：点行 = 进入会话；右侧两个按钮 = 取消收藏 / 更多（归档、删除） */
 function createFavoriteItem(session) {
   const item = document.createElement('div');
@@ -2463,7 +2525,7 @@ function createFavoriteItem(session) {
   const titleSpan = document.createElement('span');
   titleSpan.className = 'session-dropdown-item-title';
   titleSpan.textContent = session.title || t('session.newSession');
-  item.appendChild(titleSpan);
+  appendTitleWithLastQuestion(item, titleSpan, session.lastUserMessage);
 
   const timeSpan = document.createElement('span');
   timeSpan.className = 'session-dropdown-item-time';
@@ -2563,7 +2625,7 @@ function createCustomQaItem(record) {
   const titleSpan = document.createElement('span');
   titleSpan.className = 'session-dropdown-item-title';
   titleSpan.textContent = record.title || t('session.newSession');
-  item.appendChild(titleSpan);
+  appendTitleWithLastQuestion(item, titleSpan, record.lastQuestion);
 
   const timeSpan = document.createElement('span');
   timeSpan.className = 'session-dropdown-item-time';
@@ -2677,7 +2739,7 @@ function createArchivedItem(session) {
   const titleSpan = document.createElement('span');
   titleSpan.className = 'session-dropdown-item-title';
   titleSpan.textContent = session.title || t('session.newSession');
-  item.appendChild(titleSpan);
+  appendTitleWithLastQuestion(item, titleSpan, session.lastUserMessage);
 
   const timeSpan = document.createElement('span');
   timeSpan.className = 'session-dropdown-item-time';
@@ -2769,7 +2831,7 @@ function createTrashedItem(session) {
   const titleSpan = document.createElement('span');
   titleSpan.className = 'session-dropdown-item-title';
   titleSpan.textContent = session.title || t('session.newSession');
-  item.appendChild(titleSpan);
+  appendTitleWithLastQuestion(item, titleSpan, session.lastUserMessage);
 
   const days = trashRemainingDays(session.deletedAt);
   const timeSpan = document.createElement('span');

@@ -21,7 +21,8 @@ registerTranslations('en', {
 const DB_NAME = 'ai-helper-db';
 // v8：新增 sessionIndex（会话摘要），会话列表只读摘要，不再随「全部会话的消息总量」线性变慢
 // v9：新增 customQaSessions / customQaIndex（划词自定义问答留存），列表只读摘要
-const DB_VERSION = 9;
+// v10：摘要补「最近一次用户提问」字段，会话列表无需回读历史即可展示最近话题
+const DB_VERSION = 10;
 
 // ReAct Checkpoint TTL：7 天
 export const REACT_CHECKPOINT_TTL_MS = 7 * 24 * 60 * 60 * 1000;
@@ -30,18 +31,115 @@ export const REACT_CHECKPOINT_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 // 当 IndexedDB 的 reactCheckpoints store 不可用时，使用 chrome.storage.local 作为可靠后备
 const CHECKPOINT_KEY_PREFIX = 'react_checkpoint_';
 
+/** 会话列表副标题的「最近提问」最大长度（与标题同量级，只用于识别会话） */
+const LAST_QUESTION_MAX_CHARS = 60;
+
+/**
+ * 纯图片/纯文件提问没有文字可展示：按微信的惯例用中括号占位，
+ * 避免这类会话在列表里只剩标题、认不出最近发的是什么。
+ */
+function buildAttachmentPlaceholder(msg) {
+  const labels = [];
+  if (Array.isArray(msg?.content)) {
+    for (const part of msg.content) {
+      if (part && (part.type === 'image_url' || part.type === 'image')) labels.push('[图片]');
+    }
+  }
+  for (const bubble of (Array.isArray(msg?.contextBubbles) ? msg.contextBubbles : [])) {
+    if (bubble && bubble.type === 'file') labels.push('[文件]');
+  }
+  return labels.join(' ');
+}
+
+/**
+ * 从消息历史里取最近一次用户提问（纯文本、压平换行、截断）。
+ * 带图提问时 content 是多模态 parts 数组，必须抽文本，否则会把 base64 当正文。
+ */
+function extractLastUserMessage(history) {
+  if (!Array.isArray(history)) return '';
+  for (let i = history.length - 1; i >= 0; i -= 1) {
+    const msg = history[i];
+    if (!msg || msg.role !== 'user') continue;
+    let text = msg.content;
+    if (Array.isArray(text)) {
+      text = text.filter(part => part && part.type === 'text').map(part => part.text || '').join('');
+    } else if (typeof text === 'string' && text.startsWith('[')) {
+      try {
+        const parsed = JSON.parse(text);
+        if (Array.isArray(parsed)) {
+          text = parsed.filter(part => part && part.type === 'text').map(part => part.text || '').join('');
+        }
+      } catch { /* 按普通文本处理 */ }
+    }
+    const flat = (typeof text === 'string' ? text : '').replace(/\s+/g, ' ').trim();
+    if (flat) return flat.substring(0, LAST_QUESTION_MAX_CHARS);
+    const placeholder = buildAttachmentPlaceholder(msg);
+    if (placeholder) return placeholder.substring(0, LAST_QUESTION_MAX_CHARS);
+  }
+  return '';
+}
+
 /**
  * 会话摘要：整条记录去掉 messageHistory，其余字段原样保留。
  * 只丢最占体积的那个数组——列表渲染、启动恢复用到的标量字段（标题/order/agentId/
  * 工作目录绑定/model 等）全部保留，将来新增标量字段也不会漏。
+ * 老记录没有 lastUserMessage 时在这里补算一次（一次 O(消息数) 的反向扫描），
+ * 之后由保存流程维护，列表始终不用读历史。
  */
 export function buildSessionSummary(session) {
   if (!session || !session.id) return null;
   const { messageHistory, ...rest } = session;
-  return {
+  const summary = {
     ...rest,
     messageCount: Array.isArray(messageHistory) ? messageHistory.length : 0,
   };
+  if (summary.lastUserMessage === undefined) {
+    const lastUserMessage = extractLastUserMessage(messageHistory);
+    if (lastUserMessage) summary.lastUserMessage = lastUserMessage;
+  }
+  return summary;
+}
+
+/**
+ * 只回写摘要字段（不整条重写会话正文，避免覆盖并发追加的消息）
+ */
+function patchSessionSummary(id, patch) {
+  return withStore('sessionIndex', 'readwrite', (store, resolve) => {
+    const request = store.get(id);
+    request.onsuccess = () => {
+      const current = request.result;
+      // 只补缺失字段：自愈读正文期间其它上下文可能已写入更新的摘要，不能覆盖回去
+      if (!current || current.lastUserMessage !== undefined) {
+        resolve(false);
+        return;
+      }
+      store.put({ ...current, ...patch });
+      resolve(true);
+    };
+    request.onerror = () => resolve(false);
+  });
+}
+
+/**
+ * 自愈：给缺「最近提问」的摘要补算字段（升级回填未覆盖到的场景）。
+ * 逐条读该会话正文、只回写摘要；没有任何缺口时不产生额外读写。
+ * @param {Array} summaries - 已在内存里的会话摘要列表
+ * @returns {Promise<number>} 修复条数
+ */
+export async function repairSessionSummariesLastQuestion(summaries) {
+  const missing = (Array.isArray(summaries) ? summaries : [])
+    .filter((s) => s && s.id && s.lastUserMessage === undefined && (s.messageCount || 0) > 0);
+  let repaired = 0;
+  for (const summary of missing) {
+    try {
+      const full = await getSession(summary.id);
+      if (!full) continue;
+      const lastUserMessage = extractLastUserMessage(full.messageHistory);
+      if (!lastUserMessage) continue;
+      if (await patchSessionSummary(summary.id, { lastUserMessage })) repaired += 1;
+    } catch { /* 单条失败不影响其它 */ }
+  }
+  return repaired;
 }
 
 /**
@@ -132,8 +230,9 @@ function openDB() {
       }
 
       // 老库一次性回填：用游标逐条投影，绝不 store.getAll() 一次性把历史读进内存。
-      // 只在升级到 v8 时跑一次，之后摘要由双写维护。
-      if (event.oldVersion < 8) {
+      // v10 起摘要额外带「最近一次用户提问」，因此 <v10 的库都走一次回填；
+      // 之后摘要由双写维护。
+      if (event.oldVersion < 10) {
         const tx = event.target.transaction;
         const indexStore = tx.objectStore('sessionIndex');
         tx.objectStore('sessions').openCursor().onsuccess = (e) => {

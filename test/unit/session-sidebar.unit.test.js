@@ -170,11 +170,29 @@ describe('左栏偏好持久化与宽度拖拽（源码守卫）', () => {
 
 describe('左栏列表复用与联动（源码守卫）', () => {
   it('全屏列表与左栏共用同一套行渲染（renderSessionListView / createSessionListItem）', () => {
-    const dropdown = sliceFrom('function renderDropdownList', 400);
+    const dropdown = sliceFrom('function renderDropdownList', 700);
     expect(dropdown).toContain('renderSessionListView({');
-    const sidebar = sliceFrom('function renderSidebarList', 700);
+    const sidebar = sliceFrom('function renderSidebarList', 1000);
     expect(sidebar).toContain('renderSessionListView({');
-    expect(src).toContain('function createSessionListItem(session, { index, highlightIndex, onSelect, grouped = false })');
+    expect(src).toContain('function createSessionListItem(session, { index, highlightIndex, onSelect, grouped = false, showLastQuestion = false })');
+    // 左栏与切会话列表都展示「最近提问」副标题：数据来自摘要字段，列表不读会话历史
+    expect(dropdown).toContain('showLastQuestion: true');
+    expect(sidebar).toContain('showLastQuestion: true');
+    expect(src).toContain("main.className = 'session-dropdown-item-main'");
+    expect(src).toContain("subtitle.className = 'session-dropdown-item-subtitle'");
+    expect(src).toContain("typeof session.lastUserMessage === 'string'");
+    // 一轮问答的会话也照常展示副标题（与标题重复不去重）
+    expect(src).not.toContain('isSameAsTitle');
+  });
+
+  it('横向标签悬停浮层：完整标题下方展示最近提问（标签本身不挤压）', () => {
+    const card = sliceFrom('function ensureTabHoverCard', 1800);
+    expect(card).toContain("questionEl.className = 'session-tab-hover-question'");
+    expect(card).toContain("mainEl.className = 'session-tab-hover-main'");
+    const show = sliceFrom('function showTabHoverCard', 1200);
+    expect(show).toContain('.session-tab-hover-question');
+    expect(show).toContain('session.lastUserMessage');
+    expect(show).toContain('questionEl.hidden = !lastQuestion');
   });
 
   it('左栏点选会话不收起（常驻管理器），全屏列表点选仍关闭自身', () => {

@@ -27,6 +27,7 @@ describe('buildCustomQaSummary', () => {
       parentSessionId: 's1',
       parentSessionTitle: '主会话',
       title: '第一问',
+      lastQuestion: '第二问',
       turnCount: 2,
       createdAt: '2026-01-01T00:00:00.000Z',
       updatedAt: '2026-01-02T00:00:00.000Z',
@@ -34,6 +35,18 @@ describe('buildCustomQaSummary', () => {
     expect(summary.turns).toBeUndefined();
     expect(summary.selectedText).toBeUndefined();
     expect(summary.contextText).toBeUndefined();
+  });
+
+  it('最近一轮提问：纯图片/纯文件用中括号占位', () => {
+    const summary = buildCustomQaSummary({
+      id: 'cqa_img',
+      title: '第一问',
+      turns: [
+        { question: '第一问' },
+        { question: '  ', images: [{ compressedUrl: 'data:x' }], files: [{ name: 'a.pdf' }] },
+      ],
+    });
+    expect(summary.lastQuestion).toBe('[图片] [文件]');
   });
 
   it('无 id 的记录不生成摘要', () => {
@@ -45,6 +58,7 @@ describe('buildCustomQaSummary', () => {
   it('缺失轮次时 turnCount 归零（老记录/异常数据不炸列表）', () => {
     const summary = buildCustomQaSummary({ id: 'cqa_2', title: 't' });
     expect(summary.turnCount).toBe(0);
+    expect(summary.lastQuestion).toBe('');
     expect(summary.parentSessionId).toBeNull();
     expect(summary.parentSessionTitle).toBe('');
   });

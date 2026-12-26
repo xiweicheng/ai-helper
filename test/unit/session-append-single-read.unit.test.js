@@ -132,6 +132,23 @@ describe('appendMessageToSession 返回值与落库语义', () => {
     expect(history[0].callId).toBe('c1');
     expect(history[0].messageId).toBeTruthy();
   });
+
+  it('同步维护「最近提问」摘要字段：只认用户消息，压平空白并截断', async () => {
+    seed('s1');
+    await appendMessageToSession('s1', { role: 'user', content: '第一个问题' });
+    expect(SESSIONS.get('s1').lastUserMessage).toBe('第一个问题');
+
+    // 追加回答不应把「最近提问」改成回答内容
+    await appendMessageToSession('s1', { role: 'assistant', content: '很长的回答' });
+    expect(SESSIONS.get('s1').lastUserMessage).toBe('第一个问题');
+
+    // 带图提问：content 是多模态数组，必须只抽文本，不能把 base64 当正文
+    await appendMessageToSession('s1', {
+      role: 'user',
+      content: [{ type: 'text', text: '  最新 \n 追问  ' }, { type: 'image_url', image_url: { url: 'data:image/png;base64,xxxx' } }],
+    });
+    expect(SESSIONS.get('s1').lastUserMessage).toBe('最新 追问');
+  });
 });
 
 describe('appendMessageToSession 实现守卫（避免把整条读加回来 / 丢掉 writeAllowed）', () => {

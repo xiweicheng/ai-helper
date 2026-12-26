@@ -51,6 +51,21 @@ async function cleanupCheckpointForSession(sessionId) {
 }
 
 let migrated = false;
+// 「最近提问」摘要自愈：每个运行期只尝试一次，只在确实缺值时才读正文补算
+let lastQuestionRepairStarted = false;
+
+/**
+ * 调度一次摘要自愈（不阻塞列表返回）：升级回填没有覆盖到的老会话
+ * 会在后台补上「最近提问」，下次刷新列表即可显示。
+ * @param {Array} summaries 本次已加载的摘要列表
+ */
+function scheduleLastQuestionRepair(summaries) {
+  if (lastQuestionRepairStarted) return;
+  lastQuestionRepairStarted = true;
+  try {
+    Promise.resolve(idb.repairSessionSummariesLastQuestion?.(summaries)).catch(() => {});
+  } catch { /* 列表展示不依赖修复结果 */ }
+}
 
 /**
  * 初始化：尝试从 chrome.storage 迁移数据
@@ -133,11 +148,17 @@ export async function loadSessions({ includeArchived = false, withActiveHistory 
   if (withActiveHistory && activeId) {
     const full = await idb.getSession(activeId);
     if (full) {
+      // 正文记录不一定带「最近提问」（老库只回填了摘要）：这里用已在手的这一次历史补算，
+      // 否则激活会话在左栏的副标题会时有时无（摘要里有、完整记录里没有）
+      if (full.lastUserMessage === undefined) {
+        full.lastUserMessage = buildLastUserText(full.messageHistory) || undefined;
+      }
       const idx = list.findIndex((s) => s.id === activeId);
       // 激活会话若已被归档就不在列表里，保持原行为（由调用方兜底），不硬塞进来
       if (idx >= 0) list[idx] = full;
     }
   }
+  scheduleLastQuestionRepair(list);
   return { activeSessionId: activeId, list };
 }
 
@@ -162,6 +183,49 @@ function getTextContent(content) {
   if (typeof content === 'string') return content;
   if (Array.isArray(content)) {
     return content.filter(c => c.type === 'text').map(c => c.text).join('');
+  }
+  return '';
+}
+
+/** 会话列表副标题「最近提问」的最大长度（只用于识别会话，不存长文本） */
+const LAST_QUESTION_MAX_CHARS = 60;
+
+/**
+ * 纯图片/纯文件提问没有文字可展示：按微信的惯例用中括号占位（[图片] / [文件]）
+ */
+function buildAttachmentPlaceholder(msg) {
+  const labels = [];
+  if (Array.isArray(msg?.content)) {
+    for (const part of msg.content) {
+      if (part && (part.type === 'image_url' || part.type === 'image')) labels.push('[图片]');
+    }
+  }
+  for (const bubble of (Array.isArray(msg?.contextBubbles) ? msg.contextBubbles : [])) {
+    if (bubble && bubble.type === 'file') labels.push('[文件]');
+  }
+  return labels.join(' ');
+}
+
+/**
+ * 最近一次用户提问（纯文本、压平换行、截断）。
+ * 只写进会话标量字段：会话列表读摘要即可展示，不必为每一行反序列化完整历史。
+ */
+function buildLastUserText(history) {
+  if (!Array.isArray(history)) return '';
+  for (let i = history.length - 1; i >= 0; i -= 1) {
+    const msg = history[i];
+    if (!msg || msg.role !== 'user') continue;
+    let text = getTextContent(msg.content);
+    if (text && text.startsWith('[')) {
+      try {
+        const parsed = JSON.parse(text);
+        if (Array.isArray(parsed)) text = getTextContent(parsed);
+      } catch { /* 按普通文本处理 */ }
+    }
+    const flat = String(text || '').replace(/\s+/g, ' ').trim();
+    if (flat) return flat.substring(0, LAST_QUESTION_MAX_CHARS);
+    const placeholder = buildAttachmentPlaceholder(msg);
+    if (placeholder) return placeholder.substring(0, LAST_QUESTION_MAX_CHARS);
   }
   return '';
 }
@@ -343,6 +407,10 @@ export async function saveCurrentSession(options) {
     }
   }
 
+  // 最近一次用户提问：跟着历史一起维护成标量字段，摘要自动带上，会话列表无需回读历史。
+  // 这里先按快照算一份只用于脏检查，真正落库的值在事务里按合并后的历史重算。
+  currentSession.lastUserMessage = buildLastUserText(sessionSnapshot.messageHistory) || undefined;
+
   // 没有任何持久化字段变化：不落库（纯切换 / 重绘 / 打开看一眼）
   if (!historyChanged && isSamePersistedFields(before, snapshotPersistedFields(currentSession))) {
     return true;
@@ -368,6 +436,9 @@ export async function saveCurrentSession(options) {
         currentSession.messageHistory || [],
       );
     }
+    // 「最近提问」必须按最终写入的历史重算：初始快照可能还没回填其它上下文
+    // 刚落盘的更新提问，用快照算出的旧值会把摘要覆盖回去。
+    currentSession.lastUserMessage = buildLastUserText(currentSession.messageHistory) || undefined;
     // 目录在本函数 await 期间被独立入口改过（用户切目录 / 其它会话绑定）：
     // 必须以磁盘最新值为准，否则这次整条保存会把新目录回滚成旧快照。
     if ((latestSession.workdir ?? null) !== diskWorkdirBefore.workdir
@@ -401,6 +472,7 @@ function snapshotPersistedFields(session) {
     workdir: session.workdir ?? null,
     workdirAgentId: session.workdirAgentId ?? null,
     title: session.title,
+    lastUserMessage: session.lastUserMessage ?? '',
   };
 }
 
@@ -416,7 +488,8 @@ function isSamePersistedFields(a, b) {
     && a.goalMode === b.goalMode
     && a.workdir === b.workdir
     && a.workdirAgentId === b.workdirAgentId
-    && a.title === b.title;
+    && a.title === b.title
+    && a.lastUserMessage === b.lastUserMessage;
 }
 
 /**
@@ -555,10 +628,13 @@ export async function persistSessionState(sessionId, snapshot = {}) {
     // 跨会话接力时目标会话的目录绑定不能丢（否则会拿到面板当前会话的目录）
     if (workdir !== undefined) target.workdir = workdir || null;
     if (workdirAgentId !== undefined) target.workdirAgentId = workdirAgentId || null;
-    if (messageHistory !== undefined) target.messageHistory = mergeMessageHistory(
-      Array.isArray(target.messageHistory) ? target.messageHistory : [],
-      serializeMessageHistory(messageHistory),
-    );
+    if (messageHistory !== undefined) {
+      target.messageHistory = mergeMessageHistory(
+        Array.isArray(target.messageHistory) ? target.messageHistory : [],
+        serializeMessageHistory(messageHistory),
+      );
+      target.lastUserMessage = buildLastUserText(target.messageHistory) || undefined;
+    }
 
     target.updatedAt = new Date().toISOString();
     return target;
@@ -743,6 +819,8 @@ export async function appendMessageToSession(sessionId, message) {
 
     session.updatedAt = new Date().toISOString();
     session.isGenerating = false;
+    // 后台落库同样维护「最近提问」：其它会话在列表里也能显示最新话题，无需回读历史
+    session.lastUserMessage = buildLastUserText(session.messageHistory) || undefined;
     return session;
   });
   return saved && writeAllowed;
@@ -1406,6 +1484,8 @@ export async function archiveCurrentSession() {
   const clearedSession = await idb.getSession(currentSession.id);
   if (!clearedSession) return false;
   clearedSession.messageHistory = [];
+  // 消息清空后「最近提问」必须一起清掉，否则列表还挂着已归档的旧话题
+  clearedSession.lastUserMessage = undefined;
   clearedSession.contextCompaction = undefined;
   clearedSession.isGenerating = false;
   clearedSession.updatedAt = new Date().toISOString();

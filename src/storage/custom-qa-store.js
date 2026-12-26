@@ -15,6 +15,31 @@ import logger from '../shared/logger.js';
 export const CUSTOM_QA_MAX_RECORDS = 100;
 const STORE = 'customQaSessions';
 const INDEX_STORE = 'customQaIndex';
+/** 收纳箱列表副标题「最近提问」的最大长度（与主会话列表同口径） */
+const LAST_QUESTION_MAX_CHARS = 60;
+
+/**
+ * 最近一轮提问（纯文本、压平空白、截断）。
+ * 纯图片/纯文件提问按微信惯例用中括号占位，避免列表只剩标题认不出内容。
+ */
+function extractLastQuestion(turns) {
+  if (!Array.isArray(turns) || turns.length === 0) return '';
+  for (let i = turns.length - 1; i >= 0; i -= 1) {
+    const turn = turns[i];
+    if (!turn) continue;
+    const flat = String(turn.question || '').replace(/\s+/g, ' ').trim();
+    if (flat) return flat.substring(0, LAST_QUESTION_MAX_CHARS);
+    const labels = [];
+    if (Array.isArray(turn.images)) {
+      turn.images.forEach(() => labels.push('[图片]'));
+    }
+    if (Array.isArray(turn.files)) {
+      turn.files.forEach(() => labels.push('[文件]'));
+    }
+    if (labels.length) return labels.join(' ');
+  }
+  return '';
+}
 
 /**
  * 记录摘要：去掉轮次正文、用户消息原文与文件解析内容，只留列表必要字段。
@@ -28,10 +53,53 @@ export function buildCustomQaSummary(record) {
     parentSessionId: record.parentSessionId || null,
     parentSessionTitle: record.parentSessionTitle || '',
     title: record.title || '',
+    lastQuestion: extractLastQuestion(record.turns),
     turnCount: Array.isArray(record.turns) ? record.turns.length : 0,
     createdAt: record.createdAt || null,
     updatedAt: record.updatedAt || null,
   };
+}
+
+/** 只回写摘要字段（不整条重写问答正文，避免覆盖并发更新） */
+function patchCustomQaSummary(id, patch) {
+  return withStore(INDEX_STORE, 'readwrite', (store, resolve) => {
+    const request = store.get(id);
+    request.onsuccess = () => {
+      const current = request.result;
+      // 只补缺失字段：自愈读正文期间可能又追加了新轮次，不能把更新的提问覆盖回去
+      if (!current || current.lastQuestion !== undefined) {
+        resolve(false);
+        return;
+      }
+      store.put({ ...current, ...patch });
+      resolve(true);
+    };
+    request.onerror = () => resolve(false);
+  });
+}
+
+// 「最近提问」摘要自愈：每个运行期只尝试一次，只在确实缺值时才读正文补算
+let lastQuestionRepairStarted = false;
+
+/** 老摘要没有 lastQuestion：后台逐条补算，下次刷新列表即可显示 */
+function scheduleLastQuestionRepair(summaries) {
+  if (lastQuestionRepairStarted) return;
+  lastQuestionRepairStarted = true;
+  const missing = summaries.filter(
+    (s) => s && s.id && s.lastQuestion === undefined && (s.turnCount || 0) > 0,
+  );
+  if (missing.length === 0) return;
+  void (async () => {
+    for (const summary of missing) {
+      try {
+        const record = await getCustomQaSession(summary.id);
+        if (!record) continue;
+        const lastQuestion = extractLastQuestion(record.turns);
+        if (!lastQuestion) continue;
+        await patchCustomQaSummary(summary.id, { lastQuestion });
+      } catch { /* 单条失败不影响其它 */ }
+    }
+  })();
 }
 
 /**
@@ -72,6 +140,7 @@ export function listCustomQaSessions() {
     request.onsuccess = () => {
       const list = request.result || [];
       list.sort((a, b) => new Date(b.updatedAt || 0) - new Date(a.updatedAt || 0));
+      scheduleLastQuestionRepair(list);
       resolve(list);
     };
     request.onerror = () => resolve([]);

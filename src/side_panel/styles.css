@@ -12219,9 +12219,13 @@ body {
   font-size: 12px;
 }
 
-/* 浮层里没有刷新按钮，关闭按钮补位到标题行最右侧，与主会话的右侧对齐保持一致 */
-.selection-answer-popup .sap-followups .followup-close-btn {
+/* 浮层与主会话一致：刷新按钮靠右，关闭按钮紧随其后（悬停显示） */
+.selection-answer-popup .sap-followups .followup-refresh-btn {
   margin-left: auto;
+}
+
+.selection-answer-popup .sap-followups .followup-close-btn {
+  margin-left: 0;
 }
 
 .selection-answer-popup .sap-error {
@@ -26157,11 +26161,34 @@ body.has-session-dock .chat-container {
   display: flex;
 }
 
-.session-tab-hover-title {
+.session-tab-hover-main {
   flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.session-tab-hover-title {
   min-width: 0;
   line-height: 1.5;
   word-break: break-word;
+}
+
+/* 最近提问：最多两行，超出省略，避免浮层被长问题撑高 */
+.session-tab-hover-question {
+  font-size: 11px;
+  line-height: 1.4;
+  color: var(--text-tertiary);
+  word-break: break-word;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+}
+
+.session-tab-hover-question[hidden] {
+  display: none;
 }
 
 .session-tab-hover-badge {
@@ -26829,6 +26856,47 @@ mark.session-find-match.is-current {
 .session-sidebar-list .session-dropdown-item.draggable .session-dropdown-item-actions,
 .session-sidebar-list .session-dropdown-item.draggable .session-dropdown-item-actions > span {
   cursor: pointer;
+}
+
+/* 会话列表（左栏 / 切会话全屏列表 / 收纳箱四个 Tab）：标题 + 最近提问副标题（两行）。
+   副标题文本来自摘要字段，不读历史，列表加载量仍是 O(会话条数) */
+.session-sidebar-list .session-dropdown-item-main,
+.session-dropdown-list .session-dropdown-item-main,
+.session-archive-item .session-dropdown-item-main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 1px;
+}
+
+.session-sidebar-list .session-dropdown-item-main .session-dropdown-item-title,
+.session-dropdown-list .session-dropdown-item-main .session-dropdown-item-title,
+.session-archive-item .session-dropdown-item-main .session-dropdown-item-title {
+  flex: 0 0 auto;
+  width: 100%;
+  line-height: 1.4;
+}
+
+.session-sidebar-list .session-dropdown-item-subtitle,
+.session-dropdown-list .session-dropdown-item-subtitle,
+.session-archive-item .session-dropdown-item-subtitle {
+  width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 11px;
+  font-weight: 400;
+  line-height: 1.35;
+  color: var(--text-tertiary);
+}
+
+/* 当前会话的副标题跟随品牌色，但压低对比度，保持「标题为主、副标题为辅」 */
+.session-sidebar-list .session-dropdown-item.active .session-dropdown-item-subtitle,
+.session-dropdown-list .session-dropdown-item.active .session-dropdown-item-subtitle {
+  color: var(--brand-500);
+  opacity: 0.72;
 }
 
 /* 面板头部的 26px 图标按钮：新建 + 收起（收起与标签栏左端的展开图标互斥显示） */
@@ -28291,6 +28359,17 @@ mark.session-find-match.is-current {
   white-space: nowrap;
   font-size: 11px;
   color: var(--text-tertiary);
+}
+
+/* 最近提问：弱于标题、强于目录行，单行省略避免撑高浮层 */
+.session-switcher-question {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 11px;
+  line-height: 1.35;
+  color: var(--text-secondary);
+  opacity: 0.82;
 }
 
 .session-switcher-tag {

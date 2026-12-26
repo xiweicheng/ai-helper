@@ -3409,6 +3409,66 @@ function createPopupInstance() {
   }
 
   /**
+   * 换一批推荐追问（与主会话刷新按钮同一交互）：带上已展示的追问重新生成并替换当前块。
+   * 失败/被新一轮取代时保留旧追问，不打扰主流程。
+   * @param {Object} turnData
+   * @param {HTMLButtonElement} refreshBtn
+   */
+  async function refreshPopupFollowups(turnData, refreshBtn) {
+    if (!turnData || !refreshBtn) return;
+    if (refreshBtn.disabled || refreshBtn.classList.contains('loading')) return;
+    if (isStreaming) return;
+    if (state.chatConfig?.enableFollowupSuggestions === false) return;
+    if (!popupEl || !turnData.el?.isConnected) return;
+    if (popupTurns[popupTurns.length - 1] !== turnData) return;
+    const question = (turnData.question || '').trim();
+    const answer = (turnData.answer || '').trim();
+    if (!question || !answer) return;
+
+    // 已展示过的追问作为排除项，让模型换一批不同角度
+    const exclude = Array.from(turnData.el.querySelectorAll('.sap-followups .followup-text'))
+      .map(node => node.textContent || '')
+      .filter(Boolean);
+
+    const token = ++followupSeq;
+    const controller = new AbortController();
+    followupController = controller;
+    const timeoutId = setTimeout(() => {
+      try { controller.abort(); } catch { /* 已结束 */ }
+    }, 30000);
+    refreshBtn.classList.add('loading');
+    refreshBtn.disabled = true;
+    try {
+      const items = await generateFollowups({
+        question,
+        answer,
+        exclude,
+        // 兜底模型取来源会话快照，避免切走会话后追问用了别的会话的模型
+        model: turnData.modelName || sourceModel || '',
+        providerProfileId: turnData.providerProfileId || '',
+        signal: controller.signal,
+      });
+      clearTimeout(timeoutId);
+      if (token !== followupSeq) return;
+      followupController = null;
+      if (!Array.isArray(items) || items.length === 0) return;
+      // 结果回来时窗口可能已关闭 / 已有更新的一轮：直接丢弃
+      if (!popupEl || !turnData.el?.isConnected) return;
+      if (popupTurns[popupTurns.length - 1] !== turnData) return;
+      mountPopupFollowups(turnData, items.slice(0, 3));
+    } catch (err) {
+      clearTimeout(timeoutId);
+      logger.debug('[SelectionPopup] refresh followups failed:', err?.message || err);
+    } finally {
+      // 成功替换后旧按钮已脱离文档，无需恢复
+      if (refreshBtn.isConnected) {
+        refreshBtn.classList.remove('loading');
+        refreshBtn.disabled = false;
+      }
+    }
+  }
+
+  /**
    * 把推荐追问挂到该轮回答下方
    * @param {Object} turnData
    * @param {string[]} items
@@ -3425,6 +3485,19 @@ function createPopupInstance() {
     const title = document.createElement('span');
     title.textContent = t('followupSuggestions.title');
     header.appendChild(title);
+    // 换一批：与主会话一致，右上角刷新图标重新生成三条推荐追问
+    const refreshBtn = document.createElement('button');
+    refreshBtn.type = 'button';
+    refreshBtn.className = 'followup-refresh-btn';
+    refreshBtn.title = t('followupSuggestions.refreshTitle');
+    refreshBtn.setAttribute('aria-label', t('followupSuggestions.refreshTitle'));
+    refreshBtn.innerHTML = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" width="13" height="13" aria-hidden="true"><path d="M13.5 8a5.5 5.5 0 1 1-1.6-3.9"/><path d="M13.5 2.5v3h-3"/></svg>';
+    refreshBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      refreshPopupFollowups(turnData, refreshBtn);
+    });
+    header.appendChild(refreshBtn);
+
     // 关闭推荐追问：与主会话共用同一套确认文案与配置开关
     const closeBtn = document.createElement('button');
     closeBtn.type = 'button';
