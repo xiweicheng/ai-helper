@@ -1,6 +1,6 @@
 // side_panel/external-tasks-panel.js - 外部任务（第三方任务）面板
 //
-// 产品模型：第三方通过代理端 Open API 提交任务 → 代理端只投递不执行 →
+// 产品模型：第三方系统或命令行通过代理端 Open API 提交任务 → 代理端只投递不执行 →
 // 插件端收件箱展示，用户手动触发（新建会话 / 当前空闲会话）→ 后台执行并写回结果。
 // 本面板只做三件事：看任务、触发执行/拒绝、管理开放 API 密钥。
 
@@ -18,7 +18,7 @@ registerTranslations('zh', {
   extTaskPanel: {
     toggleTitle: '外部任务',
     title: '外部任务',
-    subtitle: '第三方通过 Open API 提交 · 需你手动执行',
+    subtitle: '第三方系统或命令行提交 · 需你手动执行',
     keys: '密钥',
     refresh: '立即同步',
     synced: '已同步（{count} 条任务）',
@@ -128,7 +128,7 @@ registerTranslations('en', {
   extTaskPanel: {
     toggleTitle: 'External tasks',
     title: 'External tasks',
-    subtitle: 'Submitted by third parties via Open API · run manually',
+    subtitle: 'Submitted by external systems or CLI · run manually',
     keys: 'Keys',
     refresh: 'Sync now',
     synced: 'Synced ({count} tasks)',
