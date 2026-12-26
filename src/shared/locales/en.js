@@ -206,7 +206,7 @@ export default {
     scheduledNotification: 'Show a desktop notification when a scheduled task completes or fails',
     scheduledNotificationHint: 'Scheduled tasks run in the background with no sound or other alerts, so notifications always appear when enabled; on by default, can be turned off',
     externalTaskNotification: 'Show a desktop notification when an external task arrives, completes or fails',
-    externalTaskNotificationHint: 'External tasks are submitted by third parties and run on demand; this switch controls both "new task" and "run finished" notifications; on by default, can be turned off',
+    externalTaskNotificationHint: 'External tasks are submitted by third-party systems or CLI and run on demand; this switch controls both "new task" and "run finished" notifications; on by default, can be turned off',
     // Interaction reminders
     interactionNotification: 'Remind me when AI needs confirmation or clarification',
     interactionNotificationHint: 'Shows a desktop reminder while the reasoning loop waits for your action; stays quiet when the side panel is in view; click the notification to open the side panel',

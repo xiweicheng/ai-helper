@@ -142,7 +142,7 @@ The endpoint defaults to the local `host:port` from the agent config; override i
 - Human-readable summary by default; `--json` prints the raw API payload for `jq`;
 - `task wait` / `submit --wait`: `0` succeeded, `1` failed/canceled/expired, `2` timeout; other commands return `1` on error.
 
-**Limits**: scripts cannot choose the model, provider, tools or work directory; tasks are never executed automatically — you trigger them from the extension inbox; results are available via `GET /open/v1/tasks/{id}` or the `callback_url` given at submission.
+**Limits**: third-party systems / CLI / scripts cannot choose the model, provider, tools or work directory; tasks are never executed automatically — you trigger them from the extension inbox; results are available via `GET /open/v1/tasks/{id}` or the `callback_url` given at submission.
 
 ## Security
 
