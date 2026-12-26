@@ -8,7 +8,7 @@ import { showToast, adjustInputHeight, getSystemPrompt, getApiParams, ensureChat
 import { getCurrentAgentPrompt, getCurrentAgentToolIds } from './agent-manager.js';
 import { getAgent } from './agent-store.js';
 import { normalizeTurnOverrides, snapshotTurnOverrides, consumeTurnOverrides, clearTurnOverrideAgent, clearTurnOverrideModel, appendTurnOverrideTags } from './turn-override.js';
-import { getState as getModelProfilesState } from '../shared/model-profiles.js';
+import { getState as getModelProfilesState, resolveAgentProviderFromState } from '../shared/model-profiles.js';
 import { addToInputHistory } from './input-history.js';
 import { formatMessageContent, addCodeCopyButtons, renderMessageMermaid, renderMermaidCharts, addTableToolbarEvents, applyFilePathLinks, createFileLinkContext, bindFileLinkDelegate, stripArtifactMarkers } from './markdown-render.js';
 import { loadSessions, saveCurrentSession, createSession, archiveCurrentSession, appendMessageToSession, importSessions, markSessionCompleted, persistSessionState, hydrateSessionWorkdir } from './session-manager.js';
@@ -469,6 +469,7 @@ async function _loadChatHistoryImpl() {
       // enabledTools 由智能体独立 key 管理，不再从会话恢复（此处可能导致竞态条件覆盖正确值）
       state.temperature = activeSession.temperature !== undefined ? activeSession.temperature : state.temperature;
       state.topP = activeSession.topP !== undefined ? activeSession.topP : state.topP;
+      if (activeSession.reasoningEffort !== undefined) state.reasoningEffort = activeSession.reasoningEffort;
       // 恢复会话绑定的智能体 ID
       state.activeAgentId = activeSession.agentId || null;
 
@@ -482,12 +483,19 @@ async function _loadChatHistoryImpl() {
           if (agent) {
             // 恢复助手级 MCP 服务排除列表（服务级 deny-list：不在列表中 = 开放）
             state.activeAgentMcpExcludedServerIds = agent.mcpExcludedServerIds ?? null;
+            // 助手绑定跨厂商模型时，联动切换到对应厂商
+            const { activateAgentProvider } = await import('./agent-store.js');
+            await activateAgentProvider(agent);
             if (agent.model) {
               state.currentModel = agent.model;
             }
             if (agent.temperature !== null && agent.temperature !== undefined) {
               state.temperature = agent.temperature;
               state.topP = agent.topP !== null && agent.topP !== undefined ? agent.topP : 1.0;
+            }
+            // 助手级推理强度（null = 未配置，沿用会话/全局值）
+            if (agent.reasoningEffort) {
+              state.reasoningEffort = agent.reasoningEffort;
             }
             // 触发 UI 更新
             document.dispatchEvent(new CustomEvent('agent-model-changed'));
@@ -499,10 +507,11 @@ async function _loadChatHistoryImpl() {
         // 默认 Agent：从 chrome.storage.local 读取全局模型/温度（所有默认 Agent 会话共享）
         state.activeAgentMcpExcludedServerIds = null;
         try {
-          const global = await chrome.storage.local.get(['modelName', 'temperature', 'topP']);
+          const global = await chrome.storage.local.get(['modelName', 'temperature', 'topP', 'reasoningEffort']);
           if (global.modelName) state.currentModel = global.modelName;
           if (global.temperature !== undefined) state.temperature = global.temperature;
           if (global.topP !== undefined) state.topP = global.topP;
+          if (global.reasoningEffort !== undefined) state.reasoningEffort = global.reasoningEffort;
         } catch { /* 读取失败，使用会话存储值 */ }
         // 触发 UI 更新，确保弹窗 slider/输入框与图标一致
         document.dispatchEvent(new CustomEvent('agent-model-changed'));
@@ -1311,6 +1320,15 @@ export async function sendMessage(opts = {}) {
           tempModel = null;
           tempProviderName = '';
         }
+      } else if (tempAgent && tempAgent.model) {
+        // 临时助手：显式绑定厂商优先；旧助手（无厂商绑定）默认沿用当前激活厂商，
+        // 仅当激活厂商不包含该模型且能唯一匹配到其它已配置厂商时补齐厂商覆盖
+        const resolved = resolveAgentProviderFromState(profilesState, tempAgent, tempAgent.model);
+        if (resolved.profile && resolved.profileId && (tempAgent.providerProfileId || !resolved.fallbackToActive)) {
+          tempProviderProfileId = resolved.profileId;
+          tempProviderName = resolved.profile.name || '';
+          tempProviderApiKey = resolved.profile.apiKey || '';
+        }
       }
     } catch { /* 读取厂商配置失败：保留模型名，按当前厂商配置尝试 */ }
   }
@@ -1326,7 +1344,7 @@ export async function sendMessage(opts = {}) {
   const cfgApiKey = tempProviderProfileId
     ? tempProviderApiKey
     : decodeSecret(cfgSnapshot.apiKey);
-  const cfgModelName = tempProviderProfileId ? tempModel.name : cfgSnapshot.modelName;
+  const cfgModelName = tempProviderProfileId ? modelForSend : cfgSnapshot.modelName;
   if (!isModelConfigured({ apiKey: cfgApiKey, modelName: cfgModelName })) {
     const { openOnboardingWizard } = await import('./onboarding-wizard.js');
     openOnboardingWizard();
@@ -1533,10 +1551,10 @@ export async function sendMessage(opts = {}) {
   const fromTempAgentModel = !fromTempModel && !!(tempAgent && tempAgent.model);
   const usedProviderMeta = fromTempModel
     ? (tempProviderName || '')
-    : (fromTempAgentModel ? activeProviderName : '');
+    : (fromTempAgentModel ? (tempProviderName || activeProviderName) : '');
   const usedProviderIdMeta = fromTempModel
     ? (tempProviderProfileId || '')
-    : (fromTempAgentModel ? activeProviderProfileId : '');
+    : (fromTempAgentModel ? (tempProviderProfileId || activeProviderProfileId) : '');
   const usedTurnMeta = (usedAgentMeta || usedModelMeta) ? {
     usedAgent: usedAgentMeta,
     usedModel: usedModelMeta,
@@ -1730,12 +1748,28 @@ export async function sendMessage(opts = {}) {
     const tempAgentTopP = tempAgent && tempAgent.topP !== null && tempAgent.topP !== undefined
       ? tempAgent.topP
       : undefined;
-    const apiParams = await getApiParams(isActive ? null : { temperature: sess.temperature, topP: sess.topP });
+    const apiParams = await getApiParams(isActive ? null : { temperature: sess.temperature, topP: sess.topP, reasoningEffort: sess.reasoningEffort });
     if (tempAgentTemp !== undefined) apiParams.temperature = parseFloat(tempAgentTemp.toFixed(2));
     if (tempAgentTopP !== undefined) apiParams.top_p = parseFloat(tempAgentTopP.toFixed(2));
-    // 临时模型跨厂商：请求级指定厂商配置（后台按 profileId 取该厂商 apiBase/apiKey，不改当前激活配置）
-    if (tempProviderProfileId && tempModel && tempModel.name) {
+    // 助手级推理强度优先于会话/全局取值（仅临时助手与跨会话目标会话助手需要显式带入）
+    const agentForSendEffort = (tempAgent || !isActive) && currentAgent && currentAgent.reasoningEffort
+      ? currentAgent.reasoningEffort
+      : '';
+    if (agentForSendEffort) apiParams.reasoningEffort = agentForSendEffort;
+    // 跨厂商：临时模型按选择器解析的厂商，临时助手/目标会话助手按助手绑定厂商下发
+    // （后台按 profileId 取该厂商 apiBase/apiKey，不改当前激活配置）
+    if (tempProviderProfileId && modelForSend) {
       apiParams.providerProfileId = tempProviderProfileId;
+    } else if (!isActive && !tempAgent && currentAgent && currentAgent.model && currentAgent.model === modelForSend) {
+      // 跨会话派发到历史会话助手：显式绑定优先；旧助手未绑定厂商时按模型归属补齐，
+      // 匹配不到则不覆盖厂商，沿用当前激活厂商 + 助手原模型兜底
+      try {
+        const profilesState = await getModelProfilesState();
+        const resolved = resolveAgentProviderFromState(profilesState, currentAgent, modelForSend);
+        if (resolved.profileId && (currentAgent.providerProfileId || !resolved.fallbackToActive)) {
+          apiParams.providerProfileId = resolved.profileId;
+        }
+      } catch { /* 回落当前激活厂商 */ }
     }
     if (isActive) apiParams._loadingId = loadingId;  // 用于 STREAM_START 时准确定位当前会话的 loading 消息
 

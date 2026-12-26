@@ -179,6 +179,165 @@ export function isModelInProfile(modelName, profile) {
 }
 
 /**
+ * 解析助手模型应使用的厂商配置（兼容多厂商之前创建的旧助手）。
+ * 旧助手只有 model、没有 providerProfileId：
+ *   1. 助手显式绑定的厂商存在时，始终优先使用绑定厂商；
+ *   2. 未绑定（或绑定厂商已删除）时，默认沿用当前激活厂商（主会话当前厂商）；
+ *   3. 若当前激活厂商不包含该模型，而恰好只有一个已配置厂商包含它，则用该厂商补齐；
+ *   4. 仍无法确定时回落当前激活厂商，模型仍保留助手原来的模型名（由调用方按兜底下发）。
+ * @param {{profiles: Array, activeProfileId: string}} state modelProfiles 状态
+ * @param {Object|null} agent 助手定义
+ * @param {string} [model] 本次实际要用的模型名，缺省取 agent.model
+ * @returns {{profileId: string, profile: Object|null, fallbackToActive: boolean}}
+ */
+export function resolveAgentProviderFromState(state, agent, model) {
+  const profiles = Array.isArray(state?.profiles) ? state.profiles : [];
+  const active = profiles.find(p => p.id === state.activeProfileId) || null;
+  const explicitId = agent && agent.providerProfileId;
+  if (explicitId) {
+    const bound = profiles.find(p => p.id === explicitId);
+    if (bound) return { profileId: bound.id || '', profile: bound, fallbackToActive: false };
+  }
+  const targetModel = model || (agent && agent.model) || '';
+  if (targetModel) {
+    if (active && isModelInProfile(targetModel, active)) {
+      return { profileId: active.id || '', profile: active, fallbackToActive: true };
+    }
+    const matches = profiles.filter(p => isModelInProfile(targetModel, p));
+    if (matches.length === 1) {
+      return { profileId: matches[0].id || '', profile: matches[0], fallbackToActive: false };
+    }
+  }
+  return { profileId: active ? (active.id || '') : '', profile: active, fallbackToActive: true };
+}
+
+/**
+ * resolveAgentProviderFromState 的异步便捷版本（内部读取 modelProfiles 状态）。
+ * 读取异常时回落当前激活配置（profile 为 null），不阻断请求。
+ * @param {Object|null} agent
+ * @param {string} [model]
+ * @returns {Promise<{profileId: string, profile: Object|null, fallbackToActive: boolean}>}
+ */
+export async function resolveAgentProvider(agent, model) {
+  try {
+    return resolveAgentProviderFromState(await getState(), agent, model);
+  } catch {
+    return { profileId: '', profile: null, fallbackToActive: true };
+  }
+}
+
+// ---- 采样参数能力（推理模型的温度互斥与推理强度） ----
+
+// 只接受默认采样参数的模型：OpenAI o 系与 GPT-5 推理模型对 temperature/top_p
+// 传非默认值会直接 400（gpt-5-chat-latest 这类非推理变体不在此列）。
+const FIXED_SAMPLING_MODEL_PATTERNS = [
+  /(^|[/:])o[134](-|$)/i,
+  /(^|[/:])gpt-5(?!-chat)(-|$)/i,
+];
+
+// 支持 reasoning_effort 档位的推理模型。o1-mini / o1-preview 不接受该参数，
+// 故 o1 系整体不列入（少一个开关，好过给用户一个必然 400 的开关）。
+const REASONING_EFFORT_MODEL_PATTERNS = [
+  /(^|[/:])o[34](-|$)/i,
+  /(^|[/:])gpt-5(?!-chat)(-|$)/i,
+];
+
+/** 推理强度档位（固定值，不接受任意字符串，避免下发上游不认的枚举） */
+export const REASONING_EFFORT_LEVELS = ['low', 'medium', 'high'];
+
+/**
+ * 模型是否强制使用默认采样参数（temperature/top_p 不可调）
+ * @param {string} modelName
+ * @returns {boolean}
+ */
+export function isFixedSamplingModel(modelName) {
+  const name = String(modelName || '').trim();
+  if (!name) return false;
+  return FIXED_SAMPLING_MODEL_PATTERNS.some((re) => re.test(name));
+}
+
+/**
+ * 模型是否支持 reasoning_effort 档位（UI 是否展示推理强度选择器）
+ * @param {string} modelName
+ * @returns {boolean}
+ */
+export function supportsReasoningEffort(modelName) {
+  const name = String(modelName || '').trim();
+  if (!name) return false;
+  return REASONING_EFFORT_MODEL_PATTERNS.some((re) => re.test(name));
+}
+
+/**
+ * 档位归一化：只接受 low/medium/high，其余（含历史脏值）一律视为未设置
+ * @param {string} value
+ * @returns {string|null}
+ */
+export function normalizeReasoningEffort(value) {
+  const v = String(value || '').trim().toLowerCase();
+  return REASONING_EFFORT_LEVELS.includes(v) ? v : null;
+}
+
+// 本扩展生命周期内被上游拒绝过 reasoning_effort 的模型：记住后不再注入，
+// 避免「模型名命中能力表但上游不认该参数」时每次调用都多一次 400 往返
+const rejectedReasoningModels = new Set();
+
+/**
+ * 记录某模型的上游拒绝了 reasoning_effort
+ * @param {string} modelName
+ */
+export function markReasoningRejected(modelName) {
+  const name = String(modelName || '').trim();
+  if (name) rejectedReasoningModels.add(name);
+}
+
+/**
+ * 请求体收口：按模型能力收敛所有「与模型强相关」的采样字段（原地修改并返回）。
+ * 主循环与辅助调用（chat-client 收口）所有 /chat/completions 请求体发出前都过一遍：
+ *   1. 强制默认温度的模型：剔除 temperature/top_p；
+ *   2. 同上模型不接受 max_tokens，同语义字段迁移为 max_completion_tokens；
+ *   3. 支持档位的模型：注入 reasoning_effort（调用方不传则不下发，跟随模型默认）。
+ * @param {Object} body 请求体（需含 model）
+ * @param {{reasoningEffort?: string}} [opts]
+ * @returns {Object} 同一个 body
+ */
+export function finalizeModelBody(body, { reasoningEffort } = {}) {
+  if (!body) return body;
+  if (isFixedSamplingModel(body.model)) {
+    delete body.temperature;
+    delete body.top_p;
+    if (body.max_tokens !== undefined) {
+      body.max_completion_tokens = body.max_tokens;
+      delete body.max_tokens;
+    }
+  }
+  if (supportsReasoningEffort(body.model)) {
+    const effort = normalizeReasoningEffort(reasoningEffort);
+    const name = String(body.model || '').trim();
+    // 上游已明确拒绝过该参数的模型不再注入（本生命周期内），避免重复 400 往返
+    if (effort && !rejectedReasoningModels.has(name)) body.reasoning_effort = effort;
+  }
+  return body;
+}
+
+// 上游「参数级」拒绝的措辞（OpenAI: Unsupported parameter / 部分网关: unknown field / invalid param）
+const PARAM_REJECTION_HINTS = ['unsupported', 'not support', 'unknown', 'unrecognized', 'unexpected', 'invalid'];
+
+/**
+ * 判断 400 是否属于「上游不认识 reasoning_effort」的参数级拒绝，用于剥离该字段后重试一次。
+ * 只认 400 + 正文明确提到 reasoning 的错误：模型名错误、余额不足、内容审核等
+ * 同类 400 不在此列，避免把它们重试成双倍延迟。
+ * @param {number} status
+ * @param {string} errorText
+ * @returns {boolean}
+ */
+export function isReasoningParamRejection(status, errorText) {
+  if (status !== 400) return false;
+  const text = String(errorText || '').toLowerCase();
+  if (!text.includes('reasoning')) return false;
+  return PARAM_REJECTION_HINTS.some((hint) => text.includes(hint));
+}
+
+/**
  * 迁移旧数据并确保配置状态就绪（幂等，可在多个页面并发调用）
  * @param {{fallbackName?: string}} [opts]
  * @returns {Promise<{profiles: Array, activeProfileId: string, migrated: boolean}>}
@@ -265,6 +424,27 @@ export async function applyProfile(id) {
     apiBase: profile.apiBase || DEFAULT_API_BASE,
     apiKey: encodeSecret(profile.apiKey) || '',
     modelName: profile.modelName || DEFAULT_MODEL_NAME,
+    customModels: normalizeModels(profile.models),
+    [ACTIVE_PROFILE_KEY]: profile.id,
+  });
+  return profile;
+}
+
+/**
+ * 切换激活配置并指定选中模型（单次写入，避免中间态触发 storage 监听把助手模型覆盖成配置默认模型）。
+ * 用于「切换到绑定了跨厂商模型的助手」时联动切厂商 + 模型。
+ * @param {string} id 目标配置 id
+ * @param {string} [modelName] 为空时回退到配置默认模型
+ * @returns {Promise<object|null>}
+ */
+export async function applyProfileWithModel(id, modelName) {
+  const state = await getState();
+  const profile = state.profiles.find(p => p.id === id);
+  if (!profile) return null;
+  await chrome.storage.local.set({
+    apiBase: profile.apiBase || DEFAULT_API_BASE,
+    apiKey: encodeSecret(profile.apiKey) || '',
+    modelName: modelName || profile.modelName || DEFAULT_MODEL_NAME,
     customModels: normalizeModels(profile.models),
     [ACTIVE_PROFILE_KEY]: profile.id,
   });

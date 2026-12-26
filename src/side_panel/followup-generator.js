@@ -11,16 +11,20 @@ import logger from '../shared/logger.js';
 
 const MAX_QUESTION_CHARS = 1000;
 const MAX_ANSWER_CHARS = 6000;
+const MAX_ANSWER_HEAD_CHARS = 5000;
+const ANSWER_TRUNCATION_MARKER = '\n……（中间部分已省略）……\n';
+const MAX_ANSWER_TAIL_CHARS = MAX_ANSWER_CHARS - MAX_ANSWER_HEAD_CHARS - ANSWER_TRUNCATION_MARKER.length;
 const MAX_SUGGESTIONS = 3;
 const MAX_ITEM_CHARS = 120;
 
 const SYSTEM_PROMPT = [
-  '你是一个对话推荐追问生成器。根据用户上一轮的问题和 AI 的回答，推测用户接下来最可能继续追问的 2~3 个问题。',
+  '你是一个对话推荐追问生成器。根据用户上一轮的问题和 AI 的回答，推测用户接下来最可能继续追问的 2~3 个问题，尽量给满 3 个。',
   '要求：',
   '1. 使用与 AI 回答相同的语言。',
-  '2. 每个问题一句话，简短自然（中文不超过 30 个汉字，英文不超过 15 个单词），从用户视角提出，可以直接点击发送。',
-  '3. 问题要具体、紧扣回答内容，帮助用户深入理解、验证或落地；避免空泛的“还有别的问题吗”。',
-  '4. 严格只输出 JSON 字符串数组，例如 ["问题一","问题二","问题三"]；不要输出编号、解释、markdown 代码块或多余文字。',
+  '2. 优先检查 AI 回答中是否给出了下一步建议（例如“建议你…”“下一步可以…”“可以先做…”“推荐…”“如果你愿意我可以…”等）：若有，必须把该建议提炼成一条用户视角、可直接点击发送的追问，放在数组第一位；不要遗漏，也不要照搬整段原话。',
+  '3. 再补充其它角度的追问，帮助用户深入理解、验证或落地；问题要具体、紧扣回答内容；避免空泛的“还有别的问题吗”，避免与第一条语义重复或只是换个说法。',
+  '4. 每个问题一句话，简短自然（中文不超过 30 个汉字，英文不超过 15 个单词），从用户视角提出，可以直接点击发送。',
+  '5. 严格只输出 JSON 字符串数组，例如 ["问题一","问题二","问题三"]；不要输出编号、解释、markdown 代码块或多余文字。',
 ].join('\n');
 
 /**
@@ -30,7 +34,11 @@ const SYSTEM_PROMPT = [
  */
 export function buildFollowupPrompt({ question = '', answer = '', exclude = [] } = {}) {
   const q = String(question || '').trim().slice(0, MAX_QUESTION_CHARS);
-  const a = String(answer || '').trim().slice(0, MAX_ANSWER_CHARS);
+  // 长回答保留头部的同时必须保留尾部：结论与下一步建议通常在末尾，只截头会直接丢掉最该推荐的那条
+  const rawAnswer = String(answer || '').trim();
+  const a = rawAnswer.length <= MAX_ANSWER_CHARS
+    ? rawAnswer
+    : `${rawAnswer.slice(0, MAX_ANSWER_HEAD_CHARS)}${ANSWER_TRUNCATION_MARKER}${rawAnswer.slice(-MAX_ANSWER_TAIL_CHARS)}`;
   const avoid = (Array.isArray(exclude) ? exclude : [])
     .map(item => String(item || '').trim())
     .filter(Boolean)

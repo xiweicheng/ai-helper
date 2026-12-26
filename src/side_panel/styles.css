@@ -2141,6 +2141,45 @@ body {
   color: var(--text-primary);
   margin-bottom: 10px;
 }
+/* 推理强度三档：仅支持 reasoning_effort 的模型展示，与温度区块互斥 */
+.reasoning-section {
+  margin-bottom: 12px;
+}
+.reasoning-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.reasoning-label {
+  font-size: 11px;
+  color: var(--text-secondary);
+  min-width: 52px;
+}
+.reasoning-segments {
+  flex: 1;
+  display: flex;
+  gap: 4px;
+}
+.reasoning-seg {
+  flex: 1;
+  padding: 4px 0;
+  font-size: 11px;
+  font-family: inherit;
+  color: var(--text-secondary);
+  background: transparent;
+  border: 1px solid var(--border-default);
+  border-radius: 5px;
+  cursor: pointer;
+  transition: background 0.2s, color 0.2s, border-color 0.2s;
+}
+.reasoning-seg:hover {
+  background: var(--bg-subtle);
+}
+.reasoning-seg.selected {
+  color: var(--brand-500);
+  border-color: var(--brand-500);
+  background: var(--brand-soft-bg);
+}
 .temp-preset-list {
   display: flex;
   flex-direction: column;
@@ -8374,6 +8413,49 @@ body {
 #auditLogOverlay select {
   background-color: var(--bg-surface);
   color: var(--text-primary);
+}
+
+/* 助手编辑器：模型跨厂商下拉。
+   fixed 定位 + JS 计算坐标：避免 absolute 撑大弹窗内容区的滚动高度，导致出现多余滚动条 */
+.agent-model-menu {
+  position: fixed;
+  z-index: 6000;
+  max-height: 220px;
+  overflow-y: auto;
+  background: var(--bg-surface);
+  border: 1px solid var(--border-default);
+  border-radius: 6px;
+  box-shadow: 0 8px 30px var(--shadow-md);
+}
+.agent-model-option {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 7px 10px;
+  font-size: 13px;
+  cursor: pointer;
+}
+.agent-model-option:hover {
+  background: var(--bg-subtle);
+}
+.agent-model-option-name {
+  color: var(--text-primary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.agent-model-option-provider {
+  color: var(--text-tertiary);
+  font-size: 11px;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+.agent-model-empty {
+  padding: 10px;
+  font-size: 12px;
+  color: var(--text-tertiary);
+  text-align: center;
 }
 
 .modal-btn.primary {

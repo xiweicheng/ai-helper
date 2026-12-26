@@ -10,6 +10,7 @@ import logger from '../shared/logger.js';
 import { t, registerTranslations } from '../shared/i18n.js';
 import { truncateByTokens } from '../shared/token-counter.js';
 import { getEffectiveWorkdir } from '../shared/workdir-scope.js';
+import { resolveAgentProvider } from '../shared/model-profiles.js';
 
 // 注册 agentDispatcher 命名空间翻译
 registerTranslations('zh', {
@@ -46,11 +47,10 @@ async function loadAgent(agentId) {
 /**
  * 构建子 Agent 的系统提示词（含技能过滤）
  * @param {Object} agent 子代理定义
- * @param {string} task 任务描述
  * @param {string} workdir 主会话的有效工作目录（子代理继承主会话目录）
  * @param {string|null} sessionId 主会话 ID（项目技能按它解析目录）
  */
-async function buildSubAgentPrompt(agent, task, workdir = '', sessionId = null) {
+async function buildSubAgentPrompt(agent, workdir = '', sessionId = null) {
   let prompt = agent.systemPrompt || '';
   if (!prompt.trim()) {
     prompt = `You are an AI assistant. Please complete the following task.`;
@@ -75,9 +75,6 @@ async function buildSubAgentPrompt(agent, task, workdir = '', sessionId = null) 
   } catch { /* 获取失败不影响主流程 */ }
 
   return `${prompt}
-
-## Current Task
-${task}
 
 ## Notes
 - You are a sub-agent; only complete the task assigned to you
@@ -155,11 +152,27 @@ export async function executeDispatchSubAgent(args, toolCallId, sessionId) {
   } catch (e) {
     logger.warn('[AgentDispatcher] resolve workdir failed:', e?.message || e);
   }
-  const systemPrompt = await buildSubAgentPrompt(agent, task, parentWorkdir, sessionId);
-  const messages = [{ role: 'system', content: systemPrompt }];
+  const systemPrompt = await buildSubAgentPrompt(agent, parentWorkdir, sessionId);
+  // 部分厂商（如 GLM）要求 messages 至少包含一条 user 消息，仅 system 会直接报 400
+  // （1214 messages 参数非法）：任务放 user，角色与约束放 system
+  const messages = [
+    { role: 'system', content: systemPrompt },
+    { role: 'user', content: task },
+  ];
 
   // 4. 获取配置
   const config = await getStoredConfig();
+  // 解析助手厂商：显式绑定厂商优先；旧助手（只有模型名、没有厂商）默认沿用当前激活厂商，
+  // 激活厂商不包含该模型时再按「唯一包含该模型的已配置厂商」补齐，找不到则保持激活厂商 + 旧模型兜底
+  let boundProfile = null;
+  let providerProfileId = '';
+  if (agent.providerProfileId || agent.model) {
+    const resolved = await resolveAgentProvider(agent, agent.model || '');
+    boundProfile = resolved.profile || null;
+    if (resolved.profileId && (!resolved.fallbackToActive || agent.providerProfileId)) {
+      providerProfileId = resolved.profileId;
+    }
+  }
 
   // 5. 派生 sessionId：确保子 Agent 的所有信令与主 Agent 隔离
   const subSessionId = sessionId ? `${sessionId}_sub_${subAgentId}` : `sub_${subAgentId}`;
@@ -175,9 +188,14 @@ export async function executeDispatchSubAgent(args, toolCallId, sessionId) {
     top_p: agent.topP !== null && agent.topP !== undefined
       ? agent.topP
       : (config.topP !== undefined ? config.topP : 1.0),
+    // 推理强度：助手级优先，未配置则跟随全局（档位只在支持该参数的模型上真正下发）
+    reasoningEffort: agent.reasoningEffort || config.reasoningEffort,
+    // 助手绑定的跨厂商模型：指定厂商后由 applyProviderOverride 用对应端点/密钥下发；
+    // 旧助手未绑定厂商时为空，沿用当前激活配置
+    providerProfileId,
   };
 
-  const model = agent.model || config.modelName || 'deepseek-v4-pro';
+  const model = agent.model || boundProfile?.modelName || config.modelName || 'deepseek-v4-pro';
 
   try {
     let result;

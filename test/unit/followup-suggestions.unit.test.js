@@ -110,15 +110,21 @@ describe('followup-generator 解析与提示词', () => {
     expect(generator.parseFollowups('没有可解析的内容')).toEqual([]);
   });
 
-  test('提示词会截断过长的问题与回答', () => {
+  test('提示词会截断过长的问题与回答，且保留回答末尾的下一步建议', () => {
     const longQ = '问'.repeat(1500);
-    const longA = '答'.repeat(7000);
+    const longA = `${'答'.repeat(7000)}【建议下一步：先运行 npm run build 验证】`;
     const { system, user } = generator.buildFollowupPrompt({ question: longQ, answer: longA });
     expect(system).toContain('JSON');
+    expect(system).toContain('第一位');
     expect(user).toContain('问'.repeat(1000));
     expect(user).not.toContain('问'.repeat(1001));
-    expect(user).toContain('答'.repeat(6000));
-    expect(user).not.toContain('答'.repeat(6001));
+    expect(user).toContain('答'.repeat(5000));
+    expect(user).not.toContain('答'.repeat(5001));
+    // 末尾建议必须进入提示词，不能因截断丢失
+    expect(user).toContain('【建议下一步：先运行 npm run build 验证】');
+    // 总长度仍受 MAX_ANSWER_CHARS + 省略标记约束
+    const answerBlock = user.split('[AI 回答]\n')[1];
+    expect(answerBlock.length).toBeLessThanOrEqual(6000);
   });
 });
 

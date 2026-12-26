@@ -10,6 +10,8 @@
 // 主对话流（react-loop）不走本模块：它需要把 chunk 实时推送到 side panel；
 // 本模块只服务"拿完整结果即用"的后台辅助调用。
 
+import { finalizeModelBody } from './model-profiles.js';
+
 /**
  * 从配置对象解析流式开关（getStoredConfig 的 streamConfig.streamEnabled 优先，
  * 兼容直接携带 streamEnabled 的裸配置；未设置视为开启，与全局默认一致）
@@ -226,7 +228,8 @@ export async function callChatCompletion(apiUrl, { headers, body, useStream, sig
   const response = await doFetch(apiUrl, {
     method: 'POST',
     headers,
-    body: JSON.stringify(applyStreamToBody(body, stream)),
+    // 请求体收口：推理模型的温度互斥、max_tokens 迁移统一在此处理（辅助调用不注入推理强度）
+    body: JSON.stringify(finalizeModelBody(applyStreamToBody(body, stream))),
     signal,
   });
 

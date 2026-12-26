@@ -572,6 +572,7 @@ async function loadSessionStateForDispatch(sid) {
       agentId: found.agentId,
       temperature: found.temperature,
       topP: found.topP,
+      reasoningEffort: found.reasoningEffort,
       contextCompaction: found.contextCompaction,
       // 目录绑定必须随快照带上：否则非激活会话的排队任务写回时
       // 会拿到面板当前会话的目录（或把目标会话的绑定抹掉）

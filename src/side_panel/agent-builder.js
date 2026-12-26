@@ -405,8 +405,10 @@ function toAgentUpdate(agent) {
     skillIds: agent.skillIds ?? null,
     allowSubDispatch: agent.allowSubDispatch === true,
     model: agent.model ?? null,
+    providerProfileId: agent.providerProfileId ?? null,
     temperature: agent.temperature ?? null,
     topP: agent.topP ?? null,
+    reasoningEffort: agent.reasoningEffort ?? null,
     mcpExcludedServerIds: Array.isArray(agent.mcpExcludedServerIds) ? agent.mcpExcludedServerIds : null,
   };
 }

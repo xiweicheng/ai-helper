@@ -111,6 +111,9 @@ export let chatConfig = {
 export let temperature = 0.2;
 export let topP = 1.0;
 export let selectedTempIndex = 0;
+// 推理强度档位（low/medium/high）：仅支持 reasoning_effort 的模型会真正下发；
+// 默认 medium 与各厂商隐式默认一致，显式下发不改变行为
+export let reasoningEffort = 'medium';
 
 // 工具弹窗搜索和分类状态
 export let currentCategory = 'all';
@@ -316,6 +319,8 @@ export default {
   set topP(v) { topP = v; },
   get selectedTempIndex() { return selectedTempIndex; },
   set selectedTempIndex(v) { selectedTempIndex = v; },
+  get reasoningEffort() { return reasoningEffort; },
+  set reasoningEffort(v) { reasoningEffort = v; },
   get currentCategory() { return currentCategory; },
   set currentCategory(v) { currentCategory = v; },
   get currentSearch() { return currentSearch; },

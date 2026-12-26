@@ -54,7 +54,7 @@ import { initOnboardingWizard, maybeShowOnboardingWizard } from './onboarding-wi
 import { resolveHistoryNav } from './input-history-nav.js';
 import { resolveActiveTrigger } from './input-trigger.js';
 import { collectCompletionCandidates, initInputCompletion } from './input-completion.js';
-import { ensureProfilesMigrated, updateActiveProfileModelName, compareByName } from '../shared/model-profiles.js';
+import { ensureProfilesMigrated, updateActiveProfileModelName, compareByName, isFixedSamplingModel, supportsReasoningEffort } from '../shared/model-profiles.js';
 import { decodeSecret } from '../shared/secret.js';
 import { debounce, isExtensionPageUrl } from '../shared/utils.js';
 import { initQueuePanel, refreshQueueUI, editQueueTail } from './queue-panel.js';
@@ -635,6 +635,21 @@ async function saveTempToAgentOrGlobal(temperature, topP, selectedTempIndex) {
   }
 }
 
+/**
+ * 保存推理强度到当前 Agent（自定义助手）或全局（默认助手）
+ * 与温度同一套归属规则：自定义助手只写自身配置，不污染全局默认值
+ */
+async function saveReasoningEffortToAgentOrGlobal(reasoningEffort) {
+  if (state.activeAgentId && state.activeAgentId !== 'default') {
+    try {
+      const { updateAgent } = await import('./agent-store.js');
+      await updateAgent(state.activeAgentId, { reasoningEffort });
+    } catch { /* ignore */ }
+  } else {
+    chrome.storage.local.set({ reasoningEffort });
+  }
+}
+
 /** 输入区右下角：刷新当前模型名展示（点击可打开模型设置浮层）；存在临时模型时展示临时标记 */
 function updateCurrentModelTag() {
   const el = document.getElementById('currentModelTag');
@@ -981,6 +996,41 @@ function updateModelSelection(selectedValue) {
 
   // 输入区右下角模型名指示同步
   updateCurrentModelTag();
+
+  // 模型能力变化后重排「温度 / 推理强度」两块控件（不支持的整块隐藏）
+  updateModelParamPanels();
+}
+
+// 温度值展示：推理模型只接受默认温度，图标数值改为占位符，避免「调了却不生效」的误导
+function updateTempIconValue() {
+  const el = document.getElementById('tempIconValue');
+  if (!el) return;
+  const fixed = isFixedSamplingModel(state.currentModel);
+  el.textContent = fixed ? '—' : state.temperature.toFixed(2);
+  el.title = fixed ? t('model.tempFixedTip') : '';
+}
+
+// 推理强度三档：按 state 高亮当前档位
+function renderReasoningSegments() {
+  const container = document.getElementById('reasoningSegments');
+  if (!container) return;
+  const current = state.reasoningEffort;
+  container.querySelectorAll('.reasoning-seg').forEach((btn) => {
+    const active = btn.dataset.level === current;
+    btn.classList.toggle('selected', active);
+    btn.setAttribute('aria-pressed', active ? 'true' : 'false');
+  });
+}
+
+// 按当前模型能力显示/隐藏参数控件：不支持推理强度的不给开关，强制默认温度的不给温度
+function updateModelParamPanels() {
+  const model = state.currentModel || '';
+  const reasoningSection = document.getElementById('reasoningSection');
+  const temperatureSection = document.getElementById('temperatureSection');
+  if (reasoningSection) reasoningSection.style.display = supportsReasoningEffort(model) ? '' : 'none';
+  if (temperatureSection) temperatureSection.style.display = isFixedSamplingModel(model) ? 'none' : '';
+  updateTempIconValue();
+  renderReasoningSegments();
 }
 
 function loadCustomModelsToDropdown(customModels, callback) {
@@ -2760,6 +2810,20 @@ document.addEventListener('DOMContentLoaded', async () => {
   const tempSlider = document.getElementById('tempSlider');
   const tempNumberInput = document.getElementById('tempNumberInput');
 
+  // 推理强度三档（仅支持 reasoning_effort 的模型展示）
+  const reasoningSegments = document.getElementById('reasoningSegments');
+  if (reasoningSegments) {
+    reasoningSegments.addEventListener('click', (e) => {
+      const btn = e.target.closest('.reasoning-seg');
+      if (!btn) return;
+      e.stopPropagation();   // 保持浮层打开，与温度滑杆一致
+      state.reasoningEffort = btn.dataset.level;
+      renderReasoningSegments();
+      // 与温度同归属：默认助手写全局，自定义助手写自身配置；当前会话由 saveCurrentSession 落盘
+      saveReasoningEffortToAgentOrGlobal(state.reasoningEffort);
+    });
+  }
+
   // 调整输入框高度（滚动时不调整）
   function adjustInputHeight() {
     if (!userInput || state.isScrolling) return;
@@ -2776,22 +2840,23 @@ document.addEventListener('DOMContentLoaded', async () => {
   }
 
   // 加载保存的温度设置（仅默认 Agent 使用全局存储值，自定义 Agent 由 loadChatHistory 设置）
-  chrome.storage.local.get(['temperature', 'topP', 'selectedTempIndex'], (result) => {
+  chrome.storage.local.get(['temperature', 'topP', 'selectedTempIndex', 'reasoningEffort'], (result) => {
     if (!state.activeAgentId || state.activeAgentId === 'default') {
       if (result.temperature !== undefined) state.temperature = result.temperature;
       if (result.topP !== undefined) state.topP = result.topP;
       if (result.selectedTempIndex !== undefined) state.selectedTempIndex = result.selectedTempIndex;
+      if (result.reasoningEffort !== undefined) state.reasoningEffort = result.reasoningEffort;
     }
 
     updateTempUI();
+    updateModelParamPanels();
   });
 
   // 更新温度UI显示
   function updateTempUI() {
     if (tempSlider) tempSlider.value = state.temperature;
     if (tempNumberInput) tempNumberInput.value = state.temperature.toFixed(2);
-    const tempIconValueEl = document.getElementById('tempIconValue');
-    if (tempIconValueEl) tempIconValueEl.textContent = state.temperature.toFixed(2);
+    updateTempIconValue();
 
     renderTempPresets();
   }
@@ -2854,8 +2919,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     val = Math.max(0, Math.min(1, val));
     state.temperature = val;
     tempNumberInput.value = val.toFixed(2);
-    const tempIconValueEl = document.getElementById('tempIconValue');
-    if (tempIconValueEl) tempIconValueEl.textContent = val.toFixed(2);
+    updateTempIconValue();
 
     renderTempPresets();
 
@@ -2871,8 +2935,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     state.temperature = val;
     tempSlider.value = val;
     tempNumberInput.value = val.toFixed(2);
-    const tempIconValueEl = document.getElementById('tempIconValue');
-    if (tempIconValueEl) tempIconValueEl.textContent = val.toFixed(2);
+    updateTempIconValue();
 
     renderTempPresets();
 
@@ -3340,16 +3403,9 @@ document.addEventListener('DOMContentLoaded', async () => {
 
   // 监听 Agent 切换后模型/温度变化，更新 UI
   document.addEventListener('agent-model-changed', () => {
+    // updateModelSelection 内部会按模型能力重排「温度 / 推理强度」面板
     updateModelSelection(state.currentModel);
-    // 温度 UI 更新
-    const tempSlider = document.getElementById('tempSlider');
-    const tempNumberInput = document.getElementById('tempNumberInput');
-    const tempIconValueEl = document.getElementById('tempIconValue');
-    if (tempSlider) tempSlider.value = state.temperature;
-    if (tempNumberInput) tempNumberInput.value = state.temperature.toFixed(2);
-    if (tempIconValueEl) tempIconValueEl.textContent = state.temperature.toFixed(2);
-    // 刷新温度预设高亮
-    renderTempPresets();
+    updateTempUI();
   });
 
   // 点击其他地方关闭下拉框和浮动菜单

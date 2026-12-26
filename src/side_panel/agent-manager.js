@@ -1,6 +1,6 @@
 // side_panel/agent-manager.js - Agent 管理 UI
 import state from './state.js';
-import { getAllAgents, createAgent, updateAgent, deleteAgent, getAgent, setActiveAgentId, getActiveAgentId, createAgentFromTemplate } from './agent-store.js';
+import { getAllAgents, createAgent, updateAgent, deleteAgent, getAgent, setActiveAgentId, getActiveAgentId, createAgentFromTemplate, activateAgentProvider } from './agent-store.js';
 import { AGENT_TEMPLATES } from '../shared/agent-defaults.js';
 import { BUILTIN_TOOLS } from './constants.js';
 import { PRESET_MODES } from './constants.js';
@@ -14,6 +14,7 @@ import { openAgentBuilder, initAgentBuilder } from './agent-builder.js';
 import { EMOJI_DATA } from './emoji-data.js';
 import logger from '../shared/logger.js';
 import { t, registerTranslations, getLanguage } from '../shared/i18n.js';
+import { supportsReasoningEffort } from '../shared/model-profiles.js';
 
 registerTranslations('zh', {
   agentMgr: {
@@ -333,6 +334,8 @@ export async function switchAgent(agentId) {
   // 加载 Agent 绑定的模型和温度
   // 自定义助手：仅更新 state，不写入 chrome.storage.local 全局键，避免覆盖默认助手全局值
   if (agent && !agent.isBuiltin) {
+    // 助手绑定跨厂商模型时，联动切换到对应厂商（单次写入，storage 监听会刷新模型选择 UI）
+    await activateAgentProvider(agent);
     if (agent.model) {
       state.currentModel = agent.model;
     }
@@ -340,15 +343,25 @@ export async function switchAgent(agentId) {
       state.temperature = agent.temperature;
       state.topP = agent.topP !== null && agent.topP !== undefined ? agent.topP : 1.0;
     }
+    // 助手级推理强度：未配置（null）则回退全局值，与派发侧 agent.reasoningEffort || 全局 保持一致
+    if (agent.reasoningEffort) {
+      state.reasoningEffort = agent.reasoningEffort;
+    } else {
+      try {
+        const globalReasoning = await chrome.storage.local.get('reasoningEffort');
+        if (globalReasoning.reasoningEffort !== undefined) state.reasoningEffort = globalReasoning.reasoningEffort;
+      } catch { /* ignore */ }
+    }
     // 触发 UI 更新事件
     document.dispatchEvent(new CustomEvent('agent-model-changed'));
   } else if (!agent || agent.isBuiltin) {
     // 切换到默认助手：从全局 storage 恢复模型/温度
     try {
-      const global = await chrome.storage.local.get(['modelName', 'temperature', 'topP']);
+      const global = await chrome.storage.local.get(['modelName', 'temperature', 'topP', 'reasoningEffort']);
       if (global.modelName) state.currentModel = global.modelName;
       if (global.temperature !== undefined) state.temperature = global.temperature;
       if (global.topP !== undefined) state.topP = global.topP;
+      if (global.reasoningEffort !== undefined) state.reasoningEffort = global.reasoningEffort;
       document.dispatchEvent(new CustomEvent('agent-model-changed'));
     } catch { /* ignore */ }
   }
@@ -884,8 +897,8 @@ export async function openAgentEditor(agentId) {
   const modal = document.getElementById('agentEditModal');
   if (!modal) return;
 
-  // 填充模型 datalist + 温度预设下拉
-  await populateModelDatalist();
+  // 填充模型跨厂商下拉 + 温度预设下拉
+  await populateAgentModelOptions();
   populateTempPresetDropdown(-1);
 
   // 重置表单
@@ -898,7 +911,9 @@ export async function openAgentEditor(agentId) {
   modal.querySelector('#agentEditPrompt').value = '';
   modal.querySelector('#agentEditAllowSub').checked = false;
   modal.querySelector('#agentTemplateSelect').value = '';
-  modal.querySelector('#agentEditModel').value = '';
+  setAgentModelField('', '');
+  setAgentReasoningValue('');
+  updateAgentReasoningVisibility();
 
   const deleteBtn = modal.querySelector('#agentDeleteBtn');
   const titleEl = modal.querySelector('#agentEditTitle');
@@ -930,7 +945,8 @@ export async function openAgentEditor(agentId) {
     modal.querySelector('#agentEditDesc').value = agent.description || '';
     modal.querySelector('#agentEditPrompt').value = agent.systemPrompt || '';
     modal.querySelector('#agentEditAllowSub').checked = agent.allowSubDispatch || false;
-    modal.querySelector('#agentEditModel').value = agent.model || '';
+    setAgentReasoningValue(agent.reasoningEffort || '');
+    setAgentModelField(agent.model || '', agent.providerProfileId || '');
     // 反查温度预设档位
     const presetIdx = findTempPresetIndex(agent.temperature, agent.topP);
     populateTempPresetDropdown(presetIdx);
@@ -956,30 +972,10 @@ export async function openAgentEditor(agentId) {
 
   modal.style.display = 'flex';
 
-  // 模型输入框：聚焦时暂清内容以显示完整下拉，失焦时恢复
-  const modelInput = modal.querySelector('#agentEditModel');
-  if (modelInput) {
-    const savedValue = modelInput.value;
-    // 移除旧事件（避免重复绑定）
-    const newInput = modelInput.cloneNode(true);
-    modelInput.parentNode.replaceChild(newInput, modelInput);
-    newInput.value = savedValue;
-    // mousedown 先于 focus 触发，同步清空值让 datalist 展示全部选项而非过滤后的
-    newInput.addEventListener('mousedown', () => {
-      const val = newInput.value;
-      if (val) {
-        newInput.dataset._saved = val;
-        newInput.value = '';
-      }
-    });
-    newInput.addEventListener('blur', () => {
-      setTimeout(() => {
-        if (!newInput.value) {
-          newInput.value = newInput.dataset._saved || '';
-        }
-      }, 150);
-    });
-  }
+  // 模型字段：聚焦展开下拉、点击外部关闭（一次性绑定，避免重复叠加事件）
+  bindAgentModelField();
+  bindAgentReasoningSegments();
+  updateAgentReasoningVisibility();
 }
 
 /**
@@ -1043,7 +1039,8 @@ function onTemplateSelect(e) {
   modal.querySelector('#agentEditDesc').value = t(templateDescKeys[idx]);
   modal.querySelector('#agentEditPrompt').value = getLanguage() === 'en' ? template.systemPrompt : (template.systemPromptZh || template.systemPrompt);
   modal.querySelector('#agentEditAllowSub').checked = template.allowSubDispatch || false;
-  modal.querySelector('#agentEditModel').value = template.model || '';
+  setAgentModelField(template.model || '', '');
+  setAgentReasoningValue('');
   // 反查温度预设档位
   const presetIdx = findTempPresetIndex(template.temperature, template.topP);
   populateTempPresetDropdown(presetIdx);
@@ -1339,31 +1336,233 @@ function getSelectedSkillNames() {
   return names.length > 0 ? names : null;
 }
 
+// 助手编辑器「模型」字段的跨厂商候选缓存（厂商 + 模型）
+let agentModelOptions = [];
+
 /**
- * 填充模型 datalist（从 storage 读取模型列表）
+ * 填充模型跨厂商下拉（覆盖所有已配置厂商，展示「厂商 / 模型」）
  */
-async function populateModelDatalist() {
-  const datalist = document.getElementById('agentModelList');
-  if (!datalist) return;
+async function populateAgentModelOptions() {
+  const menu = document.getElementById('agentModelMenu');
+  if (!menu) return;
 
-  return new Promise((resolve) => {
-    // 列表来源为当前厂商配置的完整模型列表（customModels 为激活配置的投影）
-    chrome.storage.local.get(['customModels'], (result) => {
-      const options = [];
-      const customModels = result.customModels || [];
-      customModels.forEach(item => {
-        let modelName;
-        if (typeof item === 'string') modelName = item;
-        else if (item && item.name) modelName = item.name;
-        if (modelName && !options.includes(modelName)) {
-          options.push(modelName);
-        }
-      });
+  // 动态导入避免与 agent-at-selector 的循环依赖（其反向 import 了本模块的 openAgentEditor）
+  const { getAvailableModels } = await import('./agent-at-selector.js');
+  agentModelOptions = await getAvailableModels();
 
-      datalist.innerHTML = options.map(m => `<option value="${escapeAttr(m)}">`).join('');
-      resolve();
+  renderAgentModelMenu('');
+
+  // 事件委托：候选列表会随输入过滤重渲染，只绑定一次点击监听
+  if (!menu.dataset._bound) {
+    menu.dataset._bound = '1';
+    menu.addEventListener('click', (e) => {
+      const el = e.target.closest('.agent-model-option');
+      if (!el) return;
+      selectAgentModel(el.dataset.model, el.dataset.profile || '');
     });
+  }
+}
+
+/**
+ * 按关键词渲染候选：同时匹配模型名与厂商名（不区分大小写）
+ * @param {string} keyword
+ */
+function renderAgentModelMenu(keyword) {
+  const menu = document.getElementById('agentModelMenu');
+  if (!menu) return;
+  const kw = (keyword || '').trim().toLowerCase();
+  const matched = kw
+    ? agentModelOptions.filter((m) => `${m.name} ${m.providerName || ''}`.toLowerCase().includes(kw))
+    : agentModelOptions;
+
+  if (!matched.length) {
+    menu.innerHTML = `<div class="agent-model-empty">${escapeHtml(t('agentEditor.modelNoMatch'))}</div>`;
+    return;
+  }
+
+  menu.innerHTML = matched.map((m) => `<div class="agent-model-option" data-profile="${escapeAttr(m.profileId || '')}" data-model="${escapeAttr(m.name)}">
+      <span class="agent-model-option-name">${escapeHtml(m.name)}</span>
+      <span class="agent-model-option-provider">${escapeHtml(m.providerName || '')}</span>
+    </div>`).join('');
+}
+
+/** 选择某项候选：输入框展示「厂商 / 模型」，隐藏字段记录真实模型名与厂商 id */
+function selectAgentModel(model, profileId) {
+  const input = document.getElementById('agentEditModel');
+  const hiddenValue = document.getElementById('agentEditModelValue');
+  const hiddenProvider = document.getElementById('agentEditModelProviderId');
+  const entry = agentModelOptions.find((m) => m.name === model && (m.profileId || '') === profileId);
+  const display = entry && entry.providerName ? `${entry.providerName} / ${model}` : model;
+  if (input) input.value = display;
+  if (hiddenValue) hiddenValue.value = model;
+  if (hiddenProvider) hiddenProvider.value = profileId || '';
+  closeAgentModelMenu();
+  updateAgentReasoningVisibility();
+}
+
+/** 助手编辑器里当前生效的模型名：助手绑定值优先，未绑定则用当前全局模型 */
+function getAgentEditModelName() {
+  const hiddenValue = document.getElementById('agentEditModelValue');
+  const typed = document.getElementById('agentEditModel');
+  return ((hiddenValue && hiddenValue.value) || '').trim() || ((typed && typed.value) || '').trim();
+}
+
+/**
+ * 推理强度行仅在「该助手生效的模型支持 reasoning_effort」时显示；
+ * 不支持的模型整行隐藏，避免用户调了却不生效
+ */
+function updateAgentReasoningVisibility() {
+  const row = document.getElementById('agentEditReasoningRow');
+  if (!row) return;
+  const model = getAgentEditModelName() || state.currentModel || '';
+  const supported = supportsReasoningEffort(model);
+  row.style.display = supported ? 'flex' : 'none';
+  // 若切换到不支持档位的模型，清空已选档位，避免保存一个不会生效的配置
+  if (!supported) setAgentReasoningValue('');
+}
+
+/** 回填助手编辑器推理强度档位（'' 表示跟随全局） */
+function setAgentReasoningValue(level) {
+  const container = document.getElementById('agentEditReasoningSegments');
+  if (!container) return;
+  const current = level || '';
+  container.querySelectorAll('.reasoning-seg').forEach((btn) => {
+    const active = (btn.dataset.level || '') === current;
+    btn.classList.toggle('selected', active);
+    btn.setAttribute('aria-pressed', active ? 'true' : 'false');
   });
+}
+
+/** 读取助手编辑器推理强度档位（null 表示跟随全局） */
+function getAgentReasoningValue() {
+  const container = document.getElementById('agentEditReasoningSegments');
+  if (!container) return null;
+  const active = container.querySelector('.reasoning-seg.selected');
+  return active && active.dataset.level ? active.dataset.level : null;
+}
+
+/** 绑定推理强度三档点击（一次性绑定，避免重复叠加监听） */
+function bindAgentReasoningSegments() {
+  const container = document.getElementById('agentEditReasoningSegments');
+  if (!container || container.dataset._bound) return;
+  container.dataset._bound = '1';
+  container.addEventListener('click', (e) => {
+    const btn = e.target.closest('.reasoning-seg');
+    if (!btn) return;
+    setAgentReasoningValue(btn.dataset.level || '');
+  });
+}
+
+/** 打开/关闭模型下拉 */
+function toggleAgentModelMenu(forceOpen) {
+  const menu = document.getElementById('agentModelMenu');
+  if (!menu) return;
+  const willOpen = forceOpen !== undefined ? forceOpen : menu.style.display === 'none';
+  if (willOpen) positionAgentModelMenu();
+  menu.style.display = willOpen ? 'block' : 'none';
+}
+
+const AGENT_MODEL_MENU_MAX_HEIGHT = 220;
+
+/**
+ * 计算下拉菜单的 fixed 坐标：贴在输入框下方，空间不足时翻到上方，
+ * 避免菜单撑大弹窗内容区滚动高度
+ */
+function positionAgentModelMenu() {
+  const menu = document.getElementById('agentModelMenu');
+  const input = document.getElementById('agentEditModel');
+  if (!menu || !input) return;
+  const rect = input.getBoundingClientRect();
+  const gap = 4;
+  const margin = 8;
+  const spaceBelow = window.innerHeight - rect.bottom - gap - margin;
+  const spaceAbove = rect.top - gap - margin;
+  const openAbove = spaceBelow < 140 && spaceAbove > spaceBelow;
+  const maxHeight = Math.max(80, Math.min(AGENT_MODEL_MENU_MAX_HEIGHT, openAbove ? spaceAbove : spaceBelow));
+
+  menu.style.left = `${rect.left}px`;
+  menu.style.width = `${rect.width}px`;
+  menu.style.maxHeight = `${maxHeight}px`;
+  if (openAbove) {
+    menu.style.top = 'auto';
+    menu.style.bottom = `${window.innerHeight - rect.top + gap}px`;
+  } else {
+    menu.style.top = `${rect.bottom + gap}px`;
+    menu.style.bottom = 'auto';
+  }
+}
+
+function closeAgentModelMenu() {
+  toggleAgentModelMenu(false);
+}
+
+/**
+ * 设置模型字段值：编辑/模板加载时，回填输入框与隐藏字段
+ * @param {string} model 真实模型名
+ * @param {string} providerProfileId 厂商 id（可空）
+ */
+function setAgentModelField(model, providerProfileId) {
+  const input = document.getElementById('agentEditModel');
+  const hiddenValue = document.getElementById('agentEditModelValue');
+  const hiddenProvider = document.getElementById('agentEditModelProviderId');
+  let entry = providerProfileId
+    ? agentModelOptions.find((m) => (m.profileId || '') === providerProfileId && m.name === model)
+    : null;
+  if (!providerProfileId && model) {
+    // 旧助手只存了模型名、没有厂商绑定：展示时按当前激活厂商（或唯一匹配厂商）补齐前缀，
+    // 实际执行仍为「未绑定厂商 → 沿用当前激活厂商 + 原模型」兜底
+    const sameModel = agentModelOptions.filter((m) => m.name === model);
+    entry = sameModel.find((m) => m.isActiveProfile) || (sameModel.length === 1 ? sameModel[0] : null);
+  }
+  const display = entry && entry.providerName ? `${entry.providerName} / ${model}` : (model || '');
+  if (input) input.value = display;
+  if (hiddenValue) hiddenValue.value = model || '';
+  if (hiddenProvider) hiddenProvider.value = providerProfileId || '';
+  updateAgentReasoningVisibility();
+}
+
+/** 绑定模型字段的下拉交互（focus 展开、点击外部关闭） */
+function bindAgentModelField() {
+  const input = document.getElementById('agentEditModel');
+  const menu = document.getElementById('agentModelMenu');
+  if (!input || !menu) return;
+  if (input.dataset._bound) return;
+  input.dataset._bound = '1';
+
+  input.addEventListener('focus', () => {
+    // 聚焦时展示全部候选并全选文本，用户直接输入即可替换并过滤
+    renderAgentModelMenu('');
+    toggleAgentModelMenu(true);
+    input.select();
+  });
+  input.addEventListener('click', () => {
+    // 选中候选后菜单会关闭而输入框仍保持焦点，再次点击需重新展开
+    if (menu.style.display === 'none') {
+      renderAgentModelMenu('');
+      toggleAgentModelMenu(true);
+      input.select();
+    }
+  });
+  input.addEventListener('input', () => {
+    // 手动输入时清空厂商绑定，回退为「使用当前厂商」的自由模型名
+    const hiddenValue = document.getElementById('agentEditModelValue');
+    const hiddenProvider = document.getElementById('agentEditModelProviderId');
+    if (hiddenValue) hiddenValue.value = '';
+    if (hiddenProvider) hiddenProvider.value = '';
+    // 按输入内容过滤候选（匹配模型名或厂商名）
+    renderAgentModelMenu(input.value);
+    toggleAgentModelMenu(true);
+    updateAgentReasoningVisibility();
+  });
+  document.addEventListener('click', (e) => {
+    if (!menu.contains(e.target) && e.target !== input) closeAgentModelMenu();
+  });
+  // 弹窗内容滚动或窗口尺寸变化时，重新贴合输入框位置（捕获阶段监听所有滚动容器）
+  const reposition = () => {
+    if (menu.style.display !== 'none') positionAgentModelMenu();
+  };
+  window.addEventListener('scroll', reposition, true);
+  window.addEventListener('resize', reposition);
 }
 
 /**
@@ -1438,16 +1637,19 @@ async function saveAgent() {
   const toolIds = getSelectedToolIds();
   const mcpExcludedServerIds = getSelectedMcpExcludedServerIds();
   const skillIds = getSelectedSkillNames();
-  const modelVal = modal.querySelector('#agentEditModel').value.trim();
+  const modelVal = (modal.querySelector('#agentEditModelValue').value || '').trim() || modal.querySelector('#agentEditModel').value.trim();
+  const providerProfileId = (modal.querySelector('#agentEditModelProviderId').value || '').trim() || null;
   const model = modelVal || null;
   const { temperature, topP } = getSelectedTempPreset();
+  // 推理强度：未选（跟随全局）存 null，与 temperature 的「不设置」语义一致
+  const reasoningEffort = getAgentReasoningValue();
 
   if (!name) {
     showToast(t('agentMgr.nameRequired'), 'warning');
     return;
   }
 
-  const data = { name, icon, description, systemPrompt, allowSubDispatch, toolIds, skillIds, model, temperature, topP };
+  const data = { name, icon, description, systemPrompt, allowSubDispatch, toolIds, skillIds, model, providerProfileId, temperature, topP, reasoningEffort };
   // MCP 服务排除列表仅在渲染了服务行时更新（未渲染时保持原值，避免误清空）
   if (mcpExcludedServerIds !== undefined) data.mcpExcludedServerIds = mcpExcludedServerIds;
 
@@ -1457,6 +1659,18 @@ async function saveAgent() {
       // 若编辑的是当前选中的助手，同步更新 MCP 服务排除状态（工具弹窗联动）
       if (agentId === state.activeAgentId && mcpExcludedServerIds !== undefined) {
         state.activeAgentMcpExcludedServerIds = mcpExcludedServerIds;
+      }
+      // 编辑的是当前激活助手时，推理强度立即生效（未配置则回退全局值）
+      if (agentId === state.activeAgentId) {
+        if (reasoningEffort) {
+          state.reasoningEffort = reasoningEffort;
+        } else {
+          try {
+            const globalReasoning = await chrome.storage.local.get('reasoningEffort');
+            if (globalReasoning.reasoningEffort !== undefined) state.reasoningEffort = globalReasoning.reasoningEffort;
+          } catch { /* ignore */ }
+        }
+        document.dispatchEvent(new CustomEvent('agent-model-changed'));
       }
       showToast(t('agentMgr.agentUpdated'), 'success');
     } else {

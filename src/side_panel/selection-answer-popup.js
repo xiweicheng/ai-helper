@@ -67,7 +67,7 @@ import {
   fetchKnowledgeCollections,
 } from './agent-at-selector.js';
 import { getOpenTabs } from './page-selector.js';
-import { getState as getModelProfilesState } from '../shared/model-profiles.js';
+import { getState as getModelProfilesState, resolveAgentProviderFromState } from '../shared/model-profiles.js';
 import { saveCustomQaSession, getCustomQaSession } from '../storage/custom-qa-store.js';
 import {
   getVisibleSkills,
@@ -506,6 +506,7 @@ function createPopupInstance() {
   // 采样参数也是会话级的（每个会话有自己的温度/核采样），一并快照
   let sourceTemperature = null;
   let sourceTopP = null;
+  let sourceReasoningEffort = null;
 
   // 当前问题文案：预置指令取其 content，自定义问答取用户输入。两种模式共用一条请求链路。
   let currentQuestion = '';
@@ -1649,8 +1650,10 @@ function createPopupInstance() {
         skillIds: a.skillIds ?? null,
         mcpExcludedServerIds: a.mcpExcludedServerIds ?? null,
         model: a.model || null,
+        providerProfileId: a.providerProfileId || '',
         temperature: a.temperature !== undefined ? a.temperature : null,
         topP: a.topP !== undefined ? a.topP : null,
+        reasoningEffort: a.reasoningEffort || null,
       };
     } else if (entry.type === 'model') {
       popupSelectedModel = {
@@ -4314,6 +4317,7 @@ function createPopupInstance() {
         imageModel: sourceImageModel || '',
         temperature: sourceTemperature,
         topP: sourceTopP,
+        reasoningEffort: sourceReasoningEffort,
       },
       createdAt: recordCreatedAt || new Date().toISOString(),
       updatedAt: new Date().toISOString(),
@@ -4508,6 +4512,16 @@ function createPopupInstance() {
           renderPopupAtChips();
         }
       } catch { /* 读取厂商配置失败：按当前厂商配置尝试 */ }
+    } else if (selectedAgent && selectedAgent.model) {
+      // 未显式选模型：显式绑定厂商优先；旧助手（无厂商绑定）默认沿用当前激活厂商，
+      // 激活厂商不包含该模型且能唯一匹配其它厂商时再补齐，否则保持当前激活厂商 + 原模型兜底
+      try {
+        const profilesState = await getModelProfilesState();
+        const resolved = resolveAgentProviderFromState(profilesState, selectedAgent, selectedAgent.model);
+        if (resolved.profile && resolved.profileId && (selectedAgent.providerProfileId || !resolved.fallbackToActive)) {
+          popupProviderProfileId = resolved.profileId;
+        }
+      } catch { /* 读取厂商配置失败：按当前厂商配置尝试 */ }
     }
     if (!isStreaming) return;
 
@@ -4681,14 +4695,14 @@ function createPopupInstance() {
     const hasSamplingOverride = !!(selectedAgent && (
       (selectedAgent.temperature !== null && selectedAgent.temperature !== undefined)
       || (selectedAgent.topP !== null && selectedAgent.topP !== undefined)
+      || !!selectedAgent.reasoningEffort
     ));
     if (withTools || hasImages || explicitModelName || popupProviderProfileId || hasSamplingOverride) {
       // 采样参数取来源会话快照（缺失时回落当前面板值）
-      const apiParams = await getApiParams(
-        sourceTemperature !== null && sourceTopP !== null
-          ? { temperature: sourceTemperature, topP: sourceTopP }
-          : null
-      );
+      const apiParams = await getApiParams({
+        temperature: sourceTemperature, topP: sourceTopP,
+        reasoningEffort: sourceReasoningEffort || undefined,
+      });
       // 等待参数期间用户可能已关闭浮层：不再发起请求
       if (!isStreaming) return;
       if (selectedAgent && selectedAgent.temperature !== null && selectedAgent.temperature !== undefined) {
@@ -4696,6 +4710,10 @@ function createPopupInstance() {
       }
       if (selectedAgent && selectedAgent.topP !== null && selectedAgent.topP !== undefined) {
         apiParams.top_p = parseFloat(selectedAgent.topP.toFixed(2));
+      }
+      // 助手级推理强度：由后台按模型能力决定是否真正下发
+      if (selectedAgent && selectedAgent.reasoningEffort) {
+        apiParams.reasoningEffort = selectedAgent.reasoningEffort;
       }
       if (popupProviderProfileId) apiParams.providerProfileId = popupProviderProfileId;
       payload.apiParams = apiParams;
@@ -4891,6 +4909,7 @@ function createPopupInstance() {
     sourceImageModel = source.imageModel || '';
     sourceTemperature = Number.isFinite(source.temperature) ? source.temperature : null;
     sourceTopP = Number.isFinite(source.topP) ? source.topP : null;
+    sourceReasoningEffort = source.reasoningEffort || null;
   }
 
   /** 把留存的一轮问答还原成界面历史流里的一个轮次（答案直接按完成态渲染） */
@@ -5001,6 +5020,7 @@ function createPopupInstance() {
     sourceImageModel = state.imageModelName || '';
     sourceTemperature = Number.isFinite(state.temperature) ? state.temperature : null;
     sourceTopP = Number.isFinite(state.topP) ? state.topP : null;
+    sourceReasoningEffort = state.reasoningEffort || null;
   }
 
   // 实例入口：每次打开新建一个窗口，互不复用 DOM / 状态

@@ -6,6 +6,7 @@ import { searchActiveSessionsMessages, getArchivedSessionsMessages, getActiveSes
 import * as AgentClient from './local-agent-client.js';
 import { sendAgentStream, sendAgentStreamDone } from './stream-controller.js';
 import { decodeSecret } from '../shared/secret.js';
+import { finalizeModelBody } from '../shared/model-profiles.js';
 import { callChatCompletion, readStreamEnabledFromStorage, readAssistantText } from '../shared/chat-client.js';
 import { detectImageMimeFromBase64 } from '../shared/image-signature.js';
 import { executeDispatchSubAgent } from './agent-dispatcher.js';
@@ -1709,7 +1710,7 @@ export async function analyzeScreenshotWithVision(dataUrl, pageUrl, pageTitle, s
         'Content-Type': 'application/json',
         'Authorization': `Bearer ${apiKey}`
       },
-      body: JSON.stringify(fetchBody),
+      body: JSON.stringify(finalizeModelBody(fetchBody)),
       signal: controller.signal
     });
 

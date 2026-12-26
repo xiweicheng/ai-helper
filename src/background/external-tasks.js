@@ -422,7 +422,7 @@ async function runTask({ agent, task, sessionId, model, useTools, providerProfil
   try {
     const config = await getStoredConfig();
     const useModel = model || config.modelName;
-    const apiParams = { temperature: config.temperature ?? 0.2, top_p: config.topP ?? 1.0 };
+    const apiParams = { temperature: config.temperature ?? 0.2, top_p: config.topP ?? 1.0, reasoningEffort: config.reasoningEffort };
     // 执行时可按任务临时指定厂商：请求级生效，不改当前激活配置（与「临时模型」同一机制）
     if (providerProfileId && useModel) apiParams.providerProfileId = providerProfileId;
     // 用户问题已由 executeExternalTask 先行落库（保证面板切到会话时就能看到提问）

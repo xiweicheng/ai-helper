@@ -1,7 +1,7 @@
 // background/react-loop.js - ReAct 推理循环与 API 调用
 import { cancelReactLoop, resetReactCancel, isCancelled, getOrCreateAbortController, getOrCreateToolAbortController, clearToolAbortController, getCurrentReactTabId, setCurrentReactTabId, incrementDialogApiCallCount, getDialogApiCallCount, getKeepalivePort, getSessionAncestry, getLastOperatedTab } from './state.js';
 import { getStoredConfig, getChatConfig } from './config.js';
-import { applyProviderOverride } from '../shared/model-profiles.js';
+import { applyProviderOverride, finalizeModelBody, isReasoningParamRejection, markReasoningRejected } from '../shared/model-profiles.js';
 import { getTools, executeTool, fetchWithRetry, getSessionForcedMcpServers } from './tool-executor.js';
 import { decideNetworkAccess, classifyUrlTarget, toCleanHostList } from '../shared/network-scope.js';
 import { CONFIRMATION_REQUIRED_TOOLS, CONFIRMATION_ACTION_MAP, isToolCallParallelizable, TOOL_TIMEOUT_MS, INTERACTION_CONFIRM_TIMEOUT_MS, INTERACTION_PANEL_POLL_MS, PRESELECT_MIN_TOOL_COUNT, DEFAULT_REACT_CONFIG } from './constants.js';
@@ -2688,18 +2688,19 @@ async function reactLoopImpl(messages, model, tools, tabId, apiParams = {}, sess
         
         logger.debug('[Background] API requestbody stream mode:', requestBody.stream, 'tool count  count :', apiTools.length, 'messagecount:', requestBody.messages.length, 'model:', requestBody.model);
         
-        // 添加 temperature 和 top_p 参数
+        // 采样参数收口：推理模型不收自定义温度，支持的模型注入 reasoning_effort
         if (apiParams.temperature !== undefined) {
           requestBody.temperature = apiParams.temperature;
         }
         if (apiParams.top_p !== undefined) {
           requestBody.top_p = apiParams.top_p;
         }
+        finalizeModelBody(requestBody, { reasoningEffort: apiParams.reasoningEffort });
         
         // 使用带重试和超时的 fetch
         // 外层超时保护：独立 setTimeout watchdog，防止 fetchWithRetry 因 AbortSignal bug 永久挂起。
-        // 注意：此 watchdog 仅覆盖 fetchWithRetry（建立连接+重试）阶段——它在下方 fetchWithRetry
-        // 返回后即被 clearTimeout，不覆盖流式读取（流式卡住由 readSSEStream 的空闲超时保护）。
+        // 注意：此 watchdog 仅覆盖 fetchChatWithReasoningFallback（建立连接+重试）阶段——它在下方
+        // 调用返回后即被 clearTimeout，不覆盖流式读取（流式卡住由 readSSEStream 的空闲超时保护）。
         // 合理上限 = 单次超时 ×(重试次数+1)+ 退避缓冲，而非整个循环剩余时间
         // （旧实现用 remainingTime-30s，任务初期兜底长达近 2 小时，形同虚设）。
         const retrySpan = apiTimeout * (reactConfig.apiRetryCount + 1) + 30000;
@@ -2719,25 +2720,29 @@ async function reactLoopImpl(messages, model, tools, tabId, apiParams = {}, sess
           logger.debug('[Background] STREAM_START sent (API call with  before )');
         }
 
-        const fetchResponse = await fetchWithRetry(apiUrl, {
-          method: 'POST',
+        const fetchResponse = await fetchChatWithReasoningFallback(apiUrl, {
           headers: {
             'Authorization': `Bearer ${config.apiKey}`,
             'Content-Type': 'application/json'
           },
-          body: JSON.stringify(requestBody),
+          body: requestBody,
           signal: abortSignal
-        }, apiTimeout, reactConfig.apiRetryCount, reactConfig.apiRetryBaseDelay, (retryAttempt, retryError, delay) => {
-          logger.warn(`[Background] API retry (${retryAttempt}/${reactConfig.apiRetryCount}) scheduled in ${delay}ms:`, retryError.message);
-          // 通知前端显示重试状态（"思考中"状态行就地更新为"重试中"）
-          chrome.runtime.sendMessage({
-            type: 'API_RETRYING',
-            sessionId: sessionId,
-            callId: callId,
-            attempt: retryAttempt,
-            maxRetries: reactConfig.apiRetryCount,
-            delay: delay
-          }).catch(() => {});
+        }, {
+          timeout: apiTimeout,
+          retryCount: reactConfig.apiRetryCount,
+          baseDelay: reactConfig.apiRetryBaseDelay,
+          onRetry: (retryAttempt, retryError, delay) => {
+            logger.warn(`[Background] API retry (${retryAttempt}/${reactConfig.apiRetryCount}) scheduled in ${delay}ms:`, retryError.message);
+            // 通知前端显示重试状态（"思考中"状态行就地更新为"重试中"）
+            chrome.runtime.sendMessage({
+              type: 'API_RETRYING',
+              sessionId: sessionId,
+              callId: callId,
+              attempt: retryAttempt,
+              maxRetries: reactConfig.apiRetryCount,
+              delay: delay
+            }).catch(() => {});
+          },
         });
         clearTimeout(outerWatchdog);
 
@@ -4822,6 +4827,36 @@ export async function executeToolWithTimeout(toolCall, tabId, timeoutMs, loopTim
 }
 
 /**
+ * 发送 /chat/completions：上游若以 400 明确拒绝 reasoning_effort，剥离该字段重试一次。
+ * 400 不会产生 token 消耗，重试不会造成双倍计费；只对「参数级」拒绝生效（见 isReasoningParamRejection）。
+ * @param {string} apiUrl
+ * @param {{headers: Object, body: Object, signal?: AbortSignal}} init body 传对象，序列化由本函数负责
+ * @param {{timeout: number, retryCount: number, baseDelay: number, onRetry?: Function}} retryOpts
+ * @returns {Promise<Response>}
+ */
+async function fetchChatWithReasoningFallback(apiUrl, { headers, body, signal }, { timeout, retryCount, baseDelay, onRetry }) {
+  const send = () => fetchWithRetry(apiUrl, {
+    method: 'POST',
+    headers,
+    body: JSON.stringify(body),
+    signal
+  }, timeout, retryCount, baseDelay, onRetry);
+
+  let res = await send();
+  if (res.status === 400 && body.reasoning_effort !== undefined) {
+    const peek = typeof res.clone === 'function' ? await res.clone().text().catch(() => '') : '';
+    if (isReasoningParamRejection(400, peek)) {
+      logger.warn('[Background] upstream rejected reasoning_effort, retry once without it:', peek.slice(0, 200));
+      // 记住拒绝结果：本次生命周期内同一模型不再注入，避免每轮都重复一次 400 往返
+      markReasoningRejected(body.model);
+      delete body.reasoning_effort;
+      res = await send();
+    }
+  }
+  return res;
+}
+
+/**
  * 调用 OpenAI 兼容 API（支持流式/非流式）
  */
 export function callApiNonStream(messages, model, apiParams = {}, sessionId = null, streamOptions = {}, callId = null, options = {}) {
@@ -4879,13 +4914,14 @@ export function callApiNonStream(messages, model, apiParams = {}, sessionId = nu
       requestBody.stream_options = { include_usage: true };
     }
 
-    // 添加 temperature 和 top_p 参数
+    // 采样参数收口：推理模型不收自定义温度，支持的模型注入 reasoning_effort
     if (apiParams.temperature !== undefined) {
       requestBody.temperature = apiParams.temperature;
     }
     if (apiParams.top_p !== undefined) {
       requestBody.top_p = apiParams.top_p;
     }
+    finalizeModelBody(requestBody, { reasoningEffort: apiParams.reasoningEffort });
 
     // 在 API 调用前发送 STREAM_START，让前端在等待响应时显示"思考中"状态
     // 走与 CHUNK 相同的出口：带 typePrefix 的是页面浮层通道（广播），其余按会话定向
@@ -4903,33 +4939,37 @@ export function callApiNonStream(messages, model, apiParams = {}, sessionId = nu
       logger.debug('[Background] STREAM_START sent (API call with  before )');
     }
 
-    return fetchWithRetry(apiUrl, {
-      method: 'POST',
+    return fetchChatWithReasoningFallback(apiUrl, {
       headers: {
         'Authorization': `Bearer ${config.apiKey}`,
         'Content-Type': 'application/json'
       },
-      body: JSON.stringify(requestBody),
+      body: requestBody,
       signal: abortSignal
-    }, config.reactConfig.apiTimeout, config.reactConfig.apiRetryCount, config.reactConfig.apiRetryBaseDelay, (retryAttempt, retryError, delay) => {
-      logger.warn(`[Background] API retry (${retryAttempt}/${config.reactConfig.apiRetryCount}) scheduled in ${delay}ms:`, retryError.message);
-      // 通知前端显示重试状态（仅带 sessionId 的场景，避免无会话信令误更新侧边栏 UI）
-      // 与流式消息同通道：同一轮里不会出现「重试状态先于/晚于正文」的乱序
-      if (sessionId) {
-        const retryMsg = {
-          type: 'API_RETRYING',
-          sessionId: sessionId,
-          callId: callId,
-          attempt: retryAttempt,
-          maxRetries: config.reactConfig.apiRetryCount,
-          delay: delay
-        };
-        if (streamOptions?.typePrefix) {
-          chrome.runtime.sendMessage(retryMsg).catch(() => {});
-        } else {
-          sendStreamMessage(sessionId, retryMsg);
+    }, {
+      timeout: config.reactConfig.apiTimeout,
+      retryCount: config.reactConfig.apiRetryCount,
+      baseDelay: config.reactConfig.apiRetryBaseDelay,
+      onRetry: (retryAttempt, retryError, delay) => {
+        logger.warn(`[Background] API retry (${retryAttempt}/${config.reactConfig.apiRetryCount}) scheduled in ${delay}ms:`, retryError.message);
+        // 通知前端显示重试状态（仅带 sessionId 的场景，避免无会话信令误更新侧边栏 UI）
+        // 与流式消息同通道：同一轮里不会出现「重试状态先于/晚于正文」的乱序
+        if (sessionId) {
+          const retryMsg = {
+            type: 'API_RETRYING',
+            sessionId: sessionId,
+            callId: callId,
+            attempt: retryAttempt,
+            maxRetries: config.reactConfig.apiRetryCount,
+            delay: delay
+          };
+          if (streamOptions?.typePrefix) {
+            chrome.runtime.sendMessage(retryMsg).catch(() => {});
+          } else {
+            sendStreamMessage(sessionId, retryMsg);
+          }
         }
-      }
+      },
     })
     .then(async response => {
       if (!response.ok) {

@@ -18,7 +18,7 @@ export function getStoredConfig() {
   return new Promise((resolve) => {
     chrome.storage.local.get([
       'apiBase', 'apiKey', 'modelName', 'enabledTools',
-      'temperature', 'topP',
+      'temperature', 'topP', 'reasoningEffort',
       'reactLoopTimeout',
       'gracefulConverge',
       'enableToolPreselect',
@@ -36,6 +36,8 @@ export function getStoredConfig() {
         modelName: result.modelName || DEFAULT_MODEL,
         temperature: result.temperature !== undefined ? result.temperature : undefined,
         topP: result.topP !== undefined ? result.topP : undefined,
+        // 推理强度档位：仅对支持 reasoning_effort 的模型生效，由请求体收口决定是否下发
+        reasoningEffort: result.reasoningEffort,
         enabledTools: result.enabledTools || ['page_content', 'query_elements', 'clipboard'],
         // ReAct 配置项
         reactConfig: {

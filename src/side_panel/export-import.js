@@ -179,6 +179,7 @@ export async function performExport() {
         enabledTools: s.enabledTools,
         temperature: s.temperature,
         topP: s.topP,
+        reasoningEffort: s.reasoningEffort,
         createdAt: s.createdAt,
         messageHistory: (s.messageHistory || []).map(msg => ({
           role: msg.role,

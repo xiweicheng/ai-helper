@@ -4,6 +4,7 @@ import {
   getState,
   getActiveProfile,
   isModelInProfile,
+  resolveAgentProviderFromState,
   ensureProfilesMigrated,
   applyProfile,
   updateActiveProfile,
@@ -386,5 +387,53 @@ describe('isModelInProfile（模型与配置一致性校验）', () => {
     expect(isModelInProfile('m-a', null)).toBe(false);
     expect(isModelInProfile('m-a', {})).toBe(false);
     expect(isModelInProfile('m-a', undefined)).toBe(false);
+  });
+});
+
+describe('resolveAgentProviderFromState（助手厂商解析 / 旧助手兼容）', () => {
+  const state = {
+    activeProfileId: 'p-active',
+    profiles: [
+      { id: 'p-active', name: '当前厂商', apiBase: 'https://active', apiKey: 'ka', modelName: 'active-model', models: [] },
+      { id: 'p-old', name: '老厂商', apiBase: 'https://old', apiKey: 'ko', modelName: 'old-default', models: [{ name: 'old-model' }] },
+      { id: 'p-dup1', name: 'D1', modelName: 'shared', models: [{ name: 'shared-model' }] },
+      { id: 'p-dup2', name: 'D2', modelName: 'shared', models: [{ name: 'shared-model' }] },
+    ],
+  };
+
+  test('助手显式绑定厂商时优先使用绑定厂商', () => {
+    const r = resolveAgentProviderFromState(state, { providerProfileId: 'p-old', model: 'active-model' });
+    expect(r.profileId).toBe('p-old');
+    expect(r.fallbackToActive).toBe(false);
+  });
+
+  test('旧助手未绑定厂商：默认沿用当前激活厂商并保留原模型', () => {
+    const r = resolveAgentProviderFromState(state, { model: 'active-model' });
+    expect(r.profileId).toBe('p-active');
+    expect(r.fallbackToActive).toBe(true);
+  });
+
+  test('旧助手未绑定厂商且激活厂商无此模型：唯一匹配到其它厂商时补齐', () => {
+    const r = resolveAgentProviderFromState(state, { model: 'old-model' });
+    expect(r.profileId).toBe('p-old');
+    expect(r.fallbackToActive).toBe(false);
+  });
+
+  test('多个厂商包含同名模型时回落当前激活厂商兜底', () => {
+    const r = resolveAgentProviderFromState(state, { model: 'shared-model' });
+    expect(r.profileId).toBe('p-active');
+    expect(r.fallbackToActive).toBe(true);
+  });
+
+  test('完全匹配不到模型时回落当前激活厂商', () => {
+    const r = resolveAgentProviderFromState(state, { model: 'unknown-model' });
+    expect(r.profileId).toBe('p-active');
+    expect(r.fallbackToActive).toBe(true);
+  });
+
+  test('显式绑定厂商已删除时回落到旧助手兜底逻辑', () => {
+    const r = resolveAgentProviderFromState(state, { providerProfileId: 'p-gone', model: 'old-model' });
+    expect(r.profileId).toBe('p-old');
+    expect(r.fallbackToActive).toBe(false);
   });
 });

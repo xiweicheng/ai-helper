@@ -295,6 +295,7 @@ export async function saveCurrentSession(options) {
     agentId: state.activeAgentId,
     temperature: state.temperature,
     topP: state.topP,
+    reasoningEffort: state.reasoningEffort,
     activeCompaction: state.activeCompaction,
     goalMode: state.goalMode,
     workdirOwner: state.sessionWorkdirOwner,
@@ -347,6 +348,7 @@ export async function saveCurrentSession(options) {
   currentSession.agentId = sessionSnapshot.agentId || null;
   currentSession.temperature = sessionSnapshot.temperature;
   currentSession.topP = sessionSnapshot.topP;
+  currentSession.reasoningEffort = sessionSnapshot.reasoningEffort;
   // 上下文压缩记录（会话级；undefined 时 JSON 序列化自动省略字段）
   currentSession.contextCompaction = sessionSnapshot.activeCompaction || undefined;
   // 目标模式开关（会话级）：与 isolateChat/useTools 同一条「会话状态随会话走」的原则。
@@ -467,6 +469,7 @@ function snapshotPersistedFields(session) {
     agentId: session.agentId ?? null,
     temperature: session.temperature,
     topP: session.topP,
+    reasoningEffort: session.reasoningEffort,
     compaction: JSON.stringify(session.contextCompaction ?? null),
     goalMode: !!session.goalMode,
     workdir: session.workdir ?? null,
@@ -484,6 +487,7 @@ function isSamePersistedFields(a, b) {
     && a.agentId === b.agentId
     && a.temperature === b.temperature
     && a.topP === b.topP
+    && a.reasoningEffort === b.reasoningEffort
     && a.compaction === b.compaction
     && a.goalMode === b.goalMode
     && a.workdir === b.workdir
@@ -615,7 +619,7 @@ function mergeMessageHistory(onDisk, snapshot) {
 export async function persistSessionState(sessionId, snapshot = {}) {
   if (!sessionId) return false;
   await init();
-  const { messageHistory, model, useTools, enabledTools, agentId, temperature, topP, activeCompaction, workdir, workdirAgentId, goalMode } = snapshot;
+  const { messageHistory, model, useTools, enabledTools, agentId, temperature, topP, reasoningEffort, activeCompaction, workdir, workdirAgentId, goalMode } = snapshot;
   const saved = await idb.updateSession(sessionId, (target) => {
     if (model !== undefined) target.model = model;
     if (useTools !== undefined) target.useTools = useTools;
@@ -623,6 +627,7 @@ export async function persistSessionState(sessionId, snapshot = {}) {
     if (agentId !== undefined) target.agentId = agentId || null;
     if (temperature !== undefined) target.temperature = temperature;
     if (topP !== undefined) target.topP = topP;
+    if (reasoningEffort !== undefined) target.reasoningEffort = reasoningEffort;
     if (activeCompaction !== undefined) target.contextCompaction = activeCompaction || undefined;
     if (goalMode !== undefined) target.goalMode = !!goalMode;
     // 跨会话接力时目标会话的目录绑定不能丢（否则会拿到面板当前会话的目录）
@@ -659,6 +664,7 @@ export async function createSession() {
     agentId: state.activeAgentId || null,
     temperature: state.temperature,
     topP: state.topP,
+    reasoningEffort: state.reasoningEffort,
     messageHistory: [],
     scrollPosition: 0,
     createdAt: new Date().toISOString(),
@@ -700,6 +706,7 @@ export async function importSessions(sessionsData) {
       enabledTools: sessionData.enabledTools || [...state.enabledTools],
       temperature: sessionData.temperature !== undefined ? sessionData.temperature : state.temperature,
       topP: sessionData.topP !== undefined ? sessionData.topP : state.topP,
+      reasoningEffort: sessionData.reasoningEffort !== undefined ? sessionData.reasoningEffort : state.reasoningEffort,
       agentId: sessionData.agentId || null,
       messageHistory: (sessionData.messageHistory || []).map((msg) => ({
         role: msg.role,
@@ -845,7 +852,7 @@ export async function switchToSession(sessionId) {
   // 且所有 state 赋值都在 Promise.all 完成后执行；默认 Agent 的全局模型
   // 配置读取也无副作用，一并提前发起（结果仍在后文分支中应用）。
   const savePromise = saveCurrentSession();
-  const globalConfigPromise = chrome.storage.local.get(['modelName', 'temperature', 'topP']).catch(() => ({}));
+  const globalConfigPromise = chrome.storage.local.get(['modelName', 'temperature', 'topP', 'reasoningEffort']).catch(() => ({}));
 
   const [targetSession] = await Promise.all([idb.getSession(sessionId), savePromise]);
   if (!targetSession) {
@@ -878,6 +885,8 @@ export async function switchToSession(sessionId) {
   // 采样参数为 null 的会话（历史外部任务会话）不能把全局值覆盖成 null，否则切过去 UI 取值报错
   state.temperature = targetSession.temperature != null ? targetSession.temperature : state.temperature;
   state.topP = targetSession.topP != null ? targetSession.topP : state.topP;
+  // 推理强度同样随会话恢复（老会话无此字段 → 保持当前值，不覆盖）
+  state.reasoningEffort = targetSession.reasoningEffort != null ? targetSession.reasoningEffort : state.reasoningEffort;
   state.useTools = targetSession.useTools !== undefined ? targetSession.useTools : state.useTools;
   // 目标模式开关随之切换（老会话无此字段 → false）
   state.goalMode = !!targetSession.goalMode;
@@ -912,12 +921,23 @@ export async function switchToSession(sessionId) {
       const { getAgent } = await import('../side_panel/agent-store.js');
       const agent = await getAgent(targetSession.agentId);
       if (agent) {
+        // 助手绑定跨厂商模型时，联动切换到对应厂商
+        const { activateAgentProvider } = await import('../side_panel/agent-store.js');
+        await activateAgentProvider(agent);
         if (agent.model) {
           state.currentModel = agent.model;
         }
         if (agent.temperature !== null && agent.temperature !== undefined) {
           state.temperature = agent.temperature;
           state.topP = agent.topP !== null && agent.topP !== undefined ? agent.topP : 1.0;
+        }
+        // 助手级推理强度（null = 未配置，跟随全局，与 switchAgent 保持一致；
+        // 会话自身带显式档位（如定时任务覆盖）时保留会话值）
+        if (agent.reasoningEffort) {
+          state.reasoningEffort = agent.reasoningEffort;
+        } else if (targetSession.reasoningEffort == null) {
+          const global = await globalConfigPromise;
+          if (global.reasoningEffort !== undefined) state.reasoningEffort = global.reasoningEffort;
         }
         // 触发 UI 更新
         document.dispatchEvent(new CustomEvent('agent-model-changed'));
@@ -930,6 +950,7 @@ export async function switchToSession(sessionId) {
     if (global.modelName) state.currentModel = global.modelName;
     if (global.temperature !== undefined) state.temperature = global.temperature;
     if (global.topP !== undefined) state.topP = global.topP;
+    if (global.reasoningEffort !== undefined) state.reasoningEffort = global.reasoningEffort;
     // 触发 UI 更新，确保弹窗 slider/输入框与图标一致
     document.dispatchEvent(new CustomEvent('agent-model-changed'));
   }
@@ -1514,6 +1535,7 @@ export async function restoreArchivedSession(archivedId) {
     enabledTools: [...state.enabledTools],
     temperature: state.temperature,
     topP: state.topP,
+    reasoningEffort: state.reasoningEffort,
     messageHistory: archived.messages || [],
     scrollPosition: 0,
     createdAt: archived.createdAt || new Date().toISOString(),
@@ -1649,6 +1671,7 @@ export async function createScheduledSession(task) {
     agentId: task.agentId || null,
     temperature: task.temperature != null ? task.temperature : null,
     topP: task.topP != null ? task.topP : null,
+    reasoningEffort: task.reasoningEffort != null ? task.reasoningEffort : null,
     messageHistory: [],
     scrollPosition: 0,
     createdAt: new Date().toISOString(),

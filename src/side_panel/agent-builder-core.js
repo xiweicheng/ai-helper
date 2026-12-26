@@ -508,6 +508,8 @@ export function normalizeAgentDraft(rawAgent = {}, { tools = [], skills = [], la
       model: base?.model ?? null,
       temperature: base?.temperature ?? null,
       topP: base?.topP ?? null,
+      reasoningEffort: base?.reasoningEffort ?? null,
+      providerProfileId: base?.providerProfileId ?? null,
       mcpExcludedServerIds: Array.isArray(base?.mcpExcludedServerIds) ? [...base.mcpExcludedServerIds] : null,
     },
     warnings,

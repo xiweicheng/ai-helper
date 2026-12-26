@@ -48,7 +48,7 @@ describe('技能提示词的会话作用域', () => {
 
   test('子代理继承主会话作用域', () => {
     expect(dispatcher).toContain('getAgentSkillPromptsFiltered(agent.skillIds, sessionId)');
-    expect(dispatcher).toContain('buildSubAgentPrompt(agent, task, parentWorkdir, sessionId)');
+    expect(dispatcher).toContain('buildSubAgentPrompt(agent, parentWorkdir, sessionId)');
   });
 
   test('面板构建系统提示词时把目标会话发给后台', () => {

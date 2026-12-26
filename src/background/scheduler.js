@@ -23,7 +23,7 @@ import {
   normalizeTaskPayload,
 } from './scheduler-rules.js';
 import { notifyTaskFeedback } from './notifier.js';
-import { getActiveProfile, isModelInProfile } from '../shared/model-profiles.js';
+import { getActiveProfile, getState, isModelInProfile, resolveAgentProviderFromState } from '../shared/model-profiles.js';
 
 // 兼容外部可能的具名导入
 export { nextCronRun, parseIntervalMinutes, computeNextRun, shouldDisableAfterRun, normalizeTaskPayload };
@@ -506,16 +506,34 @@ export async function runTask(taskId, force = false) {
     const agent = await loadAgent(task.agentId || hostSession.agentId);
     const config = await getStoredConfig();
     let model = task.model || hostSession.model || agent?.model || config.modelName;
+    // 助手绑定跨厂商模型：本次模型确实取自该助手时，按其所属厂商校验与下发；
+    // 旧助手（只有模型名、没有厂商绑定）默认沿用当前激活厂商，模型保留助手原模型兜底
+    let providerProfileId = '';
+    let boundProfile = null;
+    let legacyAgentModel = false;
+    if (agent && agent.model && model === agent.model) {
+      legacyAgentModel = !agent.providerProfileId;
+      try {
+        const profilesState = await getState();
+        const resolved = resolveAgentProviderFromState(profilesState, agent, agent.model);
+        boundProfile = resolved.profile || null;
+        if (resolved.profileId && (!resolved.fallbackToActive || agent.providerProfileId)) {
+          providerProfileId = resolved.profileId;
+        }
+      } catch { /* 读取异常不阻塞执行：按当前激活厂商处理 */ }
+    }
     // 一致性校验：候选模型可能来自创建时的历史配置（宿主会话/Agent 绑定），
     // 用户切换厂商后连接（apiBase/apiKey）已指向新厂商，历史模型名与其错配
-    // 会触发 model_not_found。不属于当前激活厂商时回退到当前厂商的默认模型。
-    if (model !== config.modelName) {
+    // 会触发 model_not_found。不属于目标厂商时回退到当前厂商的默认模型。
+    // 旧助手未绑定厂商时属于「当前激活厂商 + 原模型」兜底场景，不强改模型名。
+    if ((model !== config.modelName || providerProfileId) && !legacyAgentModel) {
       try {
-        const activeProfile = await getActiveProfile();
-        if (activeProfile && !isModelInProfile(model, activeProfile)) {
-          logger.warn(`[Scheduler] model "${model}" not in active profile "${activeProfile.name}", fallback to "${config.modelName}"`);
-          modelFallbackNote = t('sched.modelFallback', { from: model, to: config.modelName, vendor: activeProfile.name });
+        const targetProfile = boundProfile || await getActiveProfile();
+        if (targetProfile && !isModelInProfile(model, targetProfile)) {
+          logger.warn(`[Scheduler] model "${model}" not in profile "${targetProfile.name}", fallback to "${config.modelName}"`);
+          modelFallbackNote = t('sched.modelFallback', { from: model, to: config.modelName, vendor: targetProfile.name });
           model = config.modelName;
+          providerProfileId = '';
         }
       } catch { /* 校验异常不阻塞执行：保持原模型，由调用阶段报错 */ }
     }
@@ -526,7 +544,13 @@ export async function runTask(taskId, force = false) {
     const agentMcpExcludedServerIds = agent?.mcpExcludedServerIds ?? null;
     const temperature = pick(task.temperature, pick(hostSession.temperature, config.temperature ?? 0.2));
     const topP = pick(task.topP, pick(hostSession.topP, config.topP ?? 1.0));
-    const apiParams = { temperature, top_p: topP };
+    const apiParams = {
+      temperature,
+      top_p: topP,
+      // 推理强度按「任务 > 助手 > 宿主会话 > 全局」取值，仅支持该参数的模型会真正下发
+      reasoningEffort: pick(task.reasoningEffort, pick(agent?.reasoningEffort, pick(hostSession.reasoningEffort, config.reasoningEffort))),
+    };
+    if (providerProfileId) apiParams.providerProfileId = providerProfileId;
 
     // 3. 网页上下文（可选）
     let pageContext = '';

@@ -553,6 +553,9 @@ export default {
     skillsInheritAll: '（不勾选则使用全部启用技能）',
     noSetting: '不设置（使用全局）',
     noPreset: '不设置（使用全局）',
+    reasoningInherit: '跟随全局',
+    modelNoMatch: '无匹配模型，可直接输入模型名称',
+    reasoningInheritTip: '不单独设置，跟随全局推理强度',
     deleteTitle: '删除此助手',
     deleteAgentTitle: '删除此助手',
     toolSearchPlaceholder: '搜索工具名称或描述',
@@ -630,6 +633,14 @@ export default {
   model: {
     selectModel: '选择模型',
     temperature: '温度',
+    reasoningEffort: '推理强度',
+    reasoningLow: '快',
+    reasoningMedium: '标准',
+    reasoningHigh: '深',
+    reasoningLowTip: '低推理强度：思考最少、响应最快',
+    reasoningMediumTip: '标准推理强度：与模型默认一致',
+    reasoningHighTip: '高推理强度：思考更充分，更慢、更耗 token',
+    tempFixedTip: '该模型只接受默认温度，温度不可调',
   },
 
   // 内嵌下拉（厂商 / 模型列表）的过滤搜索

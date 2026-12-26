@@ -553,6 +553,9 @@ export default {
     skillsInheritAll: '(unchecked: use all enabled skills)',
     noSetting: 'No setting (use global)',
     noPreset: 'No setting (use global)',
+    reasoningInherit: 'Follow global',
+    modelNoMatch: 'No matching model. You can type a model name directly',
+    reasoningInheritTip: 'Not set separately; follow the global reasoning effort',
     deleteTitle: 'Delete this assistant',
     deleteAgentTitle: 'Delete this assistant',
     toolSearchPlaceholder: 'Search tool name or description',
@@ -630,6 +633,14 @@ export default {
   model: {
     selectModel: 'Select model',
     temperature: 'Temperature',
+    reasoningEffort: 'Reasoning',
+    reasoningLow: 'Fast',
+    reasoningMedium: 'Standard',
+    reasoningHigh: 'Deep',
+    reasoningLowTip: 'Low reasoning: least thinking, fastest response',
+    reasoningMediumTip: 'Standard reasoning: matches the model default',
+    reasoningHighTip: 'High reasoning: deeper thinking, slower and more tokens',
+    tempFixedTip: 'This model only accepts the default temperature',
   },
 
   // Filter search for inline selects (provider / model lists)

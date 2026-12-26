@@ -1253,9 +1253,12 @@ async function fetchPermanentNotes() {
 export function getApiParams(overrides = null) {
   const temperature = overrides && overrides.temperature != null ? overrides.temperature : state.temperature;
   const topP = overrides && overrides.topP != null ? overrides.topP : state.topP;
+  const reasoningEffort = overrides && overrides.reasoningEffort != null ? overrides.reasoningEffort : state.reasoningEffort;
   return Promise.resolve({
     temperature: parseFloat(temperature.toFixed(2)),
-    top_p: parseFloat(topP.toFixed(2))
+    top_p: parseFloat(topP.toFixed(2)),
+    // 推理强度：由后台请求体收口按模型能力决定是否下发（不支持的模型忽略此字段）
+    reasoningEffort,
   });
 }
 

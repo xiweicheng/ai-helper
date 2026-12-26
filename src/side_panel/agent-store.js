@@ -53,6 +53,18 @@ export async function getCustomAgents() {
 }
 
 /**
+ * 切换到助手绑定的厂商 + 模型（面板联动切厂商）。
+ * 仅当助手配置了跨厂商模型（providerProfileId）时切激活厂商；否则不动作，保持当前厂商。
+ * @param {object} agent
+ * @returns {Promise<void>}
+ */
+export async function activateAgentProvider(agent) {
+  if (!agent || !agent.providerProfileId) return;
+  const { applyProfileWithModel } = await import('../shared/model-profiles.js');
+  await applyProfileWithModel(agent.providerProfileId, agent.model || '');
+}
+
+/**
  * 根据 ID 获取单个 Agent
  * @param {string} agentId
  * @returns {Promise<Object|null>}
@@ -82,8 +94,10 @@ export async function createAgent(agentData) {
     isBuiltin: false,
     allowSubDispatch: agentData.allowSubDispatch !== undefined ? agentData.allowSubDispatch : false,
     model: agentData.model || null,
+    providerProfileId: agentData.providerProfileId || null,
     temperature: agentData.temperature !== undefined ? agentData.temperature : null,
     topP: agentData.topP !== undefined ? agentData.topP : null,
+    reasoningEffort: agentData.reasoningEffort !== undefined ? agentData.reasoningEffort : null,
     createdAt: new Date().toISOString(),
     updatedAt: new Date().toISOString(),
   };

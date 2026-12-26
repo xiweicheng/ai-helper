@@ -20,7 +20,7 @@ import { t, registerTranslations } from '../shared/i18n.js';
 import { playCompletionFeedback, playFailureFeedback } from './completion-feedback.js';
 import { getAgent } from './agent-store.js';
 import { normalizeTurnOverrides, snapshotTurnOverrides, consumeTurnOverrides, clearTurnOverrideAgent, clearTurnOverrideModel } from './turn-override.js';
-import { getState as getModelProfilesState } from '../shared/model-profiles.js';
+import { getState as getModelProfilesState, resolveAgentProviderFromState } from '../shared/model-profiles.js';
 
 registerTranslations('zh', {
   promptMgr: {
@@ -710,6 +710,14 @@ export async function sendPromptByCode(code) {
           tempModel = null;
           tempProviderName = '';
         }
+      } else if (tempAgent && tempAgent.model) {
+        // 临时助手：显式绑定厂商优先；旧助手（无厂商绑定）默认沿用当前激活厂商，
+        // 仅当激活厂商不包含该模型且能唯一匹配到其它已配置厂商时补齐厂商覆盖
+        const resolved = resolveAgentProviderFromState(profilesState, tempAgent, tempAgent.model);
+        if (resolved.profile && resolved.profileId && (tempAgent.providerProfileId || !resolved.fallbackToActive)) {
+          tempProviderProfileId = resolved.profileId;
+          tempProviderName = resolved.profile.name || '';
+        }
       }
     } catch { /* 读取厂商配置失败：保留模型名，按当前厂商配置尝试 */ }
   }
@@ -912,10 +920,10 @@ export async function sendPromptByCode(code) {
   const fromTempAgentModel = !fromTempModel && !!(tempAgent && tempAgent.model);
   const usedProviderMeta = fromTempModel
     ? (tempProviderName || '')
-    : (fromTempAgentModel ? activeProviderName : '');
+    : (fromTempAgentModel ? (tempProviderName || activeProviderName) : '');
   const usedProviderIdMeta = fromTempModel
     ? (tempProviderProfileId || '')
-    : (fromTempAgentModel ? activeProviderProfileId : '');
+    : (fromTempAgentModel ? (tempProviderProfileId || activeProviderProfileId) : '');
   const usedTurnMeta = (usedAgentMeta || usedModelMeta) ? {
     usedAgent: usedAgentMeta,
     usedModel: usedModelMeta,
@@ -1051,11 +1059,13 @@ export async function sendPromptByCode(code) {
         ? {
           temperature: tempAgent.temperature !== null && tempAgent.temperature !== undefined ? tempAgent.temperature : undefined,
           topP: tempAgent.topP !== null && tempAgent.topP !== undefined ? tempAgent.topP : undefined,
+          reasoningEffort: tempAgent.reasoningEffort || undefined,
         }
         : null
     );
-    // 临时模型跨厂商：请求级指定厂商配置（后台按 profileId 取该厂商 apiBase/apiKey，不改当前激活配置）
-    if (tempProviderProfileId && tempModel && tempModel.name) {
+    // 临时模型/临时助手跨厂商：请求级指定厂商配置（后台按 profileId 取该厂商 apiBase/apiKey，不改当前激活配置）
+    // 旧助手未绑定厂商且未匹配到唯一厂商时 tempProviderProfileId 为空，沿用当前激活厂商 + 助手原模型
+    if (tempProviderProfileId && model === resolvedModel) {
       apiParams.providerProfileId = tempProviderProfileId;
     }
     // 临时助手：提示词、工具白名单、技能、MCP 排除列表同源随请求下发，不写回会话 state

@@ -47,7 +47,7 @@ const EXPORT_KEYS = [
   'webSearchConfig',
   // 新增：助手、工具、LLM参数、UI开关等配置
   'customAgents', 'activeAgentId', 'activeAssistantId',
-  'temperature', 'topP', 'selectedTempIndex',
+  'temperature', 'topP', 'selectedTempIndex', 'reasoningEffort',
   'customPrompts',
   'pairedAgents', 'agentStreamEnabled',
   'enableTools', 'isolateChat', 'enableSelectionQuery',
