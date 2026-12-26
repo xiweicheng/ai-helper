@@ -1016,18 +1016,69 @@ if (command === 'start') {
     process.exit(1);
   }
 
-  console.log(`[Agent] ${t('paircodeInTerminal')}`);
-  console.log(`[Agent] ${t('checkPaircodeInTerminal')}`);
-  console.log('');
-  console.log(`[Agent] ${t('orCheckStatus')}`);
+  const opts = parseTaskArgs(passArgs);
+  const windowUrl = `http://${config.host}:${config.port}/api/pair/window`;
+  // 本机来源免认证：CLI 与代理端同机，和 `stop` 的本地通道同级别
+  const requestWindow = async (method, body) => {
+    const resp = await fetch(windowUrl, {
+      method,
+      headers: body ? { 'Content-Type': 'application/json' } : undefined,
+      body: body ? JSON.stringify(body) : undefined
+    });
+    const data = await resp.json().catch(() => ({}));
+    if (!resp.ok || data.success === false) {
+      throw new Error(data.error || `HTTP ${resp.status}`);
+    }
+    return data;
+  };
+  const formatRemaining = (ms) => {
+    const total = Math.max(0, Math.ceil(ms / 1000));
+    return `${String(Math.floor(total / 60)).padStart(2, '0')}:${String(total % 60).padStart(2, '0')}`;
+  };
+
   try {
-    const resp = await fetch(`http://${config.host}:${config.port}/api/status`);
-    if (resp.ok) {
-      const data = await resp.json();
-      console.log(`[Agent] ${t('version')}: ${data.version}`);
+    if (opts.open) {
+      const minutes = opts.open === true ? 5 : Number(opts.open);
+      const data = await requestWindow('POST', { minutes: Number.isFinite(minutes) ? minutes : 5 });
+      if (opts.json) {
+        console.log(JSON.stringify(data, null, 2));
+      } else {
+        console.log(`[Agent] ${t('pairWindowOpened', { minutes: data.minutes, time: new Date(data.expiresAt).toLocaleTimeString() })}`);
+        console.log('');
+        console.log(`    ${data.code}`);
+        console.log('');
+        console.log(`[Agent] ${t('checkPaircodeInTerminal')}`);
+      }
+      process.exit(0);
+    }
+
+    if (opts.close) {
+      const data = await requestWindow('DELETE');
+      if (opts.json) {
+        console.log(JSON.stringify(data, null, 2));
+      } else {
+        console.log(`[Agent] ${t(data.wasOpen ? 'pairWindowClosed' : 'pairWindowAlreadyClosed')}`);
+      }
+      process.exit(0);
+    }
+
+    const state = await requestWindow('GET');
+    if (opts.json) {
+      console.log(JSON.stringify(state, null, 2));
+      process.exit(0);
+    }
+    if (state.open) {
+      console.log(`[Agent] ${t('pairWindowState', { remaining: formatRemaining(state.remainingMs) })}`);
+      console.log('');
+      console.log(`    ${state.code}`);
+    } else {
+      console.log(`[Agent] ${t('pairWindowNone')}`);
+      console.log('');
+      console.log(`[Agent] ${t('checkPaircodeInTerminal')}`);
     }
   } catch (err) {
-    console.error(`[Agent] ${t('getStatusFailed')}: ${err.message}`);
+    console.error(`[Agent] ${t('pairWindowRequestFailed', { message: err.message })}`);
+    process.exit(1);
   }
 
 // ==================== task（外部任务命令行） ====================

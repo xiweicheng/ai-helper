@@ -12,7 +12,7 @@ import { randomBytes } from 'crypto';
 import os from 'os';
 import { loadConfig, saveConfig, setConfigLang } from './config.js';
 import { getSessionWorkdir, bindSessionWorkdir, unbindSessionWorkdir, isValidSessionId, getBaseSessionId } from './session-workdirs.js';
-import { verifyToken, startPairCodeRotation, stopPairCodeRotation, handlePairRequest, setAuthLang } from './auth.js';
+import { verifyToken, startPairCodeRotation, stopPairCodeRotation, handlePairRequest, openPairWindow, closePairWindow, getPairWindow, setAuthLang } from './auth.js';
 import { checkPath, checkCommand, normalizePathFormat, setSecurityLang, isHardBlocked } from './security.js';
 import { moveToTrash, restoreFromTrash, listTrash, startPeriodicCleanup, stopPeriodicCleanup, setTrashLang } from './trash.js';
 import { executeCommand, executeCommandSync, addWsClient, disconnectWsClient, killProcess, detachProcess, getRunningProcesses, setExecutorLang } from './executor.js';
@@ -821,6 +821,37 @@ export function startServer() {
         logAuth('pair_failed', { extensionId: body.extensionId, reason: result.error });
       }
       return jsonResponse(res, result.success ? 200 : 400, result);
+    }
+
+    // 配对窗口：显式开启一段限时窗口，让「已配对且在线」的用户也能拿到配对码添加新设备
+    // 本机来源（CLI / 本机扩展）免认证；非本机来源需已配对 token，避免 0.0.0.0 监听时被白拿配对码
+    if (pathname === '/api/pair/window' && (req.method === 'GET' || req.method === 'POST' || req.method === 'DELETE')) {
+      const remoteIp = req.socket.remoteAddress || '';
+      const isLocal = remoteIp === '127.0.0.1' || remoteIp === '::1' || remoteIp === '::ffff:127.0.0.1' || remoteIp === 'localhost';
+      if (!isLocal) {
+        const authHeader = req.headers.authorization;
+        if (!authHeader || !authHeader.startsWith('Bearer ')) {
+          logSecurity('pair_window_auth_missing', { remote: remoteIp });
+          return jsonResponse(res, 401, { success: false, error: t('error.noToken') });
+        }
+        if (!verifyToken(authHeader.slice(7))) {
+          logSecurity('pair_window_auth_invalid', { remote: remoteIp });
+          return jsonResponse(res, 403, { success: false, error: t('error.invalidToken') });
+        }
+      }
+      if (req.method === 'POST') {
+        let body = {};
+        try { body = await parseBody(req); } catch { body = {}; }
+        const opened = openPairWindow(body.minutes);
+        logAuth('pair_window_opened', { minutes: opened.minutes, local: isLocal });
+        return jsonResponse(res, 200, { success: true, ...opened });
+      }
+      if (req.method === 'DELETE') {
+        const closed = closePairWindow();
+        logAuth('pair_window_closed', { local: isLocal });
+        return jsonResponse(res, 200, { success: true, ...closed });
+      }
+      return jsonResponse(res, 200, { success: true, ...getPairWindow() });
     }
 
     // 健康检查 + 平台信息（无认证：仅返回必要的平台标识，不泄露 hostname/homeDir/shell 等宿主敏感信息）

@@ -53,7 +53,7 @@ ai-helper-agent start --workdir /path/to/your/project --port 18911
 | `stop` | 停止正在运行的 Agent |
 | `restart` | 重启代理服务（支持 -b 后台重启） |
 | `status` | 查看运行状态 |
-| `paircode` | 查看配对码提示 |
+| `paircode` | 查看配对码；`--open [分钟]` 开启配对窗口（给已配对代理添加新设备），`--close` 关闭窗口 |
 | `config` | 查看当前配置 |
 | `rag status` / `rag install` | 检测 RAG 依赖可用性 / 一键安装 RAG 依赖 |
 | `task <submit\|list\|get\|wait\|cancel>` | 外部任务命令行（Open API 封装），见下文「外部任务命令行」 |
@@ -178,6 +178,16 @@ ai-helper-agent task cancel <task_id>
 
 首次配对时用户在扩展中输入终端显示的 6 位配对码完成配对。配对码每 30 秒轮换。配对成功后使用 HMAC token 做后续请求认证，存储在 `~/.ai-helper-agent/pairings.json`。
 
+已有设备在线时（5 分钟内有过认证）代理端会停止下发配对码，避免已配对的设备横向拿到码。此时若要添加第二台设备，显式开启一个配对窗口：
+
+```bash
+ai-helper-agent paircode --open 5   # 开启 5 分钟窗口，终端打印配对码
+ai-helper-agent paircode            # 查看当前窗口剩余时间与配对码
+ai-helper-agent paircode --close    # 提前关闭窗口
+```
+
+扩展设置页「代理 → 添加新代理」里的「生成配对码（5 分钟）」按钮等价于 `--open 5`，码会直接填入输入框并显示倒计时。窗口到期或配对成功后配对码立即回收，代理端默认策略不变。
+
 ## 配置
 
 配置文件路径：`~/.ai-helper-agent/config.json`
@@ -280,6 +290,9 @@ GET /api/logs/dates
 | POST | `/api/pair` | 配对认证 |
 | GET | `/api/status` | 健康检查（版本号、平台信息、搜索工具可用性） |
 | POST | `/api/shutdown` | 关闭代理服务（仅限本地访问） |
+| POST | `/api/pair/window` | 开启配对窗口（`{minutes}`，默认 5、最大 60），返回配对码与到期时间；仅限本地访问，远程需已配对 token |
+| GET | `/api/pair/window` | 查询配对窗口状态与剩余时间；访问限制同上 |
+| DELETE | `/api/pair/window` | 关闭配对窗口并回收配对码；访问限制同上 |
 
 ### 需要认证（Bearer Token）
 

@@ -176,7 +176,9 @@
     "activeConnectionDetected": "Active connection detected, stopping pairing code rotation",
     "tooManyFailedAttempts": "Too many failed pairing attempts, locked for 60s and pairing code rotated",
     "codeVerifiedRotated": "Pairing code verified, code rotated (one-time use)",
-    "pairSuccessRotated": "Pairing successful, pairing code rotated (one-time use)"
+    "pairSuccessRotated": "Pairing successful, pairing code rotated (one-time use)",
+    "pairWindowOpened": "Pairing window opened ({minutes} min), pairing code: {code}",
+    "pairWindowClosed": "Pairing window closed, pairing code retracted"
   },
   "exec": {
     "requestTimeout": "Request timeout ({ms}ms)",

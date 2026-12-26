@@ -176,7 +176,9 @@
     "activeConnectionDetected": "检测到活跃连接，停止配对码轮换",
     "tooManyFailedAttempts": "配对失败次数过多，已锁定 60 秒并轮换配对码",
     "codeVerifiedRotated": "配对码验证成功，配对码已轮换（一次性使用）",
-    "pairSuccessRotated": "配对成功，配对码已轮换（一次性使用）"
+    "pairSuccessRotated": "配对成功，配对码已轮换（一次性使用）",
+    "pairWindowOpened": "配对窗口已开启（{minutes} 分钟），配对码: {code}",
+    "pairWindowClosed": "配对窗口已关闭，配对码已回收"
   },
   "exec": {
     "requestTimeout": "请求超时 ({ms}ms)",

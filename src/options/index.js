@@ -1586,6 +1586,8 @@ function initAgentConfig() {
   const statusText = document.getElementById('agentStatusText');
   const agentStatus = document.getElementById('agentStatus');
   const pairCodeGroup = document.getElementById('pairCodeGroup');
+  const pairWindowBtn = document.getElementById('agentPairWindowBtn');
+  const pairWindowStatus = document.getElementById('agentPairWindowStatus');
   const agentInfo = document.getElementById('agentInfo');
   const agentWorkdirEl = document.getElementById('agentWorkdir');
   const agentDetailToggle = document.getElementById('agentDetailToggle');
@@ -2185,6 +2187,64 @@ function initAgentConfig() {
     };
   }
 
+  // ========== 配对窗口（给已配对的代理添加新设备） ==========
+
+  let pairWindowTimer = null;
+  let pairWindowExpiresAt = 0;
+
+  /** 停止倒计时；clearCode 为真时同时清空输入框里的配对码 */
+  function stopPairWindowCountdown(clearCode) {
+    if (pairWindowTimer) {
+      clearInterval(pairWindowTimer);
+      pairWindowTimer = null;
+    }
+    pairWindowExpiresAt = 0;
+    if (pairWindowStatus) {
+      pairWindowStatus.textContent = t('agentConfig.pairWindowHint');
+    }
+    if (clearCode && pairCodeInput) pairCodeInput.value = '';
+  }
+
+  /** 启动倒计时（代理端过期后自动回收配对码，这里同步清空） */
+  function startPairWindowCountdown(expiresAt) {
+    pairWindowExpiresAt = expiresAt;
+    const tick = () => {
+      const remain = Math.max(0, pairWindowExpiresAt - Date.now());
+      if (remain <= 0) {
+        stopPairWindowCountdown(true);
+        return;
+      }
+      const total = Math.ceil(remain / 1000);
+      const time = `${String(Math.floor(total / 60)).padStart(2, '0')}:${String(total % 60).padStart(2, '0')}`;
+      if (pairWindowStatus) pairWindowStatus.textContent = t('agentConfig.pairWindowRemaining', { time });
+    };
+    tick();
+    pairWindowTimer = setInterval(tick, 1000);
+  }
+
+  pairWindowBtn?.addEventListener('click', async () => {
+    const url = agentUrlInput.value.trim() || 'http://127.0.0.1:18910';
+    pairWindowBtn.disabled = true;
+    try {
+      const response = await fetch(`${url}/api/pair/window`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ minutes: 5 })
+      });
+      const data = await response.json();
+      if (!response.ok || !data.success) {
+        throw new Error(data.error || `HTTP ${response.status}`);
+      }
+      pairCodeInput.value = data.code;
+      startPairWindowCountdown(data.expiresAt);
+      showToast(t('agentConfig.pairWindowReady'), 'success');
+    } catch (err) {
+      showToast(t('agentConfig.pairWindowFailed', { error: err.message }), 'error');
+    } finally {
+      pairWindowBtn.disabled = false;
+    }
+  });
+
   // ========== 连接 / 断开 ==========
 
   async function connectToAgent() {
@@ -2241,6 +2301,7 @@ function initAgentConfig() {
         await chrome.storage.local.set({ pairedAgents: agents, activeAgentId: id });
 
         pairCodeInput.value = '';
+        stopPairWindowCountdown(false);
         if (agentNameInput) agentNameInput.value = '';
         showToast(t('agentConfig.pairSuccess', { name }), 'success');
 

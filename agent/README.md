@@ -53,7 +53,7 @@ After startup, the terminal will display a 6-digit pairing code. Enter it in the
 | `stop` | Stop the running agent |
 | `restart` | Restart the agent service (supports -b for background restart) |
 | `status` | Check running status |
-| `paircode` | Show pairing code |
+| `paircode` | Show the pairing code; `--open [minutes]` opens a pairing window (add a device to a paired agent), `--close` closes it |
 | `config` | View current configuration |
 | `rag status` / `rag install` | Check RAG dependency availability / one-click install |
 | `task <submit\|list\|get\|wait\|cancel>` | External tasks CLI (Open API wrapper), see "External Tasks CLI" below |
@@ -188,6 +188,16 @@ All file operations are restricted to directories listed in the `allowedPaths` w
 
 Pairing is completed by entering the 6-digit pairing code displayed in the terminal into the extension. The pairing code rotates every 30 seconds. After successful pairing, an HMAC token is used for subsequent request authentication, stored in `~/.ai-helper-agent/pairings.json`.
 
+When a device is already online (authenticated within the last 5 minutes) the agent stops exposing the pairing code, so a paired device cannot hand out codes sideways. To add a second device, open a pairing window explicitly:
+
+```bash
+ai-helper-agent paircode --open 5   # open a 5-minute window and print the code
+ai-helper-agent paircode            # show remaining time and the current code
+ai-helper-agent paircode --close    # close the window early
+```
+
+The "Generate pairing code (5 min)" button under Settings → Agent → Add new agent is equivalent to `--open 5`: the code is filled into the input with a countdown. The code is retracted as soon as the window expires or pairing succeeds — the default policy is unchanged.
+
 ## Configuration
 
 Configuration file path: `~/.ai-helper-agent/config.json`
@@ -290,6 +300,9 @@ Results are returned in reverse chronological order (newest first).
 | POST | `/api/pair` | Pairing authentication |
 | GET | `/api/status` | Health check (version, platform info, search tool availability) |
 | POST | `/api/shutdown` | Shut down the agent service (local access only) |
+| POST | `/api/pair/window` | Open a pairing window (`{minutes}`, default 5, max 60) and return the code with its expiry; local access only, remote callers need a paired token |
+| GET | `/api/pair/window` | Query window state and remaining time; same access rules |
+| DELETE | `/api/pair/window` | Close the window and retract the code; same access rules |
 
 ### Authentication Required (Bearer Token)
 
