@@ -5,6 +5,8 @@ import {
   getActiveProfile,
   isModelInProfile,
   resolveAgentProviderFromState,
+  isFixedSamplingModel,
+  supportsReasoningEffort,
   ensureProfilesMigrated,
   applyProfile,
   updateActiveProfile,
@@ -435,5 +437,66 @@ describe('resolveAgentProviderFromState（助手厂商解析 / 旧助手兼容�
     const r = resolveAgentProviderFromState(state, { providerProfileId: 'p-gone', model: 'old-model' });
     expect(r.profileId).toBe('p-old');
     expect(r.fallbackToActive).toBe(false);
+  });
+});
+
+describe('模型能力识别（家族 + 版本号，不写死具体型号）', () => {
+  test('GPT-5 / 5.x / 6.x 新版本自动支持推理强度与固定采样', () => {
+    for (const name of [
+      'gpt-5', 'gpt-5-mini', 'gpt-5.1', 'gpt-5.6',
+      'gpt-6', 'gpt-6.2', 'gpt-6.2-astra', 'gpt-6.2-sol', 'gpt-6.3-astra',
+      'openai/gpt-6.3-astra', 'azure/gpt-5.2-2026',
+    ]) {
+      expect(supportsReasoningEffort(name), name).toBe(true);
+      expect(isFixedSamplingModel(name), name).toBe(true);
+    }
+  });
+
+  test('GPT-5 以下的旧模型与 chat 变体不纳入', () => {
+    for (const name of ['gpt-4o', 'gpt-4.1', 'gpt-5-chat-latest', 'gpt-5.2-chat', 'chatgpt-4o-latest']) {
+      expect(supportsReasoningEffort(name), name).toBe(false);
+      expect(isFixedSamplingModel(name), name).toBe(false);
+    }
+  });
+
+  test('o 系：o1 固定采样但不支持 reasoning_effort，o3 起两者都支持', () => {
+    expect(isFixedSamplingModel('o1')).toBe(true);
+    expect(isFixedSamplingModel('o1-mini')).toBe(true);
+    expect(supportsReasoningEffort('o1')).toBe(false);
+    expect(supportsReasoningEffort('o1-preview')).toBe(false);
+    for (const name of ['o3', 'o3-mini', 'o4-mini', 'o5', 'openai/o3-deep-research']) {
+      expect(supportsReasoningEffort(name), name).toBe(true);
+      expect(isFixedSamplingModel(name), name).toBe(true);
+    }
+  });
+
+  test('Claude 最新代系纳入推理强度识别（是否真正生效由 400 兜底决定）', () => {
+    for (const name of [
+      'claude-opus-4-8', 'claude-sonnet-5-5', 'claude-opus-5-6',
+      'claude-fable-5-2', 'anthropic/claude-sonnet-5-5',
+    ]) {
+      expect(supportsReasoningEffort(name), name).toBe(true);
+      expect(isFixedSamplingModel(name), name).toBe(false);
+    }
+  });
+
+  test('Gemini 2.5+ 与 Grok 家族纳入推理强度识别（不改变固定采样判断）', () => {
+    for (const name of [
+      'gemini-2.5-pro', 'gemini-3-pro', 'google/gemini-3.1-flash',
+      'models/gemini-2.5-flash', 'grok-3', 'grok-4', 'grok-4-fast-reasoning',
+      'grok-4.20', 'xai/grok-4.1-fast-reasoning', 'grok-5',
+    ]) {
+      expect(supportsReasoningEffort(name), name).toBe(true);
+      expect(isFixedSamplingModel(name), name).toBe(false);
+    }
+    expect(supportsReasoningEffort('gemini-1.5-pro')).toBe(false);
+    expect(supportsReasoningEffort('gemini-2.0-flash')).toBe(false);
+  });
+
+  test('非目标家族与空输入安全返回 false', () => {
+    for (const name of ['deepseek-v4-pro', 'glm-4.5', 'qwen-max', '', null, undefined]) {
+      expect(supportsReasoningEffort(name)).toBe(false);
+      expect(isFixedSamplingModel(name)).toBe(false);
+    }
   });
 });

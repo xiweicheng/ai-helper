@@ -228,43 +228,89 @@ export async function resolveAgentProvider(agent, model) {
 
 // ---- 采样参数能力（推理模型的温度互斥与推理强度） ----
 
-// 只接受默认采样参数的模型：OpenAI o 系与 GPT-5 推理模型对 temperature/top_p
-// 传非默认值会直接 400（gpt-5-chat-latest 这类非推理变体不在此列）。
-const FIXED_SAMPLING_MODEL_PATTERNS = [
-  /(^|[/:])o[134](-|$)/i,
-  /(^|[/:])gpt-5(?!-chat)(-|$)/i,
-];
+// 模型能力按「家族 + 版本号」解析，不写死具体型号：
+// 同一家族后续发布的新版本（gpt-5.2 → gpt-6 → gpt-6.2-astra → gpt-6.3-astra …）自动生效。
+// gpt-5-chat-latest / gpt-5.2-chat 这类非推理对话变体不纳入固定采样/推理强度。
 
-// 支持 reasoning_effort 档位的推理模型。o1-mini / o1-preview 不接受该参数，
-// 故 o1 系整体不列入（少一个开关，好过给用户一个必然 400 的开关）。
-const REASONING_EFFORT_MODEL_PATTERNS = [
-  /(^|[/:])o[34](-|$)/i,
-  /(^|[/:])gpt-5(?!-chat)(-|$)/i,
-];
+/**
+ * 解析 GPT 家族模型名，返回主版本号；非 GPT 或非推理变体返回 null
+ * 兼容带路径前缀（openai/gpt-6.3-astra）与点版本号（gpt-5.6 / gpt-6.2-sol）
+ * @param {string} name
+ * @returns {{version: number}|null}
+ */
+function parseGptFamily(name) {
+  const m = name.match(/(?:^|[/:])gpt-(\d+(?:\.\d+)*)(?=$|[-_.])/i);
+  if (!m) return null;
+  const rest = name.slice(m.index + m[0].length);
+  if (/^[-_.]chat(?:$|[-_.])/i.test(rest)) return null;
+  return { version: parseFloat(m[1]) };
+}
+
+/**
+ * 解析 OpenAI o 系模型版本号（o1 / o3-mini / o4 / o5 …）；非 o 系返回 null
+ * @param {string} name
+ * @returns {number|null}
+ */
+function parseOSeriesVersion(name) {
+  const m = name.match(/(?:^|[/:])o(\d+)(?=$|[-_.])/i);
+  return m ? parseInt(m[1], 10) : null;
+}
+
+/**
+ * 解析 Gemini 家族版本号（gemini-2.5-pro / google/gemini-3.1-flash …）；
+ * 低于 2.5 的旧型号（1.5 / 2.0）无推理强度能力，返回 null
+ * @param {string} name
+ * @returns {number|null}
+ */
+function parseGeminiVersion(name) {
+  const m = name.match(/(?:^|[/:])gemini[-_](\d+(?:\.\d+)*)(?=$|[-_.])/i);
+  if (!m) return null;
+  const version = parseFloat(m[1]);
+  return version >= 2.5 ? version : null;
+}
 
 /** 推理强度档位（固定值，不接受任意字符串，避免下发上游不认的枚举） */
 export const REASONING_EFFORT_LEVELS = ['low', 'medium', 'high'];
 
 /**
  * 模型是否强制使用默认采样参数（temperature/top_p 不可调）
+ * o1/o3/o4 及后续 o 系、GPT-5 及以上推理模型对非默认采样参数会直接 400
  * @param {string} modelName
  * @returns {boolean}
  */
 export function isFixedSamplingModel(modelName) {
   const name = String(modelName || '').trim();
   if (!name) return false;
-  return FIXED_SAMPLING_MODEL_PATTERNS.some((re) => re.test(name));
+  const gpt = parseGptFamily(name);
+  if (gpt) return gpt.version >= 5;
+  const oVer = parseOSeriesVersion(name);
+  if (oVer !== null) return oVer >= 1;
+  return false;
 }
 
 /**
  * 模型是否支持 reasoning_effort 档位（UI 是否展示推理强度选择器）
+ * - GPT-5 及以上（含 5.x / 6.x 新版）支持；
+ * - o 系从 o3 起支持（o1-mini / o1-preview 不接受该参数，整体排除 o1 系）；
+ * - Claude 原生用 thinking/effort，但本扩展统一走 OpenAI 兼容 /chat/completions，
+ *   中转层可能支持 reasoning_effort；不支持时由 400 兜底剥离并记住该模型；
+ * - Gemini 2.5+ 与 Grok：原生参数与 OpenAI 不完全一致，但 OpenAI 兼容中转/网关
+ *   可能支持 reasoning_effort；不支持时同样由 400 兜底剥离并记住。
  * @param {string} modelName
  * @returns {boolean}
  */
 export function supportsReasoningEffort(modelName) {
   const name = String(modelName || '').trim();
   if (!name) return false;
-  return REASONING_EFFORT_MODEL_PATTERNS.some((re) => re.test(name));
+  const gpt = parseGptFamily(name);
+  if (gpt) return gpt.version >= 5;
+  const oVer = parseOSeriesVersion(name);
+  if (oVer !== null) return oVer >= 3;
+  if (/(?:^|[/:])claude[-_.]/i.test(name)) return true;
+  if (parseGeminiVersion(name) !== null) return true;
+  // Grok 家族（grok-3 / grok-4-fast-reasoning / grok-4.20 等）：通过 OpenAI 兼容中转尝试下发
+  if (/(?:^|[/:])grok[-_.]/i.test(name)) return true;
+  return false;
 }
 
 /**
