@@ -1878,3 +1878,42 @@ export function buildNavDensityBuckets(total, railHeight) {
     count: at(s + 1) - at(s),
   }));
 }
+
+// ==================== 弹窗全屏切换 ====================
+
+const MODAL_FULLSCREEN_EXPAND_SVG = '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M8 3H5a2 2 0 0 0-2 2v3m18 0V5a2 2 0 0 0-2-2h-3m0 18h3a2 2 0 0 0 2-2v-3M3 16v3a2 2 0 0 0 2 2h3"/></svg>';
+const MODAL_FULLSCREEN_COLLAPSE_SVG = '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M8 3v3a2 2 0 0 1-2 2H3m18 0h-3a2 2 0 0 1-2-2V3m0 18v-3a2 2 0 0 1 2-2h3M3 16h3a2 2 0 0 1 2 2v3"/></svg>';
+
+/**
+ * 初始化弹窗右上角全屏切换按钮
+ * 约定：modalEl 内存在 .modal-container，切换 fullscreen 类控制铺满视口
+ * @param {HTMLElement} modalEl
+ * @param {HTMLElement} btnEl
+ * @param {(isFull: boolean) => void} [onChange]
+ */
+export function initModalFullscreen(modalEl, btnEl, onChange) {
+  const container = modalEl ? modalEl.querySelector('.modal-container') : null;
+  if (!container || !btnEl) {
+    return { isFullscreen: () => false, setFullscreen: () => {} };
+  }
+
+  function isFullscreen() {
+    return container.classList.contains('fullscreen');
+  }
+
+  function setFullscreen(isFull) {
+    container.classList.toggle('fullscreen', isFull);
+    btnEl.innerHTML = isFull ? MODAL_FULLSCREEN_COLLAPSE_SVG : MODAL_FULLSCREEN_EXPAND_SVG;
+    const label = t(isFull ? 'common.exitFullscreen' : 'common.fullscreen');
+    btnEl.title = label;
+    btnEl.setAttribute('aria-label', label);
+    if (onChange) onChange(isFull);
+  }
+
+  btnEl.addEventListener('click', (e) => {
+    e.stopPropagation();
+    setFullscreen(!isFullscreen());
+  });
+
+  return { isFullscreen, setFullscreen };
+}

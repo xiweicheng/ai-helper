@@ -11303,6 +11303,195 @@ body {
   color: var(--text-primary);
 }
 
+/* 统计 / 审计 / 原型库 / 快捷键弹窗：右上角图标按钮 + 全屏态铺满视口 */
+.stats-modal-fullscreen-btn,
+.stats-modal-refresh-btn {
+  position: absolute;
+  top: 12px;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-tertiary);
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transition: background 0.15s, color 0.15s;
+}
+.stats-modal-fullscreen-btn {
+  right: 78px;
+}
+.stats-modal-refresh-btn {
+  right: 45px;
+}
+.stats-modal-fullscreen-btn:hover,
+.stats-modal-refresh-btn:hover {
+  background: var(--border-subtle);
+  color: var(--text-primary);
+}
+/* 无刷新按钮的窗口：全屏按钮紧邻关闭按钮 */
+#prototypeLibraryModal .stats-modal-fullscreen-btn,
+#shortcutsModal .stats-modal-fullscreen-btn {
+  right: 45px;
+}
+
+/* 命令执行审计弹窗尺寸 */
+#auditLogOverlay .modal-container {
+  max-width: 640px;
+  width: 90%;
+  height: 520px;
+  max-height: 90vh;
+  display: flex;
+  flex-direction: column;
+}
+#auditLogOverlay .modal-container.fullscreen {
+  width: 100vw;
+  max-width: none;
+  height: 100vh;
+  max-height: none;
+  border-radius: 0;
+  padding: 14px 20px;
+}
+
+/* 原型页面库弹窗全屏态 */
+.prototype-library-container.fullscreen {
+  width: 100vw;
+  max-width: none;
+  height: 100vh;
+  max-height: none;
+  border-radius: 0;
+  padding: 14px 20px;
+}
+
+/* 快捷键弹窗全屏态 */
+.shortcuts-container.fullscreen {
+  width: 100vw;
+  max-width: none !important;
+  height: 100vh;
+  max-height: none;
+  border-radius: 0;
+  padding: 14px 20px;
+  display: flex;
+  flex-direction: column;
+}
+.shortcuts-container.fullscreen .shortcuts-table-wrapper {
+  max-height: none;
+  flex: 1;
+  min-height: 0;
+}
+
+/* 右上角图标按钮占用空间，标题让出位置避免窄屏重叠 */
+#prototypeLibraryModal .modal-container > .modal-title,
+#shortcutsModal .modal-container > .modal-title,
+#auditLogOverlay .modal-container > .modal-title {
+  padding-right: 60px;
+}
+
+#toolStatsOverlay .modal-container {
+  max-width: 560px;
+  width: 90%;
+  height: 480px;
+  max-height: 90vh;
+  display: flex;
+  flex-direction: column;
+}
+#tokenStatsOverlay .modal-container {
+  max-width: 520px;
+  width: 90%;
+  height: 540px;
+  max-height: 90vh;
+  display: flex;
+  flex-direction: column;
+}
+#toolStatsOverlay .modal-container.fullscreen,
+#tokenStatsOverlay .modal-container.fullscreen {
+  width: 100vw;
+  max-width: none;
+  height: 100vh;
+  max-height: none;
+  border-radius: 0;
+  padding: 14px 20px;
+}
+#toolStatsOverlay .modal-container.fullscreen #toolStatsTable {
+  font-size: 14px;
+}
+/* 三个操作按钮（全屏 / 刷新 / 关闭）挤占右上角，标题让出空间避免窄屏重叠 */
+#toolStatsOverlay .modal-container > .modal-title,
+#tokenStatsOverlay .modal-container > .modal-title {
+  padding-right: 60px;
+}
+
+/* Token 统计 Tab 化样式 */
+.token-tab-btn {
+  padding: 6px 12px;
+  border: none;
+  border-bottom: 2px solid transparent;
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 12px;
+  cursor: pointer;
+  transition: color 0.2s, border-color 0.2s;
+}
+.token-tab-btn:hover {
+  color: var(--text-primary);
+}
+.token-tab-btn.active {
+  border-bottom-color: var(--brand-500);
+  color: var(--brand-500);
+  font-weight: 600;
+}
+.token-time-range-btn {
+  padding: 4px 10px;
+  border: 1px solid var(--border-default);
+  border-radius: 4px;
+  background: var(--bg-surface);
+  color: var(--text-secondary);
+  font-size: 11px;
+  cursor: pointer;
+  transition: border-color 0.15s, background 0.15s, color 0.15s;
+}
+.token-time-range-btn:hover {
+  border-color: var(--brand-500);
+  color: var(--brand-500);
+}
+.token-time-range-btn.active {
+  border-color: var(--brand-500);
+  background: var(--brand-500);
+  color: var(--text-on-brand);
+}
+
+.token-tab-content {
+  display: none;
+}
+.token-tab-content.active {
+  display: block;
+}
+#tokenTabGlobal.active {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+}
+/* 全屏时趋势 Tab 撑满高度：图表放大、近期调用列表填满剩余空间 */
+#tokenStatsOverlay .modal-container.fullscreen #tokenTabTrend.active {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+}
+#tokenStatsOverlay .modal-container.fullscreen #tokenRecentSection {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+#tokenStatsOverlay .modal-container.fullscreen #tokenRecentCalls {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+}
+
 /* 选中文本浮动菜单样式
    fixed + 挂 body：普通模式与「AI 回答全屏阅读」覆盖层下都能显示——
    覆盖层是 fixed / z-index 10005，菜单必须高于它，否则全屏里划词点了没反应 */

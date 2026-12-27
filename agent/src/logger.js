@@ -23,11 +23,11 @@ function setConsoleOutput(enabled) {
 
 // Category labels with locale support
 const CATEGORY_LABELS_ZH = {
-  auth: '认证', fs: '文件', exec: '命令', security: '安全', system: '系统'
+  auth: '认证', fs: '文件', exec: '命令', security: '安全', system: '系统', config: '配置', terminal: '终端'
 };
 
 const CATEGORY_LABELS_EN = {
-  auth: 'Auth', fs: 'File', exec: 'Exec', security: 'Security', system: 'System'
+  auth: 'Auth', fs: 'File', exec: 'Exec', security: 'Security', system: 'System', config: 'Config', terminal: 'Terminal'
 };
 
 let currentLocale = (() => {
@@ -174,6 +174,26 @@ function logSecurity(action, details) { log('warn', 'security', action, details)
 function logSystem(action, details) { log('info', 'system', action, details); }
 function logError(category, action, details) { log('error', category, action, details); }
 
+// 历史 bug：部分 logError 调用把动作名写进了 category（如 update_check_failed）。
+// 查询时归一为正确分类与 action，避免审计筛选里出现伪分类
+const LEGACY_CATEGORY_FIXES = {
+  restart_spawn_failed: 'system',
+  update_check_failed: 'system',
+  update_resolve_failed: 'system',
+  update_npm_failed: 'system',
+  update_restart_spawn_failed: 'system',
+  browser_open_failed: 'fs',
+};
+
+function normalizeLegacyEntry(entry) {
+  const fixedCategory = LEGACY_CATEGORY_FIXES[entry.category];
+  if (!fixedCategory) return entry;
+  const oldAction = entry.action;
+  const normalized = { ...entry, category: fixedCategory, action: entry.category };
+  if (oldAction && normalized.error === undefined) normalized.error = oldAction;
+  return normalized;
+}
+
 /**
  * Query logs (for /api/logs endpoint)
  * @param {Object} options - Query options
@@ -197,9 +217,10 @@ function queryLogs(options = {}) {
       for (const line of lines) {
         try {
           const entry = JSON.parse(line);
-          if (category && entry.category !== category) continue;
+          const normalized = normalizeLegacyEntry(entry);
+          if (category && normalized.category !== category) continue;
           // 兼容脱敏前写入的历史日志：查询时再脱敏一次，审计弹窗不会看到旧明文
-          entries.push(redactDetails(entry));
+          entries.push(redactDetails(normalized));
         } catch {}
       }
     }

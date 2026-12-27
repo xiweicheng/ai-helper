@@ -987,7 +987,7 @@ export function startServer() {
       });
 
       child.on('error', (err) => {
-        logError('restart_spawn_failed', err.message);
+        logError('system', 'restart_spawn_failed', { error: err.message });
       });
       child.unref();
 
@@ -1007,7 +1007,7 @@ export function startServer() {
       const viewResult = await runNpmCommand(['view', `ai-helper-agent@${range.raw}`, 'version', '--json'], 15000);
       const latest = viewResult.success ? parseNpmViewVersions(viewResult.stdout) : '';
       if (!latest) {
-        logError('update_check_failed', (viewResult.stderr || viewResult.error || 'no matching version').slice(-300));
+        logError('system', 'update_check_failed', { error: (viewResult.stderr || viewResult.error || 'no matching version').slice(-300) });
       }
       return jsonResponse(res, 200, {
         success: true,
@@ -1083,7 +1083,7 @@ export function startServer() {
         if (!resolved) {
           agentOperationInProgress = false;
           lastOperationTime = 0; // 解析失败属空操作，不占用冷却
-          logError('update_resolve_failed', (viewResult.stderr || viewResult.error || 'no matching version').slice(-500));
+          logError('system', 'update_resolve_failed', { error: (viewResult.stderr || viewResult.error || 'no matching version').slice(-500) });
           jsonResponse(res, 200, {
             success: false,
             error: t('error.noCompatibleVersion', { target: target.slice(1) })
@@ -1112,7 +1112,7 @@ export function startServer() {
         if (!result.success) {
           // 更新失败：不重启，保持老进程运行，提示用户手动执行
           agentOperationInProgress = false; // 重置防重入标志，允许后续重试
-          logError('update_npm_failed', (result.error || result.stderr || '').slice(-500));
+          logError('system', 'update_npm_failed', { error: (result.error || result.stderr || '').slice(-500) });
           jsonResponse(res, 200, {
             success: false,
             error: t('error.updateFailed')
@@ -1143,7 +1143,7 @@ export function startServer() {
         });
 
         child.on('error', (err) => {
-          logError('update_restart_spawn_failed', err.message);
+          logError('system', 'update_restart_spawn_failed', { error: err.message });
         });
         child.unref();
 
@@ -3241,7 +3241,7 @@ export function startServer() {
         const opener = spawn(cmd, args, spawnOpts);
         // 'error' 无监听会升级为 uncaughtException（如 Linux 无 xdg-open）：
         // 打开失败不影响接口响应，记录日志即可
-        opener.on('error', (err) => logError('browser_open_failed', err.message));
+        opener.on('error', (err) => logError('fs', 'browser_open_failed', { error: err.message }));
         opener.unref();
 
         logFs('browser_open', { path: check.resolved, platform });

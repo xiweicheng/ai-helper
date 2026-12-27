@@ -490,13 +490,18 @@
 
   <!-- 工具使用统计子弹窗 -->
   <div class="modal-overlay" id="toolStatsOverlay" style="display: none;">
-    <div class="modal-container" style="max-width: 560px; width: 90%; height: 480px; display: flex; flex-direction: column;">
+    <div class="modal-container">
       <button class="prompt-modal-close" id="toolStatsClose" data-i18n-title="common.close" title="关闭">×</button>
       <button id="toolStatsRefreshBtn" data-i18n-title="common.refresh" title="刷新" style="position: absolute; top: 12px; right: 45px; width: 28px; height: 28px; border: none; border-radius: 6px; background: transparent; color: var(--text-tertiary); font-size: 14px; cursor: pointer; display: flex; align-items: center; justify-content: center;">
         <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
           <polyline points="23 4 23 10 17 10"/>
           <polyline points="1 20 1 14 7 14"/>
           <path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"/>
+        </svg>
+      </button>
+      <button id="toolStatsFullscreenBtn" type="button" class="stats-modal-fullscreen-btn" data-i18n-title="common.fullscreen" title="全屏" aria-label="全屏">
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M8 3H5a2 2 0 0 0-2 2v3m18 0V5a2 2 0 0 0-2-2h-3m0 18h3a2 2 0 0 0 2-2v-3M3 16v3a2 2 0 0 0 2 2h3"/>
         </svg>
       </button>
       <div class="modal-title">
@@ -549,7 +554,7 @@
 
   <!-- Token 使用统计子弹窗 -->
   <div class="modal-overlay" id="tokenStatsOverlay" style="display: none;">
-    <div class="modal-container" style="max-width: 520px; width: 90%; height: 540px; max-height: 90vh; display: flex; flex-direction: column;">
+    <div class="modal-container">
       <button class="prompt-modal-close" id="tokenStatsClose" data-i18n-title="common.close" title="关闭">×</button>
       <button id="tokenStatsRefreshBtn" data-i18n-title="common.refresh" title="刷新" style="position: absolute; top: 12px; right: 45px; width: 28px; height: 28px; border: none; border-radius: 6px; background: transparent; color: var(--text-tertiary); font-size: 14px; cursor: pointer; display: flex; align-items: center; justify-content: center;">
         <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
@@ -558,20 +563,25 @@
           <path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"/>
         </svg>
       </button>
+      <button id="tokenStatsFullscreenBtn" type="button" class="stats-modal-fullscreen-btn" data-i18n-title="common.fullscreen" title="全屏" aria-label="全屏">
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M8 3H5a2 2 0 0 0-2 2v3m18 0V5a2 2 0 0 0-2-2h-3m0 18h3a2 2 0 0 0 2-2v-3M3 16v3a2 2 0 0 0 2 2h3"/>
+        </svg>
+      </button>
       <div class="modal-title" data-i18n="tokenStatsPanel.title">🪙 Token 使用统计</div>
       <div style="margin-bottom: 12px; display: flex; align-items: center; justify-content: space-between;">
         <span style="font-size: 12px; color: var(--text-tertiary);" data-i18n="tokenStatsPanel.subtitle">单次问答 ReAct 会话维度 & 总体维度</span>
         <button id="tokenStatsClearBtn" data-i18n-title="toolStats.clearTitle" data-i18n="common.clear" title="清空统计" style="padding: 2px 10px; border: 1px solid var(--border-default); border-radius: 4px; background: var(--bg-surface); color: var(--danger-500); font-size: 12px; cursor: pointer;">清空</button>
       </div>
       
-      <!-- 顶部固定卡片：3 个核心数字（所有 Tab 都显示） -->
+      <!-- 顶部固定卡片：3 个核心数字（趋势 Tab 显示） -->
       <div id="tokenStatsTopCards" style="display: none; margin-bottom: 12px;"></div>
       
       <!-- Tab 导航 -->
-      <div id="tokenStatsTabNav" style="display: none; margin-bottom: 12px; border-bottom: 1px solid var(--border-default); gap: 4px;">
-        <button class="token-tab-btn active" data-tab="trend" data-i18n="tokenStatsPanel.tabTrend" style="padding: 6px 12px; border: none; border-bottom: 2px solid transparent; background: transparent; color: var(--text-secondary); font-size: 12px; cursor: pointer; transition: all 0.2s;">趋势</button>
-        <button class="token-tab-btn" data-tab="distribution" data-i18n="tokenStatsPanel.tabDistribution" style="padding: 6px 12px; border: none; border-bottom: 2px solid transparent; background: transparent; color: var(--text-secondary); font-size: 12px; cursor: pointer; transition: all 0.2s;">分布</button>
-        <button class="token-tab-btn" data-tab="global" data-i18n="tokenStatsPanel.tabGlobal" style="padding: 6px 12px; border: none; border-bottom: 2px solid transparent; background: transparent; color: var(--text-secondary); font-size: 12px; cursor: pointer; transition: all 0.2s;">全局</button>
+      <div id="tokenStatsTabNav" role="tablist" style="display: none; margin-bottom: 12px; border-bottom: 1px solid var(--border-default); gap: 4px;">
+        <button class="token-tab-btn active" role="tab" aria-selected="true" data-tab="trend" data-i18n="tokenStatsPanel.tabTrend">趋势</button>
+        <button class="token-tab-btn" role="tab" aria-selected="false" data-tab="distribution" data-i18n="tokenStatsPanel.tabDistribution">分布</button>
+        <button class="token-tab-btn" role="tab" aria-selected="false" data-tab="global" data-i18n="tokenStatsPanel.tabGlobal">全局</button>
       </div>
       
       <div style="flex: 1; overflow-y: auto; padding-right: 12px;">
@@ -579,35 +589,38 @@
         <div id="tokenStatsEmpty" style="display: none; text-align: center; padding: 60px; color: var(--text-tertiary);" data-i18n="tokenStatsPanel.noData">暂无统计数据</div>
         <div id="tokenStatsContent" style="display: none; height: 100%;">
           <!-- Tab 1: 趋势 -->
-          <div id="tokenTabTrend" class="token-tab-content">
-            <div style="margin-bottom: 14px;">
+          <div id="tokenTabTrend" class="token-tab-content active">
+            <div id="tokenSessionSection" style="margin-bottom: 14px;">
               <div style="font-size: 13px; font-weight: 600; color: var(--text-secondary); margin-bottom: 8px;" data-i18n="tokenStatsPanel.currentSession">当前会话</div>
               <div id="tokenSessionStats"></div>
             </div>
-            <div>
+            <div id="tokenRecentSection">
               <div style="font-size: 13px; font-weight: 600; color: var(--text-secondary); margin-bottom: 6px;" data-i18n="tokenStatsPanel.recentCalls">近期调用</div>
               <div id="tokenRecentCalls"></div>
             </div>
           </div>
           
-          <!-- Tab 2: 分布（阶段二实施） -->
-          <div id="tokenTabDistribution" class="token-tab-content" style="display: none;">
-            <div id="tokenDistributionStats" style="text-align: center; padding: 40px; color: var(--text-tertiary); font-size: 12px;">阶段二实施中...</div>
+          <!-- Tab 2: 分布 -->
+          <div id="tokenTabDistribution" class="token-tab-content">
+            <div id="tokenDistributionStats"></div>
           </div>
           
           <!-- Tab 3: 全局 -->
-          <div id="tokenTabGlobal" class="token-tab-content" style="display: none; flex-direction: column; height: 100%;">
+          <div id="tokenTabGlobal" class="token-tab-content">
             <!-- 时间范围切换 -->
             <div style="margin-bottom: 12px; display: flex; gap: 6px;">
-              <button class="token-time-range-btn" data-range="today" data-i18n="tokenStatsPanel.timeRangeToday" style="padding: 4px 10px; border: 1px solid var(--border-default); border-radius: 4px; background: var(--bg-surface); color: var(--text-secondary); font-size: 11px; cursor: pointer;">今日</button>
-              <button class="token-time-range-btn" data-range="week" data-i18n="tokenStatsPanel.timeRangeWeek" style="padding: 4px 10px; border: 1px solid var(--border-default); border-radius: 4px; background: var(--bg-surface); color: var(--text-secondary); font-size: 11px; cursor: pointer;">本周</button>
-              <button class="token-time-range-btn active" data-range="month" data-i18n="tokenStatsPanel.timeRangeMonth" style="padding: 4px 10px; border: 1px solid var(--brand-500); border-radius: 4px; background: var(--brand-gradient); color: var(--text-on-brand); font-size: 11px; cursor: pointer;">本月</button>
-              <button class="token-time-range-btn" data-range="all" data-i18n="tokenStatsPanel.timeRangeAll" style="padding: 4px 10px; border: 1px solid var(--border-default); border-radius: 4px; background: var(--bg-surface); color: var(--text-secondary); font-size: 11px; cursor: pointer;">全部</button>
+              <button class="token-time-range-btn" data-range="today" aria-pressed="false" data-i18n="tokenStatsPanel.timeRangeToday">今天</button>
+              <button class="token-time-range-btn" data-range="7d" aria-pressed="false" data-i18n="tokenStatsPanel.timeRange7d">近 7 天</button>
+              <button class="token-time-range-btn active" data-range="30d" aria-pressed="true" data-i18n="tokenStatsPanel.timeRange30d">近 30 天</button>
+              <button class="token-time-range-btn" data-range="all" aria-pressed="false" data-i18n="tokenStatsPanel.timeRangeAll">全部</button>
             </div>
             
             <!-- 全局 sparkline（flex:1 自适应填满剩余高度） -->
             <div style="margin-bottom: 14px; flex: 1; min-height: 0; display: flex; flex-direction: column;">
-              <div style="font-size: 11px; color: var(--text-tertiary); margin-bottom: 6px;" data-i18n="tokenStatsPanel.globalSparklineTitle">最近 30 天趋势</div>
+              <div style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 6px;">
+                <span id="tokenGlobalSparklineTitle" style="font-size: 11px; color: var(--text-tertiary);" data-i18n="tokenStatsPanel.globalSparklineTitle">近 30 天趋势</span>
+                <span id="tokenGlobalSparklinePeak" style="font-size: 10px; color: var(--text-tertiary);"></span>
+              </div>
               <div id="tokenGlobalSparkline" style="flex: 1; min-height: 0;"></div>
             </div>
             
@@ -1325,6 +1338,11 @@
   <div class="modal-overlay" id="prototypeLibraryModal" style="z-index: 4000;">
     <div class="modal-container prototype-library-container">
       <button class="prompt-modal-close" id="prototypeLibraryCloseBtn" data-i18n-title="common.close" title="关闭">×</button>
+      <button id="prototypeLibraryFullscreenBtn" type="button" class="stats-modal-fullscreen-btn" data-i18n-title="common.fullscreen" title="全屏" aria-label="全屏">
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M8 3H5a2 2 0 0 0-2 2v3m18 0V5a2 2 0 0 0-2-2h-3m0 18h3a2 2 0 0 0 2-2v-3M3 16v3a2 2 0 0 0 2 2h3"/>
+        </svg>
+      </button>
       <div class="modal-title" data-i18n="prototype.libraryTitle">🎨 原型页面库</div>
       <div class="prototype-library-toolbar">
         <input type="text" class="prototype-library-search" id="prototypeLibrarySearch" data-i18n-placeholder="prototype.searchPlaceholder" placeholder="搜索原型..." />
@@ -1349,6 +1367,11 @@
   <div class="modal-overlay" id="shortcutsModal" style="z-index: 4000;">
     <div class="modal-container shortcuts-container">
       <button class="prompt-modal-close" id="shortcutsCloseBtn" data-i18n-title="common.close" title="关闭">×</button>
+      <button id="shortcutsFullscreenBtn" type="button" class="stats-modal-fullscreen-btn" data-i18n-title="common.fullscreen" title="全屏" aria-label="全屏">
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M8 3H5a2 2 0 0 0-2 2v3m18 0V5a2 2 0 0 0-2-2h-3m0 18h3a2 2 0 0 0 2-2v-3M3 16v3a2 2 0 0 0 2 2h3"/>
+        </svg>
+      </button>
       <div class="modal-title" data-i18n="shortcuts.title">⌨️ 快捷键</div>
       <div class="shortcuts-table-wrapper">
         <table class="shortcuts-table">
@@ -1673,9 +1696,20 @@
 
   <!-- 命令执行审计弹窗 -->
   <div class="modal-overlay" id="auditLogOverlay" style="display: none; z-index: 4000;">
-    <div class="modal-container" style="max-width: 640px; width: 90%; height: 520px; display: flex; flex-direction: column;">
+    <div class="modal-container">
       <button class="prompt-modal-close" id="auditLogClose" data-i18n-title="common.close" title="关闭">×</button>
-      <button id="auditLogRefreshBtn" data-i18n-title="common.refresh" title="刷新" style="position: absolute; top: 12px; right: 45px; width: 28px; height: 28px; border: none; border-radius: 6px; background: transparent; color: var(--text-tertiary); font-size: 14px; cursor: pointer; display: flex; align-items: center; justify-content: center;">🔄</button>
+      <button id="auditLogRefreshBtn" type="button" class="stats-modal-refresh-btn" data-i18n-title="common.refresh" title="刷新" aria-label="刷新">
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <polyline points="23 4 23 10 17 10"/>
+          <polyline points="1 20 1 14 7 14"/>
+          <path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"/>
+        </svg>
+      </button>
+      <button id="auditLogFullscreenBtn" type="button" class="stats-modal-fullscreen-btn" data-i18n-title="common.fullscreen" title="全屏" aria-label="全屏">
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M8 3H5a2 2 0 0 0-2 2v3m18 0V5a2 2 0 0 0-2-2h-3m0 18h3a2 2 0 0 0 2-2v-3M3 16v3a2 2 0 0 0 2 2h3"/>
+        </svg>
+      </button>
       <div class="modal-title" data-i18n="auditLog.title">📋 命令执行审计</div>
       <div style="margin-bottom: 10px; display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
         <span style="font-size: 12px; color: var(--text-tertiary);" data-i18n="auditLog.categoryFilter">分类筛选:</span>
@@ -1686,6 +1720,8 @@
           <option value="auth" data-i18n="auditLog.filterAuth">认证</option>
           <option value="security" data-i18n="auditLog.filterSecurity">安全</option>
           <option value="system" data-i18n="auditLog.filterSystem">系统</option>
+          <option value="config" data-i18n="auditLog.filterConfig">配置</option>
+          <option value="terminal" data-i18n="auditLog.filterTerminal">终端</option>
         </select>
         <span style="font-size: 12px; color: var(--text-tertiary); margin-left: 8px;" data-i18n="auditLog.countLabel">条数:</span>
         <select id="auditLogLimit" style="padding: 4px 8px; border: 1px solid var(--border-default); border-radius: 4px; font-size: 12px;">

@@ -18,6 +18,8 @@ export default {
     selectAll: '全选',
     deselectAll: '取消全选',
     refresh: '刷新',
+    fullscreen: '全屏',
+    exitFullscreen: '退出全屏',
     enabled: '已启用',
     disabled: '已停用',
     bytes: '字节',
@@ -384,12 +386,12 @@ export default {
     tabDistribution: '分布',
     tabGlobal: '全局',
     // 时间范围切换
-    timeRangeToday: '今日',
-    timeRangeWeek: '本周',
-    timeRangeMonth: '本月',
+    timeRangeToday: '今天',
+    timeRange7d: '近 7 天',
+    timeRange30d: '近 30 天',
     timeRangeAll: '全部',
     // 全局 sparkline
-    globalSparklineTitle: '最近 30 天趋势',
+    globalSparklineTitle: '近 30 天趋势',
   },
 
   // 通用确认弹窗（window.showCustomConfirm）
@@ -585,6 +587,8 @@ export default {
     filterAuth: '认证',
     filterSecurity: '安全',
     filterSystem: '系统',
+    filterConfig: '配置',
+    filterTerminal: '终端',
     recent50: '最近50条',
     recent100: '最近100条',
     recent200: '最近200条',

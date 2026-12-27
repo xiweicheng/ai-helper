@@ -18,6 +18,8 @@ export default {
     selectAll: 'Select All',
     deselectAll: 'Deselect All',
     refresh: 'Refresh',
+    fullscreen: 'Fullscreen',
+    exitFullscreen: 'Exit fullscreen',
     enabled: 'Enabled',
     disabled: 'Disabled',
     bytes: 'bytes',
@@ -385,8 +387,8 @@ export default {
     tabGlobal: 'Global',
     // Time range switch
     timeRangeToday: 'Today',
-    timeRangeWeek: 'Week',
-    timeRangeMonth: 'Month',
+    timeRange7d: 'Last 7 Days',
+    timeRange30d: 'Last 30 Days',
     timeRangeAll: 'All',
     // Global sparkline
     globalSparklineTitle: 'Last 30 Days Trend',
@@ -585,6 +587,8 @@ export default {
     filterAuth: 'Authentication',
     filterSecurity: 'Security',
     filterSystem: 'System',
+    filterConfig: 'Config',
+    filterTerminal: 'Terminal',
     recent50: 'Last 50',
     recent100: 'Last 100',
     recent200: 'Last 200',

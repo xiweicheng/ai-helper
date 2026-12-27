@@ -4,6 +4,10 @@ import { getUiPrototype, listUiPrototypes, deleteUiPrototype } from '../storage/
 import { ICON_EYE_24, ICON_EXTERNAL_LINK_24, ICON_EDIT_PEN_24, ICON_TRASH_24, ICON_DOWNLOAD_24 } from './icons.js';
 import logger from '../shared/logger.js';
 import { t, registerTranslations } from '../shared/i18n.js';
+import { initModalFullscreen } from './utils.js';
+
+// 原型页面库弹窗全屏控制（initPrototypeEvents 时初始化）
+let libraryFullscreen = null;
 
 registerTranslations('zh', {
   uiProto: {
@@ -403,6 +407,7 @@ export function hidePrototypeLibrary() {
   if (modal) {
     modal.classList.remove('show');
   }
+  if (libraryFullscreen) libraryFullscreen.setFullscreen(false);
   logger.debug('[SidePanel] prototype page libraryhidden');
 }
 
@@ -673,6 +678,12 @@ export function initPrototypeEvents() {
   const libraryCloseBtn = document.getElementById('prototypeLibraryCloseBtn');
   if (libraryCloseBtn) {
     libraryCloseBtn.addEventListener('click', hidePrototypeLibrary);
+  }
+
+  const libraryModal = document.getElementById('prototypeLibraryModal');
+  const libraryFullscreenBtn = document.getElementById('prototypeLibraryFullscreenBtn');
+  if (libraryModal && libraryFullscreenBtn) {
+    libraryFullscreen = initModalFullscreen(libraryModal, libraryFullscreenBtn);
   }
   
   chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {

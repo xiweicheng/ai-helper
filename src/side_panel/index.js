@@ -3,7 +3,7 @@
 import { initTheme, subscribeTheme, getTheme, setTheme } from '../shared/theme.js';
 import state from './state.js';
 import { BUILTIN_TOOLS, PRESET_MODES } from './constants.js';
-import { showToast, loadChatConfig, getApiParams, ensureChatConfigLoaded, getCurrentActiveTabId, getSystemPrompt, escapeHtml, formatDuration, updateDropdownPosition, copyToClipboard, syncDropdownTabsHeight } from './utils.js';
+import { showToast, loadChatConfig, getApiParams, ensureChatConfigLoaded, getCurrentActiveTabId, getSystemPrompt, escapeHtml, formatDuration, updateDropdownPosition, copyToClipboard, syncDropdownTabsHeight, initModalFullscreen } from './utils.js';
 import { estimateTokens, getContextWindow, compressQuotedContext, normalizeCustomModels, stripImagesFromContent, formatContextWindow, inferContextWindow } from '../shared/token-counter.js';
 import { appendSelectedContextText } from '../shared/selected-context.js';
 import { selectHistoryForSend, applyCompactionInjection } from '../shared/context-usage.js';
@@ -148,6 +148,8 @@ registerTranslations('zh', {
     auditCategoryExec: '命令',
     auditCategorySecurity: '安全',
     auditCategorySystem: '系统',
+    auditCategoryConfig: '配置',
+    auditCategoryTerminal: '终端',
     auditDetailSeparator: '；',
     auditQueryFailed: '查询失败: {error}',
     auditLoadFailed: '加载失败: {error}',
@@ -238,6 +240,8 @@ registerTranslations('en', {
     auditCategoryExec: 'Command',
     auditCategorySecurity: 'Security',
     auditCategorySystem: 'System',
+    auditCategoryConfig: 'Config',
+    auditCategoryTerminal: 'Terminal',
     auditDetailSeparator: '; ',
     auditQueryFailed: 'Query failed: {error}',
     auditLoadFailed: 'Load failed: {error}',
@@ -3628,6 +3632,7 @@ document.addEventListener('DOMContentLoaded', async () => {
   const shortcutsBtn = document.getElementById('shortcutsBtn');
   const shortcutsModal = document.getElementById('shortcutsModal');
   const shortcutsCloseBtn = document.getElementById('shortcutsCloseBtn');
+  const shortcutsFullscreen = initModalFullscreen(shortcutsModal, document.getElementById('shortcutsFullscreenBtn'));
 
   function showShortcuts() {
     if (shortcutsModal) shortcutsModal.style.display = 'flex';
@@ -3635,6 +3640,7 @@ document.addEventListener('DOMContentLoaded', async () => {
 
   function hideShortcuts() {
     if (shortcutsModal) shortcutsModal.style.display = 'none';
+    shortcutsFullscreen.setFullscreen(false);
   }
 
   if (shortcutsBtn) {
@@ -4606,13 +4612,32 @@ document.addEventListener('DOMContentLoaded', async () => {
   const auditLogLoading = document.getElementById('auditLogLoading');
   const auditLogEmpty = document.getElementById('auditLogEmpty');
   const auditLogList = document.getElementById('auditLogList');
+  const auditLogFullscreen = initModalFullscreen(auditLogOverlay, document.getElementById('auditLogFullscreenBtn'));
 
   // 缓存原始查询结果，用于前端搜索过滤
   let auditLogRawEntries = [];
 
   const CATEGORY_LABELS_MAP = {
-    auth: t('sidePanel.auditCategoryAuth'), fs: t('sidePanel.auditCategoryFs'), exec: t('sidePanel.auditCategoryExec'), security: t('sidePanel.auditCategorySecurity'), system: t('sidePanel.auditCategorySystem')
+    auth: t('sidePanel.auditCategoryAuth'), fs: t('sidePanel.auditCategoryFs'), exec: t('sidePanel.auditCategoryExec'), security: t('sidePanel.auditCategorySecurity'), system: t('sidePanel.auditCategorySystem'), config: t('sidePanel.auditCategoryConfig'), terminal: t('sidePanel.auditCategoryTerminal')
   };
+
+  // 兼容历史日志：旧版 logError 参数写错，把动作名当成了 category（如 update_check_failed）
+  const LEGACY_AUDIT_CATEGORY_FIXES = {
+    restart_spawn_failed: 'system',
+    update_check_failed: 'system',
+    update_resolve_failed: 'system',
+    update_npm_failed: 'system',
+    update_restart_spawn_failed: 'system',
+    browser_open_failed: 'fs'
+  };
+  function normalizeLegacyAuditEntry(entry) {
+    const fixedCategory = LEGACY_AUDIT_CATEGORY_FIXES[entry.category];
+    if (!fixedCategory) return entry;
+    const oldAction = entry.action;
+    const normalized = { ...entry, category: fixedCategory, action: entry.category };
+    if (oldAction && normalized.error === undefined) normalized.error = oldAction;
+    return normalized;
+  }
   const LEVEL_LABELS_MAP = { info: 'INFO', warn: 'WARN', error: 'ERROR' };
   const LEVEL_CLASS_MAP = { info: 'audit-level-info', warn: 'audit-level-warn', error: 'audit-level-error' };
 
@@ -4623,17 +4648,33 @@ document.addEventListener('DOMContentLoaded', async () => {
     return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
   }
 
-  function formatAuditDetails(entry) {
-    // 提取 action 之外的关键字段
+  function formatAuditDetails(entry, maxLen = 60) {
+    // 提取 action 之外的关键字段；maxLen <= 0 表示不截断（用于悬停完整展示）
     const skipKeys = new Set(['timestamp', 'level', 'category', 'action']);
     const parts = [];
     for (const [key, val] of Object.entries(entry)) {
       if (skipKeys.has(key)) continue;
       const str = typeof val === 'string' ? val : JSON.stringify(val);
-      const display = str.length > 60 ? str.slice(0, 60) + '...' : str;
+      const display = maxLen > 0 && str.length > maxLen ? str.slice(0, maxLen) + '...' : str;
       parts.push(`${key}: ${display}`);
     }
     return parts.join(t('sidePanel.auditDetailSeparator'));
+  }
+
+  // 后端分类迭代新增时：把当前结果里出现、但筛选下拉还没有的分类自动补进去，避免遗漏
+  function syncAuditCategoryOptions(entries) {
+    if (!auditLogCategoryFilter) return;
+    const existing = new Set(Array.from(auditLogCategoryFilter.options).map(o => o.value));
+    (entries || []).forEach(entry => {
+      const cat = entry.category;
+      if (!cat || existing.has(cat)) return;
+      existing.add(cat);
+      const opt = document.createElement('option');
+      opt.value = cat;
+      opt.textContent = cat;
+      opt.dataset.dynamic = '1';
+      auditLogCategoryFilter.appendChild(opt);
+    });
   }
 
   async function loadAuditLogs() {
@@ -4661,7 +4702,8 @@ document.addEventListener('DOMContentLoaded', async () => {
         return;
       }
 
-      auditLogRawEntries = result.entries || [];
+      auditLogRawEntries = (result.entries || []).map(normalizeLegacyAuditEntry);
+      syncAuditCategoryOptions(auditLogRawEntries);
       renderAuditLogs();
     } catch (err) {
       auditLogLoading.style.display = 'none';
@@ -4709,7 +4751,12 @@ document.addEventListener('DOMContentLoaded', async () => {
       const level = escapeHtml(LEVEL_LABELS_MAP[entry.level] || entry.level?.toUpperCase() || 'INFO');
       const levelClass = LEVEL_CLASS_MAP[entry.level] || 'audit-level-info';
       const time = formatAuditTime(entry.timestamp);
-      const details = escapeHtml(formatAuditDetails(entry));
+      const detailsText = formatAuditDetails(entry);
+      const fullDetails = formatAuditDetails(entry, 0);
+      const details = escapeHtml(detailsText);
+      const detailsTitle = fullDetails && fullDetails !== detailsText
+        ? ` title="${escapeHtml(fullDetails.slice(0, 500))}"`
+        : '';
       return `<div class="audit-entry">
         <div class="audit-entry-header">
           <span class="audit-time">${time}</span>
@@ -4717,7 +4764,7 @@ document.addEventListener('DOMContentLoaded', async () => {
           <span class="audit-category">${cat}</span>
           <span class="audit-action">${escapeHtml(entry.action || '-')}</span>
         </div>
-        ${details ? `<div class="audit-details">${details}</div>` : ''}
+        ${details ? `<div class="audit-details"${detailsTitle}>${details}</div>` : ''}
       </div>`;
     }).join('');
   }
@@ -4731,6 +4778,7 @@ document.addEventListener('DOMContentLoaded', async () => {
 
   function hideAuditLog() {
     if (auditLogOverlay) auditLogOverlay.style.display = 'none';
+    auditLogFullscreen.setFullscreen(false);
   }
 
   if (auditLogBtn) {
@@ -4757,16 +4805,19 @@ document.addEventListener('DOMContentLoaded', async () => {
     auditLogLimit.addEventListener('change', loadAuditLogs);
   }
 
-  // 搜索框输入过滤（前端筛选，不重新请求后端）
+  // 搜索框输入过滤（前端筛选，不重新请求后端；防抖避免每次按键都整列表重绘）
+  let auditSearchTimer = null;
   if (auditLogSearch) {
     auditLogSearch.addEventListener('input', () => {
-      renderAuditLogs();
+      clearTimeout(auditSearchTimer);
+      auditSearchTimer = setTimeout(renderAuditLogs, 150);
     });
   }
 
   // 清除搜索框
   if (auditLogSearchClear) {
     auditLogSearchClear.addEventListener('click', () => {
+      clearTimeout(auditSearchTimer);
       if (auditLogSearch) auditLogSearch.value = '';
       renderAuditLogs();
     });
@@ -5124,6 +5175,21 @@ document.addEventListener('DOMContentLoaded', async () => {
     if (clearBtn) clearBtn.style.display = isSession ? 'none' : '';
   }
 
+  // 工具统计弹窗：右上角全屏切换（容器铺满视口，表格随高度自适应）
+  const toolStatsFullscreenBtn = document.getElementById('toolStatsFullscreenBtn');
+  const toolStatsModalContainer = toolStatsOverlay ? toolStatsOverlay.querySelector('.modal-container') : null;
+  const TOOL_STATS_EXPAND_SVG = '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M8 3H5a2 2 0 0 0-2 2v3m18 0V5a2 2 0 0 0-2-2h-3m0 18h3a2 2 0 0 0 2-2v-3M3 16v3a2 2 0 0 0 2 2h3"/></svg>';
+  const TOOL_STATS_COLLAPSE_SVG = '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M8 3v3a2 2 0 0 1-2 2H3m18 0h-3a2 2 0 0 1-2-2V3m0 18v-3a2 2 0 0 1 2-2h3M3 16h3a2 2 0 0 1 2 2v3"/></svg>';
+
+  function setToolStatsFullscreen(isFull) {
+    if (!toolStatsModalContainer || !toolStatsFullscreenBtn) return;
+    toolStatsModalContainer.classList.toggle('fullscreen', isFull);
+    toolStatsFullscreenBtn.innerHTML = isFull ? TOOL_STATS_COLLAPSE_SVG : TOOL_STATS_EXPAND_SVG;
+    const label = t(isFull ? 'common.exitFullscreen' : 'common.fullscreen');
+    toolStatsFullscreenBtn.title = label;
+    toolStatsFullscreenBtn.setAttribute('aria-label', label);
+  }
+
   function openToolStats() {
     if (toolStatsOverlay) {
       toolStatsOverlay.style.display = 'flex';
@@ -5134,6 +5200,7 @@ document.addEventListener('DOMContentLoaded', async () => {
 
   function closeToolStats() {
     if (toolStatsOverlay) toolStatsOverlay.style.display = 'none';
+    setToolStatsFullscreen(false);
   }
 
   if (toolStatsBtn) {
@@ -5145,6 +5212,13 @@ document.addEventListener('DOMContentLoaded', async () => {
 
   if (toolStatsClose) {
     toolStatsClose.addEventListener('click', closeToolStats);
+  }
+
+  if (toolStatsFullscreenBtn) {
+    toolStatsFullscreenBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      setToolStatsFullscreen(!toolStatsModalContainer?.classList.contains('fullscreen'));
+    });
   }
 
   if (toolStatsOverlay) {

@@ -378,6 +378,106 @@ export function getOverallTokenSummaryByRange(startDate, endDate) {
   });
 }
 
+// ==================== 合并查询（单次扫描同时产出多个聚合结果） ====================
+
+function summarizeRecords(records) {
+  if (records.length === 0) {
+    return {
+      totalPromptTokens: 0,
+      totalCompletionTokens: 0,
+      totalTokens: 0,
+      totalApiCalls: 0,
+      totalSessions: 0,
+      lastUpdated: null
+    };
+  }
+  const sessionIds = new Set(
+    records.map(r => r.sessionId).filter(id => !isSystemSession(id))
+  );
+  return {
+    totalPromptTokens: records.reduce((s, r) => s + (r.promptTokens || 0), 0),
+    totalCompletionTokens: records.reduce((s, r) => s + (r.completionTokens || 0), 0),
+    totalTokens: records.reduce((s, r) => s + (r.totalTokens || 0), 0),
+    totalApiCalls: records.length,
+    totalSessions: sessionIds.size,
+    lastUpdated: records.reduce((latest, r) => {
+      return r.timestamp > latest ? r.timestamp : latest;
+    }, '')
+  };
+}
+
+function aggregateByField(records, field) {
+  const map = new Map();
+  records.forEach(r => {
+    const key = r[field] || 'unknown';
+    map.set(key, (map.get(key) || 0) + (r.totalTokens || 0));
+  });
+  const totalTokens = Array.from(map.values()).reduce((s, v) => s + v, 0);
+  return Array.from(map.entries())
+    .map(([key, tokens]) => ({
+      [field === 'model' ? 'model' : 'callType']: key,
+      totalTokens: tokens,
+      percentage: totalTokens > 0 ? (tokens / totalTokens) * 100 : 0
+    }))
+    .sort((a, b) => b.totalTokens - a.totalTokens);
+}
+
+/**
+ * 一次全表扫描同时产出全局汇总、按模型分布、按调用类型分布
+ * 避免面板打开时多次 getAll 扫描
+ */
+export function getTokenStatsOverview() {
+  return withStore(STORE_NAME, 'readonly', (store, resolve) => {
+    const req = store.getAll();
+    req.onsuccess = () => {
+      const records = req.result || [];
+      resolve({
+        summary: summarizeRecords(records),
+        byModel: aggregateByField(records, 'model'),
+        byCallType: aggregateByField(records, 'callType')
+      });
+    };
+    req.onerror = () => resolve(null);
+  });
+}
+
+/**
+ * 一次区间扫描同时产出范围内汇总与按天聚合（本地时区）
+ * 保证「今天 / 近 7 天 / 近 30 天 / 全部」的汇总卡片与趋势图使用同一范围
+ * @param {string} startDate - ISO 日期字符串
+ * @param {string} endDate - ISO 日期字符串
+ * @returns {Promise<{summary: Object, daily: Array<{date: string, totalTokens: number, apiCalls: number}>}|null>}
+ */
+export function getRangeTokenStats(startDate, endDate) {
+  return withStore(STORE_NAME, 'readonly', (store, resolve) => {
+    const index = store.index('timestamp');
+    const req = index.getAll(IDBKeyRange.bound(startDate, endDate));
+    req.onsuccess = () => {
+      const start = new Date(startDate);
+      const end = new Date(endDate);
+      const records = (req.result || []).filter(r => {
+        const recordDate = new Date(r.timestamp);
+        return recordDate >= start && recordDate <= end;
+      });
+      const dailyMap = new Map();
+      records.forEach(r => {
+        const dateKey = toLocalDateKey(new Date(r.timestamp));
+        if (!dailyMap.has(dateKey)) {
+          dailyMap.set(dateKey, { date: dateKey, totalTokens: 0, apiCalls: 0 });
+        }
+        const dayData = dailyMap.get(dateKey);
+        dayData.totalTokens += r.totalTokens || 0;
+        dayData.apiCalls += 1;
+      });
+      resolve({
+        summary: summarizeRecords(records),
+        daily: Array.from(dailyMap.values()).sort((a, b) => a.date.localeCompare(b.date))
+      });
+    };
+    req.onerror = () => resolve(null);
+  });
+}
+
 /**
  * 按模型聚合的 token 分布
  * @returns {Promise<Array<{model: string, totalTokens: number, percentage: number}>>}
