@@ -75,6 +75,62 @@ describe('applyStreamToBody', () => {
   });
 });
 
+describe('callChatCompletion 推理参数 400 兜底', () => {
+  test('上游明确拒绝 reasoning_effort 时剥离后重试一次，不影响正常返回', async () => {
+    const sentBodies = [];
+    const fetchImpl = vi.fn(async (_url, init) => {
+      const parsed = JSON.parse(init.body);
+      sentBodies.push(parsed);
+      if (sentBodies.length === 1) {
+        return {
+          ok: false,
+          status: 400,
+          text: async () => "Unsupported parameter: 'reasoning_effort'",
+        };
+      }
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({ choices: [{ message: { content: 'ok' } }] }),
+      };
+    });
+
+    const res = await callChatCompletion('https://example.test/chat/completions', {
+      headers: { 'Content-Type': 'application/json' },
+      body: {
+        model: 'grok-4',
+        messages: [{ role: 'assistant', content: 'hi', reasoning_content: 'think' }],
+        reasoning_effort: 'high',
+      },
+      useStream: false,
+      fetchImpl,
+    });
+
+    expect(res.ok).toBe(true);
+    expect(fetchImpl).toHaveBeenCalledTimes(2);
+    expect(sentBodies[0].reasoning_effort).toBe('high');
+    expect(sentBodies[0].messages[0].reasoning_content).toBe('think');
+    expect(sentBodies[1].reasoning_effort).toBeUndefined();
+    expect(sentBodies[1].messages[0].reasoning_content).toBeUndefined();
+  });
+
+  test('非参数级 400 不重试，直接返回原始错误', async () => {
+    const fetchImpl = vi.fn(async () => ({
+      ok: false,
+      status: 400,
+      text: async () => 'model not found',
+    }));
+    const res = await callChatCompletion('https://example.test/chat/completions', {
+      headers: { 'Content-Type': 'application/json' },
+      body: { model: 'grok-4', messages: [], reasoning_effort: 'high' },
+      useStream: false,
+      fetchImpl,
+    });
+    expect(res.ok).toBe(false);
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
+  });
+});
+
 describe('readChatSSE', () => {
   test('多块 delta 拼接 + 最终 usage 独立 chunk 提取', async () => {
     const resp = makeSseResponse([

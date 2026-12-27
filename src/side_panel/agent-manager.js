@@ -14,7 +14,7 @@ import { openAgentBuilder, initAgentBuilder } from './agent-builder.js';
 import { EMOJI_DATA } from './emoji-data.js';
 import logger from '../shared/logger.js';
 import { t, registerTranslations, getLanguage } from '../shared/i18n.js';
-import { supportsReasoningEffort } from '../shared/model-profiles.js';
+import { supportsReasoningEffort, getReasoningEffortLevels } from '../shared/model-profiles.js';
 
 registerTranslations('zh', {
   agentMgr: {
@@ -1407,6 +1407,39 @@ function getAgentEditModelName() {
   return ((hiddenValue && hiddenValue.value) || '').trim() || ((typed && typed.value) || '').trim();
 }
 
+// 推理档位文案（与侧栏主设置同一套 i18n 键）
+const AGENT_REASONING_LEVEL_META = {
+  off: { key: 'model.reasoningOff', tipKey: 'model.reasoningOffTip' },
+  low: { key: 'model.reasoningLow', tipKey: 'model.reasoningLowTip' },
+  medium: { key: 'model.reasoningMedium', tipKey: 'model.reasoningMediumTip' },
+  high: { key: 'model.reasoningHigh', tipKey: 'model.reasoningHighTip' },
+  max: { key: 'model.reasoningMax', tipKey: 'model.reasoningMaxTip' },
+};
+
+/**
+ * 助手编辑器内按当前模型能力动态重建档位按钮（含「跟随全局」），
+ * 不同模型档位集合不同（DeepSeek 四档 / Kimi K3、GLM 三档 / 其他三档）
+ */
+function renderAgentReasoningSegments(model) {
+  const container = document.getElementById('agentEditReasoningSegments');
+  if (!container) return;
+  const levels = getReasoningEffortLevels(model);
+  const signature = levels.join(',');
+  if (container.dataset.levels === signature) return;
+  const prevSelected = container.querySelector('.reasoning-seg.selected');
+  const prevLevel = prevSelected ? (prevSelected.dataset.level || '') : '';
+  container.dataset.levels = signature;
+  const inherit = `<button type="button" class="reasoning-seg" data-level="" data-i18n="agentEditor.reasoningInherit" data-i18n-title="agentEditor.reasoningInheritTip" title="${t('agentEditor.reasoningInheritTip')}">${t('agentEditor.reasoningInherit')}</button>`;
+  const buttons = levels.map((level) => {
+    const meta = AGENT_REASONING_LEVEL_META[level];
+    if (!meta) return '';
+    return `<button type="button" class="reasoning-seg" data-level="${level}" data-i18n="${meta.key}" data-i18n-title="${meta.tipKey}" title="${t(meta.tipKey)}">${t(meta.key)}</button>`;
+  }).join('');
+  container.innerHTML = inherit + buttons;
+  // 切换模型后原档位仍在新模型档位表内则保留，否则回到「跟随全局」
+  setAgentReasoningValue(prevLevel && levels.includes(prevLevel) ? prevLevel : '');
+}
+
 /**
  * 推理强度行仅在「该助手生效的模型支持 reasoning_effort」时显示；
  * 不支持的模型整行隐藏，避免用户调了却不生效
@@ -1418,7 +1451,11 @@ function updateAgentReasoningVisibility() {
   const supported = supportsReasoningEffort(model);
   row.style.display = supported ? 'flex' : 'none';
   // 若切换到不支持档位的模型，清空已选档位，避免保存一个不会生效的配置
-  if (!supported) setAgentReasoningValue('');
+  if (!supported) {
+    setAgentReasoningValue('');
+    return;
+  }
+  renderAgentReasoningSegments(model);
 }
 
 /** 回填助手编辑器推理强度档位（'' 表示跟随全局） */

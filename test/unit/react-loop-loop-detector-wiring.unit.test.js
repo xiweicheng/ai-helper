@@ -95,6 +95,17 @@ describe('循环检测器接线守卫', () => {
     );
   });
 
+  test('缓存命中路径必须补 tool 消息（否则 assistant(tool_calls) 缺响应被 API 判 400）', () => {
+    const cachePushTool = SRC.indexOf("role: 'tool',\n                  content: wrapUntrusted(toolName, cacheContent, sessionId) + cacheObservationHint,");
+    expect(cachePushTool).toBeGreaterThan(-1);
+    // 必须在 return 之前，且早于 loopRecords.push 锚点
+    const cacheReturn = SRC.indexOf('return { ...cached, fromCache: true };');
+    const cachePushRecord = SRC.indexOf('loopRecords.push({ order: callOrder, name: toolName, args: toolArgs, result: cached.toolResult ?? { fromCache: true } });');
+    expect(cachePushTool).toBeLessThan(cacheReturn);
+    expect(cachePushTool).toBeLessThan(cachePushRecord);
+    expect(SRC).toMatch(/tool_call_id: toolCallId,/);
+  });
+
   test('flush 位置守卫：planTaskHandled 分支首行即 flush（防移出分支）', () => {
     // P1-8 后单一汇合点：分组循环结束后统一处理 planTaskHandled，分支首行 flush 仍在
     const count = (SRC.match(/if \(planTaskHandled\) \{\n\s*flushLoopRecords\(\);/g) || []).length;

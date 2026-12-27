@@ -20,7 +20,7 @@ import { t, registerTranslations } from '../shared/i18n.js';
 import { playCompletionFeedback, playFailureFeedback } from './completion-feedback.js';
 import { getAgent } from './agent-store.js';
 import { normalizeTurnOverrides, snapshotTurnOverrides, consumeTurnOverrides, clearTurnOverrideAgent, clearTurnOverrideModel } from './turn-override.js';
-import { getState as getModelProfilesState, resolveAgentProviderFromState } from '../shared/model-profiles.js';
+import { getState as getModelProfilesState, resolveAgentProviderFromState, requiresReasoningContentHistory, attachReasoningContentToHistory } from '../shared/model-profiles.js';
 
 registerTranslations('zh', {
   promptMgr: {
@@ -1053,6 +1053,11 @@ export async function sendPromptByCode(code) {
       messages.push({ role: 'user', content: userContent });
     }
 
+    // DeepSeek / Kimi / GLM 等需要保留历史思考的模型：完整回传历史 assistant 的 reasoning_content
+    if (requiresReasoningContentHistory(model)) {
+      messages = attachReasoningContentToHistory(messages);
+    }
+
     // 调用 background.js 的 API（临时助手的温度/topP 若已定义则覆盖本轮采样参数）
     const apiParams = await getApiParams(
       tempAgent
@@ -1077,7 +1082,7 @@ export async function sendPromptByCode(code) {
         agentMcpExcludedServerIds: tempAgent.mcpExcludedServerIds ?? null,
       }
       : null;
-    let content, executionLog, wasStreamed = false, streamingHtml = null;
+    let content, executionLog, reasoningContent = null, wasStreamed = false, streamingHtml = null;
     let streamingConnected = true, streamingMsgId = null;
 
     try {
@@ -1088,6 +1093,7 @@ export async function sendPromptByCode(code) {
       });
       content = result.content;
       executionLog = result.executionLog || [];
+      reasoningContent = result.reasoningContent || null;
       wasStreamed = result.wasStreamed || false;
       streamingHtml = result.streamingHtml || null;
       streamingConnected = result.streamingConnected !== undefined ? result.streamingConnected : true;
@@ -1135,8 +1141,8 @@ export async function sendPromptByCode(code) {
       assistantMsgId = streamingMsgId;
     }
 
-    // 将助手回复添加到消息历史（包含执行日志）
-    state.messageHistory.push({ role: 'assistant', content: content, executionLog: executionLog, messageId: assistantMsgId });
+    // 将助手回复添加到消息历史（包含执行日志与思考内容，DeepSeek 带 tools 的下一轮需回传）
+    state.messageHistory.push({ role: 'assistant', content: content, executionLog: executionLog, reasoningContent: reasoningContent, messageId: assistantMsgId });
 
     // 保存历史
     saveChatHistory();

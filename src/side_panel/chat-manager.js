@@ -8,7 +8,7 @@ import { showToast, adjustInputHeight, getSystemPrompt, getApiParams, ensureChat
 import { getCurrentAgentPrompt, getCurrentAgentToolIds } from './agent-manager.js';
 import { getAgent } from './agent-store.js';
 import { normalizeTurnOverrides, snapshotTurnOverrides, consumeTurnOverrides, clearTurnOverrideAgent, clearTurnOverrideModel, appendTurnOverrideTags } from './turn-override.js';
-import { getState as getModelProfilesState, resolveAgentProviderFromState } from '../shared/model-profiles.js';
+import { getState as getModelProfilesState, resolveAgentProviderFromState, requiresReasoningContentHistory, attachReasoningContentToHistory } from '../shared/model-profiles.js';
 import { addToInputHistory } from './input-history.js';
 import { formatMessageContent, addCodeCopyButtons, renderMessageMermaid, renderMermaidCharts, addTableToolbarEvents, applyFilePathLinks, createFileLinkContext, bindFileLinkDelegate, stripArtifactMarkers } from './markdown-render.js';
 import { loadSessions, saveCurrentSession, createSession, archiveCurrentSession, appendMessageToSession, importSessions, markSessionCompleted, persistSessionState, hydrateSessionWorkdir } from './session-manager.js';
@@ -1819,6 +1819,11 @@ export async function sendMessage(opts = {}) {
       messages.push({ role: 'user', content: userContent });
     }
 
+    // DeepSeek / Kimi / GLM 等需要保留历史思考的模型：完整回传历史 assistant 的 reasoning_content
+    if (requiresReasoningContentHistory(model)) {
+      messages = attachReasoningContentToHistory(messages);
+    }
+
     // 临时助手的温度/topP 若已定义则覆盖本轮采样参数（不改会话设置）
     const tempAgentTemp = tempAgent && tempAgent.temperature !== null && tempAgent.temperature !== undefined
       ? tempAgent.temperature
@@ -1892,7 +1897,7 @@ export async function sendMessage(opts = {}) {
       logger.warn(`[SidePanel] proactively trimmed: ${msgTokens} → ${estimateMessagesTokens(messages)} tokens (${trimResult.trimmedCount} )`);
     }
 
-    let content, executionLog, reflectionScore, wasRevised = false, wasStreamed = false;
+    let content, executionLog, reflectionScore, reasoningContent = null, wasRevised = false, wasStreamed = false;
     let streamingHtml = null;
     let streamingConnected = true;
     let streamingMsgId = null;
@@ -1903,6 +1908,7 @@ export async function sendMessage(opts = {}) {
       content = result.content;
       executionLog = result.executionLog || [];
       reflectionScore = result.reflectionScore;
+      reasoningContent = result.reasoningContent || null;
       wasRevised = result.wasRevised || false;
       wasStreamed = result.wasStreamed || false;
       streamingHtml = result.streamingHtml || null;
@@ -1970,7 +1976,7 @@ export async function sendMessage(opts = {}) {
 
     // 不在前台（成功路径）：结果写回目标会话，不碰 DOM
     if (!isActive || state.activeSessionId !== mySessionId) {
-      const msgEntry = { role: 'assistant', content: content, executionLog: executionLog, reflectionScore: reflectionScore, wasRevised: wasRevised, resumable: budgetEnded ? 'budget' : false, messageId: streamingMsgId || ('msg_' + Date.now().toString(36) + '_' + Math.random().toString(36).substring(2, 8)) };
+      const msgEntry = { role: 'assistant', content: content, executionLog: executionLog, reflectionScore: reflectionScore, reasoningContent: reasoningContent, wasRevised: wasRevised, resumable: budgetEnded ? 'budget' : false, messageId: streamingMsgId || ('msg_' + Date.now().toString(36) + '_' + Math.random().toString(36).substring(2, 8)) };
       if (wasStreamed && streamingHtml) {
         msgEntry.htmlContent = streamingHtml;
       }
@@ -2023,7 +2029,7 @@ export async function sendMessage(opts = {}) {
     }
 
     // 保存消息历史：流式模式下捕获完整 HTML 用于持久化
-    const msgEntry = { role: 'assistant', content: content, executionLog: executionLog, reflectionScore: reflectionScore, wasRevised: wasRevised, resumable: budgetEnded ? 'budget' : false, messageId: assistantMsgId };
+    const msgEntry = { role: 'assistant', content: content, executionLog: executionLog, reflectionScore: reflectionScore, reasoningContent: reasoningContent, wasRevised: wasRevised, resumable: budgetEnded ? 'budget' : false, messageId: assistantMsgId };
     if (wasStreamed && streamingHtml) {
       msgEntry.htmlContent = streamingHtml;
       // 如果流式元素不在 DOM 中（用户切换过会话导致 DOM 被清空），重新渲染
@@ -4996,6 +5002,7 @@ export async function callApi(messages, model, useTools = false, apiParams = {},
           content: finalContent, 
           executionLog: message.executionLog || executionLog,
           reflectionScore: message.reflectionScore,
+          reasoningContent: message.reasoningContent || null,
           wasStreamed,
           wasRevised: message.wasRevised,
           streamingHtml,

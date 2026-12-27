@@ -62,7 +62,7 @@ export async function finalizeAutoResume(payload = {}, io = DEFAULT_IO) {
   try {
     const res = await io.persist(isError
       ? { ...base, error: payload.error }
-      : { ...base, content: payload.content || '' });
+      : { ...base, content: payload.content || '', reasoningContent: payload.reasoningContent || null });
     persisted = !!res?.written;
   } catch (e) {
     logger.warn('[AutoResume] 终态兜底落库失败（不影响广播）:', e?.message || e);

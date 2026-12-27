@@ -10,7 +10,7 @@
 // 主对话流（react-loop）不走本模块：它需要把 chunk 实时推送到 side panel；
 // 本模块只服务"拿完整结果即用"的后台辅助调用。
 
-import { finalizeModelBody } from './model-profiles.js';
+import { finalizeModelBody, isReasoningParamRejection, markReasoningRejected } from './model-profiles.js';
 
 /**
  * 从配置对象解析流式开关（getStoredConfig 的 streamConfig.streamEnabled 优先，
@@ -225,18 +225,50 @@ export async function callChatCompletion(apiUrl, { headers, body, useStream, sig
   const doFetch = fetchImpl || ((url, init) => fetch(url, init));
   const stream = useStream !== false;
 
-  const response = await doFetch(apiUrl, {
+  // 请求体收口：推理模型的温度互斥、max_tokens 迁移统一在此处理（辅助调用不注入推理强度）
+  const requestBody = finalizeModelBody(applyStreamToBody(body, stream));
+  const send = () => doFetch(apiUrl, {
     method: 'POST',
     headers,
-    // 请求体收口：推理模型的温度互斥、max_tokens 迁移统一在此处理（辅助调用不注入推理强度）
-    body: JSON.stringify(finalizeModelBody(applyStreamToBody(body, stream))),
+    body: JSON.stringify(requestBody),
     signal,
   });
+
+  let response = await send();
 
   if (!response.ok) {
     let errorText = '';
     try { errorText = String(await response.text() || ''); } catch { /* 无 text/可读性差时容错为空 */ }
-    return { ok: false, status: response.status, data: null, errorText: errorText.slice(0, 500) };
+    // 与主循环同口径兜底：上游以 400 明确拒绝 reasoning_effort/thinking 时剥离参数重试一次，
+    // 避免辅助调用（标题/摘要/反思等）因推理参数在兼容网关上不可用而直接失败
+    if (
+      response.status === 400
+      && (
+        requestBody.reasoning_effort !== undefined
+        || requestBody.thinking !== undefined
+        || requestBody.enable_thinking !== undefined
+      )
+      && isReasoningParamRejection(400, errorText)
+    ) {
+      markReasoningRejected(requestBody.model);
+      delete requestBody.reasoning_effort;
+      delete requestBody.thinking;
+      delete requestBody.enable_thinking;
+      // 移除历史消息上的 reasoning_content，避免兼容网关对未知消息字段严格校验再次失败
+      if (Array.isArray(requestBody.messages)) {
+        for (const msg of requestBody.messages) {
+          if (msg && msg.role === 'assistant' && 'reasoning_content' in msg) delete msg.reasoning_content;
+        }
+      }
+      response = await send();
+      if (!response.ok) {
+        errorText = '';
+        try { errorText = String(await response.text() || ''); } catch { /* 容错为空 */ }
+        return { ok: false, status: response.status, data: null, errorText: errorText.slice(0, 500) };
+      }
+    } else {
+      return { ok: false, status: response.status, data: null, errorText: errorText.slice(0, 500) };
+    }
   }
 
   // 流式且确为 SSE 才聚合；网关忽略 stream 返回 JSON 时回落普通解析

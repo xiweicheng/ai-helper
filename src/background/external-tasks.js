@@ -441,7 +441,7 @@ async function runTask({ agent, task, sessionId, model, useTools, providerProfil
       const r = await reactLoop(msgs, useModel, tools, null, apiParams, sessionId, null, (log) => {
         reportProgress(describeLogStep(log));
       }, { value: 0 }, [], callId, null, reattachOptions);
-      result = { content: r.content !== undefined ? r.content : r, executionLog: r.executionLog || [], usage: r.usage || null };
+      result = { content: r.content !== undefined ? r.content : r, executionLog: r.executionLog || [], usage: r.usage || null, reasoningContent: r.reasoningContent || null };
     } else {
       const r = await callApiNonStream(msgs, useModel, apiParams, sessionId, {}, callId, reattachOptions);
       // callApiNonStream 不返回 executionLog，token 用量在顶层 r.usage，
@@ -454,7 +454,7 @@ async function runTask({ agent, task, sessionId, model, useTools, providerProfil
         nodeType: 'api_call',
         apiResponse: { tokenUsage: r.usage },
       }] : [];
-      result = { content: r.content !== undefined ? r.content : r, executionLog, usage: r.usage || null };
+      result = { content: r.content !== undefined ? r.content : r, executionLog, usage: r.usage || null, reasoningContent: r.reasoningContent || null };
     }
 
     const rawContent = typeof result.content === 'string' ? result.content : JSON.stringify(result.content ?? '');
@@ -470,6 +470,7 @@ async function runTask({ agent, task, sessionId, model, useTools, providerProfil
       role: 'assistant',
       content,
       executionLog: result.executionLog || [],
+      reasoningContent: result.reasoningContent || null,
       timestamp: new Date().toISOString(),
       callId,
     });
@@ -479,6 +480,7 @@ async function runTask({ agent, task, sessionId, model, useTools, providerProfil
       callId,
       content,
       executionLog: (result.executionLog || []).slice(-1000),
+      reasoningContent: result.reasoningContent || null,
     });
     if (usage) {
       recordTokenUsage({ sessionId, model: useModel || '', usage, callType: 'external_task' }).catch(() => {});

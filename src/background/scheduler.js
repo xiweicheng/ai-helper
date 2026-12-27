@@ -645,6 +645,7 @@ export async function runTask(taskId, force = false) {
       role: 'assistant',
       content: finalContent,
       executionLog: fullLog,
+      reasoningContent: result.reasoningContent || null,
       timestamp: new Date().toISOString(),
       // 幂等键：面板 reattach 镜像也会用同一 callId 落库，避免同一条回答写两次
       callId: callId || undefined,

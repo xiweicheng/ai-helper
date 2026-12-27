@@ -67,7 +67,7 @@ import {
   fetchKnowledgeCollections,
 } from './agent-at-selector.js';
 import { getOpenTabs } from './page-selector.js';
-import { getState as getModelProfilesState, resolveAgentProviderFromState } from '../shared/model-profiles.js';
+import { getState as getModelProfilesState, resolveAgentProviderFromState, requiresReasoningContentHistory, attachReasoningContentToHistory } from '../shared/model-profiles.js';
 import { saveCustomQaSession, getCustomQaSession } from '../storage/custom-qa-store.js';
 import {
   getVisibleSkills,
@@ -3102,7 +3102,8 @@ function createPopupInstance() {
     for (const turn of popupTurns) {
       if (!turn.completed || !turn.answer) continue;
       pairs.push({ role: 'user', content: turn.userContent });
-      pairs.push({ role: 'assistant', content: turn.answer });
+      // 保留思考内容：DeepSeek 思考模式 + 工具的多轮追问要求回传历史 reasoning_content
+      pairs.push({ role: 'assistant', content: turn.answer, reasoningContent: turn.reasoningContent || undefined });
     }
     popupHistory = pairs.slice(-POPUP_HISTORY_LIMIT);
   }
@@ -4277,6 +4278,7 @@ function createPopupInstance() {
     return {
       question: turn.question || '',
       answer: turn.answer,
+      reasoningContent: turn.reasoningContent || null,
       userContent: turn.userContent ?? null,
       images,
       files: (turn.files || []).map((file) => ({
@@ -4675,6 +4677,13 @@ function createPopupInstance() {
       }
     }
 
+    // DeepSeek / Kimi / GLM 等需要保留历史思考的模型：完整回传历史 assistant 的 reasoning_content
+    if (requiresReasoningContentHistory(popupModel)) {
+      const mapped = attachReasoningContentToHistory(messages);
+      messages.length = 0;
+      messages.push(...mapped);
+    }
+
     // 记录本轮用户消息与附件，DONE 时写入界面轮次并重建多轮历史
     pendingUserContent = userContent;
     if (currentTurnData) {
@@ -4850,6 +4859,7 @@ function createPopupInstance() {
       if (pendingUserContent) {
         if (currentTurnData) {
           currentTurnData.answer = currentResult;
+          currentTurnData.reasoningContent = message.reasoningContent || null;
           currentTurnData.completed = !!currentResult;
           if (currentTurnData.completed) {
             renderTurnTokenUsage(currentTurnData, message.usage);
@@ -4932,6 +4942,7 @@ function createPopupInstance() {
     turnData.providerProfileId = turn.providerProfileId || '';
     turnData.providerName = turn.providerName || '';
     turnData.answer = turn.answer || '';
+    turnData.reasoningContent = turn.reasoningContent || null;
     turnData.completed = !!turn.answer;
     turnData.isActive = false;
     turnData.createdAt = turn.createdAt || null;

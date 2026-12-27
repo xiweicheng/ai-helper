@@ -115,6 +115,43 @@ describe('stream-controller tool_calls 稀疏数组防御', () => {
       globalThis.chrome.runtime.sendMessage = original;
     }
   });
+
+  test('finish_reason=tool_calls 后继续读取 usage chunk（不因早退丢 token 统计）', async () => {
+    const sent = [];
+    const controller = makeController(sent);
+    const usageChunk = 'data: {"choices":[],"usage":{"prompt_tokens":120,"completion_tokens":30,"total_tokens":150}}';
+    const sse = [
+      TOOL_CALL_CHUNK(0, 'call_a', 'execute_command', '{"command":"ls"}'),
+      '',
+      FINISH_TOOL_CALLS_CHUNK,
+      '',
+      usageChunk,
+      '',
+      'data: [DONE]',
+      '',
+    ].join('\n');
+
+    const result = await readSSEStream(makeStream(sse).getReader(), controller, null);
+    expect(result.status).toBe('tool_calls');
+    expect(result.usage).toEqual({ prompt_tokens: 120, completion_tokens: 30, total_tokens: 150 });
+    // STREAM_TOOL_CALL 只发一次
+    expect(sent.filter(m => m.type === 'STREAM_TOOL_CALL')).toHaveLength(1);
+  });
+
+  test('尾部残留（无换行结尾）的 tool_calls 也发送 STREAM_TOOL_CALL', async () => {
+    const sent = [];
+    const controller = makeController(sent);
+    // 流结束时最后一行（finish_reason=tool_calls）没有换行符，落在 buffer 尾部处理分支
+    const sse = [
+      TOOL_CALL_CHUNK(0, 'call_a', 'execute_command', '{}'),
+      FINISH_TOOL_CALLS_CHUNK,
+    ].join('\n');
+
+    const result = await readSSEStream(makeStream(sse).getReader(), controller, null);
+    expect(result.status).toBe('tool_calls');
+    expect(result.toolCalls).toHaveLength(1);
+    expect(sent.some(m => m.type === 'STREAM_TOOL_CALL')).toBe(true);
+  });
 });
 
 describe('Agent 命令输出合流', () => {

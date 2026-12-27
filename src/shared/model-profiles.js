@@ -272,9 +272,251 @@ function parseGeminiVersion(name) {
 /** 推理强度档位（固定值，不接受任意字符串，避免下发上游不认的枚举） */
 export const REASONING_EFFORT_LEVELS = ['low', 'medium', 'high'];
 
+/** DeepSeek 专属档位：思考模式默认开启（effort 默认 high），支持关闭 / low / high / max */
+export const DEEPSEEK_REASONING_LEVELS = ['off', 'low', 'high', 'max'];
+
+/**
+ * 是否为 DeepSeek 模型（deepseek-* / provider/deepseek-* 等命名）
+ * @param {string} modelName
+ * @returns {boolean}
+ */
+export function isDeepSeekModel(modelName) {
+  const name = String(modelName || '').trim();
+  if (!name) return false;
+  return /(?:^|[/:])deepseek[-_.]/i.test(name);
+}
+
+/**
+ * 解析 Kimi 家族（kimi-k3 / kimi-k3.1-pro / kimi-k2.6 …），返回版本号；非 Kimi 返回 null
+ * @param {string} name
+ * @returns {{version: number}|null}
+ */
+function parseKimiVersion(name) {
+  const m = String(name || '').trim().match(/(?:^|[/:])kimi[-_]k(\d+(?:\.\d+)*)(?=$|[-_.])/i);
+  if (!m) return null;
+  const version = parseFloat(m[1]);
+  return Number.isFinite(version) ? { version } : null;
+}
+
+/**
+ * 解析 GLM 家族（glm-5.4 / glm-5.3-flash / zhipu/glm-5.2 …），返回版本号；非 GLM 返回 null
+ * @param {string} name
+ * @returns {number|null}
+ */
+function parseGlmVersion(name) {
+  const m = String(name || '').trim().match(/(?:^|[/:])glm[-_](\d+(?:\.\d+)*)(?=$|[-_.])/i);
+  if (!m) return null;
+  const version = parseFloat(m[1]);
+  return Number.isFinite(version) ? version : null;
+}
+
+/**
+ * 解析 Qwen 家族（qwen4-max / qwen3.8-flash / qwen-max …）
+ * 返回 { version, isAlias }：无版本号别名（qwen-max/plus/flash/turbo）version 为 0
+ * @param {string} name
+ * @returns {{version: number}|null}
+ */
+function parseQwenVersion(name) {
+  const m = String(name || '').trim().match(/(?:^|[/:])qwen(?:[-_]?(\d+(?:\.\d+)*))?(?=$|[-_])/i);
+  if (!m) return null;
+  const version = m[1] ? parseFloat(m[1]) : 0;
+  return Number.isFinite(version) ? { version } : null;
+}
+
+/**
+ * Qwen 是否为支持 reasoning_effort 的混合思考模型族：
+ * - Qwen4 系列（qwen4-max / qwen4-35b-a3b …）：low/high/xhigh，默认 high
+ * - Qwen3.8 系列（qwen3.8-max / 3.8-flash / 3.8-27b / 3.8-2.4t-a95b …）：low/medium/xhigh，默认 xhigh
+ * - qwen3.6-flash：同 3.8 档位映射，默认 xhigh
+ * - 其余（qwen-max/plus/flash/turbo 别名、Qwen3/3.5/3.7 等）：仅支持 enable_thinking/thinking_budget，
+ *   不上推理强度档位，避免下发不被接受的值
+ * @param {string} name
+ * @returns {boolean}
+ */
+function isQwenReasoningModel(name) {
+  const qv = parseQwenVersion(name);
+  if (!qv) return false;
+  if (qv.version >= 4) return true;
+  if (qv.version >= 3.8) return true;
+  if (qv.version >= 3.6 && qv.version < 3.8) return /(?:^|[-_.])flash(?:$|[-_.])/i.test(String(name || ''));
+  return false;
+}
+
+/**
+ * Kimi 是否为 K3 系列（kimi-k3 / kimi-k3.1-pro / kimi-k3.2-flash …）
+ * @param {string} modelName
+ * @returns {boolean}
+ */
+export function isKimiK3Model(modelName) {
+  const kv = parseKimiVersion(modelName);
+  return Boolean(kv && kv.version >= 3);
+}
+
+/**
+ * GLM 是否为支持 reasoning_effort 的版本（GLM-5.2 及以上）
+ * @param {string} modelName
+ * @returns {boolean}
+ */
+function isGlmReasoningModel(modelName) {
+  const gv = parseGlmVersion(modelName);
+  return gv !== null && gv >= 5.2;
+}
+
+/** 解析阶跃星辰 Step 版本号（step-5 / step-5-preview / step-3.7-flash / step-3.5-flash-2603） */
+function parseStepFunVersion(modelName) {
+  const m = String(modelName || '').trim().match(/(?:^|[/:])step[-_]?(\d+(?:\.\d+)*)(?=$|[-_])/i);
+  if (!m) return null;
+  const version = parseFloat(m[1]);
+  return Number.isFinite(version) ? { version } : null;
+}
+
+/**
+ * 阶跃星辰是否支持 reasoning_effort：
+ * - Step 5（含后续正式版）：low/medium/high/xhigh/max
+ * - Step 5 Preview / Step 3.7 Flash：low/medium/high
+ * - Step 3.5 Flash：low/high
+ */
+function isStepFunReasoningModel(modelName) {
+  const sv = parseStepFunVersion(modelName);
+  if (!sv) return false;
+  if (sv.version >= 5) return true;
+  const isFlash = /(?:^|[-_.])flash(?:$|[-_.])/i.test(String(modelName || ''));
+  return (sv.version === 3.7 || sv.version === 3.5) && isFlash;
+}
+
+/** 解析 MiniMax 版本号（MiniMax-M4 / MiniMax-M4-Highspeed / MiniMax-M3.1-Flash） */
+function parseMiniMaxVersion(modelName) {
+  const m = String(modelName || '').trim().match(/(?:^|[/:])minimax[-_]?m(\d+(?:\.\d+)*)(?=$|[-_.])/i);
+  if (!m) return null;
+  const version = parseFloat(m[1]);
+  return Number.isFinite(version) ? { version } : null;
+}
+
+/**
+ * MiniMax 是否支持 reasoning_effort：
+ * - M4 / M4-Highspeed / 后续 4.x：始终思考不可关闭，reasoning_effort（low/medium/high/xhigh/max，默认 max）
+ * - M3.1-Flash：同上
+ * 不支持关闭：传 disabled / none 会直接 400，因此档位表不含 off
+ */
+function isMiniMaxReasoningModel(modelName) {
+  const mv = parseMiniMaxVersion(modelName);
+  if (!mv) return false;
+  if (mv.version >= 4) return true;
+  const isFlash = /(?:^|[-_.])flash(?:$|[-_.])/i.test(String(modelName || ''));
+  return mv.version >= 3.1 && isFlash;
+}
+
+/** 解析腾讯混元 Hy 版本号（hy3 / hy4 / hy4-flash / hy4-preview） */
+function parseHunyuanVersion(modelName) {
+  const m = String(modelName || '').trim().match(/(?:^|[/:])hy(\d+(?:\.\d+)*)(?=$|[-_])/i);
+  if (!m) return null;
+  const version = parseFloat(m[1]);
+  return Number.isFinite(version) ? { version } : null;
+}
+
+/**
+ * 腾讯混元 Hy3/Hy4 是否支持 reasoning_effort：
+ * - Hy4 / Hy4-Flash：high / no_think（no_think 即关闭思考）
+ * - Hy3：low / high / no_think
+ */
+function isHunyuanReasoningModel(modelName) {
+  const hv = parseHunyuanVersion(modelName);
+  return hv !== null && hv.version >= 3;
+}
+
+/**
+ * 按模型返回可选推理档位（UI 渲染与请求体校验共用同一份定义）
+ * - DeepSeek：关/轻/高/极高
+ * - Kimi K3：轻/高/极高，始终思考不可关闭，默认 max
+ * - GLM-5.3/5.4：轻/高/极高（强制思考，官方不再支持关闭）
+ * - GLM-5.2：关/高/极高（low/medium 官方映射为 high，无独立「轻」档）
+ * - Qwen4：关/轻/高/极高（默认高；极高对应 xhigh）
+ * - Qwen3.8 / qwen3.6-flash：关/轻/中/极高（默认极高；高与极高官方均映射为 xhigh，无独立高档）
+ * - 其他（GPT/Gemini/Claude/Grok 等）：轻/中/高
+ * @param {string} modelName
+ * @returns {string[]}
+ */
+export function getReasoningEffortLevels(modelName) {
+  const name = String(modelName || '').trim();
+  if (isDeepSeekModel(name)) return DEEPSEEK_REASONING_LEVELS;
+  if (isKimiK3Model(name)) return ['low', 'high', 'max'];
+  if (isGlmReasoningModel(name)) {
+    const gv = parseGlmVersion(name);
+    return gv >= 5.3 ? ['low', 'high', 'max'] : ['off', 'high', 'max'];
+  }
+  if (isQwenReasoningModel(name)) {
+    const qv = parseQwenVersion(name);
+    return qv.version >= 4 ? ['off', 'low', 'high', 'max'] : ['off', 'low', 'medium', 'max'];
+  }
+  if (isStepFunReasoningModel(name)) {
+    const sv = parseStepFunVersion(name);
+    // Step 5 官方支持 xhigh 与 max，这里将「极高」直接映射为 max
+    if (sv.version >= 5) return /preview/i.test(name) ? ['low', 'medium', 'high'] : ['low', 'medium', 'high', 'max'];
+    if (sv.version === 3.7) return ['low', 'medium', 'high'];
+    return ['low', 'high'];
+  }
+  if (isMiniMaxReasoningModel(name)) return ['low', 'medium', 'high', 'max'];
+  if (isHunyuanReasoningModel(name)) {
+    return parseHunyuanVersion(name).version >= 4 ? ['off', 'high'] : ['off', 'low', 'high'];
+  }
+  return REASONING_EFFORT_LEVELS;
+}
+
+/**
+ * 模型未显式选择档位时的服务端默认档位（仅用于 UI 高亮与模型名展示，不主动下发）
+ * @param {string} modelName
+ * @returns {string} 无默认（跟随模型自身行为且不展示）时返回空串
+ */
+export function getDefaultReasoningEffort(modelName) {
+  const name = String(modelName || '').trim();
+  if (!name) return '';
+  if (isDeepSeekModel(name)) return 'high';
+  const kv = parseKimiVersion(name);
+  if (kv && kv.version >= 3) return 'max';
+  const gv = parseGlmVersion(name);
+  if (gv !== null && gv >= 5.2) return 'max';
+  if (isQwenReasoningModel(name)) {
+    return parseQwenVersion(name).version >= 4 ? 'high' : 'max';
+  }
+  if (isStepFunReasoningModel(name)) {
+    const sv = parseStepFunVersion(name);
+    return sv.version === 3.5 ? 'high' : 'medium';
+  }
+  if (isMiniMaxReasoningModel(name)) return 'max';
+  if (isHunyuanReasoningModel(name)) return 'high';
+  return '';
+}
+
+/**
+ * 跨轮历史是否建议/必须回传 assistant 的 reasoning_content：
+ * - DeepSeek：带 tools 缺字段直接 400（必须）
+ * - Kimi K3 / K2.7：Preserved Thinking 恒开启，官方要求完整回传
+ *   （K2.6 默认不保留历史思考、需显式 thinking.keep=all，本扩展未开启该模式，不回传）
+ * - GLM-4.5+：思考模式下建议保留历史推理内容
+ * - Qwen4 / Qwen3.8：preserve_thinking 默认开启，回传历史思考；Qwen3.6-flash 默认不保留，不回传
+ * @param {string} modelName
+ * @returns {boolean}
+ */
+export function requiresReasoningContentHistory(modelName) {
+  const name = String(modelName || '').trim();
+  if (!name) return false;
+  if (isDeepSeekModel(name)) return true;
+  const kv = parseKimiVersion(name);
+  if (kv && kv.version >= 3) return true;
+  if (kv && kv.version >= 2.7) return true;
+  const gv = parseGlmVersion(name);
+  if (gv !== null && gv >= 4.5) return true;
+  const qv = parseQwenVersion(name);
+  if (qv && (qv.version >= 4 || qv.version >= 3.8)) return true;
+  const hv = parseHunyuanVersion(name);
+  if (hv !== null && hv.version >= 3) return true;
+  return false;
+}
+
 /**
  * 模型是否强制使用默认采样参数（temperature/top_p 不可调）
- * o1/o3/o4 及后续 o 系、GPT-5 及以上推理模型对非默认采样参数会直接 400
+ * o1/o3/o4 及后续 o 系、GPT-5 及以上推理模型对非默认采样参数会直接 400；
+ * Kimi K2.5+/K3 全系 temperature/top_p 固定（传非固定值直接报错）
  * @param {string} modelName
  * @returns {boolean}
  */
@@ -285,7 +527,14 @@ export function isFixedSamplingModel(modelName) {
   if (gpt) return gpt.version >= 5;
   const oVer = parseOSeriesVersion(name);
   if (oVer !== null) return oVer >= 1;
+  const kv = parseKimiVersion(name);
+  if (kv && kv.version >= 2.5) return true;
   return false;
+}
+
+/** 是否为需要把 max_tokens 迁移为 max_completion_tokens 的 OpenAI 推理模型 */
+function isOpenAiFixedSamplingModel(name) {
+  return Boolean(parseGptFamily(name)) || parseOSeriesVersion(name) !== null;
 }
 
 /**
@@ -296,6 +545,7 @@ export function isFixedSamplingModel(modelName) {
  *   中转层可能支持 reasoning_effort；不支持时由 400 兜底剥离并记住该模型；
  * - Gemini 2.5+ 与 Grok：原生参数与 OpenAI 不完全一致，但 OpenAI 兼容中转/网关
  *   可能支持 reasoning_effort；不支持时同样由 400 兜底剥离并记住。
+ * - DeepSeek：官方 OpenAI 格式支持 thinking 开关 + reasoning_effort（low/high/max）。
  * @param {string} modelName
  * @returns {boolean}
  */
@@ -310,6 +560,20 @@ export function supportsReasoningEffort(modelName) {
   if (parseGeminiVersion(name) !== null) return true;
   // Grok 家族（grok-3 / grok-4-fast-reasoning / grok-4.20 等）：通过 OpenAI 兼容中转尝试下发
   if (/(?:^|[/:])grok[-_.]/i.test(name)) return true;
+  // DeepSeek：官方 OpenAI 格式支持 thinking 开关 + reasoning_effort（low/high/max）
+  if (isDeepSeekModel(name)) return true;
+  // Kimi K3 系列：始终思考（不支持 thinking 字段），顶层 reasoning_effort（low/high/max，默认 max）
+  if (isKimiK3Model(name)) return true;
+  // GLM-5.2 及以上：thinking 开关 + reasoning_effort（5.2 可关闭，5.3/5.4 强制思考且仅 low/high/max）
+  if (isGlmReasoningModel(name)) return true;
+  // Qwen4 / Qwen3.8 / qwen3.6-flash：enable_thinking 开关 + reasoning_effort（默认 high 或 xhigh）
+  if (isQwenReasoningModel(name)) return true;
+  // 阶跃星辰 Step 5 / Step 5 Preview / Step 3.7 Flash / Step 3.5 Flash：标准顶层 reasoning_effort
+  if (isStepFunReasoningModel(name)) return true;
+  // MiniMax M4 / M4-Highspeed / M3.1-Flash：始终思考不可关闭，顶层 reasoning_effort（默认 max）
+  if (isMiniMaxReasoningModel(name)) return true;
+  // 腾讯混元 Hy3/Hy4：reasoning_effort（Hy4 为 high/no_think，Hy3 为 low/high/no_think）
+  if (isHunyuanReasoningModel(name)) return true;
   return false;
 }
 
@@ -341,37 +605,165 @@ export function markReasoningRejected(modelName) {
  * 主循环与辅助调用（chat-client 收口）所有 /chat/completions 请求体发出前都过一遍：
  *   1. 强制默认温度的模型：剔除 temperature/top_p；
  *   2. 同上模型不接受 max_tokens，同语义字段迁移为 max_completion_tokens；
- *   3. 支持档位的模型：注入 reasoning_effort（调用方不传则不下发，跟随模型默认）。
+ *   3. 支持档位的模型：注入 reasoning_effort（调用方不传则不下发，跟随模型默认）；
+ *   4. DeepSeek：思考模式默认开启，按档位下发 thinking 开关 + reasoning_effort
+ *      （off → disabled；其余 → enabled；medium 按官方映射归并为 high）。
+ *      思考开启时 temperature/top_p 不生效（官方不报错但不落地），直接不下发。
+ *   5. Kimi K3：始终思考、不支持 thinking 字段，仅按档位下发顶层 reasoning_effort（默认 max）；
+ *      温度/top_p 固定已在第 1 步剔除，且不改写 max_tokens。
+ *   6. GLM-5.2+：thinking 开关 + reasoning_effort；5.3/5.4 强制思考（绝不传 disabled），
+ *      5.2 允许 off → disabled；不适用档位不下发，跟随默认 max。
+ *   7. Qwen4 / Qwen3.8 / qwen3.6-flash：enable_thinking 开关 + reasoning_effort，
+ *      与 thinking_budget 互斥（只下发 effort）；极高档映射为官方 xhigh，off → enable_thinking:false。
  * @param {Object} body 请求体（需含 model）
  * @param {{reasoningEffort?: string}} [opts]
  * @returns {Object} 同一个 body
  */
 export function finalizeModelBody(body, { reasoningEffort } = {}) {
   if (!body) return body;
-  if (isFixedSamplingModel(body.model)) {
+  const name = String(body.model || '').trim();
+  if (isFixedSamplingModel(name)) {
     delete body.temperature;
     delete body.top_p;
-    if (body.max_tokens !== undefined) {
+    // 仅 OpenAI 推理模型使用 max_completion_tokens；Kimi 等仍使用 max_tokens，不做迁移
+    if (isOpenAiFixedSamplingModel(name) && body.max_tokens !== undefined) {
       body.max_completion_tokens = body.max_tokens;
       delete body.max_tokens;
     }
   }
-  if (supportsReasoningEffort(body.model)) {
-    const effort = normalizeReasoningEffort(reasoningEffort);
-    const name = String(body.model || '').trim();
+  if (supportsReasoningEffort(name)) {
     // 上游已明确拒绝过该参数的模型不再注入（本生命周期内），避免重复 400 往返
-    if (effort && !rejectedReasoningModels.has(name)) body.reasoning_effort = effort;
+    if (rejectedReasoningModels.has(name)) return body;
+    if (isDeepSeekModel(name)) {
+      const raw = String(reasoningEffort || '').trim().toLowerCase();
+      // 按官方档位映射表归并：minimal→low、medium/xhigh→high、ultra→max；其余非法值视为未设置（跟随默认）
+      const DEEPSEEK_EFFORT_ALIAS = { minimal: 'low', medium: 'high', xhigh: 'high', ultra: 'max' };
+      const effort = !raw ? null : (DEEPSEEK_EFFORT_ALIAS[raw] || (DEEPSEEK_REASONING_LEVELS.includes(raw) ? raw : null));
+      if (effort === 'off') {
+        body.thinking = { type: 'disabled' };
+        delete body.reasoning_effort;
+      } else {
+        // 仅显式选中档位时才注入 thinking/reasoning_effort；未设置时不下发新参数，
+        // 沿用官方默认（思考模式默认开启），辅助调用等未传档位的场景保持原请求形态
+        if (effort) {
+          body.thinking = { type: 'enabled' };
+          body.reasoning_effort = effort;
+        } else {
+          delete body.reasoning_effort;
+        }
+        // 思考模式不支持 temperature / top_p（v4-pro 忽略 top_p，flash 仅 0.95–1.0 生效），不下发避免误导
+        delete body.temperature;
+        delete body.top_p;
+        // 带 tools 的请求必须回传「所有」历史 assistant 的 reasoning_content（含未调用工具的轮次），
+        // 否则官方直接 400；官方示例对未产生思考的轮次回传空字符串，这里为缺字段的历史/合成消息
+        // 补齐空字符串（不回删已有的空串：删掉字段等于缺字段，同样会被判非法）
+        if (Array.isArray(body.tools) && body.tools.length > 0 && Array.isArray(body.messages)) {
+          for (const msg of body.messages) {
+            if (msg && msg.role === 'assistant' && msg.reasoning_content == null) {
+              msg.reasoning_content = '';
+            }
+          }
+        }
+      }
+    } else if (isKimiK3Model(name)) {
+      // Kimi K3 始终思考且不支持 thinking 参数，仅顶层 reasoning_effort（默认 max）；
+      // 未选或不在该模型档位表内的值不下发，跟随服务端默认
+      const raw = String(reasoningEffort || '').trim().toLowerCase();
+      if (getReasoningEffortLevels(name).includes(raw)) body.reasoning_effort = raw;
+      else delete body.reasoning_effort;
+    } else if (isGlmReasoningModel(name)) {
+      // GLM-5.2+：thinking 控制开关，reasoning_effort 控制强度。
+      // GLM-5.3/5.4 强制思考（传 disabled 会报错），仅 GLM-5.2 允许关闭；
+      // 只有显式选中合法档位才注入参数；未选/不适用时完全不下发（服务端默认已开启思考且默认 max）
+      const levels = getReasoningEffortLevels(name);
+      const raw = String(reasoningEffort || '').trim().toLowerCase();
+      if (raw === 'off' && levels.includes('off')) {
+        body.thinking = { type: 'disabled' };
+        delete body.reasoning_effort;
+      } else if (levels.includes(raw)) {
+        body.thinking = { type: 'enabled' };
+        body.reasoning_effort = raw;
+      } else {
+        delete body.reasoning_effort;
+      }
+    } else if (isQwenReasoningModel(name)) {
+      // Qwen4 / Qwen3.8 / qwen3.6-flash：
+      // - enable_thinking 控制思考开关（非 OpenAI 标准字段，直接放请求体顶层）
+      // - reasoning_effort 控制强度，且与 thinking_budget 互斥（同时传会报错），这里只下发 effort
+      // - 官方档位映射：Qwen4 low→low / high→high / max→xhigh（默认 high）；
+      //   Qwen3.8 low→low / medium→medium / max→xhigh（high 与 xhigh 均映射 xhigh，默认 xhigh）
+      // - 不适用/未选档位时不下发任何思考参数，跟随服务端默认行为
+      const qv = parseQwenVersion(name);
+      const levels = getReasoningEffortLevels(name);
+      const raw = String(reasoningEffort || '').trim().toLowerCase();
+      delete body.thinking_budget;
+      if (raw === 'off' && levels.includes('off')) {
+        body.enable_thinking = false;
+        delete body.reasoning_effort;
+      } else if (levels.includes(raw) && raw !== 'off') {
+        body.enable_thinking = true;
+        const QWEN_EFFORT_MAP = qv.version >= 4
+          ? { low: 'low', high: 'high', max: 'xhigh' }
+          : { low: 'low', medium: 'medium', max: 'xhigh' };
+        body.reasoning_effort = QWEN_EFFORT_MAP[raw] || raw;
+      } else {
+        delete body.reasoning_effort;
+      }
+    } else if (isStepFunReasoningModel(name) || isMiniMaxReasoningModel(name)) {
+      // 阶跃星辰 / MiniMax：仅标准顶层 reasoning_effort，无额外开关字段；
+      // 仅显式选中该模型支持档位时才下发，未选/不适用时不下发，跟随服务端默认
+      const levels = getReasoningEffortLevels(name);
+      const raw = String(reasoningEffort || '').trim().toLowerCase();
+      if (levels.includes(raw) && raw !== 'off') body.reasoning_effort = raw;
+      else delete body.reasoning_effort;
+    } else if (isHunyuanReasoningModel(name)) {
+      // 腾讯混元：关闭思考用官方 reasoning_effort="no_think"（不是禁用字段，也不是 disabled）；
+      // 不适用/未选时不下发，跟随默认 high
+      const levels = getReasoningEffortLevels(name);
+      const raw = String(reasoningEffort || '').trim().toLowerCase();
+      if (raw === 'off' && levels.includes('off')) body.reasoning_effort = 'no_think';
+      else if (levels.includes(raw) && raw !== 'off') body.reasoning_effort = raw;
+      else delete body.reasoning_effort;
+    } else {
+      const effort = normalizeReasoningEffort(reasoningEffort);
+      if (effort) body.reasoning_effort = effort;
+    }
   }
   return body;
 }
 
-// 上游「参数级」拒绝的措辞（OpenAI: Unsupported parameter / 部分网关: unknown field / invalid param）
-const PARAM_REJECTION_HINTS = ['unsupported', 'not support', 'unknown', 'unrecognized', 'unexpected', 'invalid'];
+/**
+ * 为历史消息回填 reasoning_content（DeepSeek 带 tools 的请求要求完整回传历史思考内容，否则 400）。
+ * 历史条目里存的是 camelCase 的 reasoningContent，这里映射为 API 字段 reasoning_content；
+ * 仅对 assistant 消息生效，且只使用调用方已按模型/工具门控过的调用点。
+ * @param {Array} messages
+ * @returns {Array}
+ */
+export function attachReasoningContentToHistory(messages) {
+  if (!Array.isArray(messages)) return messages;
+  return messages.map((msg) => {
+    if (!msg || msg.role !== 'assistant') return msg;
+    if (msg.reasoning_content !== undefined) return msg;
+    const rc = msg.reasoningContent;
+    if (typeof rc !== 'string' || !rc) return msg;
+    return { ...msg, reasoning_content: rc };
+  });
+}
+
+// 上游「参数级」拒绝的措辞（OpenAI: Unsupported parameter / 部分网关: unknown field / invalid param；
+// 兼容国内网关常见中文报错：不支持、未知参数、非法参数）
+const PARAM_REJECTION_HINTS = [
+  'unsupported', 'not support', 'does not support', 'not allowed',
+  'unknown', 'unrecognized', 'unexpected', 'invalid',
+  'extra fields', 'additional properties',
+  '不支持', '未知参数', '非法参数',
+];
 
 /**
- * 判断 400 是否属于「上游不认识 reasoning_effort」的参数级拒绝，用于剥离该字段后重试一次。
- * 只认 400 + 正文明确提到 reasoning 的错误：模型名错误、余额不足、内容审核等
- * 同类 400 不在此列，避免把它们重试成双倍延迟。
+ * 判断 400 是否属于「上游不认识 reasoning_effort / thinking」的参数级拒绝，用于剥离后重试一次。
+ * 只认 400 + 正文明确提到参数名本身（reasoning_effort / reasoning effort / thinking）的错误：
+ * 模型名错误、余额不足、内容审核、「缺少 reasoning_content」类 400 不在此列，
+ * 避免把不可恢复的 400 误当成参数拒绝并永久关闭该模型的推理参数。
  * @param {number} status
  * @param {string} errorText
  * @returns {boolean}
@@ -379,7 +771,7 @@ const PARAM_REJECTION_HINTS = ['unsupported', 'not support', 'unknown', 'unrecog
 export function isReasoningParamRejection(status, errorText) {
   if (status !== 400) return false;
   const text = String(errorText || '').toLowerCase();
-  if (!text.includes('reasoning')) return false;
+  if (!text.includes('reasoning_effort') && !text.includes('reasoning effort') && !text.includes('thinking')) return false;
   return PARAM_REJECTION_HINTS.some((hint) => text.includes(hint));
 }
 

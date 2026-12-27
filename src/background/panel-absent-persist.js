@@ -69,6 +69,7 @@ export async function persistCompletionWithoutPanel(payload = {}, io = {}) {
       content,
       executionLog,
       reflectionScore: payload.reflectionScore,
+      reasoningContent: payload.reasoningContent || null,
       wasRevised: payload.wasRevised || false,
       callId: callId || undefined,
       resumed: true,

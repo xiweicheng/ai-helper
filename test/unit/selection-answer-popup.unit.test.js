@@ -260,7 +260,7 @@ describe('单轮 Token 消耗展示', () => {
     expect(askBody).toContain('usage: result.usage || null');
     const toolBody = bgSrc.slice(askEnd, askEnd + 5000);
     expect(toolBody).toContain('summarizeExecutionLogTokenUsage(result?.executionLog)');
-    expect(toolBody).toContain('sendDone(content, result.usage || null)');
+    expect(toolBody).toContain('sendDone(content, result.usage || null, result.reasoningContent || null)');
     expect(toolBody).toContain('usage = null');
   });
 });
@@ -773,11 +773,12 @@ describe('自定义问答：多轮上下文记忆（接线守卫）', () => {
     expect(doneIdx).toBeGreaterThan(-1);
     const tail = modSrc.slice(doneIdx, doneIdx + 1200);
     expect(tail).toContain('currentTurnData.answer = currentResult;');
+    expect(tail).toContain('currentTurnData.reasoningContent = message.reasoningContent || null;');
     expect(tail).toContain('rebuildPopupHistory();');
     expect(tail).toContain('showTurnActions();');
     const rebuildBody = fnBody(modSrc, 'function rebuildPopupHistory');
     expect(rebuildBody).toContain("pairs.push({ role: 'user', content: turn.userContent })");
-    expect(rebuildBody).toContain("pairs.push({ role: 'assistant', content: turn.answer })");
+    expect(rebuildBody).toContain("pairs.push({ role: 'assistant', content: turn.answer, reasoningContent: turn.reasoningContent || undefined })");
     expect(rebuildBody).toContain('POPUP_HISTORY_LIMIT');
     const errorIdx = modSrc.indexOf("message.type === 'SIDEPANEL_POPUP_STREAM_ERROR'");
     expect(modSrc.slice(errorIdx, errorIdx + 500)).toContain("pendingUserContent = ''");

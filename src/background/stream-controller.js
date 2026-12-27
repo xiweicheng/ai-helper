@@ -335,30 +335,76 @@ export class StreamController {
 export async function readSSEStream(reader, controller, abortSignal, idleTimeoutMs = STREAM_IDLE_TIMEOUT_MS) {
   const decoder = new TextDecoder();
   let buffer = '';
+  // tool_calls 收束后的尾部读取宽限：仅等紧随其后的 usage chunk / [DONE]，
+  // 个别网关不发 [DONE] 也不关流，不能按整段空闲超时把工具执行拖住
+  const TOOL_CALLS_TAIL_GRACE_MS = 2000;
+  let toolCallsNotified = false;
+  let toolCallsTailDeadline = 0;
 
   // 立即通知 Side Panel 流式输出开始，不等首帧内容
   controller.sendStart();
+
+  // 检测到 tool_calls 后发送一次 STREAM_TOOL_CALL 通知前端
+  // 这样前端能更早地显示工具执行状态，避免极快工具（如 7ms）的执行中状态不可见
+  const notifyToolCalls = () => {
+    if (toolCallsNotified) return;
+    toolCallsNotified = true;
+    // 尾部总宽限按绝对截止时间计算（不随 keep-alive 等无意义数据重置），
+    // 否则持续保活但永不关流的网关会把工具执行无限拖住
+    toolCallsTailDeadline = Date.now() + TOOL_CALLS_TAIL_GRACE_MS;
+    const normalizedToolCalls = normalizeToolCalls(controller.toolCalls);
+
+    // 将规范化后的 IDs 写回，确保 react-loop.js 后续获取的结果使用相同的 ID
+    controller.toolCalls = normalizedToolCalls;
+
+    // 先发送累积的 content chunk，确保思考内容在工具卡片之前显示
+    controller._flushChunk();
+
+    // 双重保险：检查 streamEnabled 配置，子任务禁用流式输出时不发送 STREAM_TOOL_CALL
+    // 即使 reactLoop 中的条件检查被绕过，此处也能防止消息泄漏
+    if (!controller.config || controller.config.streamEnabled !== false) {
+      // 不要在 _sendFn 的返回值上链 .catch：默认出口是同步的（端口投递 / 内部已兜住广播异常），
+      // 返回 undefined，链 .catch 会抛 TypeError 把整条流打断
+      controller._sendFn({
+        type: controller._typePrefix + 'STREAM_TOOL_CALL',
+        sessionId: controller.sessionId,
+        callId: controller.callId,
+        toolCalls: normalizedToolCalls,
+        thinkingContent: controller.fullContent
+      });
+    }
+  };
 
   // 空闲超时计时器：每轮 reader.read() 前创建、返回后清除，实现"持续无数据才超时"。
   // 正常流式（含 reasoning 增量）会持续收到 chunk 而不断重置，不会误触发。
   let idleTimer = null;
   const clearIdleTimer = () => { if (idleTimer) { clearTimeout(idleTimer); idleTimer = null; } };
-  const createIdleRacer = () => new Promise((_, reject) => {
+  const createIdleRacer = (waitMs = idleTimeoutMs) => new Promise((_, reject) => {
     idleTimer = setTimeout(() => {
-      const err = new Error(`Stream idle timeout: no SSE data received for ${idleTimeoutMs}ms`);
+      const err = new Error(`Stream idle timeout: no SSE data received for ${waitMs}ms`);
       err.name = 'StreamIdleTimeout';
-      err.idleMs = idleTimeoutMs;
+      err.idleMs = waitMs;
       reject(err);
-    }, idleTimeoutMs);
+    }, waitMs);
   });
 
   try {
     while (true) {
+      // 工具调用尾部总宽限到点仍未收到 [DONE]/流关闭：按工具调用结果已收齐正常收尾
+      let tailRemaining = idleTimeoutMs;
+      if (toolCallsNotified) {
+        tailRemaining = toolCallsTailDeadline - Date.now();
+        if (tailRemaining <= 0) {
+          try { await reader.cancel(); } catch { /* ignore */ }
+          return { status: 'tool_calls', ...controller.getResult() };
+        }
+      }
+
       // 使用 Promise.race 确保 abort / 空闲超时 能立即中断 reader.read()
       let readResult;
       let cleanupAbortListener = () => {};
       try {
-        const racers = [reader.read(), createIdleRacer()];
+        const racers = [reader.read(), createIdleRacer(toolCallsNotified ? Math.max(tailRemaining, 1) : idleTimeoutMs)];
         if (abortSignal) {
           racers.push(new Promise((_, reject) => {
             if (abortSignal.aborted) {
@@ -387,53 +433,49 @@ export async function readSSEStream(reader, controller, abortSignal, idleTimeout
       // 最后一个可能是不完整的行
       buffer = lines.pop() || '';
 
+      // tool_calls 已收束：继续读尾部的 usage / [DONE]（同 stop 路径），收到 [DONE] 即收尾
+      let tailEnded = false;
       for (const line of lines) {
         const result = controller.feedLine(line.trim());
+
+        if (toolCallsNotified) {
+          // 忽略收尾阶段的正文增量，只认流结束标记；
+          // 继续读取的关键目的是拿到独立的 usage chunk（stream_options.include_usage）
+          if (result.type === 'done') {
+            controller._streamDone = true;
+            tailEnded = true;
+            break;
+          }
+          continue;
+        }
 
         if (result.type === 'content') {
           controller.sendChunk(result.content);
         } else if (result.type === 'tool_calls') {
-          // 检测到 tool_calls，立即发送 STREAM_TOOL_CALL 通知前端
-          // 这样前端能更早地显示工具执行状态，避免极快工具（如 7ms）的执行中状态不可见
-          const normalizedToolCalls = normalizeToolCalls(controller.toolCalls);
-          
-          // 将规范化后的 IDs 写回，确保 react-loop.js 后续获取的结果使用相同的 ID
-          controller.toolCalls = normalizedToolCalls;
-          
-          // 先发送累积的 content chunk，确保思考内容在工具卡片之前显示
-          controller._flushChunk();
-          
-          // 双重保险：检查 streamEnabled 配置，子任务禁用流式输出时不发送 STREAM_TOOL_CALL
-          // 即使 reactLoop 中的条件检查被绕过，此处也能防止消息泄漏
-          if (!controller.config || controller.config.streamEnabled !== false) {
-            // 不要在 _sendFn 的返回值上链 .catch：默认出口是同步的（端口投递 / 内部已兜住广播异常），
-            // 返回 undefined，链 .catch 会抛 TypeError 把整条流打断
-            controller._sendFn({
-              type: controller._typePrefix + 'STREAM_TOOL_CALL',
-              sessionId: controller.sessionId,
-              callId: controller.callId,
-              toolCalls: normalizedToolCalls,
-              thinkingContent: controller.fullContent
-            });
-          }
-          
-          return { status: 'tool_calls', ...controller.getResult() };
+          notifyToolCalls();
         } else if (result.type === 'done') {
           // 标记流结束，但不立即返回——继续读取后续 chunk 以提取 usage
           // （OpenAI 兼容 API 的 usage 在独立的最终 chunk 中，choices 为空）
           controller._streamDone = true;
         }
       }
+      if (tailEnded) break;
     }
 
     // 处理剩余的 buffer 行
     if (buffer.trim()) {
       const result = controller.feedLine(buffer.trim());
       if (result.type === 'content') {
-        controller.sendChunk(result.content);
-      } else if (result.type === 'tool_calls') {
-        return { status: 'tool_calls', ...controller.getResult() };
+        if (!toolCallsNotified) controller.sendChunk(result.content);
+      } else if (result.type === 'tool_calls' && !toolCallsNotified) {
+        // 与主循环一致：尾部残留的 tool_calls 也必须通知前端，否则工具卡片不会出现
+        notifyToolCalls();
       }
+    }
+
+    if (toolCallsNotified) {
+      // 工具调用轮的流结束不向 UI 发 STREAM_DONE（与既有行为一致），仅回传含 usage 的结果
+      return { status: 'tool_calls', ...controller.getResult() };
     }
 
     controller.finish();
@@ -445,6 +487,12 @@ export async function readSSEStream(reader, controller, abortSignal, idleTimeout
       // 不发送 STREAM_DONE，避免残留消息被新任务处理
       throw error;
     } else if (error.name === 'StreamIdleTimeout') {
+      if (toolCallsNotified) {
+        // 工具调用结果已完整到达，尾部 usage 等不到就按正常收尾（不能把工具轮判成流超时）
+        logger.debug(`[StreamController] tool_calls tail wait timeout (${error.idleMs}ms),treat as stream end`);
+        try { await reader.cancel(); } catch { /* ignore */ }
+        return { status: 'tool_calls', ...controller.getResult() };
+      }
       logger.warn(`[StreamController] streamingread idle timeout (${error.idleMs}ms no data),cancel reader`);
       // 主动取消底层流释放连接，否则挂起的 reader.read() 不会结束
       try { await reader.cancel(); } catch { /* ignore */ }

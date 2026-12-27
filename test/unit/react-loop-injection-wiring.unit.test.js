@@ -103,9 +103,9 @@ describe('配对安全（用真实 filterApiMessages 反证）', () => {
     expect(filtered[filtered.length - 1].role).toBe('user');
   });
 
-  test('反证：插在 assistant(tool_calls) 与 tool 之间，配对会被打断', () => {
+  test('反证：插在 assistant(tool_calls) 与 tool 之间，配对会被打断并清掉孤儿 tool', () => {
     // 这条用例是“绝不能在工具调用中途 splice”的可执行证据：
-    // 顺序错了 filterApiMessages 会清掉 tool_calls（真实 API 上就是 400）。
+    // 顺序错了 filterApiMessages 会清掉 tool_calls 与对应 tool 响应（否则请求体非法 400）。
     const [system, user, assistant, tool] = toolTurn();
     const broken = filterApiMessages([
       system,
@@ -115,11 +115,11 @@ describe('配对安全（用真实 filterApiMessages 反证）', () => {
       tool,
     ]);
 
-    // 实测行为：tool_calls 被清空、content 又为空 → 整条 assistant 直接剔除，
-    // 但 tool 结果留在原地没人认领。这不是“少一条消息”，是请求体本身非法。
+    // tool_calls 被清空、content 又为空 → 整条 assistant 直接剔除；
+    // 无人认领的 tool 结果同样被剔除，保证请求体合法（但工具上下文已丢失，仍属回归）
     expect(broken.filter((m) => m.role === 'assistant')).toHaveLength(0);
     const toolIds = broken.filter((m) => m.role === 'tool').map((m) => m.tool_call_id);
-    expect(toolIds).toEqual(['call_1']);
+    expect(toolIds).toEqual([]);
   });
 });
 

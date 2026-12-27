@@ -840,7 +840,33 @@ export function filterApiMessages(messages) {
     }
   }
 
-  return filtered;
+  // 清理孤儿/重复 tool 消息：DeepSeek/OpenAI 都硬校验「tool 消息必须紧跟对应的
+  // assistant(tool_calls) 且 id 一一对应、ID 不得重复」，上一步清掉未配对的 tool_calls 后，
+  // 对应 tool 消息就成了非法孤儿，这里一并剔除，避免整个请求被判 400
+  const paired = [];
+  let allowedToolIds = null; // 当前 assistant(tool_calls) 允许的 tool_call_id 集合
+  let seenToolIds = null;
+  for (const msg of filtered) {
+    if (msg?.role === 'tool') {
+      if (allowedToolIds && allowedToolIds.has(msg.tool_call_id) && !seenToolIds.has(msg.tool_call_id)) {
+        seenToolIds.add(msg.tool_call_id);
+        paired.push(msg);
+      } else {
+        logger.warn('[Background] filterApiMessages: orphan or duplicated tool message removed:', msg.tool_call_id);
+      }
+      continue;
+    }
+    if (msg?.role === 'assistant' && Array.isArray(msg.tool_calls)) {
+      allowedToolIds = new Set(msg.tool_calls.map(tc => tc.id));
+      seenToolIds = new Set();
+    } else {
+      allowedToolIds = null;
+      seenToolIds = null;
+    }
+    paired.push(msg);
+  }
+
+  return paired;
 }
 
 /**

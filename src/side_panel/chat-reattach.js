@@ -387,6 +387,7 @@ async function _persistFinal(payload, sessionId, el) {
     content: isError ? payload.error : (payload.content || ''),
     executionLog: payload.executionLog || [],
     reflectionScore: payload.reflectionScore,
+    reasoningContent: payload.reasoningContent || null,
     wasRevised: payload.wasRevised || false,
     callId: payload.callId,
     resumed: true,

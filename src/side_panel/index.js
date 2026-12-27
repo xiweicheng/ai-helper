@@ -55,7 +55,7 @@ import { initOnboardingWizard, maybeShowOnboardingWizard } from './onboarding-wi
 import { resolveHistoryNav } from './input-history-nav.js';
 import { resolveActiveTrigger } from './input-trigger.js';
 import { collectCompletionCandidates, initInputCompletion } from './input-completion.js';
-import { ensureProfilesMigrated, updateActiveProfileModelName, compareByName, isFixedSamplingModel, supportsReasoningEffort } from '../shared/model-profiles.js';
+import { ensureProfilesMigrated, updateActiveProfileModelName, compareByName, isFixedSamplingModel, supportsReasoningEffort, getReasoningEffortLevels, getDefaultReasoningEffort, isDeepSeekModel, requiresReasoningContentHistory, attachReasoningContentToHistory } from '../shared/model-profiles.js';
 import { decodeSecret } from '../shared/secret.js';
 import { debounce, isExtensionPageUrl } from '../shared/utils.js';
 import { initQueuePanel, refreshQueueUI, editQueueTail } from './queue-panel.js';
@@ -334,7 +334,7 @@ import {
   showAgentAtSelector, hideAgentAtSelector, updateAgentAtSelection, switchAtTab, activeAtTab,
   clearKnowledgeRefs, renderKnowledgeIndicator, commitKnowledgeSelection
 } from './agent-at-selector.js';
-import { initTurnOverride, renderTurnOverrideIndicator, getModelOverrideLabel } from './turn-override.js';
+import { initTurnOverride, renderTurnOverrideIndicator, getModelOverrideLabel, normalizeModelOverride } from './turn-override.js';
 import {
   showFileAtSelector, hideFileAtSelector, isFileAtSelectorVisible,
   handleFileAtSelectorKeydown
@@ -661,6 +661,25 @@ async function saveReasoningEffortToAgentOrGlobal(reasoningEffort) {
   }
 }
 
+// 推理档位文案（按档位取 i18n 键与提示）
+const REASONING_LEVEL_META = {
+  off: { key: 'model.reasoningOff', tipKey: 'model.reasoningOffTip' },
+  low: { key: 'model.reasoningLow', tipKey: 'model.reasoningLowTip' },
+  medium: { key: 'model.reasoningMedium', tipKey: 'model.reasoningMediumTip' },
+  high: { key: 'model.reasoningHigh', tipKey: 'model.reasoningHighTip' },
+  max: { key: 'model.reasoningMax', tipKey: 'model.reasoningMaxTip' },
+};
+
+// 当前模型实际生效的推理档位：显式值合法则用；未设置/不适用时回落到该模型的服务端默认档位
+// （DeepSeek 默认 high；Kimi K3 / GLM-5.2+ 默认 max）；其余模型返回空串不展示
+function resolveEffectiveReasoningLevel(model) {
+  if (!supportsReasoningEffort(model)) return '';
+  const levels = getReasoningEffortLevels(model);
+  const current = state.reasoningEffort;
+  if (levels.includes(current)) return current;
+  return getDefaultReasoningEffort(model);
+}
+
 /** 输入区右下角：刷新当前模型名展示（点击可打开模型设置浮层）；存在临时模型时展示临时标记 */
 function updateCurrentModelTag() {
   const el = document.getElementById('currentModelTag');
@@ -671,13 +690,31 @@ function updateCurrentModelTag() {
     el.style.display = 'none';
     return;
   }
+  // 参数后缀：开启推理时展示档位；推理关闭（DeepSeek 的 off 档不展示「关」字）或模型无推理强度时，
+  // 温度可调则展示当前温度（如 0.70）；固定采样模型两者都不展示。临时模型按其自身能力判定
+  const overrideModel = normalizeModelOverride(state.turnOverrides && state.turnOverrides.model);
+  const targetModel = overrideModel ? overrideModel.name : name;
+  const level = resolveEffectiveReasoningLevel(targetModel);
+  const showLevel = Boolean(level) && level !== 'off';
+  const levelMeta = showLevel ? REASONING_LEVEL_META[level] : null;
+  let paramLabel = levelMeta ? t(levelMeta.key) : '';
+  let paramTip = levelMeta ? t(levelMeta.tipKey) : '';
+  if (!paramLabel && targetModel && !isTemperatureIneffective(targetModel)) {
+    const tempValue = state.temperature.toFixed(2);
+    paramLabel = tempValue;
+    paramTip = `${t('model.temperature')} ${tempValue}`;
+  }
+  const baseText = tempModelLabel
+    ? t('turnOverride.modelTagTemp', { base: name || '-', temp: tempModelLabel })
+    : name;
+  el.textContent = paramLabel ? `${baseText} · ${paramLabel}` : baseText;
   if (tempModelLabel) {
-    el.textContent = t('turnOverride.modelTagTemp', { base: name || '-', temp: tempModelLabel });
-    el.title = t('turnOverride.modelTagTempTip', { temp: tempModelLabel });
+    const tempTip = t('turnOverride.modelTagTempTip', { temp: tempModelLabel });
+    el.title = paramTip ? `${tempTip} · ${paramTip}` : tempTip;
     el.classList.add('is-turn-override');
   } else {
-    el.textContent = name;
-    el.title = name ? `${name} · ${t('toggle.modelSettings')}` : '';
+    const baseTip = name ? `${name} · ${t('toggle.modelSettings')}` : '';
+    el.title = paramTip ? `${baseTip} · ${paramTip}` : baseTip;
     el.classList.remove('is-turn-override');
   }
   el.style.display = '';
@@ -1005,43 +1042,65 @@ function updateModelSelection(selectedValue) {
     }
   }
 
-  // 输入区右下角模型名指示同步
-  updateCurrentModelTag();
-
-  // 模型能力变化后重排「温度 / 推理强度」两块控件（不支持的整块隐藏）
+  // 模型能力变化后重排「温度 / 推理强度」两块控件，并同步模型名指示（含推理强度展示）
   updateModelParamPanels();
 }
 
-// 温度值展示：推理模型只接受默认温度，图标数值改为占位符，避免「调了却不生效」的误导
-function updateTempIconValue() {
-  const el = document.getElementById('tempIconValue');
-  if (!el) return;
-  const fixed = isFixedSamplingModel(state.currentModel);
-  el.textContent = fixed ? '—' : state.temperature.toFixed(2);
-  el.title = fixed ? t('model.tempFixedTip') : '';
+// 温度是否实际不可调：强制默认温度的模型，或 DeepSeek 处于思考模式（默认开启，含未显式关闭）
+function isTemperatureIneffective(model) {
+  if (isFixedSamplingModel(model)) return true;
+  return isDeepSeekModel(model) && state.reasoningEffort !== 'off';
 }
 
-// 推理强度三档：按 state 高亮当前档位
+// 温度值展示：温度不可调时图标数值改为占位符，避免「调了却不生效」的误导
+function updateTempIconValue() {
+  const el = document.getElementById('tempIconValue');
+  if (el) {
+    const fixed = isTemperatureIneffective(state.currentModel);
+    el.textContent = fixed ? '—' : state.temperature.toFixed(2);
+    el.title = fixed
+      ? t(isDeepSeekModel(state.currentModel) ? 'model.tempThinkingTip' : 'model.tempFixedTip')
+      : '';
+  }
+  // 无推理强度但温度可调的模型，模型名后缀会展示当前温度，温度变化时同步刷新
+  updateCurrentModelTag();
+}
+
+// 推理档位选择器：按模型能力渲染档位（DeepSeek 关/轻/高/极高；Kimi K3、GLM 按模型族取档位子集）并高亮当前档位
 function renderReasoningSegments() {
   const container = document.getElementById('reasoningSegments');
   if (!container) return;
-  const current = state.reasoningEffort;
+  const model = state.currentModel || '';
+  if (!supportsReasoningEffort(model)) return;
+  const levels = getReasoningEffortLevels(model);
+  const signature = levels.join(',');
+  if (container.dataset.levels !== signature) {
+    container.dataset.levels = signature;
+    container.innerHTML = levels.map((level) => {
+      const meta = REASONING_LEVEL_META[level];
+      if (!meta) return '';
+      return `<button type="button" class="reasoning-seg" data-level="${level}" data-i18n="${meta.key}" data-i18n-title="${meta.tipKey}" title="${t(meta.tipKey)}">${t(meta.key)}</button>`;
+    }).join('');
+  }
+  const effective = resolveEffectiveReasoningLevel(model);
   container.querySelectorAll('.reasoning-seg').forEach((btn) => {
-    const active = btn.dataset.level === current;
+    const active = btn.dataset.level === effective;
     btn.classList.toggle('selected', active);
     btn.setAttribute('aria-pressed', active ? 'true' : 'false');
   });
 }
 
-// 按当前模型能力显示/隐藏参数控件：不支持推理强度的不给开关，强制默认温度的不给温度
+// 按当前模型能力显示/隐藏参数控件：不支持推理强度的不给开关，温度不可调的不给温度
 function updateModelParamPanels() {
   const model = state.currentModel || '';
   const reasoningSection = document.getElementById('reasoningSection');
   const temperatureSection = document.getElementById('temperatureSection');
   if (reasoningSection) reasoningSection.style.display = supportsReasoningEffort(model) ? '' : 'none';
-  if (temperatureSection) temperatureSection.style.display = isFixedSamplingModel(model) ? 'none' : '';
+  if (temperatureSection) temperatureSection.style.display = isTemperatureIneffective(model) ? 'none' : '';
   updateTempIconValue();
   renderReasoningSegments();
+  // 模型名后的推理强度展示需跟随模型 / 档位变化同步刷新
+  updateCurrentModelTag();
 }
 
 function loadCustomModelsToDropdown(customModels, callback) {
@@ -1485,26 +1544,32 @@ async function handleSelectionPromptClick(prompt, selectedText) {
       messages.push({ role: 'user', content: userMessage });
     }
 
+    // DeepSeek / Kimi / GLM 等需要保留历史思考的模型：完整回传历史 assistant 的 reasoning_content
+    if (requiresReasoningContentHistory(model)) {
+      messages = attachReasoningContentToHistory(messages);
+    }
+
     const apiParams = await getApiParams();
-    let content, executionLog;
+    let content, executionLog, reasoningContent = null;
 
     try {
       const result = await callApi(messages, model, state.useTools, apiParams);
       content = result.content;
       executionLog = result.executionLog || [];
+      reasoningContent = result.reasoningContent || null;
 
       removeLoadingMessage(loadingId);
 
       if (result.wasStreamed) {
         if (result.streamingMsgId) {
-          state.messageHistory.push({ role: 'assistant', content: content, executionLog: executionLog, messageId: result.streamingMsgId });
+          state.messageHistory.push({ role: 'assistant', content: content, executionLog: executionLog, reasoningContent: reasoningContent, messageId: result.streamingMsgId });
           saveChatHistory();
           notifyAssistantAnswerCompleted(mySessionId, result.streamingMsgId);
         }
       } else {
         const { element: messageDiv, messageId } = addMessage('assistant', content, true, executionLog);
         await renderMessageMermaid(messageDiv);
-        state.messageHistory.push({ role: 'assistant', content: content, executionLog: executionLog, messageId });
+        state.messageHistory.push({ role: 'assistant', content: content, executionLog: executionLog, reasoningContent: reasoningContent, messageId });
         saveChatHistory();
         notifyAssistantAnswerCompleted(mySessionId, messageId);
       }
@@ -2817,7 +2882,8 @@ document.addEventListener('DOMContentLoaded', async () => {
       if (!btn) return;
       e.stopPropagation();   // 保持浮层打开，与温度滑杆一致
       state.reasoningEffort = btn.dataset.level;
-      renderReasoningSegments();
+      // 同步刷新高亮与温度区可见性（DeepSeek 关闭思考后温度恢复可调）
+      updateModelParamPanels();
       // 与温度同归属：默认助手写全局，自定义助手写自身配置；当前会话由 saveCurrentSession 落盘
       saveReasoningEffortToAgentOrGlobal(state.reasoningEffort);
     });

@@ -1,7 +1,7 @@
 // background/react-loop.js - ReAct 推理循环与 API 调用
 import { cancelReactLoop, resetReactCancel, isCancelled, getOrCreateAbortController, getOrCreateToolAbortController, clearToolAbortController, getCurrentReactTabId, setCurrentReactTabId, incrementDialogApiCallCount, getDialogApiCallCount, getKeepalivePort, getSessionAncestry, getLastOperatedTab } from './state.js';
 import { getStoredConfig, getChatConfig } from './config.js';
-import { applyProviderOverride, finalizeModelBody, isReasoningParamRejection, markReasoningRejected } from '../shared/model-profiles.js';
+import { applyProviderOverride, finalizeModelBody, isReasoningParamRejection, markReasoningRejected, isDeepSeekModel, requiresReasoningContentHistory } from '../shared/model-profiles.js';
 import { getTools, executeTool, fetchWithRetry, getSessionForcedMcpServers } from './tool-executor.js';
 import { decideNetworkAccess, classifyUrlTarget, toCleanHostList } from '../shared/network-scope.js';
 import { CONFIRMATION_REQUIRED_TOOLS, CONFIRMATION_ACTION_MAP, isToolCallParallelizable, TOOL_TIMEOUT_MS, INTERACTION_CONFIRM_TIMEOUT_MS, INTERACTION_PANEL_POLL_MS, PRESELECT_MIN_TOOL_COUNT, DEFAULT_REACT_CONFIG } from './constants.js';
@@ -788,6 +788,27 @@ async function requestUserDecision(options) {
 /**
  * 创建带执行日志的错误
  */
+/**
+ * 构造进入对话历史的合成 assistant 消息（目标续跑陈述 / 预算收尾报告等）。
+ * DeepSeek 思考模式下带 tools 的请求要求「所有」历史 assistant 消息回传 reasoning_content
+ * （未实际调用工具的轮次也不例外），缺字段会被判 400；官方示例对没有思考内容的轮次传空字符串。
+ * 其他模型保持原形态，避免给不认识该字段的上游多发字段。
+ * @param {string} model
+ * @param {string} content
+ * @param {string|null} [reasoningContent]
+ * @returns {{role:string, content:string, reasoning_content?:string}}
+ */
+function buildHistoryAssistantMessage(model, content, reasoningContent) {
+  if (isDeepSeekModel(model)) {
+    return { role: 'assistant', content, reasoning_content: reasoningContent || '' };
+  }
+  // Kimi K3/GLM 等保留思考的模型：有真实思考内容时一并回传；无内容则保持原形态
+  if (requiresReasoningContentHistory(model) && reasoningContent) {
+    return { role: 'assistant', content, reasoning_content: reasoningContent };
+  }
+  return { role: 'assistant', content };
+}
+
 function createErrorWithLog(message, executionLog) {
   const error = new Error(message);
   error.executionLog = executionLog;
@@ -2158,7 +2179,7 @@ async function reactLoopImpl(messages, model, tools, tabId, apiParams = {}, sess
           : 'reactLoop.goalBudgetNotice';
     const notice = t(noticeKey, { turns: goalState.turnsUsed, budget: goalState.turnBudget });
     const finalContent = content ? `${content}\n\n${notice}` : notice;
-    currentMessages.push({ role: 'assistant', content: finalContent });
+    currentMessages.push(buildHistoryAssistantMessage(model, finalContent, reasoningContent));
     pushGoalLogNode({
       nodeName: t('reactLoop.goalHaltNode', { status: goalState.status }),
       status: 'success',
@@ -2267,7 +2288,7 @@ async function reactLoopImpl(messages, model, tools, tabId, apiParams = {}, sess
     if (applied.action === GOAL_ACTIONS.CONTINUE) {
       // 续跑：先把模型这次的收尾陈述入历史（否则下一轮它看不到自己说过什么，会重做已完成步骤），
       // 再追加纠正指令。关键：绝不清 checkpoint —— 现场就是续跑的资本。
-      if (content) currentMessages.push({ role: 'assistant', content });
+      if (content) currentMessages.push(buildHistoryAssistantMessage(model, content, reasoningContent));
       currentMessages.push({ role: 'user', content: buildGoalContinuationText(goalState, verdict) });
       await saveCheckpointNow('goal_continue');
       logger.debug(`[Background] goal not met, continuing (${goalState.turnsUsed}/${goalState.turnBudget})`);
@@ -2402,7 +2423,7 @@ async function reactLoopImpl(messages, model, tools, tabId, apiParams = {}, sess
       budget: { usedMs: report?.usedMs, budgetMs: report?.budgetMs, iteration, maxIterations },
       labels: buildBudgetLabels(report || { budgetMs: loopTimeout, usedMs: 0, pausedMs: 0 }),
     });
-    currentMessages.push({ role: 'assistant', content: finalContent });
+    currentMessages.push(buildHistoryAssistantMessage(model, finalContent, reasoningContent));
     executionLog.push({
       id: crypto.randomUUID(),
       iteration,
@@ -3142,6 +3163,57 @@ async function reactLoopImpl(messages, model, tools, tabId, apiParams = {}, sess
             const cached = toolResultCache.get(cacheKey);
             if (Date.now() - cached.timestamp < CACHE_TTL_MS) {
               if (isParallelizableCall) {
+                // 缓存命中同样必须补一条 tool 消息：带 tool_calls 的 assistant 之后
+                // 必须为每个 tool_call 提供对应的 tool 响应（DeepSeek/OpenAI 硬校验），
+                // 且模型需要拿回结果才能继续推理；同时补齐前端卡片终态与执行日志
+                const cacheSuccess = cached.toolResult?.success !== false;
+                const cacheContent = cached.toolResultStr || '';
+                // 与正常执行路径保持同口径：同样拼观察提示、失败时 UI 只展示错误文本
+                const cacheRoundFailCount = executionLog
+                  .filter(e => e.nodeType === 'tool_exec' && e.iteration === iteration && e.status === 'failed')
+                  .length;
+                const cacheObservationHint = getToolObservationHint({
+                  success: cacheSuccess,
+                  roundFailCount: cacheRoundFailCount,
+                  resultTokens: estimateTokens(cacheContent),
+                  truncated: cached.toolResultTruncated === true,
+                  resultStr: cacheContent
+                });
+                currentMessages.push({
+                  role: 'tool',
+                  content: wrapUntrusted(toolName, cacheContent, sessionId) + cacheObservationHint,
+                  tool_call_id: toolCallId,
+                  subtaskId: currentSubtaskIndex !== null ? `subtask_${currentSubtaskIndex}` : null,
+                  subtaskName: subtaskPlan?.subtasks[currentSubtaskIndex]?.name || null
+                });
+                await trimMessages();
+                if (!isSubtask) {
+                  sendStreamMessage(sessionId, {
+                    type: 'STREAM_TOOL_RESULT',
+                    sessionId,
+                    result: {
+                      toolCallId: toolCallId,
+                      toolName,
+                      success: cacheSuccess,
+                      content: cacheSuccess ? cacheContent : (cached.toolResult?.error || cacheContent),
+                      truncated: cached.toolResultTruncated === true,
+                      duration: Date.now() - toolStartTime
+                    }
+                  });
+                }
+                executionLog.push({
+                  id: crypto.randomUUID(),
+                  iteration,
+                  timestamp: new Date().toISOString(),
+                  status: cacheSuccess ? 'success' : 'failed',
+                  nodeType: 'tool_exec',
+                  nodeName: t('reactLoop.toolExec', { name: toolName }),
+                  action: { name: toolName, params: toolArgs },
+                  observation: cacheSuccess ? (cacheContent.length > MAX_LOG_OBSERVATION_CHARS ? cacheContent.substring(0, MAX_LOG_OBSERVATION_CHARS) + '...' : cacheContent) : undefined,
+                  prototypeId: cached.toolResult?.prototypeId || null,
+                  ...(cacheSuccess ? {} : { error: cached.toolResult?.error }),
+                  duration: Date.now() - toolStartTime
+                });
                 // 缓存命中同样喂入检测器：被替换的旧指纹逻辑不依赖 tool 消息即可识别重复调用，
                 // 若不记录则 TTL 内模型重发同一调用将完全不可见（重复检测能力回退）
                 loopRecords.push({ order: callOrder, name: toolName, args: toolArgs, result: cached.toolResult ?? { fromCache: true } });
@@ -3506,7 +3578,7 @@ async function reactLoopImpl(messages, model, tools, tabId, apiParams = {}, sess
                 const firstKey = toolResultCache.keys().next().value;
                 toolResultCache.delete(firstKey);
               }
-              toolResultCache.set(cacheKey, { planTaskHandled: false, toolResultStr, toolName, toolCallId: toolCallId, toolResult, timestamp: Date.now() });
+              toolResultCache.set(cacheKey, { planTaskHandled: false, toolResultStr, toolResultTruncated, toolName, toolCallId: toolCallId, toolResult, timestamp: Date.now() });
             }
             
             return { planTaskHandled: false, toolResultStr, toolName, toolCallId: toolCallId, toolResult };
@@ -4844,13 +4916,25 @@ async function fetchChatWithReasoningFallback(apiUrl, { headers, body, signal },
   }, timeout, retryCount, baseDelay, onRetry);
 
   let res = await send();
-  if (res.status === 400 && body.reasoning_effort !== undefined) {
+  if (
+    res.status === 400
+    && (body.reasoning_effort !== undefined || body.thinking !== undefined || body.enable_thinking !== undefined)
+  ) {
     const peek = typeof res.clone === 'function' ? await res.clone().text().catch(() => '') : '';
     if (isReasoningParamRejection(400, peek)) {
-      logger.warn('[Background] upstream rejected reasoning_effort, retry once without it:', peek.slice(0, 200));
+      logger.warn('[Background] upstream rejected reasoning params, retry once without them:', peek.slice(0, 200));
       // 记住拒绝结果：本次生命周期内同一模型不再注入，避免每轮都重复一次 400 往返
       markReasoningRejected(body.model);
+      // 一次性剥离全部推理相关开关/强度参数（DeepSeek thinking、GLM thinking、Qwen enable_thinking）
       delete body.reasoning_effort;
+      delete body.thinking;
+      delete body.enable_thinking;
+      // 同时移除历史消息上的 reasoning_content，避免该网关/旧模型对未知消息字段严格校验再次失败
+      if (Array.isArray(body.messages)) {
+        for (const msg of body.messages) {
+          if (msg && msg.role === 'assistant' && 'reasoning_content' in msg) delete msg.reasoning_content;
+        }
+      }
       res = await send();
     }
   }
@@ -4995,7 +5079,7 @@ export function callApiNonStream(messages, model, apiParams = {}, sessionId = nu
         const data = JSON.parse(responseText);
         logger.debug('[Background] API response:', JSON.stringify(data).substring(0, 200));
         const content = data.choices?.[0]?.message?.content || '';
-        return { content, usage: data.usage || null };
+        return { content, usage: data.usage || null, reasoningContent: data.choices?.[0]?.message?.reasoning_content || null };
       } catch (parseErr) {
         logger.error('[Background] JSON parse failed,originalresponse:', responseText.substring(0, 500));
         throw new Error(t('reactLoop.jsonParseFailed', { status: response.status, error: parseErr.message, preview: responseText.substring(0, 100) }));

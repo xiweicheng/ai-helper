@@ -115,8 +115,9 @@ describe('④ 未达成续跑：绝不清 checkpoint', () => {
   });
 
   test('续跑前把模型这次的收尾陈述入历史（避免下一轮重做已完成步骤）', () => {
+    // 走 buildHistoryAssistantMessage 合成：DeepSeek 思考模式带 tools 时该 assistant 也需回传 reasoning_content
     expect(LOOP).toMatch(
-      /if \(content\) currentMessages\.push\(\{ role: 'assistant', content \}\);\s*currentMessages\.push\(\{ role: 'user', content: buildGoalContinuationText\(goalState, verdict\) \}\);/,
+      /if \(content\) currentMessages\.push\(buildHistoryAssistantMessage\(model, content, reasoningContent\)\);\s*currentMessages\.push\(\{ role: 'user', content: buildGoalContinuationText\(goalState, verdict\) \}\);/,
     );
   });
 

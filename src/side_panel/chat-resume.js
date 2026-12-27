@@ -393,6 +393,7 @@ export async function resumeTask(sessionId, userGuidance = '') {
   let content = '';
   let executionLog = [];
   let reflectionScore = null;
+  let reasoningContent = null;
   let wasRevised = false;
   let wasStreamed = false;
   let budgetEnded = false;
@@ -410,6 +411,7 @@ export async function resumeTask(sessionId, userGuidance = '') {
     content = result.content;
     executionLog = result.executionLog || [];
     reflectionScore = result.reflectionScore;
+    reasoningContent = result.reasoningContent || null;
     wasRevised = result.wasRevised || false;
     wasStreamed = result.wasStreamed || false;
     streamingHtml = result.streamingHtml || null;
@@ -478,7 +480,7 @@ export async function resumeTask(sessionId, userGuidance = '') {
 
   // 成功路径：检查是否已切换会话
   if (state.activeSessionId !== mySessionId) {
-    const msgEntry = { role: 'assistant', content, executionLog, reflectionScore, wasRevised, resumable, resumed: true };
+    const msgEntry = { role: 'assistant', content, executionLog, reflectionScore, reasoningContent, wasRevised, resumable, resumed: true };
     if (wasStreamed && streamingHtml) {
       msgEntry.htmlContent = streamingHtml;
     }
@@ -498,6 +500,7 @@ export async function resumeTask(sessionId, userGuidance = '') {
       content,
       executionLog,
       reflectionScore,
+      reasoningContent,
       wasRevised,
       resumable,
       messageId: assistantMsgId,
@@ -521,6 +524,7 @@ export async function resumeTask(sessionId, userGuidance = '') {
     content,
     executionLog,
     reflectionScore,
+    reasoningContent,
     wasRevised,
     resumable,
     messageId,

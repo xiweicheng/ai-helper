@@ -390,7 +390,7 @@ describe('P1-8 修复回归：轮内重排后的 assistant(tool_calls)+tool 配�
     expect(out.filter(m => m.role === 'tool').length).toBe(2);
   });
 
-  test('错误顺序（非 tool 插在 assistant 与 tool 之间）：复现配对断裂——正是修复前的回归', () => {
+  test('错误顺序（非 tool 插在 assistant 与 tool 之间）：配对断裂后孤儿 tool 消息一并剔除', () => {
     const out = filterApiMessages([
       { role: 'system', content: 's' },
       user('原始问题'),
@@ -401,8 +401,20 @@ describe('P1-8 修复回归：轮内重排后的 assistant(tool_calls)+tool 配�
     ]);
     // assistant 后紧跟 user → followingToolIds 为空 → tool_calls 被清除（空 content 时整条 assistant 被移除）
     expect(out.find(m => m.role === 'assistant' && m.tool_calls)).toBeUndefined();
-    // 危险点：两条 tool 消息仍作为“孤儿”保留（无对应 tool_calls）→ OpenAI 兼容端会报 400
-    expect(out.filter(m => m.role === 'tool').length).toBe(2);
+    // 无对应 tool_calls 的 tool 消息属于非法孤儿，会被 API 拒绝，filterApiMessages 必须清掉
+    expect(out.filter(m => m.role === 'tool').length).toBe(0);
+    expect(out.map(m => m.role)).toEqual(['system', 'user', 'user']);
+  });
+
+  test('重复 tool 响应（同一 tool_call_id 多条）只保留第一条，避免 400', () => {
+    const out = filterApiMessages([
+      { role: 'system', content: 's' },
+      user('问题'),
+      asst(['a']),
+      tool('a'),
+      tool('a'),
+    ]);
+    expect(out.filter(m => m.role === 'tool').length).toBe(1);
   });
 
   test('源码接线：react-loop 采用先 push toolMessages 后 nonToolMessages 的正确形态', () => {

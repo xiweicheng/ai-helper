@@ -1524,6 +1524,7 @@ chrome.runtime?.onMessage?.addListener?.((message, sender, sendResponse) => {
           content: result.content || '',
           executionLog: truncatedLog,
           reflectionScore: result.reflectionScore,
+          reasoningContent: result.reasoningContent || null,
           wasRevised: result.wasRevised || false,
           budgetEnded: result.budgetEnded === true,
         });
@@ -2028,6 +2029,7 @@ chrome.runtime?.onMessage?.addListener?.((message, sender, sendResponse) => {
           content: content || '',
           executionLog: truncatedLog,
           reflectionScore,
+          reasoningContent,
           wasRevised,
           budgetEnded,
         });
@@ -2386,7 +2388,8 @@ chrome.runtime?.onMessage?.addListener?.((message, sender, sendResponse) => {
             type: 'SIDEPANEL_POPUP_STREAM_DONE',
             sessionId,
             finalContent: content,
-            usage: result.usage || null
+            usage: result.usage || null,
+            reasoningContent: result.reasoningContent || null
           }).catch(() => {});
         }
 
@@ -2439,12 +2442,13 @@ chrome.runtime?.onMessage?.addListener?.((message, sender, sendResponse) => {
       const popupApiParams = { ...(apiParams || {}) };
       if (imageApiBase) popupApiParams.imageApiBase = imageApiBase;
       if (imageApiKey) popupApiParams.imageApiKey = imageApiKey;
-      const sendDone = (content, usage = null) => {
+      const sendDone = (content, usage = null, reasoningContent = null) => {
         chrome.runtime.sendMessage({
           type: 'SIDEPANEL_POPUP_STREAM_DONE',
           sessionId,
           finalContent: content,
-          usage
+          usage,
+          reasoningContent
         }).catch(() => {});
       };
 
@@ -2471,7 +2475,7 @@ chrome.runtime?.onMessage?.addListener?.((message, sender, sendResponse) => {
               callType: useStream ? 'stream' : 'non_stream'
             }).catch(() => {});
           }
-          if (!useStream) sendDone(content, result.usage || null);
+          if (!useStream) sendDone(content, result.usage || null, result.reasoningContent || null);
           return;
         }
 
@@ -2517,7 +2521,8 @@ chrome.runtime?.onMessage?.addListener?.((message, sender, sendResponse) => {
         // reactLoop 的流式消息走 STREAM_* 广播，浮层不消费；这里补发浮层专用终态
         sendDone(
           result && result.content !== undefined ? result.content : result,
-          summarizeExecutionLogTokenUsage(result?.executionLog)
+          summarizeExecutionLogTokenUsage(result?.executionLog),
+          result?.reasoningContent || null
         );
       } catch (error) {
         // 用户关闭浮层/重新生成的主动取消不需要报错
