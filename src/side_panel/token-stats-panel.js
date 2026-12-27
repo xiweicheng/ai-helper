@@ -12,7 +12,7 @@ registerTranslations('zh', {
     currentSessionNoData: '当前会话暂无数据',
     totalTokenUsage: '总 Token 消耗',
     apiCallCount: 'API 调用次数',
-    contextUsageRate: '上下文使用率',
+    contextUsageRate: '上下文使用率（主循环）',
     max: '最大',
     avg: '平均',
     min: '最小',
@@ -24,6 +24,20 @@ registerTranslations('zh', {
     callTypeReflection: '反思',
     callTypeToolReflection: '工具反思',
     callTypeSubtaskReflection: '子任务反思',
+    callTypeContextCompaction: '上下文压缩',
+    callTypeGoalEvaluation: '目标评估',
+    callTypeExternalTask: '外部任务',
+    callTypeReflectionRevise: '反思修正',
+    callTypeSessionTitle: '会话标题',
+    callTypeFollowup: '推荐追问',
+    callTypeCommit: 'Commit 信息',
+    callTypeToolPreselect: '工具预筛选',
+    callTypeContextSummary: '上下文摘要',
+    callTypeVision: '视觉分析',
+    callTypeDocImage: '文档图片',
+    callTypeAgentBuilder: '助手创建',
+    callTypeTodoSplit: '待办拆分',
+    callTypePromptWriter: '提示词代写',
     // 新增：Tab 名称
     tabTrend: '趋势',
     tabDistribution: '分布',
@@ -56,7 +70,7 @@ registerTranslations('en', {
     currentSessionNoData: 'No data for current session',
     totalTokenUsage: 'Total Token Usage',
     apiCallCount: 'API Call Count',
-    contextUsageRate: 'Context Usage Rate',
+    contextUsageRate: 'Context Usage Rate (Main Loop)',
     max: 'Max',
     avg: 'Avg',
     min: 'Min',
@@ -68,6 +82,20 @@ registerTranslations('en', {
     callTypeReflection: 'Reflection',
     callTypeToolReflection: 'Tool Reflection',
     callTypeSubtaskReflection: 'Subtask Reflection',
+    callTypeContextCompaction: 'Context Compaction',
+    callTypeGoalEvaluation: 'Goal Evaluation',
+    callTypeExternalTask: 'External Task',
+    callTypeReflectionRevise: 'Reflection Revise',
+    callTypeSessionTitle: 'Session Title',
+    callTypeFollowup: 'Follow-up Suggestions',
+    callTypeCommit: 'Commit Message',
+    callTypeToolPreselect: 'Tool Preselect',
+    callTypeContextSummary: 'Context Summary',
+    callTypeVision: 'Vision Analysis',
+    callTypeDocImage: 'Document Image',
+    callTypeAgentBuilder: 'Agent Builder',
+    callTypeTodoSplit: 'Todo Split',
+    callTypePromptWriter: 'Prompt Writer',
     // New: Tab names
     tabTrend: 'Trend',
     tabDistribution: 'Distribution',
@@ -257,7 +285,8 @@ export function initTokenStatsPanel(getActiveSessionId, showCustomConfirm) {
       return;
     }
 
-    const peakRate = s.maxContextUsageRate || 0;
+    // 展示封顶 100%，避免出现 101% 这类看起来不合理的数值
+    const peakRate = Math.min(Math.max(s.maxContextUsageRate || 0, 0), 1);
     const peakColor = getPressureColor(peakRate);
 
     topCards.innerHTML = `
@@ -339,9 +368,11 @@ export function initTokenStatsPanel(getActiveSessionId, showCustomConfirm) {
 
   // 渲染区间条（min-avg-max 三点合并为一根水平条）
   function renderRangeBar(min, avg, max) {
-    const minPct = Math.min((min || 0) * 100, 100);
-    const avgPct = Math.min((avg || 0) * 100, 100);
-    const maxPct = Math.min((max || 0) * 100, 100);
+    const minPct = Math.min(Math.max((min || 0) * 100, 0), 100);
+    const avgPct = Math.min(Math.max((avg || 0) * 100, 0), 100);
+    const maxPct = Math.min(Math.max((max || 0) * 100, 0), 100);
+    // 有占用时最小显示 1%，避免极小占比被四舍五入成 0%
+    const labelPct = (pct) => (pct > 0 ? Math.max(1, Math.round(pct)) : 0);
     const color = getPressureColor(max || 0);
 
     return `
@@ -355,9 +386,9 @@ export function initTokenStatsPanel(getActiveSessionId, showCustomConfirm) {
         <!-- max 标记点 -->
         <div style="position: absolute; left: ${maxPct}%; top: 50%; transform: translate(-50%, -50%); width: 8px; height: 8px; background: ${color}; border-radius: 50%; border: 2px solid white;"></div>
         <!-- 标签 -->
-        <div style="position: absolute; left: ${minPct}%; top: -14px; transform: translateX(${minPct <= 5 ? '0' : '-50%'}); font-size: 9px; color: var(--success-500);">${(min * 100).toFixed(0)}%</div>
-        <div style="position: absolute; left: ${avgPct}%; top: -14px; transform: translateX(-50%); font-size: 9px; color: var(--warning-500);">${(avg * 100).toFixed(0)}%</div>
-        <div style="position: absolute; left: ${maxPct}%; top: -14px; transform: translateX(-50%); font-size: 9px; color: ${color};">${(max * 100).toFixed(0)}%</div>
+        <div style="position: absolute; left: ${minPct}%; top: -14px; transform: translateX(${minPct <= 5 ? '0' : '-50%'}); font-size: 9px; color: var(--success-500);">${labelPct(minPct)}%</div>
+        <div style="position: absolute; left: ${avgPct}%; top: -14px; transform: translateX(-50%); font-size: 9px; color: var(--warning-500);">${labelPct(avgPct)}%</div>
+        <div style="position: absolute; left: ${maxPct}%; top: -14px; transform: translateX(-50%); font-size: 9px; color: ${color};">${labelPct(maxPct)}%</div>
       </div>
       <div style="display: flex; justify-content: space-between; margin-top: 4px; font-size: 10px; color: var(--text-tertiary);">
         <span>${t('tokenStats.min')}</span>
@@ -375,6 +406,21 @@ export function initTokenStatsPanel(getActiveSessionId, showCustomConfirm) {
       'reflection': t('tokenStats.callTypeReflection'),
       'tool_reflection': t('tokenStats.callTypeToolReflection'),
       'subtask_reflection': t('tokenStats.callTypeSubtaskReflection'),
+      'reflection_revise': t('tokenStats.callTypeReflectionRevise'),
+      'context_compaction': t('tokenStats.callTypeContextCompaction'),
+      'goal_evaluation': t('tokenStats.callTypeGoalEvaluation'),
+      'external_task': t('tokenStats.callTypeExternalTask'),
+      'session_title': t('tokenStats.callTypeSessionTitle'),
+      'followup_suggestion': t('tokenStats.callTypeFollowup'),
+      'commit_message': t('tokenStats.callTypeCommit'),
+      'tool_preselect': t('tokenStats.callTypeToolPreselect'),
+      'context_summary': t('tokenStats.callTypeContextSummary'),
+      'vision_screenshot': t('tokenStats.callTypeVision'),
+      'read_image_vision': t('tokenStats.callTypeVision'),
+      'doc_image_describe': t('tokenStats.callTypeDocImage'),
+      'agent_builder': t('tokenStats.callTypeAgentBuilder'),
+      'todo_split': t('tokenStats.callTypeTodoSplit'),
+      'system_prompt_writer': t('tokenStats.callTypePromptWriter'),
       'unknown': '-'
     };
     return map[callType] || callType;

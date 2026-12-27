@@ -19,6 +19,7 @@ import {
   showToast,
   adjustInputHeight,
 } from './utils.js';
+import { recordTokenUsage } from '../background/token-recorder.js';
 import {
   addTodo,
   addTodos,
@@ -1182,6 +1183,13 @@ async function aiSplitTodos() {
       },
       useStream: false,
     });
+    Promise.resolve(recordTokenUsage({
+      sessionId: 'aux_global',
+      model,
+      usage: result?.data?.usage,
+      callType: 'todo_split',
+      category: 'aux',
+    })).catch(() => {});
     if (!result.ok) throw new Error(result.errorText || `HTTP ${result.status}`);
     const titles = parseTodoSplitResult(extractModelContent(result.data));
     if (titles.length === 0) {

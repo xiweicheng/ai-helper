@@ -7,6 +7,7 @@
 
 import { t, getLanguage } from '../shared/i18n.js';
 import { callChatCompletion } from '../shared/chat-client.js';
+import { recordTokenUsage } from '../background/token-recorder.js';
 import { decodeSecret } from '../shared/secret.js';
 import { showToast, showCustomConfirm } from './toolbox-shared.js';
 import logger from '../shared/logger.js';
@@ -166,6 +167,13 @@ async function generate() {
         useStream: false,
         signal: controller?.signal,
       });
+      Promise.resolve(recordTokenUsage({
+        sessionId: 'aux_global',
+        model: cfg.model,
+        usage: result?.data?.usage,
+        callType: 'system_prompt_writer',
+        category: 'aux',
+      })).catch(() => {});
       if (!result?.ok) {
         const detail = String(result?.errorText || '').trim();
         throw new Error(detail ? detail.slice(0, 200) : `HTTP ${result?.status || ''}`.trim());

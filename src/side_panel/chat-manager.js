@@ -1719,6 +1719,8 @@ export async function sendMessage(opts = {}) {
         isolateChat: true,
         maxMemoryMessages: state.chatConfig.maxMemoryMessages,
         compaction: activeCompactionForSend,
+        // 与指示器/直发链路同源：超过 70% 历史预算时裁剪并以规则摘要替代
+        historyBudget,
         currentMessage: currentMsg,
       });
 

@@ -82,20 +82,119 @@ function estimateImageTokens(imageUrlObj) {
 // 实时校准：基于 API 实际返回的 prompt_tokens 修正估算偏差
 // 使用指数加权移动平均（EWMA）平滑，避免单次异常波动
 // ============================================================
-let calibrationFactor = 1.0;
-let calibrationSamples = 0;
+// 按模型分别维护：不同 tokenizer 的偏差不同，混用会把指示器带偏
+const calibrationByModel = new Map(); // modelKey -> { factor, samples }
 const CALIBRATION_MIN_SAMPLES = 3;    // 至少 3 次采样后才启用校准
 const CALIBRATION_RATIO_MIN = 0.3;    // 异常比例下限
 const CALIBRATION_RATIO_MAX = 3.0;    // 异常比例上限
+const CALIBRATION_DEFAULT_KEY = 'default';
+// 校准快照跨上下文共享（background 采样 → 持久化 → side panel 读取），失败静默
+export const CALIBRATION_STORAGE_KEY = 'tokenCalibration';
+let calibrationPersistTimer = null;
+
+function normalizeCalibrationKey(modelKey) {
+  const key = String(modelKey || '').trim();
+  return key || CALIBRATION_DEFAULT_KEY;
+}
+
+function getCalibrationEntry(modelKey) {
+  const key = normalizeCalibrationKey(modelKey);
+  let entry = calibrationByModel.get(key);
+  if (!entry) {
+    entry = { factor: 1.0, samples: 0 };
+    calibrationByModel.set(key, entry);
+  }
+  return entry;
+}
+
+function getCalibrationStorage() {
+  try {
+    return (typeof chrome !== 'undefined' && chrome.storage?.local) ? chrome.storage.local : null;
+  } catch {
+    return null;
+  }
+}
+
+function serializeCalibration() {
+  const out = {};
+  for (const [key, entry] of calibrationByModel) {
+    if (entry && entry.samples > 0) out[key] = { factor: entry.factor, samples: entry.samples };
+  }
+  return out;
+}
+
+function persistCalibrationSnapshot() {
+  const storage = getCalibrationStorage();
+  if (!storage) return;
+  try {
+    if (calibrationPersistTimer) clearTimeout(calibrationPersistTimer);
+    calibrationPersistTimer = setTimeout(() => {
+      calibrationPersistTimer = null;
+      try {
+        const p = storage.set({ [CALIBRATION_STORAGE_KEY]: serializeCalibration() });
+        if (p && typeof p.catch === 'function') p.catch(() => {});
+      } catch { /* 持久化失败不影响估算 */ }
+    }, 1000);
+  } catch { /* ignore */ }
+}
+
+/**
+ * 应用外部传入的校准快照（side panel 通过 storage 同步 background 的采样结果）
+ * 兼容单模型对象与按模型映射两种形状；已有更多样本的模型不被旧快照覆盖。
+ * @param {Object|null} snapshot
+ */
+export function applyCalibrationSnapshot(snapshot) {
+  if (!snapshot || typeof snapshot !== 'object') return;
+  const entries = ('factor' in snapshot && 'samples' in snapshot)
+    ? { [CALIBRATION_DEFAULT_KEY]: snapshot }
+    : snapshot;
+  for (const [key, value] of Object.entries(entries)) {
+    const factor = Number(value?.factor);
+    const samples = Number(value?.samples);
+    if (!Number.isFinite(factor) || factor <= 0 || factor > 10) continue;
+    if (!Number.isFinite(samples) || samples < 0) continue;
+    const normalizedKey = normalizeCalibrationKey(key);
+    const existing = calibrationByModel.get(normalizedKey);
+    if (existing && existing.samples > samples) continue;
+    calibrationByModel.set(normalizedKey, { factor, samples: Math.floor(samples) });
+  }
+}
+
+/**
+ * 从 storage 读取持久化的校准快照（不存在/不可读时返回 null）
+ * @returns {Promise<Object|null>}
+ */
+export async function loadCalibrationSnapshots() {
+  const storage = getCalibrationStorage();
+  if (!storage) return null;
+  try {
+    const result = await new Promise((resolve) => {
+      try {
+        const maybe = storage.get([CALIBRATION_STORAGE_KEY], resolve);
+        if (maybe && typeof maybe.catch === 'function') maybe.catch(() => resolve({}));
+      } catch {
+        resolve({});
+      }
+    });
+    const snapshot = result?.[CALIBRATION_STORAGE_KEY];
+    if (!snapshot) return null;
+    applyCalibrationSnapshot(snapshot);
+    return snapshot;
+  } catch {
+    return null;
+  }
+}
 
 /**
  * 更新 token 估算校准因子
  * 在每次 API 调用完成后，用 API 返回的实际 prompt_tokens 与我们的估算值对比
  * @param {number} estimated - 我们的估算值（不含输出预留）
  * @param {number} actual - API 返回的 prompt_tokens
+ * @param {string} [modelKey] - 模型名（按模型独立校准）
  */
-export function updateCalibration(estimated, actual) {
+export function updateCalibration(estimated, actual, modelKey) {
   if (!actual || actual <= 0 || !estimated || estimated <= 0) return;
+  const calibrationKey = modelKey ?? CALIBRATION_DEFAULT_KEY;
 
   const ratio = actual / estimated;
   // 过滤异常比例（如估算或实际值明显错误）
@@ -104,38 +203,53 @@ export function updateCalibration(estimated, actual) {
     return;
   }
 
-  calibrationSamples++;
+  const entry = getCalibrationEntry(calibrationKey);
+  entry.samples++;
   // EWMA：样本少时权重高（快速收敛），样本多时权重低（稳定）
-  const alpha = Math.min(0.3, 1 / calibrationSamples);
-  const oldFactor = calibrationFactor;
-  calibrationFactor = calibrationFactor * (1 - alpha) + ratio * alpha;
+  const alpha = Math.min(0.3, 1 / entry.samples);
+  const oldFactor = entry.factor;
+  entry.factor = entry.factor * (1 - alpha) + ratio * alpha;
+  persistCalibrationSnapshot();
 
-  logger.debug(`[TokenCounter] Tokencalibration update: ratio=${ratio.toFixed(3)}, alpha=${alpha.toFixed(3)}, old=${oldFactor.toFixed(3)} → new=${calibrationFactor.toFixed(3)}, samples=${calibrationSamples}`);
+  logger.debug(`[TokenCounter] Tokencalibration update: model=${normalizeCalibrationKey(calibrationKey)}, ratio=${ratio.toFixed(3)}, alpha=${alpha.toFixed(3)}, old=${oldFactor.toFixed(3)} → new=${entry.factor.toFixed(3)}, samples=${entry.samples}`);
 }
 
 /**
  * 获取校准后的 token 估算
  * 样本不足时不校准（返回原始估算值）
  * @param {number} rawEstimate - 原始估算值
+ * @param {string} [modelKey] - 模型名
  * @returns {number}
  */
-export function getCalibratedTokens(rawEstimate) {
-  if (calibrationSamples < CALIBRATION_MIN_SAMPLES || calibrationFactor <= 0) {
+export function getCalibratedTokens(rawEstimate, modelKey) {
+  const entry = calibrationByModel.get(normalizeCalibrationKey(modelKey ?? CALIBRATION_DEFAULT_KEY));
+  if (!entry || entry.samples < CALIBRATION_MIN_SAMPLES || entry.factor <= 0) {
     return rawEstimate;
   }
-  return Math.ceil(rawEstimate * calibrationFactor);
+  return Math.ceil(rawEstimate * entry.factor);
 }
 
 /**
  * 获取当前校准状态信息（用于诊断/日志）
+ * @param {string} [modelKey]
  * @returns {{ factor: number, samples: number, active: boolean }}
  */
-export function getCalibrationInfo() {
+export function getCalibrationInfo(modelKey) {
+  const entry = calibrationByModel.get(normalizeCalibrationKey(modelKey ?? CALIBRATION_DEFAULT_KEY));
+  const factor = entry?.factor || 1.0;
+  const samples = entry?.samples || 0;
   return {
-    factor: calibrationFactor,
-    samples: calibrationSamples,
-    active: calibrationSamples >= CALIBRATION_MIN_SAMPLES
+    factor,
+    samples,
+    active: samples >= CALIBRATION_MIN_SAMPLES
   };
+}
+
+/** 当前生效的校准因子（样本不足时返回 1） */
+export function getCalibrationFactor(modelKey) {
+  const entry = calibrationByModel.get(normalizeCalibrationKey(modelKey ?? CALIBRATION_DEFAULT_KEY));
+  if (!entry || entry.samples < CALIBRATION_MIN_SAMPLES || entry.factor <= 0) return 1;
+  return entry.factor;
 }
 
 /**
@@ -191,6 +305,45 @@ export function estimateMessagesTokens(messages) {
   }, 0);
 }
 
+/** 取前缀，使其估算 token 不超过 maxTokens（二分，兼容中英文混排） */
+function sliceHeadByTokens(text, maxTokens) {
+  if (!text) return '';
+  if (maxTokens <= 0) return '';
+  if (estimateTokens(text) <= maxTokens) return text;
+  let lo = 0;
+  let hi = Math.min(text.length, Math.max(1, Math.floor(maxTokens * CHARS_PER_TOKEN_EN) + 8));
+  // 确保 hi 是“超出预算”的上界（英文场景下 hi 可能刚好没超）
+  while (hi < text.length && estimateTokens(text.slice(0, hi)) <= maxTokens) {
+    lo = hi;
+    hi = Math.min(text.length, hi * 2);
+  }
+  while (lo < hi) {
+    const mid = Math.ceil((lo + hi) / 2);
+    if (estimateTokens(text.slice(0, mid)) <= maxTokens) lo = mid;
+    else hi = mid - 1;
+  }
+  return text.slice(0, lo);
+}
+
+/** 取后缀，使其估算 token 不超过 maxTokens（二分） */
+function sliceTailByTokens(text, maxTokens) {
+  if (!text) return '';
+  if (maxTokens <= 0) return '';
+  if (estimateTokens(text) <= maxTokens) return text;
+  let lo = 0;
+  let hi = Math.min(text.length, Math.max(1, Math.floor(maxTokens * CHARS_PER_TOKEN_EN) + 8));
+  while (hi < text.length && estimateTokens(text.slice(-hi)) <= maxTokens) {
+    lo = hi;
+    hi = Math.min(text.length, hi * 2);
+  }
+  while (lo < hi) {
+    const mid = Math.ceil((lo + hi) / 2);
+    if (estimateTokens(text.slice(-mid)) <= maxTokens) lo = mid;
+    else hi = mid - 1;
+  }
+  return lo > 0 ? text.slice(-lo) : '';
+}
+
 /**
  * 按 token 上限截断文本，保留头部和尾部
  * @param {string} content - 原始文本
@@ -202,17 +355,14 @@ export function truncateByTokens(content, maxTokens) {
   const currentTokens = estimateTokens(content);
   if (currentTokens <= maxTokens) return content;
 
-  // 保留头部 70%，尾部 30%
+  // 保留头部 70%，尾部 30%（按真实估算切分，中文不再按 4 字符/token 超预算）
   const headTokens = Math.floor(maxTokens * 0.7);
-  const tailTokens = maxTokens - headTokens;
+  const tailTokens = Math.max(0, maxTokens - headTokens);
 
-  const headChars = Math.floor(headTokens * CHARS_PER_TOKEN_EN);
-  const tailChars = Math.floor(tailTokens * CHARS_PER_TOKEN_EN);
+  const head = sliceHeadByTokens(content, headTokens);
+  const tail = sliceTailByTokens(content, tailTokens);
 
-  const head = content.slice(0, headChars);
-  const tail = content.slice(-tailChars);
-
-  const truncatedTokens = currentTokens - maxTokens;
+  const truncatedTokens = Math.max(0, currentTokens - estimateTokens(head) - estimateTokens(tail));
   return head + t('tokenCounter.truncatedMiddle', { tokens: truncatedTokens }) + tail;
 }
 
@@ -248,12 +398,11 @@ export function truncateContentSmart(content, maxTokens, contentType) {
   } else if (contentType === 'json') {
     return truncateJsonSmart(content, maxTokens);
   }
-  // text/code: 保留前 60% 字符 + 后 20% 字符
-  const headChars = Math.floor(maxTokens * 0.6 * CHARS_PER_TOKEN_EN);
-  const tailChars = Math.floor(maxTokens * 0.2 * CHARS_PER_TOKEN_EN);
-  const head = content.slice(0, headChars);
-  const tail = content.slice(-tailChars);
-  return head + t('tokenCounter.omittedTokens', { tokens: estimateTokens(content) - maxTokens }) + tail;
+  // text/code: 保留前 60% token + 后 20% token（按估算切分，中文不超预算）
+  const head = sliceHeadByTokens(content, Math.floor(maxTokens * 0.6));
+  const tail = sliceTailByTokens(content, Math.floor(maxTokens * 0.2));
+  const omitted = Math.max(0, estimateTokens(content) - estimateTokens(head) - estimateTokens(tail));
+  return head + t('tokenCounter.omittedTokens', { tokens: omitted }) + tail;
 }
 
 /**
@@ -267,13 +416,11 @@ function truncateHtmlSmart(content, maxTokens) {
     // body 内容占 80%，头部占 20%
     const bodyBudget = Math.floor(maxTokens * 0.8);
     const headBudget = maxTokens - bodyBudget;
-    const headChars = Math.floor(headBudget * CHARS_PER_TOKEN_EN);
-    const bodyChars = Math.floor(bodyBudget * CHARS_PER_TOKEN_EN);
-    return content.slice(0, headChars) +
-      bodyContent.slice(0, bodyChars) +
+    return sliceHeadByTokens(content, headBudget) +
+      sliceHeadByTokens(bodyContent, bodyBudget) +
       t('tokenCounter.omittedMiddleHtml') +
-      bodyContent.slice(-Math.floor(bodyChars * 0.3)) +
-      content.slice(-Math.floor(headChars * 0.3));
+      sliceTailByTokens(bodyContent, Math.floor(bodyBudget * 0.3)) +
+      sliceTailByTokens(content, Math.floor(headBudget * 0.3));
   }
   // 无 body 标签，fallback 到通用截断
   return truncateByTokens(content, maxTokens);
@@ -310,9 +457,9 @@ function truncateJsonSmart(content, maxTokens) {
     }
 
     let result = JSON.stringify(summarized, null, 2);
-    // 如果摘要后仍超预算，做最终字符截断
+    // 如果摘要后仍超预算，按 token 估算做最终截断
     if (estimateTokens(result) > maxTokens) {
-      result = result.substring(0, Math.floor(maxTokens * CHARS_PER_TOKEN_EN));
+      result = sliceHeadByTokens(result, maxTokens);
     }
     return result;
   } catch {

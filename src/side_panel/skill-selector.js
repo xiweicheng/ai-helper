@@ -360,6 +360,8 @@ export function clearSkillSelection() {
  * 渲染技能指示器（多技能 chips 形式，每个 chip 可单独移除）
  */
 export function renderSkillIndicator() {
+  // 通知上下文指示器刷新已选技能的上下文 token（失败静默，不影响渲染）
+  try { document.dispatchEvent(new CustomEvent('selected-skills-changed')); } catch { /* ignore */ }
   const indicator = document.getElementById('skillIndicator');
   if (!indicator) return;
   if (state.selectedSkills.length === 0) {

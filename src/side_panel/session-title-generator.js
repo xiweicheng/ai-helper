@@ -8,6 +8,7 @@ import { decodeSecret } from '../shared/secret.js';
 import { getState as getModelProfilesState } from '../shared/model-profiles.js';
 import logger from '../shared/logger.js';
 import { extractModelText } from './followup-generator.js';
+import { recordTokenUsage } from '../background/token-recorder.js';
 
 // 输入框 maxlength=50，标题再短一些更易读
 const MAX_TITLE_CHARS = 30;
@@ -144,7 +145,20 @@ async function readModelConfig() {
  *   language：界面语言（zh/en），标题按该语言生成
  * @returns {Promise<string>} 失败或为空时返回空串
  */
-export async function generateSessionTitle({ digest = '', avoid = '', language = '', model = '', providerProfileId = '', signal, fetchImpl } = {}) {
+export async function generateSessionTitle({ digest = '', avoid = '', language = '', model = '', providerProfileId = '', sessionId = '', signal, fetchImpl } = {}) {
+  const trackUsage = (result) => {
+    try {
+      const usage = result?.data?.usage;
+      if (!usage) return;
+      Promise.resolve(recordTokenUsage({
+        sessionId: sessionId || 'aux_global',
+        model: useModel,
+        usage,
+        callType: 'session_title',
+        category: 'aux',
+      })).catch(() => {});
+    } catch { /* 统计失败静默 */ }
+  };
   if (!String(digest || '').trim()) return '';
   if (signal?.aborted) return '';
 
@@ -191,6 +205,7 @@ export async function generateSessionTitle({ digest = '', avoid = '', language =
 
   try {
     let result = await request(1);
+    trackUsage(result);
     if (!result.ok) return '';
     let title = parseTitle(extractModelText(result.data));
     if (title) return title;
@@ -198,6 +213,7 @@ export async function generateSessionTitle({ digest = '', avoid = '', language =
     // 推理型模型可能把预算全花在思考内容上导致 content 为空：非流式 + 更大预算重试一次
     if (signal?.aborted) return '';
     result = await request(2);
+    trackUsage(result);
     if (!result.ok) return '';
     title = parseTitle(extractModelText(result.data));
     return title;

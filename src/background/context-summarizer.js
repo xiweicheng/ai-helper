@@ -8,6 +8,7 @@ import { fetchWithRetry } from './tool-executor.js';
 import { callChatCompletion, resolveUseStream } from '../shared/chat-client.js';
 import logger from '../shared/logger.js';
 import { truncateByTokens } from '../shared/token-counter.js';
+import { recordTokenUsage } from './token-recorder.js';
 
 // 批量压缩 transcript 输入上限（token）：防止超长会话下压缩请求自身超出模型窗口，
 // 白烧一次 30s 调用后降级（#10）；可经 options.transcriptMaxTokens 按模型窗口覆盖
@@ -231,6 +232,15 @@ Total length under 500 words. Do not invent information not present above. Never
       // 压缩只重试 1 次，快速失败降级
       fetchImpl: (url, options_) => fetchWithRetry(url, options_, options.timeout || 30000, 1, 500),
     });
+
+    // 记录批量摘要调用消耗（aux：不参与上下文占比，失败静默）
+    Promise.resolve(recordTokenUsage({
+      sessionId: options.sessionId || 'aux_global',
+      model: model || config.modelName,
+      usage: data?.usage,
+      callType: 'context_summary',
+      category: 'aux',
+    })).catch(() => {});
 
     if (!ok) {
       logger.warn(`[ContextSummarizer] batch summary API request failed: ${status}`);

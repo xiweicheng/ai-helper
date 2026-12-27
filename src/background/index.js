@@ -35,6 +35,14 @@ import { beginSessionRun, endSessionRun, resolveWorkdirForSession } from '../sha
 import logger from '../shared/logger.js';
 import { initI18n, t, registerTranslations } from '../shared/i18n.js';
 import { wrapUntrusted, ensureUntrustedContract, getContractText, sanitizeFakeTags } from '../shared/untrusted-content.js';
+import { loadCalibrationSnapshots } from '../shared/token-counter.js';
+import { cleanupOldTokenStats } from '../storage/token-store.js';
+
+// 恢复按模型持久化的 token 估算校准快照（失败静默，不影响任何主流程）
+Promise.resolve().then(() => loadCalibrationSnapshots()).catch(() => {});
+
+// 清理超出上限的 token 历史记录（保留最近记录，失败静默）
+Promise.resolve().then(() => cleanupOldTokenStats()).catch(() => {});
 
 // 背景脚本自注册翻译
 registerTranslations('zh', { 
@@ -1214,8 +1222,8 @@ chrome.runtime?.onMessage?.addListener?.((message, sender, sendResponse) => {
 
   // 生成会话上下文压缩摘要（用户手动触发或发送前阈值自动触发），成功后按需沉淀长期记忆
   if (message.type === 'COMPACT_CONTEXT_SUMMARY') {
-    const { material, model, sessionId, persistSummaryToMemory, memoryId, compressedCount, revision } = message;
-    generateCompactionSummary({ material, model, sessionId })
+    const { material, model, sessionId, persistSummaryToMemory, memoryId, compressedCount, revision, timeoutMs, maxAttempts } = message;
+    generateCompactionSummary({ material, model, sessionId, timeoutMs, maxAttempts })
       .then(async result => {
         if (result.success && persistSummaryToMemory !== false) {
           // 沉淀失败不影响已生成的摘要（persistCompactionSummary 内部已吞异常）
@@ -1907,7 +1915,7 @@ chrome.runtime?.onMessage?.addListener?.((message, sender, sendResponse) => {
           // 预筛选工具：通过前置规划调用减少不必要的工具传递
           let preselection;
           if (enableToolPreselect) {
-            preselection = await preselectTools(messages, model, tools, apiParams);
+            preselection = await preselectTools(messages, model, tools, apiParams, 1, null, sessionId || null);
           } else {
             logger.debug('[Background] toolpre-filterclosed,using alltool');
             preselection = {

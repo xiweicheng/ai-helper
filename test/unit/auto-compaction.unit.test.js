@@ -111,7 +111,12 @@ describe('runAutoCompactionBeforeSend', () => {
     resetAutoCompactionBackoff();
     const compact = vi.fn().mockResolvedValue({ success: true, savedTokens: 100 });
     const r = await runAutoCompactionBeforeSend({ state: mkState(), getRatio: () => 0.95, compact });
-    expect(compact).toHaveBeenCalledWith({ silent: true });
+    // 自动压缩带整体短超时 + 单次尝试，避免长时间阻塞发送
+    expect(compact).toHaveBeenCalledWith({
+      silent: true,
+      timeoutMs: DEFAULT_AUTO_COMPACTION.timeoutMs,
+      maxAttempts: 1,
+    });
     expect(r).toMatchObject({ attempted: true, success: true });
   });
 

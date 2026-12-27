@@ -8,6 +8,7 @@ import { callChatCompletion, readStreamEnabledFromStorage } from '../shared/chat
 import { decodeSecret } from '../shared/secret.js';
 import { getState as getModelProfilesState } from '../shared/model-profiles.js';
 import logger from '../shared/logger.js';
+import { recordTokenUsage } from '../background/token-recorder.js';
 
 const MAX_QUESTION_CHARS = 1000;
 const MAX_ANSWER_CHARS = 6000;
@@ -155,7 +156,20 @@ async function readModelConfig() {
  *   providerProfileId：本轮回答来自跨厂商临时模型时，沿用该厂商的 apiBase/apiKey 生成追问
  * @returns {Promise<string[]>} 失败或为空时返回 []
  */
-export async function generateFollowups({ question = '', answer = '', exclude = [], model = '', providerProfileId = '', signal, fetchImpl } = {}) {
+export async function generateFollowups({ question = '', answer = '', exclude = [], model = '', providerProfileId = '', sessionId = '', signal, fetchImpl } = {}) {
+  const trackUsage = (result) => {
+    try {
+      const usage = result?.data?.usage;
+      if (!usage) return;
+      Promise.resolve(recordTokenUsage({
+        sessionId: sessionId || 'aux_global',
+        model: useModel,
+        usage,
+        callType: 'followup_suggestion',
+        category: 'aux',
+      })).catch(() => {});
+    } catch { /* 统计失败静默 */ }
+  };
   if (!String(question || '').trim() || !String(answer || '').trim()) return [];
   if (signal?.aborted) return [];
 
@@ -202,6 +216,7 @@ export async function generateFollowups({ question = '', answer = '', exclude = 
 
   try {
     let result = await request(1);
+    trackUsage(result);
     if (!result.ok) return [];
     let items = parseFollowups(extractModelText(result.data));
     if (items.length > 0) return items;
@@ -209,6 +224,7 @@ export async function generateFollowups({ question = '', answer = '', exclude = 
     // 推理型模型可能把 token 全花在思考内容上导致 content 为空：非流式 + 更大预算重试一次
     if (signal?.aborted) return [];
     result = await request(2);
+    trackUsage(result);
     if (!result.ok) return [];
     items = parseFollowups(extractModelText(result.data));
     return items;

@@ -6,6 +6,7 @@ import { PRESELECT_MIN_TOOL_COUNT, TOOL_CATEGORY_MAP } from './constants.js';
 import { fetchWithRetry } from './tool-executor.js';
 import { callChatCompletion, resolveUseStream } from '../shared/chat-client.js';
 import { extractTextFromContent } from '../shared/token-counter.js';
+import { recordTokenUsage } from './token-recorder.js';
 import logger from '../shared/logger.js';
 import { t, registerTranslations } from '../shared/i18n.js';
 
@@ -490,7 +491,7 @@ function tryParseJson(jsonStr) {
  * @param {string[]|null} mustKeepToolIds - 必须保留的工具 ID 列表（如 / 手动指定的 MCP 服务工具），预筛选不得丢弃
  * @returns {Promise<{type: 'answer', content: string, executionLog: Array}|{type: 'tools', tools: Array, executionLog: Array}>}
  */
-export async function preselectTools(messages, model, tools, apiParams = {}, callCount = 1, mustKeepToolIds = null) {
+export async function preselectTools(messages, model, tools, apiParams = {}, callCount = 1, mustKeepToolIds = null, sessionId = null) {
   const totalCount = tools.length;
   const preselectId = crypto.randomUUID();
   const now = new Date().toISOString();
@@ -559,6 +560,15 @@ export async function preselectTools(messages, model, tools, apiParams = {}, cal
       useStream: resolveUseStream(preselectConfig),
       fetchImpl: (url, options) => fetchWithRetry(url, options, preselectConfig.reactConfig.apiTimeout, preselectConfig.reactConfig.apiRetryCount, preselectConfig.reactConfig.apiRetryBaseDelay),
     });
+
+    // 记录预筛选调用消耗（aux：不参与上下文占比，失败静默）
+    Promise.resolve(recordTokenUsage({
+      sessionId: sessionId || 'aux_global',
+      model: requestBody.model,
+      usage: data?.usage,
+      callType: 'tool_preselect',
+      category: 'aux',
+    })).catch(() => {});
 
     const duration = Date.now() - startTime;
 

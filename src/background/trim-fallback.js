@@ -34,10 +34,10 @@ function getWeight(msg) {
 
 /**
  * 兜底权重裁剪：反复删除高权重消息直到校准后总量 ≤ budget（原地变更 rest）
- * @param {{ systemMsg: Array, rest: Array, budget: number }} params
+ * @param {{ systemMsg: Array, rest: Array, budget: number, modelKey?: string }} params
  *   systemMsg 永不参与删除；rest 为目标数组；budget 为硬预算（校准后口径）
  */
-export function weightTrimFallback({ systemMsg, rest, budget }) {
+export function weightTrimFallback({ systemMsg, rest, budget, modelKey }) {
   // contributions 与 [...systemMsg, ...rest] 逐项平行；rest[k] ↔ contributions[offset+k]
   const offset = systemMsg.length;
   const contributions = [...systemMsg, ...rest].map(strippedContribution);
@@ -45,7 +45,7 @@ export function weightTrimFallback({ systemMsg, rest, budget }) {
   for (const c of contributions) rawTotal += c;
 
   while (rest.length > 0) {
-    if (getCalibratedTokens(rawTotal) <= budget) break;
+    if (getCalibratedTokens(rawTotal, modelKey) <= budget) break;
 
     // 从开头找到第一条可裁剪的消息（优先高权重）
     let removeIdx = -1;

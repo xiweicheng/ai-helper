@@ -77,7 +77,7 @@ describe('宽限轮：禁用工具 + 配对安全', () => {
   });
 
   test('宽限轮不把模型可见的工具定义重复计入 token 预算', () => {
-    expect(REACT_LOOP_SRC).toMatch(/const actualToolTokens = inGrace \? 0 : getCalibratedTokens\(rawToolTokens\);/);
+    expect(REACT_LOOP_SRC).toMatch(/const actualToolTokens = inGrace \? 0 : getCalibratedTokens\(rawToolTokens(?:\s*,\s*[^)]+)?\);/);
     expect(REACT_LOOP_SRC).toMatch(/const preCallPromptEstimate = rawFilteredTokens \+ \(inGrace \? 0 : rawToolTokens\);/);
   });
 });

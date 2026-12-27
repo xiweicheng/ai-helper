@@ -155,6 +155,8 @@ registerTranslations('zh', {
     clearStatsConfirm: '确定要清空所有工具使用统计吗？此操作不可撤销。',
     clearStatsTitle: '清空统计',
     toolStatsSummary: '已使用 {used} 个，未使用 {unused} 个',
+    toolStatsSessionSummary: '已使用 {used} 个工具 · 共 {calls} 次调用；已启用 {enabled} 项（{usedEnabled} 项用过，{unused} 项未使用）',
+    toolStatsSessionSummaryOutOfScope: '已使用 {used} 个工具（{outOfScope} 个不在当前助手范围）· 共 {calls} 次调用；已启用 {enabled} 项（{usedEnabled} 项用过，{unused} 项未使用）',
     toolStatsLoadFailed: '加载失败',
     toolNameDescSeparator: '：',
   },
@@ -243,6 +245,8 @@ registerTranslations('en', {
     clearStatsConfirm: 'Are you sure you want to clear all tool usage stats? This action cannot be undone.',
     clearStatsTitle: 'Clear Stats',
     toolStatsSummary: 'Used {used} tools, unused {unused} tools',
+    toolStatsSessionSummary: 'Used {used} tools · {calls} calls; {enabled} enabled ({usedEnabled} used, {unused} unused)',
+    toolStatsSessionSummaryOutOfScope: 'Used {used} tools ({outOfScope} outside current assistant scope) · {calls} calls; {enabled} enabled ({usedEnabled} used, {unused} unused)',
     toolStatsLoadFailed: 'Load failed',
     toolNameDescSeparator: ': ',
   },
@@ -342,8 +346,10 @@ import {
   getVisibleTools, updateAllCategoryCounts, updateCategoryBadges,
   updateToolsPopupTitle, saveToolsFromPopup, updateToolsToggleState, updateToolsConfigIndicators,
   setVisibleMcpServicesOpen,
-  refreshToolPopupIfOpen, applyRagToolIntroduction, getValidToolIdUniverse
+  refreshToolPopupIfOpen, applyRagToolIntroduction, getValidToolIdUniverse,
+  buildSessionToolTrimPlan, updateToolsUsageSummary, toggleToolsUnusedFilter, refreshToolsListAfterSelectionChange, trimToolsBySessionUsage
 } from './tool-panel.js';
+import { aggregateSessionToolUsage } from '../shared/tool-usage.js';
 import { initPageIndicatorEvents, updatePageSelection, clearPageSelection, selectPage } from './page-selector.js';
 import { initTokenStatsPanel } from './token-stats-panel.js';
 import { attachFiles, clearFiles, renderFilePreviews } from './file-extract.js';
@@ -1984,6 +1990,8 @@ async function pingAllAgents() {
         if (online !== currentConnected) {
           state.agentPlatform = { ...state.agentPlatform, connected: online };
           updateAgentIndicator(state.agentPlatform, true); // skipPing 避免递归
+          // 通知上下文指示器：连通性影响 agent_/knowledge_/MCP 工具下发
+          try { document.dispatchEvent(new CustomEvent('agent-connection-changed', { detail: { connected: online } })); } catch { /* ignore */ }
           // 从离线恢复为在线时，刷新完整平台信息
           if (online) {
             refreshAgentPlatformInfo(a);
@@ -5015,6 +5023,8 @@ document.addEventListener('DOMContentLoaded', async () => {
       updateAllCategoryCounts();
       updateCategoryBadges();
       updateToolsPopupTitle();
+      updateToolsUsageSummary();
+      refreshToolsListAfterSelectionChange();
     });
   }
 
@@ -5034,6 +5044,30 @@ document.addEventListener('DOMContentLoaded', async () => {
       updateAllCategoryCounts();
       updateCategoryBadges();
       updateToolsPopupTitle();
+      updateToolsUsageSummary();
+      refreshToolsListAfterSelectionChange();
+    });
+  }
+
+  // 工具配置弹窗：按本会话使用情况一键精简
+  const toolsUsageTrimBtn = document.getElementById('toolsUsageTrimBtn');
+  if (toolsUsageTrimBtn) {
+    toolsUsageTrimBtn.addEventListener('click', () => {
+      trimToolsBySessionUsage();
+    });
+  }
+
+  // 工具配置弹窗：未使用筛选（启用未使用 / 未使用，二者互斥，再点一次取消）
+  const toolsEnabledUnusedBtn = document.getElementById('toolsEnabledUnusedBtn');
+  if (toolsEnabledUnusedBtn) {
+    toolsEnabledUnusedBtn.addEventListener('click', () => {
+      toggleToolsUnusedFilter('enabled_unused');
+    });
+  }
+  const toolsUnusedOnlyBtn = document.getElementById('toolsUnusedOnlyBtn');
+  if (toolsUnusedOnlyBtn) {
+    toolsUnusedOnlyBtn.addEventListener('click', () => {
+      toggleToolsUnusedFilter('unused');
     });
   }
 
@@ -5083,10 +5117,30 @@ document.addEventListener('DOMContentLoaded', async () => {
   const toolStatsOverlay = document.getElementById('toolStatsOverlay');
   const toolStatsClose = document.getElementById('toolStatsClose');
   const toolStatsBtn = document.getElementById('toolStatsBtn');
+  const toolStatsScopeNav = document.getElementById('toolStatsScopeNav');
+  const toolStatsTrimBtn = document.getElementById('toolStatsTrimBtn');
+  const toolStatsScopeButtons = toolStatsScopeNav
+    ? Array.from(toolStatsScopeNav.querySelectorAll('.tool-stats-scope-btn'))
+    : [];
+  // 统计范围：session（当前会话，数据从会话历史 executionLog 推导）| global（全局 toolUsageStats）
+  let activeToolStatsScope = 'session';
+
+  function updateToolStatsScopeUI() {
+    const isSession = activeToolStatsScope === 'session';
+    toolStatsScopeButtons.forEach(btn => btn.classList.toggle('active', btn.dataset.scope === activeToolStatsScope));
+    const subtitle = document.getElementById('toolStatsSubtitle');
+    if (subtitle) subtitle.textContent = t(isSession ? 'toolStats.subtitleSession' : 'toolStats.subtitle');
+    const unusedTitle = document.getElementById('toolStatsUnusedTitle');
+    if (unusedTitle) unusedTitle.textContent = t(isSession ? 'toolStats.unusedEnabledTools' : 'toolStats.unusedTools');
+    if (toolStatsTrimBtn) toolStatsTrimBtn.style.display = isSession ? '' : 'none';
+    const clearBtn = document.getElementById('toolStatsClearBtn');
+    if (clearBtn) clearBtn.style.display = isSession ? 'none' : '';
+  }
 
   function openToolStats() {
     if (toolStatsOverlay) {
       toolStatsOverlay.style.display = 'flex';
+      updateToolStatsScopeUI();
       loadToolStats();
     }
   }
@@ -5112,6 +5166,23 @@ document.addEventListener('DOMContentLoaded', async () => {
     });
   }
 
+  toolStatsScopeButtons.forEach(btn => {
+    btn.addEventListener('click', () => {
+      const scope = btn.dataset.scope;
+      if (!scope || scope === activeToolStatsScope) return;
+      activeToolStatsScope = scope;
+      updateToolStatsScopeUI();
+      loadToolStats();
+    });
+  });
+
+  if (toolStatsTrimBtn) {
+    toolStatsTrimBtn.addEventListener('click', async () => {
+      const applied = await trimToolsBySessionUsage();
+      if (applied) loadToolStats();
+    });
+  }
+
   const toolStatsRefreshBtn = document.getElementById('toolStatsRefreshBtn');
   if (toolStatsRefreshBtn) {
     toolStatsRefreshBtn.addEventListener('click', loadToolStats);
@@ -5130,6 +5201,44 @@ document.addEventListener('DOMContentLoaded', async () => {
   // 工具统计排序状态 { column, asc }
   let toolStatsSort = { column: 'callCount', asc: false };
 
+  // 最近使用时间紧凑展示：今天 HH:mm，今年 MM-DD HH:mm，跨年 YYYY-MM-DD HH:mm
+  function formatToolLastUsed(ts) {
+    const n = Number(ts);
+    if (!Number.isFinite(n) || n <= 0) return '—';
+    const d = new Date(n);
+    const now = new Date();
+    const pad = v => String(v).padStart(2, '0');
+    const hm = `${pad(d.getHours())}:${pad(d.getMinutes())}`;
+    if (d.toDateString() === now.toDateString()) return hm;
+    const md = `${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${hm}`;
+    return d.getFullYear() === now.getFullYear() ? md : `${d.getFullYear()}-${md}`;
+  }
+
+  function buildToolStatsDescMap(extraTools = []) {
+    const map = {};
+    BUILTIN_TOOLS.forEach(tool => {
+      map[tool.id] = tool.name ? `${tool.name}${t('sidePanel.toolNameDescSeparator')}${tool.description || ''}` : (tool.description || tool.id);
+    });
+    extraTools.forEach(tool => {
+      if (!tool?.id || map[tool.id]) return;
+      const name = tool.serverName ? `${tool.serverName} / ${tool.name || tool.id}` : (tool.name || tool.id);
+      map[tool.id] = tool.description ? `${name}${t('sidePanel.toolNameDescSeparator')}${tool.description}` : name;
+    });
+    return map;
+  }
+
+  function buildToolStatsNameMap(extraTools = []) {
+    const map = {};
+    BUILTIN_TOOLS.forEach(tool => {
+      if (tool.id) map[tool.id] = tool.name || tool.id;
+    });
+    extraTools.forEach(tool => {
+      if (!tool?.id) return;
+      map[tool.id] = tool.serverName ? `${tool.serverName} / ${tool.name || tool.id}` : (tool.name || tool.id);
+    });
+    return map;
+  }
+
   async function loadToolStats() {
     const table = document.getElementById('toolStatsTable');
     const tbody = document.getElementById('toolStatsTableBody');
@@ -5144,52 +5253,19 @@ document.addEventListener('DOMContentLoaded', async () => {
     table.style.display = 'none';
     empty.style.display = 'none';
     if (unusedSection) unusedSection.style.display = 'none';
-    if (summary) summary.textContent = '';
+    if (summary) {
+      summary.textContent = '';
+      summary.title = '';
+    }
     loading.style.display = '';
+    updateToolStatsScopeUI();
 
     try {
-      const result = await chrome.storage.local.get(['toolUsageStats']);
-      const toolStats = result.toolUsageStats || {};
-      const entries = Object.entries(toolStats);
-
-      if (entries.length === 0) {
-        loading.style.display = 'none';
-        empty.style.display = '';
-        return;
+      if (activeToolStatsScope === 'session') {
+        await loadSessionToolStats({ table, loading, empty, summary, unusedSection, unusedList });
+      } else {
+        await loadGlobalToolStats({ table, loading, empty, summary, unusedSection, unusedList });
       }
-
-      // 构建工具 ID → 描述映射
-      const toolDescMap = {};
-      BUILTIN_TOOLS.forEach(tool => {
-        toolDescMap[tool.id] = tool.name ? `${tool.name}${t('sidePanel.toolNameDescSeparator')}${tool.description || ''}` : (tool.description || tool.id);
-      });
-
-      renderToolStatsTable(entries, toolDescMap);
-
-      // 计算未使用工具
-      const allToolIds = BUILTIN_TOOLS.map(t => t.id);
-      const usedToolIds = new Set(entries.map(([name]) => name));
-      const unusedToolIds = allToolIds.filter(id => !usedToolIds.has(id));
-
-      const usedCount = entries.length;
-      const unusedCount = unusedToolIds.length;
-
-      // 汇总信息
-      if (summary) {
-        summary.textContent = t('sidePanel.toolStatsSummary', { used: usedCount, unused: unusedCount });
-      }
-
-      // 未使用工具列表（按字母排序）
-      if (unusedSection && unusedList && unusedCount > 0) {
-        unusedList.innerHTML = unusedToolIds.sort((a, b) => a.toLowerCase().localeCompare(b.toLowerCase())).map(id => {
-          const desc = toolDescMap[id] || id;
-          return `<code title="${escapeHtml(desc)}" style="padding: 3px 10px; background: var(--bg-subtle); color: var(--text-disabled); border: 1px solid var(--border-subtle); border-radius: 4px; font-size: 11px;">${id}</code>`;
-        }).join('');
-        unusedSection.style.display = '';
-      }
-
-      loading.style.display = 'none';
-      table.style.display = '';
     } catch (err) {
       logger.error('[SidePanel] loadstats failed:', err);
       loading.style.display = 'none';
@@ -5198,9 +5274,144 @@ document.addEventListener('DOMContentLoaded', async () => {
     }
   }
 
-  function renderToolStatsTable(entries, toolDescMap) {
+  async function loadSessionToolStats({ table, loading, empty, summary, unusedSection, unusedList }) {
+    const usage = aggregateSessionToolUsage(state.messageHistory);
+    const plan = buildSessionToolTrimPlan(usage);
+    const canTrim = usage.totalCalls > 0 && plan.changed;
+    if (toolStatsTrimBtn) {
+      toolStatsTrimBtn.disabled = !canTrim;
+      toolStatsTrimBtn.title = canTrim
+        ? ''
+        : (usage.totalCalls === 0 ? t('toolPanel.trimConfirmNoUsage') : t('toolPanel.trimNothing'));
+    }
+    if (usage.totalCalls === 0) {
+      loading.style.display = 'none';
+      empty.textContent = t('toolStats.sessionNoData');
+      empty.style.display = '';
+      return;
+    }
+
+    const { mcpTools = [], ragTools = [] } = await chrome.storage.local.get(['mcpTools', 'ragTools']);
+    const extraTools = [...ragTools, ...mcpTools];
+    const toolDescMap = buildToolStatsDescMap(extraTools);
+    const toolNameMap = buildToolStatsNameMap(extraTools);
+
+    // 已用但当前未启用的工具：常规工具看 enabledTools，MCP 工具看所属服务是否开放
+    const mcpServerByToolId = new Map();
+    mcpTools.forEach(tool => {
+      if (tool.id) mcpServerByToolId.set(tool.id, tool.serverId);
+    });
+    const closedMcpSet = new Set(state.mcpClosedServers || []);
+    const excludedMcpSet = new Set(state.activeAgentMcpExcludedServerIds || []);
+    const enabledRegularSet = new Set(state.enabledTools || []);
+    const agentToolIds = state.activeAgentToolIds;
+    const outOfScopeToolIds = new Set(plan.outOfScopeUsedToolIds || []);
+    const disabledToolIds = new Set();
+    for (const id of Object.keys(usage.byTool)) {
+      // 不在当前助手可用范围（如切换助手前用过的工具）单独标记，不混入「当前未启用」
+      if (outOfScopeToolIds.has(id)) continue;
+      if (mcpServerByToolId.has(id) || id.startsWith('mcp_')) {
+        const serverId = mcpServerByToolId.get(id);
+        // 仅当服务仍在当前 MCP 清单且被关闭/排除时才标为当前未启用；
+        // 服务已离线/移除（不在 mcpTools 缓存）时不臆断为未启用
+        if (serverId && (closedMcpSet.has(serverId) || excludedMcpSet.has(serverId))) disabledToolIds.add(id);
+      } else if (!enabledRegularSet.has(id) || (Array.isArray(agentToolIds) && !agentToolIds.includes(id))) {
+        disabledToolIds.add(id);
+      }
+    }
+
+    const entries = Object.entries(usage.byTool);
+    renderToolStatsTable(entries, toolDescMap, { disabledToolIds, outOfScopeToolIds });
+
+    // 已启用项按「本会话用过 + 未使用」拆分（常规工具与开放的 MCP 服务各计 1 项）
+    const usedEnabledCount = plan.keptToolIds.length + plan.keptMcpServices.length;
+    const unusedCount = plan.disabledToolIds.length + plan.closedMcpServices.length;
+    const enabledCount = usedEnabledCount + unusedCount;
+    if (summary) {
+      const summaryParams = {
+        used: usage.usedToolCount,
+        calls: usage.totalCalls,
+        enabled: enabledCount,
+        usedEnabled: usedEnabledCount,
+        unused: unusedCount,
+        outOfScope: outOfScopeToolIds.size,
+      };
+      summary.textContent = outOfScopeToolIds.size > 0
+        ? t('sidePanel.toolStatsSessionSummaryOutOfScope', summaryParams)
+        : t('sidePanel.toolStatsSessionSummary', summaryParams);
+      summary.title = t('toolPanel.usageSummaryTip');
+    }
+
+    // 未使用的已启用项：已启用未用过的常规工具 + 开放但未用过的 MCP 服务
+    const unusedItems = [
+      ...plan.disabledToolIds.map(id => ({
+        label: toolNameMap[id] || id,
+        tip: toolDescMap[id] || id,
+      })),
+      ...plan.closedMcpServices.map(svc => ({
+        label: `${svc.serverName}${t('toolStats.unusedMcpSuffix')}`,
+        tip: svc.serverId,
+      })),
+    ];
+    if (unusedSection && unusedList && unusedItems.length > 0) {
+      unusedList.innerHTML = unusedItems.map(item => (
+        `<code title="${escapeHtml(item.tip)}" style="padding: 3px 10px; background: var(--bg-subtle); color: var(--text-disabled); border: 1px solid var(--border-subtle); border-radius: 4px; font-size: 11px;">${escapeHtml(item.label)}</code>`
+      )).join('');
+      unusedSection.style.display = '';
+    }
+
+    loading.style.display = 'none';
+    table.style.display = '';
+  }
+
+  async function loadGlobalToolStats({ table, loading, empty, summary, unusedSection, unusedList }) {
+    if (toolStatsTrimBtn) {
+      toolStatsTrimBtn.disabled = true;
+    }
+    const result = await chrome.storage.local.get(['toolUsageStats']);
+    const toolStats = result.toolUsageStats || {};
+    const entries = Object.entries(toolStats);
+
+    if (entries.length === 0) {
+      loading.style.display = 'none';
+      empty.textContent = t('toolStats.noData');
+      empty.style.display = '';
+      return;
+    }
+
+    const toolDescMap = buildToolStatsDescMap();
+    renderToolStatsTable(entries, toolDescMap);
+
+    // 计算未使用工具
+    const allToolIds = BUILTIN_TOOLS.map(t => t.id);
+    const usedToolIds = new Set(entries.map(([name]) => name));
+    const unusedToolIds = allToolIds.filter(id => !usedToolIds.has(id));
+
+    const usedCount = entries.length;
+    const unusedCount = unusedToolIds.length;
+
+    if (summary) {
+      summary.textContent = t('sidePanel.toolStatsSummary', { used: usedCount, unused: unusedCount });
+    }
+
+    // 未使用工具列表（按字母排序）
+    if (unusedSection && unusedList && unusedCount > 0) {
+      unusedList.innerHTML = unusedToolIds.sort((a, b) => a.toLowerCase().localeCompare(b.toLowerCase())).map(id => {
+        const desc = toolDescMap[id] || id;
+        return `<code title="${escapeHtml(desc)}" style="padding: 3px 10px; background: var(--bg-subtle); color: var(--text-disabled); border: 1px solid var(--border-subtle); border-radius: 4px; font-size: 11px;">${id}</code>`;
+      }).join('');
+      unusedSection.style.display = '';
+    }
+
+    loading.style.display = 'none';
+    table.style.display = '';
+  }
+
+  function renderToolStatsTable(entries, toolDescMap, options = {}) {
     const tbody = document.getElementById('toolStatsTableBody');
     if (!tbody) return;
+    const disabledToolIds = options.disabledToolIds || null;
+    const outOfScopeToolIds = options.outOfScopeToolIds || null;
 
     const { column, asc } = toolStatsSort;
 
@@ -5219,6 +5430,7 @@ document.addEventListener('DOMContentLoaded', async () => {
         case 'successCount': cmp = statA.successCount - statB.successCount; break;
         case 'successRate': cmp = successRateA - successRateB; break;
         case 'duration': cmp = durationA - durationB; break;
+        case 'lastUsed': cmp = (Number(statA.lastUsed) || 0) - (Number(statB.lastUsed) || 0); break;
       }
       return asc ? cmp : -cmp;
     });
@@ -5227,15 +5439,25 @@ document.addEventListener('DOMContentLoaded', async () => {
       const successRate = stat.callCount > 0 ? (stat.successCount / stat.callCount * 100) : 0;
       const avgDuration = stat.callCount > 0 ? (stat.totalDuration / stat.callCount) : 0;
       const tooltip = toolDescMap[name] || name;
+      let stateTag = '';
+      if (outOfScopeToolIds && outOfScopeToolIds.has(name)) {
+        stateTag = `<span class="tool-stats-outofscope-tag" title="${escapeHtml(t('toolStats.outOfScopeHint'))}">${escapeHtml(t('toolStats.outOfScope'))}</span>`;
+      } else if (disabledToolIds && disabledToolIds.has(name)) {
+        stateTag = `<span class="tool-stats-disabled-tag" title="${escapeHtml(t('toolStats.notEnabled'))}">${escapeHtml(t('toolStats.notEnabled'))}</span>`;
+      }
+      const disabledTag = stateTag;
 
       let rateColor = '#38a169';
       if (successRate < 60) rateColor = '#e53e3e';
       else if (successRate < 85) rateColor = '#d69e2e';
 
       const avgTimeStr = formatDuration(avgDuration);
+      const lastUsedMs = Number(stat.lastUsed) || 0;
+      const lastUsedStr = formatToolLastUsed(lastUsedMs);
+      const lastUsedTitle = lastUsedMs > 0 ? new Date(lastUsedMs).toLocaleString() : '';
 
       return `<tr>
-        <td style="padding: 6px 10px; border-bottom: 1px solid var(--border-subtle); color: var(--text-primary);"><code title="${escapeHtml(tooltip)}">${name}</code></td>
+        <td style="padding: 6px 10px; border-bottom: 1px solid var(--border-subtle); color: var(--text-primary);"><code title="${escapeHtml(tooltip)}">${name}</code>${disabledTag}</td>
         <td style="padding: 6px 10px; text-align: right; border-bottom: 1px solid var(--border-subtle); color: var(--text-secondary);">${stat.callCount}</td>
         <td style="padding: 6px 10px; text-align: right; border-bottom: 1px solid var(--border-subtle); color: var(--text-secondary);">${stat.successCount}</td>
         <td style="padding: 6px 10px; border-bottom: 1px solid var(--border-subtle);">
@@ -5245,6 +5467,7 @@ document.addEventListener('DOMContentLoaded', async () => {
           <span style="font-size: 12px; color: ${rateColor}; font-weight: 500;">${successRate.toFixed(0)}%</span>
         </td>
         <td style="padding: 6px 10px; text-align: right; border-bottom: 1px solid var(--border-subtle); color: var(--text-tertiary); font-size: 12px;">${avgTimeStr}</td>
+        <td style="padding: 6px 8px; text-align: right; border-bottom: 1px solid var(--border-subtle); color: var(--text-tertiary); font-size: 12px; white-space: nowrap;"${lastUsedTitle ? ` title="${escapeHtml(lastUsedTitle)}"` : ''}>${escapeHtml(lastUsedStr)}</td>
       </tr>`;
     }).join('');
 
@@ -5253,8 +5476,8 @@ document.addEventListener('DOMContentLoaded', async () => {
 
   function updateSortIndicators() {
     const { column, asc } = toolStatsSort;
-    const sortKeys = ['name', 'callCount', 'successCount', 'successRate', 'duration'];
-    const idMap = { name: 'sortByName', callCount: 'sortByCallCount', successCount: 'sortBySuccessCount', successRate: 'sortBySuccessRate', duration: 'sortByDuration' };
+    const sortKeys = ['name', 'callCount', 'successCount', 'successRate', 'duration', 'lastUsed'];
+    const idMap = { name: 'sortByName', callCount: 'sortByCallCount', successCount: 'sortBySuccessCount', successRate: 'sortBySuccessRate', duration: 'sortByDuration', lastUsed: 'sortByLastUsed' };
 
     sortKeys.forEach(key => {
       const th = document.getElementById(idMap[key]);

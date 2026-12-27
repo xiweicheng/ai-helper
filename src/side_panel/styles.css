@@ -3172,6 +3172,174 @@ body {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+.popup-mcp-tool-usage {
+  display: inline-block;
+  margin-top: 1px;
+  font-size: 10px;
+  color: var(--brand-500);
+  line-height: 1.4;
+}
+
+/* 工具配置弹窗：本会话使用摘要 + 行内次数徽标 */
+.tools-usage-summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 8px;
+  padding: 6px 10px;
+  border: 1px solid var(--brand-violet-soft-border);
+  border-radius: 6px;
+  background: var(--brand-violet-soft-bg);
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+.tools-usage-summary-text {
+  min-width: 0;
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.tools-usage-trim-btn {
+  flex-shrink: 0;
+  padding: 3px 10px;
+  border: 1px solid var(--brand-500);
+  border-radius: 12px;
+  background: var(--brand-500);
+  color: var(--text-on-brand);
+  font-size: 11px;
+  cursor: pointer;
+  transition: opacity 0.15s;
+}
+.tools-usage-trim-btn:hover:not(:disabled) {
+  opacity: 0.85;
+}
+.tools-usage-trim-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+.popup-tool-usage-slot:empty {
+  display: none;
+}
+.popup-tool-usage {
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
+  padding: 1px 6px;
+  border-radius: 8px;
+  font-size: 10px;
+  line-height: 1.5;
+  white-space: nowrap;
+}
+.popup-tool-usage.used {
+  background: var(--brand-violet-soft-bg);
+  color: var(--brand-500);
+  border: 1px solid var(--brand-violet-soft-border);
+}
+.popup-tool-usage.unused {
+  background: var(--bg-subtle);
+  color: var(--text-tertiary);
+  border: 1px solid var(--border-subtle);
+}
+
+/* 工具使用统计弹窗：范围切换 + 一键精简 + 未启用标记 */
+.tool-stats-scope-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+.tool-stats-scope-nav {
+  display: inline-flex;
+  padding: 2px;
+  border-radius: 8px;
+  background: var(--bg-subtle);
+  border: 1px solid var(--border-subtle);
+}
+.tool-stats-scope-btn {
+  padding: 4px 12px;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 12px;
+  cursor: pointer;
+  transition: background 0.15s, color 0.15s;
+}
+.tool-stats-scope-btn.active {
+  background: var(--bg-surface);
+  color: var(--brand-500);
+  font-weight: 600;
+  box-shadow: 0 1px 3px rgba(var(--brand-rgb), 0.15);
+}
+.tool-stats-trim-btn {
+  padding: 4px 12px;
+  border: 1px solid var(--brand-500);
+  border-radius: 12px;
+  background: var(--brand-500);
+  color: var(--text-on-brand);
+  font-size: 12px;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: opacity 0.15s;
+}
+.tool-stats-trim-btn:hover:not(:disabled) {
+  opacity: 0.85;
+}
+.tool-stats-trim-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+.tool-stats-disabled-tag {
+  display: inline-block;
+  margin-left: 6px;
+  padding: 0 5px;
+  border-radius: 4px;
+  background: var(--bg-subtle);
+  border: 1px solid var(--border-subtle);
+  color: var(--text-tertiary);
+  font-size: 10px;
+  line-height: 1.5;
+  vertical-align: middle;
+}
+.tool-stats-outofscope-tag {
+  display: inline-block;
+  margin-left: 6px;
+  padding: 0 5px;
+  border-radius: 4px;
+  background: var(--bg-subtle);
+  border: 1px solid var(--border-default);
+  color: var(--text-tertiary);
+  font-size: 10px;
+  line-height: 1.5;
+  vertical-align: middle;
+}
+
+/* 工具配置弹窗：未使用筛选按钮（位于搜索/全选行） */
+.tools-unused-filter-btn {
+  flex-shrink: 0;
+  padding: 6px 8px;
+  border: 1px solid var(--border-default);
+  border-radius: 6px;
+  background: var(--bg-surface);
+  color: var(--text-secondary);
+  font-size: 12px;
+  line-height: 1.2;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: all 0.2s ease;
+}
+.tools-unused-filter-btn:hover {
+  border-color: var(--brand-500);
+  color: var(--brand-500);
+}
+.tools-unused-filter-btn.active {
+  border-color: var(--brand-500);
+  background: var(--brand-500);
+  color: var(--text-on-brand);
+}
 
 /* 工具按钮样式 */
 .tool-toggle-btn {

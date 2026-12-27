@@ -3386,6 +3386,7 @@ function showRenameModal(session) {
         language: getLanguage(),
         model: usedModel || record?.model || state.currentModel,
         providerProfileId: usedProviderId,
+        sessionId: session.id || '',
         signal: controller.signal,
       });
       if (token !== aiToken) return;

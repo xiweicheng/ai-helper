@@ -345,6 +345,7 @@ async function regenerateFollowups(messageEl, refreshBtn) {
       exclude: Array.isArray(entry.followups) ? entry.followups : [],
       model: followupModel,
       providerProfileId: followupProviderId,
+      sessionId,
       signal: controller.signal,
     });
     clearTimeout(timeoutId);
@@ -468,6 +469,7 @@ export function handleAnswerCompleted(detail = {}) {
     answer,
     model: followupModel,
     providerProfileId: followupProviderId,
+    sessionId,
     signal: controller.signal,
   })
     .then((items) => {

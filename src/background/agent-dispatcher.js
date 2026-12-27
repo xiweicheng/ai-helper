@@ -1,5 +1,6 @@
 // background/agent-dispatcher.js - Sub-Agent 调度执行器
 import { callApiNonStream, reactLoop } from './react-loop.js';
+import { recordTokenUsage } from './token-recorder.js';
 import { getTools } from './tool-executor.js';
 import { getStoredConfig } from './config.js';
 import { incrementDialogApiCallCount, getDialogApiCallCount } from './state.js';
@@ -216,6 +217,13 @@ export async function executeDispatchSubAgent(args, toolCallId, sessionId) {
       // 无工具，直接调用非流式 API（使用派生 sessionId 隔离信令）
       logger.debug('[AgentDispatcher] sub Agent using non-streamingmode ( no tool), subSessionId:', subSessionId);
       const apiResult = await callApiNonStream(messages, model, apiParams, subSessionId);
+      // 补齐子代理无工具路径的 token 记录（_sub_ 派生会话归 aux，不计会话数/占比）
+      Promise.resolve(recordTokenUsage({
+        sessionId: subSessionId,
+        model,
+        usage: apiResult?.usage,
+        callType: 'non_stream',
+      })).catch(() => {});
       result = apiResult.content !== undefined ? apiResult.content : apiResult;
     }
 

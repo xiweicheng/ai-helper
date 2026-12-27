@@ -4,6 +4,7 @@
 import { getStoredConfig } from './config.js';
 import { getTools } from './tool-executor.js';
 import { reactLoop, callApiNonStream, activeReactLoops } from './react-loop.js';
+import { recordTokenUsage } from './token-recorder.js';
 import { sendStreamMessage } from './stream-controller.js';
 import { getActiveCallMap } from './active-call-registry.js';
 import { willAutoResumeCheckpoint, startAutoResumeWatch } from './auto-resume.js';
@@ -617,6 +618,13 @@ export async function runTask(taskId, force = false) {
       // callApiNonStream 不返回 executionLog，token 用量在顶层 r.usage，
       // 需包装成 api_call 日志节点，否则结果底部不显示 token 消耗
       const r = await callApiNonStream(messages, model, apiParams, hostSession.id, {}, callId, reattachOptions);
+      // 补齐定时任务无工具路径的 token 记录（失败静默）
+      Promise.resolve(recordTokenUsage({
+        sessionId: hostSession.id,
+        model,
+        usage: r.usage,
+        callType: 'non_stream',
+      })).catch(() => {});
       const executionLog = r.usage ? [{
         id: 'st_api_' + Date.now().toString(36),
         iteration: 1,

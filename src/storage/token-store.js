@@ -2,19 +2,40 @@
 
 import { getDB, withStore } from './db.js';
 import { isEphemeralSessionId } from '../shared/session-id.js';
+import { isAuxSessionId, classifyCallCategory, isMainContextRecord } from '../shared/token-category.js';
 
 const STORE_NAME = 'tokenStats';
 
 // 全局汇总存储 key
 const OVERALL_KEY = 'overall';
 
-// 系统级会话 ID：不计入"总会话数"，但其 Token 消耗仍计入总量
-// selection_popup 是划词浮层问答（含带工具追问）共用的伪会话
-const SYSTEM_SESSION_IDS = new Set(['selection_toolbar', 'selection_popup']);
+// 历史记录上限：每条记录 = 一次 API 调用，不控制会无限增长（全局汇总会全表读取，越大越慢）
+// 超出上限时按时间删除最旧记录；用户仍可在统计面板点「清空」手动清掉全部
+const MAX_TOKEN_STATS_RECORDS = 50000;
+const CLEANUP_CHECK_INTERVAL_MS = 24 * 60 * 60 * 1000;
+const CLEANUP_WRITE_INTERVAL = 500;
+let lastCleanupCheckAt = 0;
+let writesSinceCleanupCheck = 0;
+let cleanupRunning = false;
 
-/** 是否不应计入「会话数」的系统级/临时会话 */
+// 系统级会话 ID：不计入"总会话数"，但其 Token 消耗仍计入总量
+// selection_popup 是划词浮层问答（含自定义问答/带工具追问）共用的伪会话
+// aux_global 是无真实会话的辅助调用（标题/追问/Commit/全局工具）桶
+/** 是否不应计入「会话数」的系统级/临时会话（伪会话、子任务/子代理派生会话） */
 function isSystemSession(sessionId) {
-  return !sessionId || SYSTEM_SESSION_IDS.has(sessionId) || isEphemeralSessionId(sessionId);
+  if (!sessionId) return true;
+  try {
+    if (isEphemeralSessionId(sessionId)) return true;
+  } catch { /* ignore */ }
+  return isAuxSessionId(sessionId);
+}
+
+/** 本地时区日期 key：YYYY-MM-DD（避免 UTC 分桶导致跨天偏差） */
+function toLocalDateKey(date) {
+  const y = date.getFullYear();
+  const m = String(date.getMonth() + 1).padStart(2, '0');
+  const d = String(date.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
 }
 
 /**
@@ -29,6 +50,10 @@ function isSystemSession(sessionId) {
  * @param {string} record.callType - 'react_loop' | 'non_stream' | 'reflection' | 'tool_reflection' | 'subtask_reflection'
  */
 export function recordTokenCall(record) {
+  const category = record.category === 'main' || record.category === 'aux'
+    ? record.category
+    : classifyCallCategory(record.callType, record.sessionId);
+  const contextWindow = record.contextWindow > 0 ? record.contextWindow : 256000;
   const entry = {
     id: `tcr_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
     sessionId: record.sessionId,
@@ -37,18 +62,83 @@ export function recordTokenCall(record) {
     promptTokens: record.promptTokens || 0,
     completionTokens: record.completionTokens || 0,
     totalTokens: record.totalTokens || 0,
-    contextWindow: record.contextWindow || 256000,
-    contextUsageRate: record.contextWindow > 0
-      ? ((record.promptTokens || 0) / record.contextWindow)
-      : 0,
-    callType: record.callType || 'unknown'
+    contextWindow,
+    // 辅助调用不参与上下文占比统计，明确记 0 避免历史数据被误算
+    contextUsageRate: category === 'aux'
+      ? 0
+      : ((record.promptTokens || 0) / contextWindow),
+    callType: record.callType || 'unknown',
+    category
   };
 
   return withStore(STORE_NAME, 'readwrite', (store, resolve) => {
     const req = store.put(entry);
-    req.onsuccess = () => resolve(true);
+    req.onsuccess = () => {
+      maybeScheduleTokenStatsCleanup();
+      resolve(true);
+    };
     req.onerror = () => resolve(false);
   });
+}
+
+/** 写入后的低频清理触发（节流：首次写入/每 24 小时/每 500 次写入检查一次） */
+function maybeScheduleTokenStatsCleanup() {
+  try {
+    writesSinceCleanupCheck += 1;
+    const now = Date.now();
+    if (lastCleanupCheckAt > 0
+      && (now - lastCleanupCheckAt) < CLEANUP_CHECK_INTERVAL_MS
+      && writesSinceCleanupCheck < CLEANUP_WRITE_INTERVAL) {
+      return;
+    }
+    lastCleanupCheckAt = now;
+    writesSinceCleanupCheck = 0;
+    cleanupOldTokenStats().catch(() => {});
+  } catch { /* 清理失败绝不影响记录写入 */ }
+}
+
+/**
+ * 清理超过上限的 token 历史记录（只保留最近 maxRecords 条，按时间删除最旧记录）
+ * 任何异常都静默返回 0，绝不影响主流程
+ * @param {Object} [options]
+ * @param {number} [options.maxRecords]
+ * @returns {Promise<number>} 删除的记录数
+ */
+export async function cleanupOldTokenStats({ maxRecords = MAX_TOKEN_STATS_RECORDS } = {}) {
+  if (cleanupRunning) return 0;
+  cleanupRunning = true;
+  try {
+    const count = await withStore(STORE_NAME, 'readonly', (store, resolve) => {
+      const req = store.count();
+      req.onsuccess = () => resolve(req.result || 0);
+      req.onerror = () => resolve(0);
+    });
+    let excess = Number(count) - Number(maxRecords);
+    if (!Number.isFinite(excess) || excess <= 0) return 0;
+
+    let deleted = 0;
+    await withStore(STORE_NAME, 'readwrite', (store, resolve) => {
+      const index = store.index('timestamp');
+      const req = index.openCursor();
+      req.onsuccess = () => {
+        const cursor = req.result;
+        if (!cursor || excess <= 0) {
+          resolve(true);
+          return;
+        }
+        cursor.delete();
+        excess -= 1;
+        deleted += 1;
+        cursor.continue();
+      };
+      req.onerror = () => resolve(false);
+    });
+    return deleted;
+  } catch {
+    return 0;
+  } finally {
+    cleanupRunning = false;
+  }
 }
 
 /**
@@ -85,13 +175,18 @@ export function getSessionTokenSummary(sessionId) {
         return;
       }
 
-      const usageRates = records.map(r => r.contextUsageRate || 0).filter(r => r > 0);
+      // 上下文占比只取主循环调用；辅助调用（反思/压缩/标题等）的 prompt 大小不计入
+      const mainRecords = records.filter(isMainContextRecord);
+      const usageRates = mainRecords
+        .map(r => r.contextUsageRate ?? (r.contextWindow > 0 ? (r.promptTokens || 0) / r.contextWindow : 0))
+        .filter(r => r > 0);
       resolve({
         sessionId,
         totalPromptTokens: records.reduce((s, r) => s + (r.promptTokens || 0), 0),
         totalCompletionTokens: records.reduce((s, r) => s + (r.completionTokens || 0), 0),
         totalTokens: records.reduce((s, r) => s + (r.totalTokens || 0), 0),
         apiCallCount: records.length,
+        mainApiCallCount: mainRecords.length,
         avgContextUsageRate: usageRates.length > 0
           ? usageRates.reduce((s, r) => s + r, 0) / usageRates.length
           : 0,
@@ -214,7 +309,7 @@ export function getDailyTokenSummary(days = 30) {
         const recordDate = new Date(r.timestamp);
         if (recordDate < startDate) return;
         
-        const dateKey = recordDate.toISOString().split('T')[0]; // YYYY-MM-DD
+        const dateKey = toLocalDateKey(recordDate); // YYYY-MM-DD（本地时区，避免 UTC 跨天）
         if (!dailyMap.has(dateKey)) {
           dailyMap.set(dateKey, { date: dateKey, totalTokens: 0, apiCalls: 0 });
         }

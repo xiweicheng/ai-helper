@@ -6,6 +6,8 @@ import { searchActiveSessionsMessages, getArchivedSessionsMessages, getActiveSes
 import * as AgentClient from './local-agent-client.js';
 import { sendAgentStream, sendAgentStreamDone } from './stream-controller.js';
 import { decodeSecret } from '../shared/secret.js';
+import { estimateTokens } from '../shared/token-counter.js';
+import { recordTokenUsage } from './token-recorder.js';
 import { finalizeModelBody } from '../shared/model-profiles.js';
 import { callChatCompletion, readStreamEnabledFromStorage, readAssistantText } from '../shared/chat-client.js';
 import { detectImageMimeFromBase64 } from '../shared/image-signature.js';
@@ -723,20 +725,33 @@ export async function loadMcpTools() {
 
     rebuildBgHandlers();
 
+    const rawToolById = new Map(RAW_TOOLS.map(item => [item.id, item]));
     const mcpToolsForUI = toolsResult.tools
       .filter(t => !disabledServerIds.has(t.serverId))
-      .map(t => ({
-        id: `mcp_${t.serverId}_${t.name}`,
-        name: t.name,
-        description: `[MCP:${t.serverName}] ${t.description || t.name}`,
-        category: 'mcp',
-        execution: 'background',
-        parallelizable: true,
-        requiresConfirmation: false,
-        enabled: true,
-        serverId: t.serverId,
-        serverName: t.serverName
-      }));
+      .map(t => {
+        const id = `mcp_${t.serverId}_${t.name}`;
+        let estimatedTokens = 0;
+        try {
+          const rawDef = rawToolById.get(id);
+          if (rawDef) {
+            const { id: _ignoredId, ...clean } = rawDef;
+            estimatedTokens = estimateTokens(JSON.stringify(clean));
+          }
+        } catch { /* 估算失败由侧边栏兜底 */ }
+        return {
+          id,
+          name: t.name,
+          description: `[MCP:${t.serverName}] ${t.description || t.name}`,
+          category: 'mcp',
+          execution: 'background',
+          parallelizable: true,
+          requiresConfirmation: false,
+          enabled: true,
+          serverId: t.serverId,
+          serverName: t.serverName,
+          estimatedTokens
+        };
+      });
     await chrome.storage.local.set({ mcpTools: mcpToolsForUI });
 
     logger.debug(`[Background] loaded ${registered}  MCP tool`);
@@ -1702,6 +1717,7 @@ export async function analyzeScreenshotWithVision(dataUrl, pageUrl, pageTitle, s
     // 根据流式开关决定是否启用 stream
     if (useStream) {
       fetchBody.stream = true;
+      fetchBody.stream_options = { include_usage: true };
     }
 
     const response = await fetch(`${apiBase}/chat/completions`, {
@@ -1727,11 +1743,26 @@ export async function analyzeScreenshotWithVision(dataUrl, pageUrl, pageTitle, s
 
     if (useStream) {
       // 流式模式：SSE 逐块读取，实时推送到 side panel
-      analysis = await readVisionSSEStream(response, controller, sessionId);
+      const usageSink = {};
+      analysis = await readVisionSSEStream(response, controller, sessionId, usageSink);
+      Promise.resolve(recordTokenUsage({
+        sessionId: sessionId || 'aux_global',
+        model,
+        usage: usageSink.usage,
+        callType: 'vision_screenshot',
+        category: 'aux',
+      })).catch(() => {});
     } else {
       // 非流式模式：JSON 一次性返回（推理型模型可能只给 reasoning_content）
       const data = await response.json();
       rawResponse = data;
+      Promise.resolve(recordTokenUsage({
+        sessionId: sessionId || 'aux_global',
+        model,
+        usage: data?.usage,
+        callType: 'vision_screenshot',
+        category: 'aux',
+      })).catch(() => {});
       const { content, reasoning } = readAssistantText(data);
       analysis = content.trim() || reasoning.trim();
     }
@@ -1763,12 +1794,13 @@ export async function analyzeScreenshotWithVision(dataUrl, pageUrl, pageTitle, s
 /**
  * 流式读取视觉 API 的 SSE 响应，逐块推送到 side panel 实时展示，完成后返回完整文本
  */
-export async function readVisionSSEStream(response, abortController, sessionId = null) {
+export async function readVisionSSEStream(response, abortController, sessionId = null, usageSink = null) {
   const reader = response.body.getReader();
   const decoder = new TextDecoder();
   let buffer = '';
   let fullContent = '';
   let fullReasoning = '';
+  let lastUsage = null;
 
   try {
     while (true) {
@@ -1810,6 +1842,7 @@ export async function readVisionSSEStream(response, abortController, sessionId =
 
         try {
           const parsed = JSON.parse(data);
+          if (parsed.usage) lastUsage = parsed.usage;
           const choice = parsed.choices?.[0];
           // 推理增量单独累积：推理型模型可能只吐 reasoning_content，content 一直为空
           const reasoningDelta = choice?.delta?.reasoning_content
@@ -1838,6 +1871,10 @@ export async function readVisionSSEStream(response, abortController, sessionId =
     }
   } finally {
     reader.releaseLock();
+  }
+
+  if (usageSink && lastUsage) {
+    try { usageSink.usage = lastUsage; } catch { /* ignore */ }
   }
 
   // 正文为空时用推理内容兜底：避免把「只有思考增量」的成功响应判成空结果
@@ -2380,6 +2417,15 @@ async function analyzeImageWithVision(dataUrl, question, toolCallId) {
         }
         return makeResult(false, lastFailure, { tool_call_id: toolCallId });
       }
+      // 记录 read_image 视觉调用消耗（aux 全局桶，失败静默）
+      Promise.resolve(recordTokenUsage({
+        sessionId: 'aux_global',
+        model,
+        usage: res?.data?.usage,
+        callType: 'read_image_vision',
+        category: 'aux',
+      })).catch(() => {});
+
       if (res.ok) {
         const { content, reasoning, finishReason } = readAssistantText(res.data);
         const text = content.trim();

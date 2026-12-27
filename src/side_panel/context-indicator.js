@@ -2,7 +2,10 @@
 import state from './state.js';
 import { t, registerTranslations } from '../shared/i18n.js';
 import { computeContextUsage, assembleCompactionMaterial } from '../shared/context-usage.js';
-import { estimateTokens, estimateMessagesTokens, getContextWindow } from '../shared/token-counter.js';
+import { estimateTokens, estimateMessagesTokens, getContextWindow, compressQuotedContext, loadCalibrationSnapshots, applyCalibrationSnapshot, CALIBRATION_STORAGE_KEY } from '../shared/token-counter.js';
+import { estimateActiveToolsTokens } from './tool-token-estimator.js';
+import { getMcpContextText, getSkillContextText } from './skill-selector.js';
+import { isWebSearchAvailable } from '../shared/web-search-config.js';
 import { COMPACTION_OUTPUT_TOKENS } from '../shared/compaction-prompt.js';
 import { getSystemPrompt, formatTokenCount, formatTokenFull, showToast, runAfterPaint } from './utils.js';
 import { getCurrentAgentPrompt } from './agent-manager.js';
@@ -45,6 +48,7 @@ registerTranslations('zh', {
     rowInput: '当前输入',
     historyMeta: '选中 {selected} 条 / 共 {total} 条',
     historyTrimmed: '为控制预算裁剪了 {count} 条（以规则摘要替代）',
+    sentEstimate: '实际发送预计 {tokens} tokens（裁剪后 + 规则摘要）',
     refInfo: '输出预留 {output} · 安全余量 {safety}（不计入上方占用）',
     memoryLabel: '记忆设置',
     memoryAll: '携带全部历史',
@@ -95,6 +99,7 @@ registerTranslations('en', {
     rowInput: 'Current input',
     historyMeta: 'Selected {selected} / {total} total',
     historyTrimmed: '{count} messages trimmed for budget (replaced by rule summary)',
+    sentEstimate: 'Estimated actual send: {tokens} tokens (trimmed + rule summary)',
     refInfo: 'Output reserve {output} · Safety margin {safety} (not counted above)',
     memoryLabel: 'Memory setting',
     memoryAll: 'Carry all history',
@@ -117,23 +122,130 @@ const DEBOUNCE_MS = 300;
 
 // system prompt 缓存（含 agent 服务网络查询，不能在防抖计算里直调）
 let systemPromptCache = '';
-// 有效 MCP 工具数缓存（发送/配置变化时刷新）
-let mcpToolCountCache = 0;
+// 有效 MCP 工具列表缓存（发送/配置变化时刷新；用于估算工具定义 token）
+let mcpToolsCache = [];
+// 工具可见性相关标志缓存（mcpEnabled/skillsEnabled/pairedCount 等，刷新时更新）
+let toolFlagsCache = null;
+// 已选技能上下文 token 缓存（异步读取 SKILL.md 后更新）
+let skillContextTokensCache = 0;
+let skillContextSeq = 0;
 let debounceTimer = null;
 
-/** 有效 MCP 工具数（独立轻量实现，与 chat-manager 的 countEffectiveMcpTools 口径一致） */
-async function getEffectiveMcpToolCount() {
+/** 有效 MCP 工具列表 + 工具可见性标志（与后台 getTools 的下发过滤尽量同源） */
+async function getEffectiveMcpTools() {
   try {
-    const { mcpTools } = await chrome.storage.local.get(['mcpTools']);
-    const tools = mcpTools || [];
+    const stored = await chrome.storage.local.get([
+      'mcpTools', 'mcpEnabled', 'skillsEnabled', 'enableImageInput', 'pairedAgents',
+      'webSearchConfig', 'ragTools', 'ragToolsIntroduced',
+    ]);
+    const tools = stored.mcpTools || [];
     const closedSet = new Set(Array.isArray(state.mcpClosedServers) ? state.mcpClosedServers : []);
     const excludedSet = new Set(Array.isArray(state.activeAgentMcpExcludedServerIds) ? state.activeAgentMcpExcludedServerIds : []);
-    return tools.filter(item => {
+    const filtered = tools.filter(item => {
       const sid = item.serverId || 'unknown';
       return !closedSet.has(sid) && !excludedSet.has(sid);
-    }).length;
+    });
+    const flags = {
+      mcpEnabled: stored.mcpEnabled,
+      skillsEnabled: stored.skillsEnabled,
+      enableImageInput: stored.enableImageInput ?? state.enableImageInput,
+      pairedCount: Array.isArray(stored.pairedAgents) ? stored.pairedAgents.length : 0,
+      webSearchAvailable: isWebSearchAvailable(stored.webSearchConfig),
+      ragTools: Array.isArray(stored.ragTools) ? stored.ragTools : [],
+      ragToolsIntroduced: stored.ragToolsIntroduced === true,
+      // 活跃代理连通性由侧边栏状态轮询维护
+      agentConnected: state.agentPlatform?.connected === true,
+    };
+    return { tools: filtered, flags };
+  } catch {
+    return { tools: [], flags: null };
+  }
+}
+
+/** 刷新已选技能的完整上下文 token 估算（异步读取 SKILL.md，失败静默置 0） */
+async function refreshSkillContextTokens() {
+  const seq = ++skillContextSeq;
+  const targetSessionId = state.activeSessionId;
+  let tokens = 0;
+  try {
+    const skills = Array.isArray(state.selectedSkills) ? state.selectedSkills : [];
+    if (skills.length > 0) {
+      const text = await getSkillContextText(skills);
+      if (text) tokens = estimateTokens(text);
+    }
+  } catch {
+    tokens = 0;
+  }
+  if (seq !== skillContextSeq || state.activeSessionId !== targetSessionId) return;
+  skillContextTokensCache = tokens;
+  scheduleContextUpdate();
+}
+
+/**
+ * 估算“发送时才会拼进当前消息”的额外输入占用（引用/选中、网页、MCP、文件、图片）
+ * 失败静默返回 0，绝不影响指示器/发送链路
+ */
+function estimateExtraInputTokens() {
+  try {
+    let tokens = 0;
+    const quoted = typeof state.quotedContextText === 'string' ? state.quotedContextText.trim() : '';
+    const selected = (!quoted && typeof state.selectedContextText === 'string') ? state.selectedContextText.trim() : '';
+    if (quoted || selected) {
+      try {
+        const { compressed } = compressQuotedContext(quoted || selected);
+        tokens += estimateTokens(compressed || '');
+      } catch {
+        tokens += estimateTokens(quoted || selected);
+      }
+    }
+    const page = state.selectedPage;
+    if (page) {
+      tokens += estimateTokens(`[网页上下文]\n标题: ${page.title || ''}\nURL: ${page.url || ''}\ntabId: ${page.id ?? ''}\n`);
+    }
+    if (Array.isArray(state.selectedMcpServices) && state.selectedMcpServices.length > 0) {
+      try {
+        const ctx = getMcpContextText(state.selectedMcpServices);
+        if (ctx) tokens += estimateTokens(ctx);
+      } catch { /* ignore */ }
+    }
+    // 浏览器提取的文件：发送时截断到 50000 字符再附正文，这里同口径近似
+    for (const file of (Array.isArray(state.attachedFiles) ? state.attachedFiles : [])) {
+      if (!file || file.status !== 'done' || !file.text) continue;
+      const text = file.text.length > 50000 ? file.text.substring(0, 50000) : file.text;
+      tokens += estimateTokens(text);
+    }
+    // 已选技能注入的完整说明文本（异步读取后缓存）
+    tokens += Math.max(0, Number(skillContextTokensCache) || 0);
+    // 图片附件：按分辨率估算（不把 Base64 计入）
+    const images = Array.isArray(state.attachedImages) ? state.attachedImages : [];
+    if (images.length > 0 && state.enableImageInput !== false) {
+      const parts = images.map(img => ({
+        type: 'image_url',
+        image_url: { url: '', width: img?.width, height: img?.height },
+      }));
+      tokens += estimateMessagesTokens([{ role: 'user', content: parts }]);
+    }
+    return tokens;
   } catch {
     return 0;
+  }
+}
+
+/** 估算当前会话实际会下发的工具定义 token（失败回退旧口径） */
+function estimateCurrentToolTokens() {
+  try {
+    return estimateActiveToolsTokens({
+      useTools: !!state.useTools,
+      enabledTools: state.enabledTools,
+      activeAgentToolIds: state.activeAgentToolIds,
+      activeAgentSkillIds: state.activeAgentSkillIds,
+      mcpTools: mcpToolsCache,
+      closedServerIds: state.mcpClosedServers,
+      excludedServerIds: state.activeAgentMcpExcludedServerIds,
+      flags: toolFlagsCache,
+    });
+  } catch {
+    return ((state.useTools ? (state.enabledTools?.length || 0) : 0) + mcpToolsCache.length) * 200;
   }
 }
 
@@ -141,13 +253,17 @@ async function getEffectiveMcpToolCount() {
 export function computeCurrentUsage() {
   const inputEl = document.getElementById('userInput');
   const inputText = inputEl?.value || '';
+  const toolTokens = estimateCurrentToolTokens();
+  const extraInputTokens = estimateExtraInputTokens();
   const usage = computeContextUsage({
     model: state.currentModel,
     customModelMap: state.customModelMap,
     systemPromptText: systemPromptCache,
-    toolCount: (state.useTools ? state.enabledTools.length : 0) + mcpToolCountCache,
+    toolCount: (state.useTools ? state.enabledTools.length : 0) + mcpToolsCache.length,
+    toolTokens,
     history: state.messageHistory,
     inputText,
+    extraInputTokens,
     maxMemoryMessages: state.chatConfig?.maxMemoryMessages ?? null,
     compaction: state.activeCompaction,
     isolateChat: state.isolateChat,
@@ -155,12 +271,19 @@ export function computeCurrentUsage() {
   return { usage, inputText };
 }
 
+/** 展示用百分比：有占用时最小 1%、封顶 100%（避免 0%/101% 这类反直觉显示）；内部 ratio 仍保留真实值用于压缩触发 */
+function toDisplayPercent(ratio) {
+  const value = Number(ratio);
+  if (!Number.isFinite(value) || value <= 0) return 0;
+  return Math.min(100, Math.max(1, Math.round(value * 100)));
+}
+
 function renderIndicator(usage) {
   const el = document.getElementById('contextUsageIndicator');
   if (!el) return;
   el._lastUsage = usage;
   el.dataset.level = usage.level;
-  const percent = Math.round(usage.ratio * 100);
+  const percent = toDisplayPercent(usage.ratio);
   const percentEl = el.querySelector('.context-usage-percent');
   if (percentEl) percentEl.textContent = `${percent}%`;
   el.style.setProperty('--usage-ratio', String(Math.min(Math.max(usage.ratio, 0), 1)));
@@ -207,18 +330,21 @@ export async function refreshContextCaches(sessionId = null) {
   } catch (err) {
     logger.warn('[ContextIndicator] refresh system prompt failed:', err?.message);
   }
-  let nextMcpToolCount = 0;
+  let nextMcpTools = { tools: [], flags: null };
   try {
-    nextMcpToolCount = await getEffectiveMcpToolCount();
+    nextMcpTools = await getEffectiveMcpTools();
   } catch {
-    nextMcpToolCount = 0;
+    nextMcpTools = { tools: [], flags: null };
   }
   // 刷新期间用户已切走：本次结果属于上一个会话，连同缓存一起丢弃
   // （切过去时会有新一轮刷新，跳过是安全的）
   if (state.activeSessionId !== targetSessionId) return;
   if (nextSystemPrompt !== null) systemPromptCache = nextSystemPrompt;
-  mcpToolCountCache = nextMcpToolCount;
+  mcpToolsCache = Array.isArray(nextMcpTools?.tools) ? nextMcpTools.tools : [];
+  toolFlagsCache = nextMcpTools?.flags || null;
   updateContextIndicator();
+  // 技能上下文异步刷新完成后会再次触发重算
+  refreshSkillContextTokens();
 }
 
 export function initContextIndicator() {
@@ -249,6 +375,13 @@ export function initContextIndicator() {
   });
   // 会话级工作目录变更（切换/恢复默认/代理切换回落）：提示词里的目录变了
   document.addEventListener('session-workdir-changed', () => { refreshContextCaches(); });
+  // 技能选择变化：仅需刷新技能上下文 token
+  document.addEventListener('selected-skills-changed', () => { refreshSkillContextTokens(); });
+  // 活跃代理连通性变化：影响 agent_*/knowledge_*/MCP 工具下发
+  document.addEventListener('agent-connection-changed', () => { refreshContextCaches(); });
+  // 工具/MCP 勾选变化：工具配置写的是助手独立 key（agentEnabledTools_*/agentMcpClosedServers_*），
+  // storage 监听不会命中，由工具面板保存/精简后显式通知重算工具 token
+  document.addEventListener('tools-config-changed', () => { refreshContextCaches(); });
   // 记忆开关 / 条数 / MCP / 工具变化
   chrome.storage.onChanged.addListener((changes, areaName) => {
     if (areaName !== 'local') return;
@@ -260,10 +393,23 @@ export function initContextIndicator() {
     if (changes.modelName || changes.customModels) {
       scheduleContextUpdate();
     }
-    if (changes.isolateChat || changes.mcpTools || changes.mcpEnabled || changes.enabledTools || changes.enableTools) {
+    if (changes.isolateChat || changes.mcpTools || changes.mcpEnabled || changes.enabledTools || changes.enableTools
+      || changes.skillsEnabled || changes.enableImageInput || changes.pairedAgents
+      || changes.webSearchConfig || changes.ragTools || changes.ragToolsIntroduced) {
       refreshContextCaches();
     }
+    // background 校准快照更新：同步到侧边栏估算器并重算
+    if (changes[CALIBRATION_STORAGE_KEY]) {
+      try { applyCalibrationSnapshot(changes[CALIBRATION_STORAGE_KEY].newValue); } catch { /* ignore */ }
+      scheduleContextUpdate();
+    }
   });
+
+  // 首次加载持久化的校准快照（失败静默），拿到后重算一次
+  Promise.resolve()
+    .then(() => loadCalibrationSnapshots())
+    .then(() => updateContextIndicator())
+    .catch(() => {});
 
   refreshContextCaches();
 }
@@ -355,10 +501,10 @@ function compactErrorDetail(error) {
  *
  * options.silent = true 时不弹确认框、不弹进行中模态，仅一条轻量 toast ——
  * 供发送链路的半自动压缩复用，与手动入口共用同一内核（避免两套流程漂移）。
- * @param {{ silent?: boolean }} [options]
+ * @param {{ silent?: boolean, timeoutMs?: number, maxAttempts?: number }} [options]
  * @returns {Promise<{ success: boolean, reason?: string, savedTokens?: number }>}
  */
-export async function runCompaction({ silent = false } = {}) {
+export async function runCompaction({ silent = false, timeoutMs, maxAttempts } = {}) {
   if (!state.isolateChat) {
     if (!silent) showToast(t('contextUsage.memoryOffToast'), 'warning');
     return { success: false, reason: 'memory_off' };
@@ -423,6 +569,9 @@ export async function runCompaction({ silent = false } = {}) {
       compressedCount: (old?.compressedCount || 0) + includedCount,
       revision: (old?.revision || 0) + 1,
       memoryId: old?.memoryId || null,
+      // 自动压缩时的短超时/单次尝试：超时直接放行发送
+      ...(Number.isFinite(timeoutMs) && timeoutMs > 0 ? { timeoutMs } : {}),
+      ...(Number.isFinite(maxAttempts) && maxAttempts > 0 ? { maxAttempts } : {}),
     });
     if (!resp?.success || !resp.summary) {
       if (!silent) {
@@ -577,7 +726,7 @@ export function showContextUsagePopup() {
 
   const { usage } = computeCurrentUsage();
   const b = usage.breakdown;
-  const percent = Math.round(usage.ratio * 100);
+  const percent = toDisplayPercent(usage.ratio);
 
   // 记忆状态
   let memoryText;
@@ -612,7 +761,11 @@ export function showContextUsagePopup() {
 
   const historyMeta = t('contextUsage.historyMeta', { selected: b.selectedCount, total: b.totalCount });
   const trimmedLine = b.trimmedCount > 0
-    ? `<div class="context-usage-dim">${t('contextUsage.historyTrimmed', { count: b.trimmedCount })}</div>` : '';
+    ? `<div class="context-usage-dim">${t('contextUsage.historyTrimmed', { count: b.trimmedCount })}</div>`
+      + (typeof usage.sentTokens === 'number'
+        ? `<div class="context-usage-dim">${t('contextUsage.sentEstimate', { tokens: formatTokenFull(usage.sentTokens) })}</div>`
+        : '')
+    : '';
 
   const popup = document.createElement('div');
   popup.className = 'context-usage-popup';

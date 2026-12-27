@@ -12,6 +12,7 @@ import { decodeSecret } from '../shared/secret.js';
 import { t, registerTranslations, getLanguage } from '../shared/i18n.js';
 import { showToast } from './utils.js';
 import logger from '../shared/logger.js';
+import { recordTokenUsage } from '../background/token-recorder.js';
 import { loadAgentCatalog } from './agent-catalog.js';
 import { buildBuilderSystemPrompt, parseBuilderReply, normalizeAgentDraft } from './agent-builder-core.js';
 
@@ -300,12 +301,20 @@ async function postChat(config, temperature, useJsonMode) {
     // 支持 json_object 的网关可显著降低非法 JSON 概率；不支持时由下层回退
     if (useJsonMode) body.response_format = { type: 'json_object' };
 
-    return await callChatCompletion(`${config.apiBase}/chat/completions`, {
+    const result = await callChatCompletion(`${config.apiBase}/chat/completions`, {
       headers: config.headers,
       body,
       useStream: await readStreamEnabledFromStorage(),
       signal: controller.signal,
     });
+    Promise.resolve(recordTokenUsage({
+      sessionId: 'aux_global',
+      model: config.model,
+      usage: result?.data?.usage,
+      callType: 'agent_builder',
+      category: 'aux',
+    })).catch(() => {});
+    return result;
   } finally {
     clearTimeout(timer);
     if (builderState.controller === controller) builderState.controller = null;

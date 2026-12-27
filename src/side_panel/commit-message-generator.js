@@ -10,6 +10,7 @@ import { callChatCompletion, readStreamEnabledFromStorage } from '../shared/chat
 import { decodeSecret } from '../shared/secret.js';
 import { t, registerTranslations, getLanguage } from '../shared/i18n.js';
 import logger from '../shared/logger.js';
+import { recordTokenUsage } from '../background/token-recorder.js';
 import { gitGetCommitDiff } from './workspace-manager.js';
 import { DEFAULT_COMMIT_PROMPT_TEMPLATES, normalizePromptLang, resolveCommitPromptTemplate } from './commit-prompt-store.js';
 
@@ -140,6 +141,20 @@ export async function generateCommitMessage(repoRoot, options = {}) {
   const headers = { 'Content-Type': 'application/json' };
   if (apiKey) headers.Authorization = `Bearer ${apiKey}`;
 
+  const trackUsage = (result) => {
+    try {
+      const usage = result?.data?.usage;
+      if (!usage) return;
+      Promise.resolve(recordTokenUsage({
+        sessionId: options.sessionId || 'aux_global',
+        model,
+        usage,
+        callType: 'commit_message',
+        category: 'aux',
+      })).catch(() => {});
+    } catch { /* 统计失败静默 */ }
+  };
+
   const useStream = await readStreamEnabledFromStorage();
   const request = (attempt) => callChatCompletion(`${apiBase}/chat/completions`, {
     headers,
@@ -159,6 +174,7 @@ export async function generateCommitMessage(repoRoot, options = {}) {
 
   try {
     let result = await request(1);
+    trackUsage(result);
     if (!result.ok) {
       return { ok: false, error: t('commitMsg.generateFailed', { detail: result.errorText || String(result.status || '') }) };
     }
@@ -168,6 +184,7 @@ export async function generateCommitMessage(repoRoot, options = {}) {
       // 推理型模型可能把 token 全花在思考内容上导致 content 为空：非流式 + 更大预算重试一次
       logger.warn('commit-message: empty content from model, retrying without stream');
       result = await request(2);
+      trackUsage(result);
       if (!result.ok) {
         return { ok: false, error: t('commitMsg.generateFailed', { detail: result.errorText || String(result.status || '') }) };
       }

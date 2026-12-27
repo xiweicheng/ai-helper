@@ -3395,6 +3395,8 @@ function createPopupInstance() {
         // 兜底模型取来源会话快照，避免切走会话后追问用了别的会话的模型
         model: turnData.modelName || sourceModel || '',
         providerProfileId: turnData.providerProfileId || '',
+        // 浮层无真实会话：并入 selection_popup 伪会话（aux，不计会话数/占比）
+        sessionId: 'selection_popup',
         signal: controller.signal,
       });
       clearTimeout(timeoutId);
@@ -3449,6 +3451,8 @@ function createPopupInstance() {
         // 兜底模型取来源会话快照，避免切走会话后追问用了别的会话的模型
         model: turnData.modelName || sourceModel || '',
         providerProfileId: turnData.providerProfileId || '',
+        // 浮层无真实会话：并入 selection_popup 伪会话（aux，不计会话数/占比）
+        sessionId: 'selection_popup',
         signal: controller.signal,
       });
       clearTimeout(timeoutId);

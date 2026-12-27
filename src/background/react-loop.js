@@ -1636,7 +1636,7 @@ async function reactLoopImpl(messages, model, tools, tabId, apiParams = {}, sess
     // 压缩触发阈值：预算的 80%
     const compactionThreshold = Math.floor(budget * 0.8);
     // 使用校准后的 token 估算：经过至少 3 次 API 调用的实际 prompt_tokens 对比修正
-    let totalTokens = getCalibratedTokens(estimateMessagesTokens(currentMessages));
+    let totalTokens = getCalibratedTokens(estimateMessagesTokens(currentMessages), model || config.modelName);
     if (totalTokens <= compactionThreshold) return;
 
     const oldLen = currentMessages.length;
@@ -1647,7 +1647,7 @@ async function reactLoopImpl(messages, model, tools, tabId, apiParams = {}, sess
     // 内部辅助：校准版消息 token 估算（剥离图片后，避免图片 token 导致过度裁剪）
     const est = (msgs) => {
       const stripped = msgs.map(m => ({ ...m, content: stripImagesFromContent(m.content) }));
-      return getCalibratedTokens(estimateMessagesTokens(stripped));
+      return getCalibratedTokens(estimateMessagesTokens(stripped), model || config.modelName);
     };
     
     // ============================================================
@@ -1665,7 +1665,8 @@ async function reactLoopImpl(messages, model, tools, tabId, apiParams = {}, sess
         const priorSummary = summarizedAccumulator ? summarizedAccumulator.trim() : '';
         const batchSummary = await summarizeRoundsBatch(toCompress, priorSummary, config, model, {
           signal: abortSignal,
-          timeout: 30000
+          timeout: 30000,
+          sessionId,
         });
     
         if (batchSummary) {
@@ -1701,7 +1702,7 @@ async function reactLoopImpl(messages, model, tools, tabId, apiParams = {}, sess
       // 逐条贡献预估算一次 + 增量扣减（旧实现每丢一条即全量 est 重建，O(n²)）；
       // 权重选择/assistant(tool_calls) 连坐删除/孤立 assistant 原地 delete tool_calls
       // 的特殊语义均在其中保持不变（原地变更 rest 与共享消息对象）
-      weightTrimFallback({ systemMsg, rest, budget });
+      weightTrimFallback({ systemMsg, rest, budget, modelKey: model || config.modelName });
     }
 
     // 原地改写而非重新绑定：currentMessages 被 executeSingleToolCall 以同名形参捕获，
@@ -2533,13 +2534,13 @@ async function reactLoopImpl(messages, model, tools, tabId, apiParams = {}, sess
       // 上下文压力评估与主动裁剪：在每次 API 调用前检查并防止超限
       // 使用校准后的 token 估算，避免因 JSON/代码内容的估算偏差导致 API 超限
       const rawFilteredTokens = estimateMessagesTokens(filteredMessages);
-      const filteredTokens = getCalibratedTokens(rawFilteredTokens);
+      const filteredTokens = getCalibratedTokens(rawFilteredTokens, model || config.modelName);
       const contextWindow = getContextWindow(model || config.modelName, 0, chatConfig.customModelMap);
       
       // 工具定义 token：序列化估算已在循环外缓存（rawToolTokens），此处仅逐轮应用校准。
       // 宽限轮的请求体里没有 tools 字段（见 apiTools / requestBody），必须按 0 计：
       // 否则会凭空抬高上下文压力，在「只想让模型交报告」的收尾轮触发无谓裁剪
-      const actualToolTokens = inGrace ? 0 : getCalibratedTokens(rawToolTokens);
+      const actualToolTokens = inGrace ? 0 : getCalibratedTokens(rawToolTokens, model || config.modelName);
       const totalEstimate = filteredTokens + actualToolTokens + 4096; // +输出预留
       // 保存不含输出预留的原始估算值，用于后续与 API 实际 prompt_tokens 对比校准
       const preCallPromptEstimate = rawFilteredTokens + (inGrace ? 0 : rawToolTokens);
@@ -2930,10 +2931,10 @@ async function reactLoopImpl(messages, model, tools, tabId, apiParams = {}, sess
           callType: 'react_loop'
         }).catch(() => {});
 
-        // 实时校准 token 估算器：用 API 实际 prompt_tokens 修正我们的字符估算
+        // 实时校准 token 估算器：用 API 实际 prompt_tokens 修正我们的字符估算（按模型独立校准）
         if (preCallPromptEstimate > 0 && response.usage.prompt_tokens > 0) {
-          updateCalibration(preCallPromptEstimate, response.usage.prompt_tokens);
-          const calInfo = getCalibrationInfo();
+          updateCalibration(preCallPromptEstimate, response.usage.prompt_tokens, model || config.modelName);
+          const calInfo = getCalibrationInfo(model || config.modelName);
           if (calInfo.active) {
             logger.debug(`[Background] Tokencalibration activated: factor=${calInfo.factor.toFixed(3)}, samples=${calInfo.samples}`);
           }

@@ -54,8 +54,11 @@ function isRetryableFailure(error) {
 /**
  * 单次摘要请求（不含重试决策）
  */
-async function requestSummary({ apiUrl, config, useModel, material, lang, sessionId }) {
+async function requestSummary({ apiUrl, config, useModel, material, lang, sessionId, timeoutMs }) {
   const prompt = buildCompactionPrompt(material, lang);
+  const requestTimeoutMs = Number.isFinite(timeoutMs) && timeoutMs > 0
+    ? Math.min(timeoutMs, COMPACT_TIMEOUT_MS)
+    : COMPACT_TIMEOUT_MS;
   try {
     // 跟随流式总开关：部分企业网关会在非流式请求上追加 stream_options 导致报错
     const { ok, status, data, errorText } = await callChatCompletion(apiUrl, {
@@ -70,7 +73,7 @@ async function requestSummary({ apiUrl, config, useModel, material, lang, sessio
         temperature: 0.2
       },
       useStream: resolveUseStream(config),
-      fetchImpl: (url, options) => fetchWithRetry(url, options, COMPACT_TIMEOUT_MS, 1, 1000), // 用户手动触发，快速失败并明确报错
+      fetchImpl: (url, options) => fetchWithRetry(url, options, requestTimeoutMs, 1, 1000), // 用户手动触发，快速失败并明确报错
     });
 
     if (!ok) {
@@ -109,7 +112,7 @@ async function requestSummary({ apiUrl, config, useModel, material, lang, sessio
  * @param {string} [params.sessionId] - 会话 ID（token 统计用）
  * @returns {Promise<{ success: boolean, summary?: string, error?: string }>}
  */
-export async function generateCompactionSummary({ material, model, sessionId } = {}) {
+export async function generateCompactionSummary({ material, model, sessionId, timeoutMs, maxAttempts } = {}) {
   if (!Array.isArray(material) || material.length === 0) {
     return { success: false, error: 'material_empty' };
   }
@@ -121,13 +124,16 @@ export async function generateCompactionSummary({ material, model, sessionId } =
   const apiUrl = `${config.apiBase}/chat/completions`;
   const useModel = model || config.modelName;
   const lang = resolveSummaryLang();
+  const attempts = Number.isFinite(maxAttempts) && maxAttempts > 0
+    ? Math.max(1, Math.floor(maxAttempts))
+    : MAX_ATTEMPTS;
 
   let current = material;
   let lastResult = null;
-  for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
-    lastResult = await requestSummary({ apiUrl, config, useModel, material: current, lang, sessionId });
+  for (let attempt = 1; attempt <= attempts; attempt++) {
+    lastResult = await requestSummary({ apiUrl, config, useModel, material: current, lang, sessionId, timeoutMs });
     if (lastResult.success) return lastResult;
-    if (attempt >= MAX_ATTEMPTS || !isRetryableFailure(lastResult.error)) return lastResult;
+    if (attempt >= attempts || !isRetryableFailure(lastResult.error)) return lastResult;
 
     const shrunk = shrinkMaterial(current);
     // 已经减无可减（只剩一条且无旧摘要）→ 重试只是重复花钱

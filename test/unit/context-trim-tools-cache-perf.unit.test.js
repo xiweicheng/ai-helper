@@ -234,7 +234,7 @@ describe('接线守卫：工具定义序列化只在循环外算一次', () => {
 
   test('循环内使用缓存值做逐轮校准，不得残留每轮 stringify(apiTools)', () => {
     const loopBody = REACT_LOOP_SRC.slice(loopIdx);
-    expect(loopBody).toMatch(/getCalibratedTokens\(rawToolTokens\)/);
+    expect(loopBody).toMatch(/getCalibratedTokens\(rawToolTokens(?:\s*,\s*[^)]+)?\)/);
     expect(loopBody).not.toMatch(/estimateTokens\(\s*JSON\.stringify\(apiTools/);
   });
 

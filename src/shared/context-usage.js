@@ -4,6 +4,7 @@ import {
   estimateTokens,
   estimateMessagesTokens,
   getContextWindow,
+  getCalibratedTokens,
   assessContextPressure,
   stripImagesFromContent,
   generateMessagesSummary,
@@ -167,8 +168,10 @@ export function computeContextUsage({
   customModelMap = null,
   systemPromptText = '',
   toolCount = 0,
+  toolTokens: explicitToolTokens = null,
   history = [],
   inputText = '',
+  extraInputTokens = 0,
   maxMemoryMessages = null,
   compaction = null,
   isolateChat = true,
@@ -183,27 +186,73 @@ export function computeContextUsage({
 
   const current = { role: 'user', content: inputText };
   const effectiveCompaction = isolateChat ? compaction : null;
-  const selection = selectHistoryForSend(history, {
+
+  // 占用口径 A（指示器/压缩触发）：不按发送预算裁剪的“完整可携带上下文”。
+  // 若按发送预算裁剪后再算，历史部分永远被压在 70% 预算内，占用比上限只有 ~70%，
+  // 85% 的自动压缩阈值几乎永远触发不了 —— 压缩就失去意义。因此占用按完整可携带历史算。
+  const fullSelection = selectHistoryForSend(history, {
     isolateChat,
     maxMemoryMessages,
     compaction: effectiveCompaction,
-    historyBudget,
+    historyBudget: Number.POSITIVE_INFINITY,
     currentMessage: current,
   });
 
+  // 发送口径 B：与真实发送同源，按 historyBudget 从后往前保留并生成规则摘要
+  // 发送路径会剥离历史消息里的旧图片（仅当前消息保留图片），估算历史时同口径处理
+  const stripHistoryImages = (messages) => (Array.isArray(messages)
+    ? messages.map(m => {
+      if (!m || typeof m.content === 'string') return m;
+      const stripped = stripImagesFromContent(m.content);
+      return stripped === m.content ? m : { ...m, content: stripped };
+    })
+    : []);
+  const eligibleForEstimate = stripHistoryImages(fullSelection.keptHistory);
+  const fullHistoryRaw = estimateMessagesTokens(eligibleForEstimate);
+  const currentRaw = inputText && inputText.trim() ? estimateMessagesTokens([current]) : 0;
+  let sentSelection = fullSelection;
+  if (Number.isFinite(historyBudget) && currentRaw + fullHistoryRaw > historyBudget) {
+    sentSelection = selectHistoryForSend(history, {
+      isolateChat,
+      maxMemoryMessages,
+      compaction: effectiveCompaction,
+      historyBudget,
+      currentMessage: current,
+    });
+  }
+
   // 注入后 system（含压缩摘要段）——与发送路径最终消息一致
-  const injectedSystem = selection.compactionApplied
+  const injectedSystem = fullSelection.compactionApplied
     ? appendCompactionToSystemPrompt(systemPromptText, effectiveCompaction)
     : systemPromptText;
-  const systemTokens = estimateTokens(injectedSystem);
-  const toolTokens = toolCount * 200;
-  const historyTokens = estimateMessagesTokens(selection.keptHistory);
-  const inputTokens = inputText && inputText.trim() ? estimateMessagesTokens([current]) : 0;
+  // 发送路径还会把被预算裁掉的消息摘要（规则摘要）拼进 system，发送口径要计入
+  const sentSystemRaw = estimateTokens(injectedSystem) + (sentSelection.historySummaryText
+    ? estimateTokens('\n\n' + sentSelection.historySummaryText)
+    : 0);
+
+  // 立即数按校准因子逐项换算，保证明细合计仍等于总量
+  const systemTokens = getCalibratedTokens(estimateTokens(injectedSystem), model);
+  const toolTokens = getCalibratedTokens(
+    typeof explicitToolTokens === 'number' && Number.isFinite(explicitToolTokens) && explicitToolTokens >= 0
+      ? explicitToolTokens
+      : toolCount * 200,
+    model
+  );
+  const historyTokens = getCalibratedTokens(fullHistoryRaw, model);
+  const inputTokens = getCalibratedTokens(currentRaw + Math.max(0, Number(extraInputTokens) || 0), model);
   const usedTokens = systemTokens + toolTokens + historyTokens + inputTokens;
+
+  const sentHistoryTokens = getCalibratedTokens(
+    estimateMessagesTokens(stripHistoryImages(sentSelection.keptHistory)),
+    model
+  );
+  const sentTokens = getCalibratedTokens(sentSystemRaw, model) + toolTokens + sentHistoryTokens + inputTokens;
+
   const pressure = assessContextPressure(usedTokens, contextWindow);
 
   return {
     usedTokens,
+    sentTokens,
     contextWindow,
     ratio: contextWindow > 0 ? usedTokens / contextWindow : 0,
     level: pressure.level,
@@ -212,13 +261,14 @@ export function computeContextUsage({
       tools: toolTokens,
       history: historyTokens,
       input: inputTokens,
+      sentHistory: sentHistoryTokens,
       outputReserve: OUTPUT_BUDGET,
       safetyMargin: SAFETY_MARGIN,
-      selectedCount: selection.keptHistory.length,
+      selectedCount: sentSelection.keptHistory.length,
       totalCount: history.length,
-      trimmedCount: selection.trimmedCount,
-      compactionApplied: selection.compactionApplied,
-      compactionInvalid: !!(effectiveCompaction && effectiveCompaction.summary && !selection.compactionApplied),
+      trimmedCount: sentSelection.trimmedCount,
+      compactionApplied: fullSelection.compactionApplied,
+      compactionInvalid: !!(effectiveCompaction && effectiveCompaction.summary && !fullSelection.compactionApplied),
       historyBudget,
     },
   };

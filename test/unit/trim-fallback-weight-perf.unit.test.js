@@ -251,7 +251,7 @@ describe('NEW-08 接线守卫：兜底裁剪不得恢复循环内全量重估', 
   });
 
   it('trim-fallback 模块内决策仅依赖增量累计 rawTotal + 逐点校准', () => {
-    assert.match(TRIM_FALLBACK_SRC, /getCalibratedTokens\(rawTotal\)/, '应以累计 rawTotal 做校准判定');
+    assert.match(TRIM_FALLBACK_SRC, /getCalibratedTokens\(rawTotal(?:\s*,\s*[^)]+)?\)/, '应以累计 rawTotal 做校准判定');
     assert.doesNotMatch(TRIM_FALLBACK_SRC, /est\(\[\.\.\.systemMsg,\s*\.\.\.rest\]\)/, '不得恢复全量重估');
     // 突变后必须单条重算修正（防止日后被简化成不重算）
     assert.match(TRIM_FALLBACK_SRC, /delete rest\[j\]\.tool_calls;\n\s*\/\/[\s\S]*?strippedContribution\(rest\[j\]\)/,

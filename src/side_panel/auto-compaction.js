@@ -8,6 +8,7 @@ export const DEFAULT_AUTO_COMPACTION = {
   thresholdRatio: 0.85,  // 上下文占用达到 85% 触发（与指示器同一口径 computeContextUsage().ratio）
   minPending: 4,         // 压缩点之后少于 4 条新消息不值得压缩
   maxFailures: 2,        // 连续失败上限，达到后退避不再自动尝试（手动压缩成功后重置）
+  timeoutMs: 15000,      // 自动压缩整体超时：超时直接放行发送，绝不长时间卡住主流程
 };
 
 function normalizeRatio(value, fallback) {
@@ -59,6 +60,8 @@ export function countPendingSinceCompaction(state) {
 
 // 连续失败退避计数（面板存活期内有效；成功一次即清零）
 let consecutiveFailures = 0;
+// 同一时刻只允许一次自动压缩在途，避免重复触发/重复花钱
+let autoCompactionInFlight = false;
 
 /** 重置退避（手动压缩成功、或测试隔离时调用） */
 export function resetAutoCompactionBackoff() {
@@ -78,6 +81,7 @@ export async function runAutoCompactionBeforeSend({ state, getRatio, compact } =
   const enabled = chatConfig.autoCompaction === true;
 
   if (!enabled) return { attempted: false, success: false, reason: 'disabled' };
+  if (autoCompactionInFlight) return { attempted: false, success: false, reason: 'in_flight' };
   if (consecutiveFailures >= DEFAULT_AUTO_COMPACTION.maxFailures) {
     return { attempted: false, success: false, reason: 'backoff' };
   }
@@ -104,12 +108,20 @@ export async function runAutoCompactionBeforeSend({ state, getRatio, compact } =
 
   logger.debug('[AutoCompaction] triggered', { ratio, pendingCount });
   let result = null;
+  autoCompactionInFlight = true;
   try {
-    result = await compact({ silent: true });
+    // 自动压缩带整体短超时 + 单次尝试：超时/失败一律放行本次发送
+    result = await compact({
+      silent: true,
+      timeoutMs: DEFAULT_AUTO_COMPACTION.timeoutMs,
+      maxAttempts: 1,
+    });
   } catch (err) {
     logger.warn('[AutoCompaction] compact threw, send continues:', err?.message);
     consecutiveFailures++;
     return { attempted: true, success: false, reason: 'exception' };
+  } finally {
+    autoCompactionInFlight = false;
   }
 
   if (result?.success) {

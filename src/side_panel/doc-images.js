@@ -5,6 +5,7 @@ import logger from '../shared/logger.js';
 import { t, registerTranslations } from '../shared/i18n.js';
 import { decodeSecret } from '../shared/secret.js';
 import { callChatCompletion, readStreamEnabledFromStorage } from '../shared/chat-client.js';
+import { recordTokenUsage } from '../background/token-recorder.js';
 
 registerTranslations('zh', {
   docImages: {
@@ -497,6 +498,13 @@ export async function describeImages(images, count = VISION_CONSTANTS.DESCRIBE_L
         useStream: await readStreamEnabledFromStorage(),
         signal: controller.signal,
       });
+      Promise.resolve(recordTokenUsage({
+        sessionId: 'aux_global',
+        model,
+        usage: data?.usage,
+        callType: 'doc_image_describe',
+        category: 'aux',
+      })).catch(() => {});
       report(img.index, ok ? (data.choices?.[0]?.message?.content || null) : null);
     } catch (err) {
       logger.warn('doc-images: describe failed', String(err?.message || err));

@@ -1,10 +1,11 @@
 import state from './state.js';
 import { BUILTIN_TOOLS, CATEGORY_ORDER, RAG_TOOL_IDS } from './constants.js';
-import { showToast, escapeHtml, escapeAttr } from './utils.js';
+import { showToast, escapeHtml, escapeAttr, formatDuration } from './utils.js';
 import { saveCurrentSession } from './session-manager.js';
 import logger from '../shared/logger.js';
-import { t, registerTranslations } from '../shared/i18n.js';
+import { t, registerTranslations, getLanguage } from '../shared/i18n.js';
 import { isWebSearchAvailable } from '../shared/web-search-config.js';
+import { aggregateSessionToolUsage, computeToolUsageTrimPlan } from '../shared/tool-usage.js';
 
 registerTranslations('zh', {
   toolPanel: {
@@ -22,6 +23,36 @@ registerTranslations('zh', {
     stateOn: '已开启',
     stateOff: '已关闭',
     stateLine: '{name}：{state}',
+    usageCount: '本会话 {count} 次',
+    usageUnused: '未使用',
+    usageTip: '本会话累计调用 {count} 次，成功 {success}，失败 {fail}，平均耗时 {avg}',
+    usageTipMcp: '本会话累计调用 {count} 次',
+    usageTipUnused: '本会话尚未调用过',
+    usageSummary: '本会话已用 {used} 个工具 · 已启用 {enabled} 项（{usedEnabled} 项用过，{unused} 项未使用）',
+    usageSummaryTip: '「已启用」按当前生效项统计（常规工具与开放的 MCP 服务各计 1 项）；已启用 = 本会话用过 + 未使用',
+    enabledUnused: '启用未使用',
+    enabledUnusedHint: '仅显示已启用但本会话未使用过的工具',
+    unusedOnly: '未使用',
+    unusedOnlyHint: '仅显示本会话未使用过的工具',
+    noUnusedMatch: '本会话没有未使用的工具',
+    noEnabledUnusedMatch: '没有已启用但本会话未使用的工具',
+    outOfScopeNote: '另有 {count} 个本会话用过的工具不在当前助手可用范围内，不参与统计与精简',
+    trimConfirmOutOfScope: '另有 {count} 个本会话用过但不在当前助手可用范围内的工具，将保持忽略（无法启用）',
+    trimBtn: '按本会话使用精简',
+    trimNothing: '当前工具配置已无需要精简的项',
+    trimConfirmNoUsage: '本会话暂无工具调用记录，无法按使用情况精简',
+    defaultAgentName: '默认助手',
+    trimConfirmTitle: '按本会话使用精简工具',
+    trimConfirmIntro: '将更新当前助手「{agent}」的工具配置：',
+    trimConfirmKeep: '保留 {count} 个本会话用过的已启用工具',
+    trimConfirmDisable: '禁用 {count} 个本会话未使用的工具',
+    trimConfirmCloseMcp: '关闭 {count} 个本会话未使用的 MCP 服务：{names}',
+    trimConfirmUsedDisabled: '另有 {count} 个本会话用过但当前已禁用的工具保持禁用',
+    trimConfirmScope: '该助手的所有会话（含新建会话）都会按新配置生效。',
+    trimConfirmOtherSessions: '当前另有 {count} 个会话正在使用该助手。',
+    trimAppliedBoth: '已更新助手工具配置：禁用 {disabled} 个工具，关闭 {mcpClosed} 个 MCP 服务',
+    trimAppliedTools: '已更新助手工具配置：禁用 {disabled} 个工具',
+    trimAppliedMcp: '已更新助手工具配置：关闭 {mcpClosed} 个 MCP 服务',
   },
 });
 registerTranslations('en', {
@@ -40,6 +71,36 @@ registerTranslations('en', {
     stateOn: 'On',
     stateOff: 'Off',
     stateLine: '{name}: {state}',
+    usageCount: '{count} calls this session',
+    usageUnused: 'Unused',
+    usageTip: '{count} calls this session, {success} succeeded, {fail} failed, avg duration {avg}',
+    usageTipMcp: '{count} calls this session',
+    usageTipUnused: 'Not called in this session yet',
+    usageSummary: 'Used {used} tools this session · {enabled} enabled ({usedEnabled} used, {unused} unused)',
+    usageSummaryTip: '"Enabled" counts currently active items (each regular tool or open MCP service counts as 1); enabled = used in this session + unused',
+    enabledUnused: 'Enabled & unused',
+    enabledUnusedHint: 'Show only enabled tools not used in this session',
+    unusedOnly: 'Unused',
+    unusedOnlyHint: 'Show only tools not used in this session',
+    noUnusedMatch: 'No unused tools in this session',
+    noEnabledUnusedMatch: 'No enabled tools are unused in this session',
+    outOfScopeNote: '{count} tools used in this session are outside the current assistant\'s available scope and are excluded from stats and trimming',
+    trimConfirmOutOfScope: '{count} tools used in this session are outside the current assistant\'s available scope and will be ignored (cannot be enabled)',
+    trimBtn: 'Trim by this session',
+    trimNothing: 'No tools left to trim',
+    trimConfirmNoUsage: 'No tool calls in this session yet; nothing to trim',
+    defaultAgentName: 'Default Assistant',
+    trimConfirmTitle: 'Trim tools by this session usage',
+    trimConfirmIntro: 'This will update the tool configuration of assistant "{agent}":',
+    trimConfirmKeep: 'Keep {count} enabled tools used in this session',
+    trimConfirmDisable: 'Disable {count} enabled tools not used in this session',
+    trimConfirmCloseMcp: 'Close {count} MCP services not used in this session: {names}',
+    trimConfirmUsedDisabled: '{count} tools used in this session but currently disabled will stay disabled',
+    trimConfirmScope: 'All sessions using this assistant (including new ones) will follow the new configuration.',
+    trimConfirmOtherSessions: '{count} other sessions are currently using this assistant.',
+    trimAppliedBoth: 'Assistant tool config updated: {disabled} tools disabled, {mcpClosed} MCP services closed',
+    trimAppliedTools: 'Assistant tool config updated: {disabled} tools disabled',
+    trimAppliedMcp: 'Assistant tool config updated: {mcpClosed} MCP services closed',
   },
 });
 
@@ -335,6 +396,7 @@ async function openToolsPopup() {
   // 重置筛选条件
   state.currentCategory = 'all';
   state.currentSearch = '';
+  toolsUnusedFilter = 'none';
   
   // 清空搜索框
   const searchInput = document.getElementById('toolsSearchInput');
@@ -414,11 +476,311 @@ function closeToolsPopup() {
   logger.debug('[SidePanel] closetool popup');
 }
 
+// ==================== 会话维度工具使用统计（弹窗展示 + 一键精简） ====================
+
+// 聚合结果缓存：按会话/历史长度/末条消息日志长度做轻量指纹，
+// 避免搜索/筛选每次重渲染都遍历整个会话历史
+let sessionUsageCacheKey = '';
+let sessionUsageCache = { byTool: {}, totalCalls: 0, usedToolCount: 0 };
+// 工具配置弹窗未使用筛选模式：none | enabled_unused（已启用且未使用）| unused（未使用）
+let toolsUnusedFilter = 'none';
+
+function getUsageCacheKey() {
+  const history = state.messageHistory || [];
+  const last = history[history.length - 1];
+  // 只统计各条日志长度（O(消息数) 轻量扫描）；流式期间仅末条消息的 executionLog 会原地更新
+  // （工具完成时长度不变、状态/action 变化），故仅对末条日志统计终态工具条目数作为指纹
+  let logEntries = 0;
+  for (const msg of history) {
+    if (Array.isArray(msg?.executionLog)) logEntries += msg.executionLog.length;
+  }
+  let lastSettled = 0;
+  const lastLog = last?.executionLog;
+  if (Array.isArray(lastLog)) {
+    for (const entry of lastLog) {
+      if (entry?.nodeType === 'tool_exec' && (entry.status === 'success' || entry.status === 'failed')) lastSettled++;
+    }
+  }
+  return `${state.activeSessionId || ''}:${history.length}:${last?.messageId || ''}:${lastLog?.length || 0}:${logEntries}:${lastSettled}`;
+}
+
+function getSessionToolUsage() {
+  const key = getUsageCacheKey();
+  if (key !== sessionUsageCacheKey) {
+    sessionUsageCache = aggregateSessionToolUsage(state.messageHistory);
+    sessionUsageCacheKey = key;
+  }
+  return sessionUsageCache;
+}
+
+function isToolUnusedInSession(toolId) {
+  const stat = getSessionToolUsage().byTool[toolId];
+  return !stat || stat.callCount === 0;
+}
+
+/** 未使用筛选是否命中某个已启用/未启用项 */
+function matchesUnusedFilter(toolId, isEnabled) {
+  if (toolsUnusedFilter === 'none') return true;
+  if (!isToolUnusedInSession(toolId)) return false;
+  return toolsUnusedFilter === 'enabled_unused' ? isEnabled : true;
+}
+
+/** 当前视图可见的 MCP 服务：在搜索/分类过滤基础上叠加未使用筛选 */
+function getDisplayedMcpServices() {
+  let services = getFilteredMcpServices();
+  if (toolsUnusedFilter !== 'none') {
+    services = services.filter(svc => {
+      if (getMcpServiceUsageCount(svc) > 0) return false;
+      return toolsUnusedFilter === 'enabled_unused' ? isMcpServiceEffectiveOpen(svc.serverId) : true;
+    });
+  }
+  return services;
+}
+
+function updateToolsUnusedFilterUI() {
+  if (typeof document === 'undefined') return;
+  const enabledUnusedBtn = document.getElementById('toolsEnabledUnusedBtn');
+  const unusedBtn = document.getElementById('toolsUnusedOnlyBtn');
+  if (!enabledUnusedBtn && !unusedBtn) return;
+  const hasUsage = getSessionToolUsage().totalCalls > 0;
+  if (!hasUsage) toolsUnusedFilter = 'none';
+  const display = hasUsage ? '' : 'none';
+  if (enabledUnusedBtn) {
+    enabledUnusedBtn.style.display = display;
+    enabledUnusedBtn.classList.toggle('active', toolsUnusedFilter === 'enabled_unused');
+    enabledUnusedBtn.setAttribute('aria-pressed', toolsUnusedFilter === 'enabled_unused' ? 'true' : 'false');
+  }
+  if (unusedBtn) {
+    unusedBtn.style.display = display;
+    unusedBtn.classList.toggle('active', toolsUnusedFilter === 'unused');
+    unusedBtn.setAttribute('aria-pressed', toolsUnusedFilter === 'unused' ? 'true' : 'false');
+  }
+}
+
+function toggleToolsUnusedFilter(mode) {
+  if (mode !== 'enabled_unused' && mode !== 'unused') return;
+  toolsUnusedFilter = toolsUnusedFilter === mode ? 'none' : mode;
+  renderToolsPopupList();
+}
+
+/**
+ * 全选/取消全选后刷新列表：「启用未使用」筛选依赖勾选状态，
+ * 全选/取消全选会改变筛选命中范围，需要重新渲染才能反映结果
+ */
+function refreshToolsListAfterSelectionChange() {
+  if (typeof document === 'undefined') return;
+  if (toolsUnusedFilter === 'enabled_unused') {
+    renderToolsPopupList();
+  }
+}
+
+/** 当前会话统计 + 当前配置生成的一键精简方案（仅计算，不修改） */
+function buildSessionToolTrimPlan(usage = getSessionToolUsage()) {
+  const regularCatalog = getAgentFilteredTools().map(tool => ({ id: tool.id, name: tool.name }));
+  const mcpServices = getMcpServicesForUI().map(svc => ({
+    serverId: svc.serverId,
+    serverName: svc.serverName,
+    toolIds: svc.tools.map(tool => tool.id),
+    excludedByAgent: isMcpServiceExcludedByAgent(svc.serverId),
+  }));
+  return computeToolUsageTrimPlan({
+    usage,
+    enabledTools: state.enabledTools,
+    mcpClosedServers: state.mcpClosedServers,
+    regularCatalog,
+    mcpServices,
+  });
+}
+
+/** 常规工具行右侧的使用次数徽标（用过显示次数，已勾选未用显示「未使用」，其余不显示） */
+function buildToolUsageBadgeHtml(toolId, isChecked) {
+  const stat = getSessionToolUsage().byTool[toolId];
+  if (stat && stat.callCount > 0) {
+    const tip = t('toolPanel.usageTip', {
+      count: stat.callCount,
+      success: stat.successCount,
+      fail: stat.failCount,
+      avg: formatDuration(stat.callCount > 0 ? stat.totalDuration / stat.callCount : 0),
+    });
+    return `<span class="popup-tool-usage used" title="${escapeAttr(tip)}">${escapeHtml(t('toolPanel.usageCount', { count: stat.callCount }))}</span>`;
+  }
+  if (isChecked || toolsUnusedFilter !== 'none') {
+    return `<span class="popup-tool-usage unused" title="${escapeAttr(t('toolPanel.usageTipUnused'))}">${escapeHtml(t('toolPanel.usageUnused'))}</span>`;
+  }
+  return '';
+}
+
+/** MCP 服务行徽标（服务下工具累计次数） */
+function buildMcpUsageBadgeHtml(usageCount, isOpen) {
+  if (usageCount > 0) {
+    const tip = t('toolPanel.usageTipMcp', { count: usageCount });
+    return `<span class="popup-tool-usage used" title="${escapeAttr(tip)}">${escapeHtml(t('toolPanel.usageCount', { count: usageCount }))}</span>`;
+  }
+  if (isOpen) {
+    return `<span class="popup-tool-usage unused" title="${escapeAttr(t('toolPanel.usageTipUnused'))}">${escapeHtml(t('toolPanel.usageUnused'))}</span>`;
+  }
+  return '';
+}
+
+function getMcpServiceUsageCount(service) {
+  const byTool = getSessionToolUsage().byTool;
+  return (service.tools || []).reduce((sum, tool) => sum + (byTool[tool.id]?.callCount || 0), 0);
+}
+
+/**
+ * 刷新工具配置弹窗顶部的本会话使用摘要与「按本会话使用精简」按钮状态
+ */
+function updateToolsUsageSummary() {
+  if (typeof document === 'undefined') return;
+  const summaryEl = document.getElementById('toolsUsageSummary');
+  const textEl = document.getElementById('toolsUsageSummaryText');
+  const btn = document.getElementById('toolsUsageTrimBtn');
+  if (!summaryEl || !textEl || !btn) return;
+
+  updateToolsUnusedFilterUI();
+  const usage = getSessionToolUsage();
+  if (usage.totalCalls === 0) {
+    summaryEl.style.display = 'none';
+    return;
+  }
+  summaryEl.style.display = '';
+  const plan = buildSessionToolTrimPlan(usage);
+  // 已启用项按「本会话用过 + 未使用」拆分，保证与未使用数量内部一致：
+  // 项 = 可见的已启用常规工具（每工具 1 项）或开放的 MCP 服务（每服务 1 项）
+  const usedEnabledCount = plan.keptToolIds.length + plan.keptMcpServices.length;
+  const unusedCount = plan.disabledToolIds.length + plan.closedMcpServices.length;
+  const enabledCount = usedEnabledCount + unusedCount;
+  // 只统计当前助手可用范围内的已用工具，范围外（如切换助手前用过的工具）不计入
+  const inScopeUsedCount = usage.usedToolCount - plan.outOfScopeUsedToolIds.length;
+  textEl.textContent = t('toolPanel.usageSummary', {
+    used: inScopeUsedCount,
+    enabled: enabledCount,
+    usedEnabled: usedEnabledCount,
+    unused: unusedCount,
+  });
+  const tipLines = [t('toolPanel.usageSummaryTip')];
+  if (plan.outOfScopeUsedToolIds.length > 0) {
+    tipLines.push(t('toolPanel.outOfScopeNote', { count: plan.outOfScopeUsedToolIds.length }));
+  }
+  textEl.title = tipLines.join('\n');
+  btn.disabled = !plan.changed;
+  btn.title = plan.changed ? '' : t('toolPanel.trimNothing');
+}
+
+/** 通知上下文指示器：工具/MCP 配置已变更，缓存里的工具定义 token 需重算 */
+function notifyToolsConfigChanged() {
+  if (typeof document === 'undefined') return;
+  try { document.dispatchEvent(new CustomEvent('tools-config-changed')); } catch { /* ignore */ }
+}
+
+/**
+ * 持久化当前助手的工具配置（存放路径与工具配置弹窗保存一致），并刷新弹窗/工具栏
+ */
+function persistAgentToolConfig(enabledTools, mcpClosedServers) {
+  state.enabledTools = [...enabledTools];
+  state.mcpClosedServers = [...mcpClosedServers];
+  // 精简后未使用项已被清理，退出未使用筛选以免列表变空引起误解
+  toolsUnusedFilter = 'none';
+  const agentToolsKey = `agentEnabledTools_${state.activeAgentId || 'default'}`;
+  const agentMcpClosedKey = `agentMcpClosedServers_${state.activeAgentId || 'default'}`;
+  chrome.storage.local.set({
+    [agentToolsKey]: state.enabledTools,
+    [agentMcpClosedKey]: state.mcpClosedServers,
+  }, () => {
+    logger.debug('[SidePanel] tool config persisted to agent:', agentToolsKey, state.enabledTools, agentMcpClosedKey, state.mcpClosedServers);
+    // 存入 storage 后再通知，避免指示器读到旧 storage 值
+    notifyToolsConfigChanged();
+  });
+  saveCurrentSession().catch(() => {});
+  if (typeof document !== 'undefined') {
+    const overlay = document.getElementById('toolsPopupOverlay');
+    if (overlay?.classList.contains('show')) {
+      renderToolsPopupList();
+      updateCategoryBadges();
+      updateToolsPopupTitle();
+    }
+    updateToolsToggleState();
+  }
+}
+
+async function getCurrentAgentDisplayName() {
+  if (!state.activeAgentId || state.activeAgentId === 'default') return t('toolPanel.defaultAgentName');
+  try {
+    const { getAgent } = await import('./agent-store.js');
+    const agent = await getAgent(state.activeAgentId);
+    if (agent?.name) return agent.name;
+  } catch { /* ignore */ }
+  return t('toolPanel.defaultAgentName');
+}
+
+/**
+ * 按当前会话的工具使用情况精简当前助手的工具配置（只做减法）。
+ * 两个入口共用：工具配置弹窗摘要行、工具使用统计「当前会话」视图。
+ * @returns {Promise<boolean>} 是否已应用调整
+ */
+async function trimToolsBySessionUsage() {
+  const usage = aggregateSessionToolUsage(state.messageHistory);
+  if (usage.totalCalls === 0) {
+    showToast(t('toolPanel.trimConfirmNoUsage'), 'warning');
+    return false;
+  }
+  sessionUsageCache = usage;
+  sessionUsageCacheKey = getUsageCacheKey();
+  const plan = buildSessionToolTrimPlan(usage);
+  if (!plan.changed) {
+    showToast(t('toolPanel.trimNothing'), 'info');
+    return false;
+  }
+
+  const agentName = await getCurrentAgentDisplayName();
+  const sessions = Array.isArray(state.sessions) ? state.sessions : [];
+  const sameAgentCount = sessions.filter(s => (s.agentId || null) === (state.activeAgentId || null)).length;
+  const otherSessions = Math.max(0, sameAgentCount - 1);
+
+  const lines = [t('toolPanel.trimConfirmIntro', { agent: agentName })];
+  if (plan.keptToolIds.length > 0) lines.push('• ' + t('toolPanel.trimConfirmKeep', { count: plan.keptToolIds.length }));
+  if (plan.disabledToolIds.length > 0) lines.push('• ' + t('toolPanel.trimConfirmDisable', { count: plan.disabledToolIds.length }));
+  if (plan.closedMcpServices.length > 0) {
+    const sep = getLanguage().startsWith('zh') ? '、' : ', ';
+    lines.push('• ' + t('toolPanel.trimConfirmCloseMcp', {
+      count: plan.closedMcpServices.length,
+      names: plan.closedMcpServices.map(s => s.serverName).join(sep),
+    }));
+  }
+  if (plan.usedDisabledToolIds.length > 0) {
+    lines.push('• ' + t('toolPanel.trimConfirmUsedDisabled', { count: plan.usedDisabledToolIds.length }));
+  }
+  if (plan.outOfScopeUsedToolIds.length > 0) {
+    lines.push('• ' + t('toolPanel.trimConfirmOutOfScope', { count: plan.outOfScopeUsedToolIds.length }));
+  }
+  lines.push('');
+  lines.push(t('toolPanel.trimConfirmScope'));
+  if (otherSessions > 0) {
+    lines.push(t('toolPanel.trimConfirmOtherSessions', { count: otherSessions }));
+  }
+
+  const confirmed = await window.showCustomConfirm(lines.join('\n'), t('toolPanel.trimConfirmTitle'));
+  if (!confirmed) return false;
+
+  persistAgentToolConfig(plan.newEnabledTools, plan.newMcpClosedServers);
+  const disabled = plan.disabledToolIds.length;
+  const mcpClosed = plan.closedMcpServices.length;
+  const msg = disabled > 0 && mcpClosed > 0
+    ? t('toolPanel.trimAppliedBoth', { disabled, mcpClosed })
+    : (disabled > 0
+      ? t('toolPanel.trimAppliedTools', { disabled })
+      : t('toolPanel.trimAppliedMcp', { mcpClosed }));
+  showToast(msg, 'success');
+  return true;
+}
+
 function renderToolsPopupList() {
   const toolsList = document.getElementById('toolsPopupList');
   if (!toolsList) return;
   
   toolsList.innerHTML = '';
+  // 无调用记录时未使用筛选无意义，自动退出筛选
+  if (getSessionToolUsage().totalCalls === 0) toolsUnusedFilter = 'none';
 
   const filteredTools = getAgentFilteredTools();
   const isAgentRestricted = state.activeAgentToolIds !== null && state.activeAgentToolIds !== undefined;
@@ -448,6 +810,11 @@ function renderToolsPopupList() {
         return;
       }
     }
+
+    // 过滤：未使用 / 启用未使用
+    if (!matchesUnusedFilter(tool.id, state.enabledTools.includes(tool.id))) {
+      return;
+    }
     
     const category = tool.category || 'other';
     if (!groupedTools[category]) {
@@ -456,8 +823,8 @@ function renderToolsPopupList() {
     groupedTools[category].push(tool);
   });
   
-  // MCP 服务级行（独立于工具级勾选；搜索/分类过滤在 getFilteredMcpServices 内部完成）
-  const visibleMcpServices = getFilteredMcpServices();
+  // MCP 服务级行（独立于工具级勾选；搜索/分类/仅看未使用过滤在内部完成）
+  const visibleMcpServices = getDisplayedMcpServices();
 
   // 分类名称映射（用于显示）：统一走 i18n
   // 优化后的分类排序（按使用频率和逻辑顺序）
@@ -534,6 +901,7 @@ function renderToolsPopupList() {
           <div class="popup-tool-name" title="${escapeAttr(tool.name)}">${escapeHtml(tool.name)}</div>
           <div class="popup-tool-desc" title="${escapeAttr(toolDesc)}">${escapeHtml(toolDesc)}</div>
         </div>
+        <span class="popup-tool-usage-slot">${buildToolUsageBadgeHtml(tool.id, isChecked)}</span>
       `;
       
       // 为checkbox添加change事件监听器，实时更新分类标题的启用数量和enabledTools数组
@@ -561,6 +929,10 @@ function renderToolsPopupList() {
           updateToolsPopupTitle();
           // 更新分类「全选/取消全选」按钮文案
           updateCategorySelectAllState(category);
+          // 同步行内使用徽标与顶部摘要（取消勾选未使用项后「未使用」徽标随之消失）
+          const badgeSlot = toolItem.querySelector('.popup-tool-usage-slot');
+          if (badgeSlot) badgeSlot.innerHTML = buildToolUsageBadgeHtml(tool.id, e.target.checked);
+          updateToolsUsageSummary();
         });
       }
       
@@ -577,9 +949,14 @@ function renderToolsPopupList() {
   if (toolsList.children.length === 0) {
     const emptyMsg = document.createElement('div');
     emptyMsg.className = 'popup-tool-empty';
-    emptyMsg.textContent = t('toolPanel.noMatch');
+    emptyMsg.textContent = toolsUnusedFilter === 'enabled_unused'
+      ? t('toolPanel.noEnabledUnusedMatch')
+      : (toolsUnusedFilter === 'unused' ? t('toolPanel.noUnusedMatch') : t('toolPanel.noMatch'));
     toolsList.appendChild(emptyMsg);
   }
+
+  // 顶部本会话使用摘要与一键精简按钮（随筛选/勾选状态刷新）
+  updateToolsUsageSummary();
 }
 
 /**
@@ -601,6 +978,7 @@ function createMcpServiceItem(service, category) {
   // 服务行（复用普通工具行布局）：服务名 + 工具数 + ID 标识 + 展开指示按钮
   const item = document.createElement('div');
   item.className = 'popup-tool-item popup-mcp-service-item';
+  const serviceUsage = getMcpServiceUsageCount(service);
   item.innerHTML = `
     <input type="checkbox" id="mcpsvc_${escapeAttr(service.serverId)}" ${isOpen ? 'checked' : ''} ${excludedByAgent ? 'disabled' : ''}>
     <div class="popup-tool-content">
@@ -613,21 +991,25 @@ function createMcpServiceItem(service, category) {
       </div>
       ${excludedByAgent ? `<div class="popup-tool-desc popup-mcp-service-hint">${t('toolPanel.mcpExcludedByAgent')}</div>` : ''}
     </div>
+    <span class="popup-tool-usage-slot">${buildMcpUsageBadgeHtml(serviceUsage, (isOpen && !excludedByAgent) || toolsUnusedFilter !== 'none')}</span>
     <button type="button" class="popup-mcp-expand-btn" title="${t('toolPanel.mcpServiceExpand')}">▶</button>
   `;
   block.appendChild(item);
 
-  // 只读工具列表（默认收起）：工具名 + 工具描述
+  // 只读工具列表（默认收起）：工具名 + 工具描述 + 本会话调用次数
   const toolList = document.createElement('div');
   toolList.className = 'popup-mcp-tool-list collapsed';
+  const sessionByTool = getSessionToolUsage().byTool;
   service.tools.forEach(tool => {
     const toolName = tool.name || '';
     const desc = getMcpToolDisplayDesc(tool);
+    const callCount = sessionByTool[tool.id]?.callCount || 0;
     const row = document.createElement('div');
     row.className = 'popup-mcp-tool-row';
     row.title = desc ? `${toolName}：${desc}` : toolName;
     row.innerHTML = `<span class="popup-mcp-tool-name">${escapeHtml(toolName)}</span>`
-      + (desc ? `<span class="popup-mcp-tool-desc">${escapeHtml(desc)}</span>` : '');
+      + (desc ? `<span class="popup-mcp-tool-desc">${escapeHtml(desc)}</span>` : '')
+      + (callCount > 0 ? `<span class="popup-mcp-tool-usage">${escapeHtml(t('toolPanel.usageCount', { count: callCount }))}</span>` : '');
     toolList.appendChild(row);
   });
   block.appendChild(toolList);
@@ -660,6 +1042,9 @@ function createMcpServiceItem(service, category) {
       updateCategoryBadges();
       updateToolsPopupTitle();
       updateCategorySelectAllState('mcp');
+      const badgeSlot = item.querySelector('.popup-tool-usage-slot');
+      if (badgeSlot) badgeSlot.innerHTML = buildMcpUsageBadgeHtml(serviceUsage, e.target.checked || toolsUnusedFilter !== 'none');
+      updateToolsUsageSummary();
     });
   }
 
@@ -895,6 +1280,8 @@ function saveToolsFromPopup() {
     [agentMcpClosedKey]: state.mcpClosedServers
   }, () => {
     logger.debug('[SidePanel] tool configurationsavedto agent:', agentToolsKey, state.enabledTools, agentMcpClosedKey, state.mcpClosedServers);
+    // 工具配置直接写助手独立 key（非全局 enabledTools），storage 监听不会命中，需显式通知指示器重算工具 token
+    notifyToolsConfigChanged();
   });
   
   // 同步更新当前会话的 enabledTools，避免下次加载时被旧会话数据覆盖
@@ -918,6 +1305,8 @@ function saveToolsFromPopup() {
   
   // 更新按钮状态
   updateToolsToggleState();
+  // 勾选变化会影响「其中 N 个未使用」，同步顶部摘要
+  updateToolsUsageSummary();
   
   const filteredTools = getAgentFilteredTools();
   const filteredIds = new Set(filteredTools.map(t => t.id));
@@ -931,6 +1320,7 @@ function saveToolsFromPopup() {
  * @param {boolean} checked - true=全部开放，false=全部关闭
  */
 function setVisibleMcpServicesOpen(checked) {
+  // 全选/取消全选按「分类 + 搜索」范围处理，忽略未使用筛选（与常规工具 getVisibleTools 保持一致）
   const services = getFilteredMcpServices();
   services.forEach(svc => {
     if (isMcpServiceExcludedByAgent(svc.serverId)) return;
@@ -1030,7 +1420,12 @@ export {
   refreshToolPopupIfOpen,
   applyRagToolIntroduction,
   getRagToolIds,
-  getValidToolIdUniverse
+  getValidToolIdUniverse,
+  buildSessionToolTrimPlan,
+  updateToolsUsageSummary,
+  toggleToolsUnusedFilter,
+  refreshToolsListAfterSelectionChange,
+  trimToolsBySessionUsage
 };
 
 /**

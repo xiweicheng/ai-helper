@@ -213,6 +213,26 @@ describe('computeContextUsage', () => {
     expect(usage.breakdown.selectedCount).toBe(0);
   });
 
+  test('占用按完整可携带历史计算，不被发送预算截断（85% 压缩阈值可触发）', () => {
+    // gpt-4 窗口 8192，历史 700 条足以超过窗口的 85%，但发送预算（70%）会裁剪其中大部分
+    const longHistory = makeHistory(700);
+    const usage = computeContextUsage({
+      model: 'gpt-4',
+      systemPromptText: 'SYS',
+      toolCount: 0,
+      history: longHistory,
+      inputText: 'hi',
+      isolateChat: true,
+    });
+    expect(usage.breakdown.trimmedCount).toBeGreaterThan(0);
+    expect(usage.breakdown.selectedCount).toBeLessThan(700);
+    // 占用口径是不裁剪的完整历史，因此能达到 85% 触发自动压缩
+    expect(usage.ratio).toBeGreaterThanOrEqual(0.85);
+    expect(usage.level).toBe('critical');
+    // 发送口径（裁剪后 + 规则摘要）应明显小于占用口径
+    expect(usage.sentTokens).toBeLessThan(usage.usedTokens);
+  });
+
   test('高占用时进入 critical 档位', () => {
     // 用一个极大 systemPromptText 撑高超限（中文约 1.5 字符/token）
     const huge = '压'.repeat(600000);
