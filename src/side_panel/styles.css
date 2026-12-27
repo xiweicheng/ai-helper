@@ -9703,9 +9703,70 @@ body {
 
 .selection-indicator .selection-text {
   flex: 1;
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+/* 多条选中内容：每条独立成 chip，可单独点击 ✕ 移除 */
+.selection-indicator.multi {
+  align-items: flex-start;
+}
+
+.selection-indicator.multi .selection-text {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  white-space: normal;
+  overflow: visible;
+  text-overflow: clip;
+}
+
+.selection-multi-summary {
+  flex-shrink: 0;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.selection-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  max-width: 100%;
+  padding: 2px 4px 2px 8px;
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.22);
+}
+
+.selection-chip-text {
+  max-width: 180px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.selection-chip-close {
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  padding: 0;
+  border: none;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.25);
+  color: var(--text-on-brand);
+  font-size: 10px;
+  line-height: 1;
+  cursor: pointer;
+  transition: background 0.2s;
+}
+
+.selection-chip-close:hover {
+  background: rgba(255, 255, 255, 0.45);
 }
 
 .selection-indicator .selection-close {

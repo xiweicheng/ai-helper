@@ -55,6 +55,7 @@ import {
   getMessageTextContent,
 } from './message-dataset.js';
 import { decodeSecret } from '../shared/secret.js';
+import { buildSelectedContextPreview, splitSelectedContextText, SELECTED_CONTEXT_SEPARATOR } from '../shared/selected-context.js';
 import { isModelConfigured } from './onboarding-core.js';
 
 // 从拆分子模块导入复制与导出相关函数
@@ -170,6 +171,8 @@ registerTranslations('zh', {
     confirmDelete: '确认删除',
     quotedContextLabel: '💬 已引用: {text}',
     selectedContextLabel: '📌 已选中: {text}',
+    selectedContextMultiTitle: '📌 已选中({count})',
+    removeSelectedContextItem: '移除这条选中内容',
     subtaskDone: '完成',
     subtaskFailed: '失败',
     subtaskPartial: '部分完成',
@@ -247,6 +250,8 @@ registerTranslations('en', {
     confirmDelete: 'Confirm Delete',
     quotedContextLabel: '💬 Quoted: {text}',
     selectedContextLabel: '📌 Selected: {text}',
+    selectedContextMultiTitle: '📌 Selected ({count})',
+    removeSelectedContextItem: 'Remove this selection',
     subtaskDone: 'Done',
     subtaskFailed: 'Failed',
     subtaskPartial: 'Partial',
@@ -343,7 +348,9 @@ export function setQuoteContext(content) {
       displayText = textContent;
     }
     selectionText.textContent = t('chat.quotedPrefix', { text: displayText });
+    selectionText.title = textContent;
     syncSelectionDisableVisibility();
+    indicator.classList.remove('multi');
     indicator.classList.add('show');
   }
 }
@@ -352,7 +359,28 @@ export function setQuoteContext(content) {
  * 发送收尾用：引用与选中同时挂载时，本条消息只带走其中一份，另一份属于下一条消息。
  * 它既不能被清掉，也不能让提示条继续显示已经被本条消费掉的那份（整块跳过就是这种结果）。
  */
+function bindSelectedChipRemove(button, index) {
+  button.addEventListener('click', (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    const entries = splitSelectedContextText(state.selectedContextText);
+    if (index < 0 || index >= entries.length) return;
+    entries.splice(index, 1);
+    state.selectedContextText = entries.join(SELECTED_CONTEXT_SEPARATOR);
+    if (!state.selectedContextText && !state.quotedContextText) {
+      clearSelectedContext();
+      return;
+    }
+    // 仍有多条时保持展示选中内容，避免同时挂着引用时视觉跳走
+    renderSelectionIndicator(entries.length ? 'selected' : 'quoted');
+  });
+}
+
 export function refreshSelectionIndicatorFromState() {
+  renderSelectionIndicator();
+}
+
+function renderSelectionIndicator(preferType = null) {
   const indicator = document.getElementById('selectionIndicator');
   const selectionText = document.getElementById('selectionText');
   if (!indicator || !selectionText) return;
@@ -360,23 +388,69 @@ export function refreshSelectionIndicatorFromState() {
 
   const quoted = (state.quotedContextText || '').trim();
   const selected = (state.selectedContextText || '').trim();
-  const text = quoted || selected;
-  if (!text) {
-    indicator.classList.remove('show');
+  const useQuoted = !!quoted && preferType !== 'selected';
+  if (!useQuoted && !selected) {
+    indicator.classList.remove('show', 'multi');
+    selectionText.textContent = '';
+    selectionText.removeAttribute('title');
     return;
   }
 
-  let displayText;
-  if (text.length > 100) {
-    displayText = text.substring(0, 100) + '...';
-  } else if (text.length > 50) {
-    displayText = text.substring(0, 50) + '...';
-  } else {
-    displayText = text;
+  if (useQuoted) {
+    let displayText;
+    if (quoted.length > 100) {
+      displayText = quoted.substring(0, 100) + '...';
+    } else if (quoted.length > 50) {
+      displayText = quoted.substring(0, 50) + '...';
+    } else {
+      displayText = quoted;
+    }
+    selectionText.textContent = t('chatMsg.quotedContextLabel', { text: displayText });
+    selectionText.title = quoted;
+    indicator.classList.remove('multi');
+    indicator.classList.add('show');
+    return;
   }
-  selectionText.textContent = quoted
-    ? t('chatMsg.quotedContextLabel', { text: displayText })
-    : t('chatMsg.selectedContextLabel', { text: displayText });
+
+  const entries = splitSelectedContextText(selected);
+  if (entries.length <= 1) {
+    const fullText = entries[0] || selected;
+    const { preview } = buildSelectedContextPreview(fullText);
+    selectionText.textContent = t('chatMsg.selectedContextLabel', { text: preview });
+    // 单条选中同样通过 title 展示完整内容，与多条 chip 的悬停提示保持一致
+    selectionText.title = fullText;
+    indicator.classList.remove('multi');
+  } else {
+    selectionText.textContent = '';
+    // 多条时完整内容挂在各 chip 上，容器本身不再设置 title 避免遮挡 chip 提示
+    selectionText.removeAttribute('title');
+    const summary = document.createElement('span');
+    summary.className = 'selection-multi-summary';
+    summary.textContent = t('chatMsg.selectedContextMultiTitle', { count: entries.length });
+    selectionText.appendChild(summary);
+    entries.forEach((entry, index) => {
+      const chip = document.createElement('span');
+      chip.className = 'selection-chip';
+
+      const chipText = document.createElement('span');
+      chipText.className = 'selection-chip-text';
+      chipText.title = entry;
+      chipText.textContent = entry.length > 30 ? entry.substring(0, 30) + '...' : entry;
+
+      const removeBtn = document.createElement('button');
+      removeBtn.type = 'button';
+      removeBtn.className = 'selection-chip-close';
+      removeBtn.title = t('chatMsg.removeSelectedContextItem');
+      removeBtn.setAttribute('aria-label', t('chatMsg.removeSelectedContextItem'));
+      removeBtn.textContent = '✕';
+      bindSelectedChipRemove(removeBtn, index);
+
+      chip.appendChild(chipText);
+      chip.appendChild(removeBtn);
+      selectionText.appendChild(chip);
+    });
+    indicator.classList.add('multi');
+  }
   indicator.classList.add('show');
 }
 
@@ -389,9 +463,11 @@ export function clearSelectedContext() {
   const userInput = document.getElementById('userInput');
   
   if (indicator) {
-    indicator.classList.remove('show');
+    indicator.classList.remove('show', 'multi');
     logger.debug('[SidePanel] hiddenselected contentprompt');
   }
+  const selectionText = document.getElementById('selectionText');
+  if (selectionText) selectionText.removeAttribute('title');
   
   if (typeof window.hideFloatingMenu === 'function') {
     window.hideFloatingMenu();
@@ -5199,32 +5275,16 @@ export function editAndResendMessage(messageDiv) {
         }
       }
       
-      // 更新 selectionIndicator 显示
-      const indicator = document.getElementById('selectionIndicator');
-      const selectionTextEl = document.getElementById('selectionText');
-      if (indicator && selectionTextEl) {
-        let displayText;
-        if (contextText.length > 100) {
-          displayText = contextText.substring(0, 100) + '...';
-        } else if (contextText.length > 50) {
-          displayText = contextText.substring(0, 50) + '...';
-        } else {
-          displayText = contextText;
-        }
-        
-        // 只整条替换“本条消息带走的那一类”：另一类属于用户为下一条挂的，必须原样还回去
-        if (type === 'quoted') {
-          state.quotedContextText = contextText;
-          state.selectedContextText = existingSelectedContext;
-          selectionTextEl.textContent = t('chatMsg.quotedContextLabel', { text: displayText });
-        } else {
-          state.selectedContextText = contextText;
-          state.quotedContextText = existingQuotedContext;
-          selectionTextEl.textContent = t('chatMsg.selectedContextLabel', { text: displayText });
-        }
-        syncSelectionDisableVisibility();
-        indicator.classList.add('show');
+      // 只整条替换“本条消息带走的那一类”：另一类属于用户为下一条挂的，必须原样还回去
+      if (type === 'quoted') {
+        state.quotedContextText = contextText;
+        state.selectedContextText = existingSelectedContext;
+      } else {
+        state.selectedContextText = contextText;
+        state.quotedContextText = existingQuotedContext;
       }
+      // 更新 selectionIndicator 显示（多条选中会渲染为可单独移除的 chip）
+      renderSelectionIndicator(type);
       
       textToEdit = userQuestion;
     } else {

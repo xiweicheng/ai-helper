@@ -5,6 +5,7 @@ import state from './state.js';
 import { BUILTIN_TOOLS, PRESET_MODES } from './constants.js';
 import { showToast, loadChatConfig, getApiParams, ensureChatConfigLoaded, getCurrentActiveTabId, getSystemPrompt, escapeHtml, formatDuration, updateDropdownPosition, copyToClipboard, syncDropdownTabsHeight } from './utils.js';
 import { estimateTokens, getContextWindow, compressQuotedContext, normalizeCustomModels, stripImagesFromContent, formatContextWindow, inferContextWindow } from '../shared/token-counter.js';
+import { appendSelectedContextText } from '../shared/selected-context.js';
 import { selectHistoryForSend, applyCompactionInjection } from '../shared/context-usage.js';
 import { addToInputHistory } from './input-history.js';
 import { initMessageToc } from './message-toc.js';
@@ -1122,31 +1123,17 @@ function loadCustomModelsToDropdown(customModels, callback) {
 
 // ==================== 选中内容上下文 ====================
 
-function setSelectedContext(text, prefix = t('sidePanel.selectedPrefix'), { force = false } = {}) {
+function setSelectedContext(text, { force = false, append = false } = {}) {
   // force：菜单「添加到对话」主动挂载，不受「划词」总开关限制；
   // 发送链路直接读取 state.selectedContextText，同样不校验该开关
   if (!state.enableSelectionQuery && !force) {
     return;
   }
+  const nextText = append ? appendSelectedContextText(state.selectedContextText, text) : text;
   state.quotedContextText = '';
-  state.selectedContextText = text;
-  const indicator = document.getElementById('selectionIndicator');
-  const selectionText = document.getElementById('selectionText');
-  const userInput = document.getElementById('userInput');
-
-  if (indicator && selectionText && userInput) {
-    let displayText;
-    if (text.length > 100) {
-      displayText = text.substring(0, 100) + '...';
-    } else if (text.length > 50) {
-      displayText = text.substring(0, 50) + '...';
-    } else {
-      displayText = text;
-    }
-    selectionText.textContent = `${prefix}: ${displayText}`;
-    syncSelectionDisableVisibility();
-    indicator.classList.add('show');
-  }
+  state.selectedContextText = nextText;
+  // 多条选中由提示条渲染为独立 chip，每一条可单独移除（无引用时提示条必显示选中）
+  refreshSelectionIndicatorFromState();
 }
 
 // ==================== 划词问答 - 浮动菜单 ====================
@@ -1237,15 +1224,15 @@ function openCustomAskFromMenu(text, anchorEl) {
   openSelectionCustomAskPopup(text, x, y, rangeSnapshot);
 }
 
-// 「添加到对话」：把选中内容主动挂到输入框上方做引用效果，不发送；
-// 即使「划词」总开关关闭也可用，后续发送由 sendMessage 直接消费 state.selectedContextText
+// 「添加到对话」：把选中内容追加挂到输入框上方做引用效果，不发送；
+// 即使「划词」总开关关闭也可用，多次添加会累积为多条选中内容，后续发送由 sendMessage 直接消费 state.selectedContextText
 function addSelectionToConversation(text) {
   window.getSelection()?.removeAllRanges();
   window.hideFloatingMenu();
   if (isFullscreenActive()) {
     closeMessageFullscreen();
   }
-  setSelectedContext(text, undefined, { force: true });
+  setSelectedContext(text, { force: true, append: true });
   const userInput = document.getElementById('userInput');
   if (userInput) userInput.focus();
 }

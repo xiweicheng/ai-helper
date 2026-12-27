@@ -83,6 +83,40 @@ beforeEach(async () => {
   state.knowledgeRefs = [];
 });
 
+describe('多条选中内容提示条：可单独移除', () => {
+  test('多条渲染为独立 chip，点击某条 ✕ 只删该条', () => {
+    state.selectedContextText = '第一段选中内容\n\n---\n\n第二段选中内容\n\n---\n\n第三段选中内容';
+    chatManager.refreshSelectionIndicatorFromState();
+
+    const indicator = document.getElementById('selectionIndicator');
+    expect(indicator.classList.contains('show')).toBe(true);
+    expect(indicator.classList.contains('multi')).toBe(true);
+    const chips = document.querySelectorAll('#selectionText .selection-chip');
+    expect(chips.length).toBe(3);
+    expect(chips[0].querySelector('.selection-chip-text').title).toBe('第一段选中内容');
+    expect(document.getElementById('selectionText').title).toBe('');
+
+    chips[1].querySelector('.selection-chip-close').click();
+    expect(state.selectedContextText).toContain('第一段选中内容');
+    expect(state.selectedContextText).toContain('第三段选中内容');
+    expect(state.selectedContextText).not.toContain('第二段选中内容');
+    expect(document.querySelectorAll('#selectionText .selection-chip').length).toBe(2);
+
+    // 删到只剩一条时回到单条展示，不再显示 chip 与多选样式
+    document.querySelector('#selectionText .selection-chip-close').click();
+    expect(indicator.classList.contains('multi')).toBe(false);
+    expect(document.querySelectorAll('#selectionText .selection-chip').length).toBe(0);
+    expect(state.selectedContextText).toBe('第三段选中内容');
+    // 单条选中也通过 title 展示完整内容，与多条 chip 的悬停提示一致
+    expect(document.getElementById('selectionText').title).toBe('第三段选中内容');
+
+    // 单条时由整条清空按钮处理
+    chatManager.clearSelectedContext();
+    expect(state.selectedContextText).toBe('');
+    expect(indicator.classList.contains('show')).toBe(false);
+  });
+});
+
 describe('编辑并重发：知识库引用恢复携带启用状态', () => {
   test('停用库引用补全 ID 时携带 enabled=false（chip 可显示"手动引用"）', async () => {
     const messageDiv = document.createElement('div');

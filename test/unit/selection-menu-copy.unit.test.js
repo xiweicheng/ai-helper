@@ -8,6 +8,7 @@
 import { describe, test, expect } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
+import { appendSelectedContextText, splitSelectedContextText, buildSelectedContextPreview } from '../../src/shared/selected-context.js';
 
 const read = (p) => readFileSync(resolve(process.cwd(), p), 'utf8');
 
@@ -170,7 +171,7 @@ describe('划词菜单「添加到对话」入口', () => {
   test('总开关关闭时仍可强制挂载到输入框，且发送链路不校验开关', () => {
     expect(setFn).toContain('force = false');
     expect(setFn).toMatch(/!state\.enableSelectionQuery\s*&&\s*!force/);
-    expect(addHelper).toContain('setSelectedContext(text, undefined, { force: true })');
+    expect(addHelper).toContain('setSelectedContext(text, { force: true, append: true })');
     expect(addHelper).toContain('removeAllRanges');
     expect(addHelper.indexOf('hideFloatingMenu()')).toBeLessThan(addHelper.indexOf('setSelectedContext('));
     // 发送管线只读 selectedContextText，不按划词总开关拦截
@@ -184,7 +185,7 @@ describe('划词菜单「添加到对话」入口', () => {
   });
 
   test('提示条「关闭划词」按钮仅在划词总开关开启时展示', () => {
-    expect(setFn).toContain('syncSelectionDisableVisibility()');
+    expect(setFn).toContain('refreshSelectionIndicatorFromState');
     const chatSrc = read('src/side_panel/chat-manager.js');
     const syncFn = chatSrc.slice(
       chatSrc.indexOf('export function syncSelectionDisableVisibility'),
@@ -225,5 +226,24 @@ describe('划词菜单复制按钮 - i18n 键成对', () => {
       expect(block, name).toContain('copySelectionDone');
       expect(block, name).toContain('manageSelectionMenuTooltip');
     }
+  });
+});
+
+describe('多条选中内容追加（添加到对话）', () => {
+  test('多次追加累积为多段，相同内容不重复追加', () => {
+    const first = appendSelectedContextText('', '第一段选中内容');
+    const second = appendSelectedContextText(first, '第二段选中内容');
+    const third = appendSelectedContextText(second, '第一段选中内容');
+    expect(splitSelectedContextText(third)).toEqual(['第一段选中内容', '第二段选中内容']);
+    // 追加结果可直接沿用既有 [选中内容] 格式发给模型，多段之间有明确分隔
+    expect(third).toContain('\n\n---\n\n');
+  });
+
+  test('预览文本：单条沿用旧截断，多条带条数与各段摘要', () => {
+    expect(buildSelectedContextPreview('短内容')).toEqual({ count: 1, preview: '短内容' });
+    const multi = appendSelectedContextText(appendSelectedContextText('', '第一段选中内容'), '第二段选中内容');
+    const { count, preview } = buildSelectedContextPreview(multi);
+    expect(count).toBe(2);
+    expect(preview).toBe('第一段选中内容 / 第二段选中内容');
   });
 });
