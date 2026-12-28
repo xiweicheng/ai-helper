@@ -29,6 +29,9 @@ import {
   getBaseSessionId,
   encodeWorkdirHeaderValue,
   fetchWithTimeout,
+  setAgentSessionAlias,
+  clearAgentSessionAlias,
+  resolveAgentSessionId,
 } from '../../src/shared/workdir-scope.js';
 
 const AGENT_ID = 'agent-1';
@@ -303,6 +306,30 @@ describe('X-AIH-Workdir 请求头编码：非 ASCII 目录不能直塞 header', 
     expect(encodeWorkdirHeaderValue('')).toBeNull();
     expect(encodeWorkdirHeaderValue(null)).toBeNull();
     expect(encodeWorkdirHeaderValue(undefined)).toBeNull();
+  });
+});
+
+describe('临时会话代理身份别名：划词浮层继承来源会话的工作目录', () => {
+  test('登记后临时会话解析为来源会话，清理后恢复原值', () => {
+    setAgentSessionAlias('popup_tools_1', 'sess_parent');
+    expect(resolveAgentSessionId('popup_tools_1')).toBe('sess_parent');
+    clearAgentSessionAlias('popup_tools_1');
+    expect(resolveAgentSessionId('popup_tools_1')).toBe('popup_tools_1');
+  });
+
+  test('未登记或同 id 的会话原样返回', () => {
+    setAgentSessionAlias('popup_1', 'popup_1');
+    expect(resolveAgentSessionId('popup_1')).toBe('popup_1');
+    expect(resolveAgentSessionId('sess_normal')).toBe('sess_normal');
+    expect(resolveAgentSessionId(null)).toBe(null);
+  });
+
+  test('浮层内派生的子任务/子代理 id 同样继承来源会话', () => {
+    setAgentSessionAlias('popup_tools_2', 'sess_parent');
+    expect(resolveAgentSessionId('popup_tools_2_subtask_0')).toBe('sess_parent');
+    expect(resolveAgentSessionId('popup_tools_2_sub_agent-1')).toBe('sess_parent');
+    clearAgentSessionAlias('popup_tools_2');
+    expect(resolveAgentSessionId('popup_tools_2_subtask_0')).toBe('popup_tools_2_subtask_0');
   });
 });
 

@@ -53,6 +53,47 @@ let _defaultCache = null;
 /** sessionId -> { workdir, depth } 执行期冻结值（仅 background 上下文会写入） */
 const _runState = new Map();
 
+/**
+ * 临时会话 id -> 来源会话 id（划词浮层等旁支窗口）。
+ * 代理端会话工作目录注册表只认真实会话 id：临时 id 在注册表里查不到绑定，
+ * 代理端会把 X-AIH-Workdir 的声明当成失效值忽略并回落全局默认目录，
+ * 导致浮层执行工具时访问来源会话的工作目录被沙箱拦截。发请求时用它换成来源会话 id。
+ */
+const _agentSessionAliases = new Map();
+
+/**
+ * 登记临时会话到来源会话的别名（浮层任务开始时调用）
+ * @param {string|null} sessionId
+ * @param {string|null} sourceSessionId
+ */
+export function setAgentSessionAlias(sessionId, sourceSessionId) {
+  if (!sessionId || !sourceSessionId || sessionId === sourceSessionId) return;
+  _agentSessionAliases.set(sessionId, sourceSessionId);
+}
+
+/** 释放临时会话别名（与 setAgentSessionAlias 成对） */
+export function clearAgentSessionAlias(sessionId) {
+  if (sessionId) _agentSessionAliases.delete(sessionId);
+}
+
+/**
+ * 解析发往代理端时使用的会话 id：临时会话（含其派生任务/子代理）换成来源会话，其余原样返回
+ * @param {string|null} sessionId
+ * @returns {string|null}
+ */
+export function resolveAgentSessionId(sessionId) {
+  if (!sessionId) return sessionId;
+  // 直接命中：浮层临时 id 本身
+  const direct = _agentSessionAliases.get(sessionId);
+  if (direct) return direct;
+  // 浮层内派生的子任务/子代理 id：按主会话基址再查一次别名
+  const base = getBaseSessionId(sessionId);
+  if (base && base !== sessionId) {
+    return _agentSessionAliases.get(base) || sessionId;
+  }
+  return sessionId;
+}
+
 /** 派生会话后缀：plan 子任务与 dispatch 子代理都是主会话的扩展，目录必须跟主会话 */
 const DERIVED_SESSION_RE = /(_subtask_[A-Za-z0-9_-]+|_sub_[A-Za-z0-9_-]+)$/;
 
@@ -190,7 +231,8 @@ export async function resolveWorkdirForSession(sessionId) {
   let boundWorkdir = null;
   let boundAgentId = null;
   // 子任务/子代理（派生 sessionId）继承主会话的目录绑定：它们不单独建会话记录
-  const lookupSessionId = getBaseSessionId(sessionId) || sessionId;
+  // 浮层临时会话（含其派生 id）通过别名继承来源会话的目录绑定
+  const lookupSessionId = resolveAgentSessionId(getBaseSessionId(sessionId) || sessionId);
   if (lookupSessionId) {
     try {
       const session = await getSession(lookupSessionId);

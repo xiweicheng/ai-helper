@@ -85,6 +85,15 @@ describe('划词作用域判定覆盖聊天区与全屏覆盖层', () => {
     expect(isInSelectionScope(migrated.firstChild)).toBe(true);
   });
 
+  test('AI 回答底部工具条内的文字（含 Token 消耗）不属于划词作用域', () => {
+    const footer = document.createElement('div');
+    footer.className = 'message-footer';
+    footer.innerHTML = '<span class="token-usage-tag"><span class="token-tag-value">1.2k</span></span>';
+    document.getElementById('msgA').appendChild(footer);
+    expect(isInSelectionScope(footer)).toBe(false);
+    expect(isInSelectionScope(footer.querySelector('.token-tag-value').firstChild)).toBe(false);
+  });
+
   test('作用域外（输入框、空节点、覆盖层外壳）不误判为可划词区域', () => {
     expect(isInSelectionScope(document.getElementById('userInput'))).toBe(false);
     expect(isInSelectionScope(null)).toBe(false);

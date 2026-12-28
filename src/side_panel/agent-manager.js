@@ -133,6 +133,8 @@ async function loadAgentState() {
   const currentAgentId = state.activeAgentId || activeId;
   const activeAgent = allAgents.find(a => a.id === currentAgentId || (!currentAgentId && a.id === 'default'));
   state.activeAgentToolIds = activeAgent ? activeAgent.toolIds : null;
+  state.activeAgentSkillIds = activeAgent ? (activeAgent.skillIds ?? null) : null;
+  state.activeAgentMcpExcludedServerIds = activeAgent ? (activeAgent.mcpExcludedServerIds ?? null) : null;
   logger.debug('[AgentMgr] Agent state loaded, activeAgentId:', state.activeAgentId, 'total:', allAgents.length, 'toolIds:', state.activeAgentToolIds);
 }
 
@@ -326,6 +328,7 @@ export async function switchAgent(agentId) {
   const agent = agentId ? await getAgent(agentId) : null;
   state.activeAgentId = agentId;
   state.activeAgentToolIds = agent ? agent.toolIds : null;
+  state.activeAgentSkillIds = agent ? (agent.skillIds ?? null) : null;
   state.activeAgentMcpExcludedServerIds = agent ? (agent.mcpExcludedServerIds ?? null) : null;
   await setActiveAgentId(agentId);
   // 立即保存当前会话，确保刷新后数据不丢失

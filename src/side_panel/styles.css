@@ -8859,6 +8859,9 @@ body {
   margin-top: 8px;
   padding-top: 6px;
   border-top: 1px solid var(--border-subtle);
+  /* 工具条不属于回答正文：文案（如 Token 消耗）不允许被选中 */
+  user-select: none;
+  -webkit-user-select: none;
 }
 
 /* footer 内的按钮一律不参与收缩：flex 默认允许压到 min-content，中文标签会被
@@ -9259,6 +9262,8 @@ body {
   gap: 4px;
   opacity: 0;
   transition: opacity 0.2s ease;
+  user-select: none;
+  -webkit-user-select: none;
 }
 
 .message:hover .message-toolbar {

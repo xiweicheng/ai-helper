@@ -1,7 +1,7 @@
 import logger from '../shared/logger.js';
 import { getLanguage, t, registerTranslations } from '../shared/i18n.js';
 import { encodeSecret, decodeSecret } from '../shared/secret.js';
-import { buildAgentScope, encodeWorkdirHeaderValue } from '../shared/workdir-scope.js';
+import { buildAgentScope, encodeWorkdirHeaderValue, resolveAgentSessionId } from '../shared/workdir-scope.js';
 import { getInstallIdentityId } from '../shared/install-identity.js';
 
 // 内部工具：从存储读取的 agents 数组解密 token
@@ -452,7 +452,8 @@ async function agentRequest(path, body = {}, method = 'POST', timeoutMs = 60000,
     // 会话头：代理端据此选择该会话的有效 workdir 做路径校验；
     // X-AIH-Workdir 只是执行期冻结值的声明，代理端只在与注册值一致时采纳
     if (requestScope?.sessionId) {
-      headers['X-AIH-Session-Id'] = requestScope.sessionId;
+      // 浮层临时会话继承来源会话：代理端目录注册表按来源会话 id 存绑定
+      headers['X-AIH-Session-Id'] = resolveAgentSessionId(requestScope.sessionId);
       // 必须 URL 编码：非 ASCII 路径直接进 header 会在 Headers.set 抛 TypeError，
       // 被下面的 catch 吞成「请求失败」，该会话所有 agent 读写全挂
       const encodedWorkdir = encodeWorkdirHeaderValue(requestScope.workdir);
@@ -515,7 +516,7 @@ async function agentGet(path, timeoutMs = 30000, scope = null) {
     };
     // 会话头：代理端据此解析该会话的有效工作目录（项目级资产必须按会话目录读写）
     if (requestScope?.sessionId) {
-      headers['X-AIH-Session-Id'] = requestScope.sessionId;
+      headers['X-AIH-Session-Id'] = resolveAgentSessionId(requestScope.sessionId);
       const encodedWorkdir = encodeWorkdirHeaderValue(requestScope.workdir);
       if (encodedWorkdir) headers['X-AIH-Workdir'] = encodedWorkdir;
     }

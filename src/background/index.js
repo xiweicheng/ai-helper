@@ -31,7 +31,7 @@ import { finalizeAutoResume } from './auto-resume-finalize.js';
 import { generateCompactionSummary } from './context-compactor.js';
 import { persistCompactionSummary } from './compaction-memory.js';
 // 划词浮层工具执行复用来源会话的工作目录（临时 sessionId 无目录绑定）
-import { beginSessionRun, endSessionRun, resolveWorkdirForSession } from '../shared/workdir-scope.js';
+import { beginSessionRun, endSessionRun, resolveWorkdirForSession, setAgentSessionAlias, clearAgentSessionAlias } from '../shared/workdir-scope.js';
 import logger from '../shared/logger.js';
 import { initI18n, t, registerTranslations } from '../shared/i18n.js';
 import { wrapUntrusted, ensureUntrustedContract, getContractText, sanitizeFakeTags } from '../shared/untrusted-content.js';
@@ -2453,6 +2453,9 @@ chrome.runtime?.onMessage?.addListener?.((message, sender, sendResponse) => {
       };
 
       try {
+        // 浮层临时会话继承来源会话的代理端身份：目录注册表只认真实会话 id，
+        // 不换的话代理端找不到绑定会回落默认目录并拒绝访问来源会话的工作目录
+        if (parentSessionId) setAgentSessionAlias(sessionId, parentSessionId);
         const tools = await getTools(agentToolIds, agentId, agentSkillIds, forcedMcpServerIds || null, agentMcpExcludedServerIds);
         // 工具准备期间用户可能已中断：此时直接退出，避免进入 reactLoop 后重置取消标志导致任务继续执行
         if (isCancelled(sessionId)) return;
@@ -2538,6 +2541,7 @@ chrome.runtime?.onMessage?.addListener?.((message, sender, sendResponse) => {
         // 避免 SW 重启后被自动续跑成没人接收的幽灵任务；临时会话的运行期登记也一并释放
         deleteReactCheckpoint(sessionId).catch(() => {});
         releaseEphemeralSessionState(sessionId);
+        clearAgentSessionAlias(sessionId);
         // 与前面为浮层显式冻结的目录成对释放（reactLoop 内部的冻结已自行释放）
         endSessionRun(sessionId);
       }

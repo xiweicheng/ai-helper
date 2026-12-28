@@ -557,7 +557,9 @@ async function _loadChatHistoryImpl() {
           const { getAgent } = await import('./agent-store.js');
           const agent = await getAgent(state.activeAgentId);
           if (agent) {
-            // 恢复助手级 MCP 服务排除列表（服务级 deny-list：不在列表中 = 开放）
+            // 恢复助手级工具/技能配置与 MCP 服务排除列表，供浮层等场景继承同一份能力
+            state.activeAgentToolIds = agent.toolIds ?? null;
+            state.activeAgentSkillIds = agent.skillIds ?? null;
             state.activeAgentMcpExcludedServerIds = agent.mcpExcludedServerIds ?? null;
             // 助手绑定跨厂商模型时，联动切换到对应厂商
             const { activateAgentProvider } = await import('./agent-store.js');
@@ -575,12 +577,22 @@ async function _loadChatHistoryImpl() {
             }
             // 触发 UI 更新
             document.dispatchEvent(new CustomEvent('agent-model-changed'));
+          } else {
+            // 助手已不存在：清空，避免沿用上一个助手的配置
+            state.activeAgentToolIds = null;
+            state.activeAgentSkillIds = null;
+            state.activeAgentMcpExcludedServerIds = null;
           }
-        } catch { /* Agent 加载失败，使用会话存储值 */ }
-        // 助手加载失败时清空排除列表，避免沿用上一个助手的配置
-        state.activeAgentMcpExcludedServerIds = null;
+        } catch {
+          // 助手加载失败时清空工具/技能/排除列表，避免沿用上一个助手的配置
+          state.activeAgentToolIds = null;
+          state.activeAgentSkillIds = null;
+          state.activeAgentMcpExcludedServerIds = null;
+        }
       } else {
-        // 默认 Agent：从 chrome.storage.local 读取全局模型/温度（所有默认 Agent 会话共享）
+        // 默认 Agent：继承全局工具与技能配置，从 chrome.storage.local 读取全局模型/温度（所有默认 Agent 会话共享）
+        state.activeAgentToolIds = null;
+        state.activeAgentSkillIds = null;
         state.activeAgentMcpExcludedServerIds = null;
         try {
           const global = await chrome.storage.local.get(['modelName', 'temperature', 'topP', 'reasoningEffort']);

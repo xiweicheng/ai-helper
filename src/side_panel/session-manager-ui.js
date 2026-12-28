@@ -3199,8 +3199,9 @@ export async function handleSessionSwitch(sessionId, { focusMessageId = null } =
     }
   }
 
-  // 恢复当前 Agent 的工具限定列表与 MCP 服务排除列表
+  // 恢复当前 Agent 的工具限定列表、技能列表与 MCP 服务排除列表
   state.activeAgentToolIds = agent ? agent.toolIds : null;
+  state.activeAgentSkillIds = agent ? (agent.skillIds ?? null) : null;
   state.activeAgentMcpExcludedServerIds = agent ? (agent.mcpExcludedServerIds ?? null) : null;
 
   document.dispatchEvent(new CustomEvent('session-switched', {
@@ -3622,9 +3623,11 @@ async function reloadAfterDelete() {
   if (state.activeAgentId) {
     const agent = await getAgent(state.activeAgentId);
     state.activeAgentToolIds = agent ? agent.toolIds : null;
+    state.activeAgentSkillIds = agent ? (agent.skillIds ?? null) : null;
     state.activeAgentMcpExcludedServerIds = agent ? (agent.mcpExcludedServerIds ?? null) : null;
   } else {
     state.activeAgentToolIds = null;
+    state.activeAgentSkillIds = null;
     state.activeAgentMcpExcludedServerIds = null;
   }
 

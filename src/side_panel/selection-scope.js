@@ -8,6 +8,9 @@
 /** 划词作用域容器：聊天区 + AI 回答全屏查看覆盖层正文（与 markdown-render 的 Ctrl+单击同口径） */
 export const SELECTION_HOST_SELECTOR = '#chatContainer, .message-fullscreen-body';
 
+/** 作用域内的非正文 UI（AI 回答底部工具条等）：位于聊天区内，但不属于回答内容，划词不弹菜单 */
+export const SELECTION_EXCLUDE_SELECTOR = '.message-footer, .message-toolbar';
+
 /**
  * 节点是否落在划词作用域内
  * @param {Node|null} node - Range 的 anchorNode 或事件 target（文本节点自动回溯到父元素）
@@ -16,5 +19,7 @@ export const SELECTION_HOST_SELECTOR = '#chatContainer, .message-fullscreen-body
 export function isInSelectionScope(node) {
   if (!node) return false;
   const el = node.nodeType === Node.TEXT_NODE ? node.parentElement : node;
-  return !!(el && el.closest && el.closest(SELECTION_HOST_SELECTOR));
+  if (!el || !el.closest) return false;
+  if (el.closest(SELECTION_EXCLUDE_SELECTOR)) return false;
+  return !!el.closest(SELECTION_HOST_SELECTOR);
 }
