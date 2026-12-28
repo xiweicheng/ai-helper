@@ -104,7 +104,9 @@ export let chatConfig = {
   queueAutoCarry: true,
   queueAutoCarryEveryNIterations: 3,
   // AI 推荐追问：回答完成后额外调用一次模型生成 2~3 条追问，默认开
-  enableFollowupSuggestions: true
+  enableFollowupSuggestions: true,
+  // 历史消息执行证据（跨轮工具记录附录），默认开
+  executionEvidenceEnabled: true
 };
 
 // 温度设置

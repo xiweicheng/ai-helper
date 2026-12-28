@@ -1810,6 +1810,7 @@ export async function sendMessage(opts = {}) {
         // 与指示器/直发链路同源：超过 70% 历史预算时裁剪并以规则摘要替代
         historyBudget,
         currentMessage: currentMsg,
+        includeExecutionEvidence: state.chatConfig.executionEvidenceEnabled !== false,
       });
 
       // 压缩摘要注入 system prompt（S 受 preserveSystem 保护，不会被自动裁剪丢弃）

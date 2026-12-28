@@ -1435,6 +1435,17 @@ document.addEventListener('DOMContentLoaded', async function() {
     enableExecutionLogLabel.textContent = enableExecutionLogEl.checked ? t('common.enabled') : t('common.disabled');
   }
 
+  // 执行证据与完成校验过渡开关（默认开，切换即写 storage 实时生效）
+  const executionEvidenceEnabledEl = document.getElementById('executionEvidenceEnabled');
+  const executionEvidenceEnabledLabel = document.getElementById('executionEvidenceEnabledLabel');
+  if (executionEvidenceEnabledEl && executionEvidenceEnabledLabel) {
+    executionEvidenceEnabledEl.addEventListener('change', function() {
+      executionEvidenceEnabledLabel.textContent = this.checked ? t('common.enabled') : t('common.disabled');
+      chrome.storage.local.set({ executionEvidenceEnabled: this.checked });
+    });
+    executionEvidenceEnabledLabel.textContent = executionEvidenceEnabledEl.checked ? t('common.enabled') : t('common.disabled');
+  }
+
   // 完成反馈：提示音开关（切换即写入 storage，无需点保存按钮）
   const completionSoundEl = document.getElementById('completionSoundEnabled');
   if (completionSoundEl) {

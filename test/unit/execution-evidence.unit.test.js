@@ -155,4 +155,28 @@ describe('selectHistoryForSend 接入执行证据', () => {
     expect(r.messages[0].content).toBe('普通回答');
     expect(r.messages[1].content).toBe('旧会话回答');
   });
+
+  test('过渡开关关闭（includeExecutionEvidence=false）→ 完全按旧行为不追加证据', () => {
+    const history = [
+      {
+        role: 'assistant',
+        content: '方案：第一步改 a.js……',
+        executionLog: [{ nodeType: 'api_call', status: 'success', apiRequest: { messageCount: 2, toolCount: 5 } }],
+        messageId: 'm1',
+      },
+      {
+        role: 'assistant',
+        content: '第一步完成',
+        executionLog: [okEntry('agent_file', { action: 'write', path: 'src/a.js' })],
+        messageId: 'm2',
+      },
+    ];
+    const r = selectHistoryForSend(history, {
+      isolateChat: true,
+      currentMessage: current,
+      includeExecutionEvidence: false,
+    });
+    expect(r.messages[0].content).toBe('方案：第一步改 a.js……');
+    expect(r.messages[1].content).toBe('第一步完成');
+  });
 });

@@ -21,6 +21,7 @@ export function getStoredConfig() {
       'temperature', 'topP', 'reasoningEffort',
       'reactLoopTimeout',
       'gracefulConverge',
+      'executionEvidenceEnabled',
       'enableToolPreselect',
       'toolConfirmationEnabled',
       'networkAccessEnabled', 'allowedNetworkHosts',
@@ -55,6 +56,8 @@ export function getStoredConfig() {
           // 预算撞线软着陆：无 UI 控件（内部安全边界），但读 storage 以便导入/导出可覆盖；
           // 仅显式 false 才回退旧的抛错语义
           gracefulConverge: result.gracefulConverge !== false,
+          // 收尾声明守卫功能开关（默认开，仅显式 false 才关闭）
+          executionEvidenceEnabled: result.executionEvidenceEnabled !== false,
           enableToolPreselect: result.enableToolPreselect !== undefined ? result.enableToolPreselect : DEFAULT_REACT_CONFIG.enableToolPreselect,
           toolConfirmationEnabled: result.toolConfirmationEnabled !== undefined ? result.toolConfirmationEnabled : DEFAULT_REACT_CONFIG.toolConfirmationEnabled,
           // 内网地址访问：总闸 + 白名单（两者独立存储，关总闸不会清空白名单）
@@ -98,7 +101,8 @@ export function getChatConfig() {
       'streamExpandTools', 'showMessageTimestamp',
       'chatAutoCompaction', 'chatAutoCompactionThreshold', 'chatPersistSummaryToMemory',
       'queueAutoCarry', 'queueAutoCarryEveryNIterations',
-      'enableFollowupSuggestions'
+      'enableFollowupSuggestions',
+      'executionEvidenceEnabled'
     ], (result) => {
       resolve({
         maxMemoryMessages: result.chatMaxMemoryMessages !== undefined ? result.chatMaxMemoryMessages : DEFAULT_CHAT_CONFIG.maxMemoryMessages,
@@ -116,6 +120,8 @@ export function getChatConfig() {
         // 自动顺带：开关默认开（undefined 视为 true）；间隔轮数只做"是不是正数"的初筛，
         // 夹取区间交给面板侧 queue-auto-carry.js 的 normalizeEveryN（真源单一）
         queueAutoCarry: result.queueAutoCarry !== false,
+        // 历史消息执行证据功能开关（默认开）
+        executionEvidenceEnabled: result.executionEvidenceEnabled !== false,
         queueAutoCarryEveryNIterations: typeof result.queueAutoCarryEveryNIterations === 'number'
           && result.queueAutoCarryEveryNIterations > 0
           ? result.queueAutoCarryEveryNIterations

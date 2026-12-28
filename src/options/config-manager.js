@@ -990,6 +990,7 @@ export function loadConfig() {
     'toolConfirmationEnabled',
     'networkAccessEnabled',
     'enableExecutionLog',
+    'executionEvidenceEnabled',
     'reflectionConfig',
     'completionVerificationConfig',
     'goalConfig',
@@ -1110,6 +1111,13 @@ export function loadConfig() {
     document.getElementById('enableExecutionLog').checked = 
       result.enableExecutionLog !== undefined ? result.enableExecutionLog : DEFAULT_CHAT_CONFIG.enableExecutionLog;
     document.getElementById('enableExecutionLog').dispatchEvent(new Event('change'));
+
+    // 加载执行证据与完成校验过渡开关（默认开启，undefined 视为 true）
+    const executionEvidenceEnabledEl = document.getElementById('executionEvidenceEnabled');
+    if (executionEvidenceEnabledEl) {
+      executionEvidenceEnabledEl.checked = result.executionEvidenceEnabled !== false;
+      executionEvidenceEnabledEl.dispatchEvent(new Event('change'));
+    }
     
     // 加载反思配置
     const reflection = result.reflectionConfig || DEFAULT_REFLECTION_CONFIG;
@@ -1272,6 +1280,7 @@ export function saveConfig() {
   const toolConfirmationEnabled = document.getElementById('toolConfirmationEnabled').checked;
   const networkAccessEnabled = document.getElementById('networkAccessEnabled').checked;
   const enableExecutionLog = document.getElementById('enableExecutionLog').checked;
+  const executionEvidenceEnabled = document.getElementById('executionEvidenceEnabled')?.checked !== false;
 
   // 获取流式输出配置
   const streamEnabled = document.getElementById('streamEnabled')?.checked !== false;
@@ -1346,6 +1355,7 @@ export function saveConfig() {
     // 内网访问总闸；白名单 allowedNetworkHosts 不在这里写，避免点「保存」时覆盖用户已录入的列表
     networkAccessEnabled: networkAccessEnabled,
     enableExecutionLog: enableExecutionLog,
+    executionEvidenceEnabled: executionEvidenceEnabled,
     // 图片识别配置
     enableImageInput: enableImageInput,
     imageModelName: imageModelName,

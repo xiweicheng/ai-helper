@@ -267,6 +267,7 @@ export function computeCurrentUsage() {
     maxMemoryMessages: state.chatConfig?.maxMemoryMessages ?? null,
     compaction: state.activeCompaction,
     isolateChat: state.isolateChat,
+    includeExecutionEvidence: state.chatConfig?.executionEvidenceEnabled !== false,
   });
   return { usage, inputText };
 }
@@ -533,6 +534,7 @@ export async function runCompaction({ silent = false, timeoutMs, maxAttempts } =
     maxMemoryMessages: state.chatConfig?.maxMemoryMessages ?? null,
     compaction: old,
     materialBudgetTokens,
+    includeExecutionEvidence: state.chatConfig?.executionEvidenceEnabled !== false,
   });
   if (budgetTrimmed > 0) {
     logger.debug(`[ContextIndicator] material capped by model window: compacting oldest ${coveredCount}/${coveredCount + budgetTrimmed} messages (budget ${materialBudgetTokens} tokens)`);

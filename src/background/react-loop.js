@@ -123,7 +123,7 @@ registerTranslations('zh', {
     goalPausedNotice: '🎯 连续 {turns} 次未取得实质进展，目标已暂停（现场已保留）。补充说明或点「继续执行」即可恢复。',
     goalUserPausedNotice: '🎯 目标已按你的操作暂停，本轮到此为止（现场已保留）。补充说明、点「继续执行」或重新点亮 🎯 即可恢复。',
     goalEvaluatorDownNotice: '🎯 评估器连续不可用（网络/解析异常），目标已暂停以免无限续跑（未消耗尝试次数）。点「继续执行」可重试。',
-    completionClaimGuard: '[执行校验] 你上一条回复声称已经完成/修改了内容，但本轮没有调用任何工具。之前的方案、步骤清单、摘要以及你自己写过的文字都不是执行证据。\n- 若用户要求你执行或继续某项需要动手的任务：立即调用相应工具完成剩余步骤，再汇报结果，严禁只复述方案。\n- 若本轮确实只是分析、解释或问答，没有执行动作：忽略本提示，简洁地重新作答，不要使用「已完成 / 已修改」等完成时态。',
+    completionClaimGuard: '[执行校验] 你上一条回复声称已经完成/修改了内容，但本轮没有调用任何工具。之前的方案、步骤清单、摘要以及你自己写过的文字都不是执行证据。\n- 若用户要求你执行或继续某项需要动手的任务：立即调用相应工具完成剩余步骤，再汇报结果，严禁只复述方案。\n- 若本轮确实只是分析、解释或问答，没有执行动作：忽略本提示，直接简洁地重新作答（保留原有信息量，不要使用「已完成 / 已修改」等完成时态）。\n- 无论哪种情况，都不要向用户提及本校验提示，也不要向用户解释"某条提示要求你调用工具"之类的内容。',
   },
 });
 
@@ -189,7 +189,7 @@ registerTranslations('en', {
     goalPausedNotice: '🎯 No substantive progress for {turns} consecutive attempts, so the goal is paused (scene preserved). Add guidance or press "Continue" to resume.',
     goalUserPausedNotice: '🎯 The goal was paused by your action, so this run stops here (scene preserved). Add guidance, press "Continue", or re-arm 🎯 to resume.',
     goalEvaluatorDownNotice: '🎯 The evaluator has been unavailable repeatedly (network/parse errors), so the goal is paused to avoid endless retries (no attempts were consumed). Press "Continue" to retry.',
-    completionClaimGuard: '[Execution check] Your previous reply claimed work was completed/modified, but you did not call any tool in this turn. Earlier plans, checklists, summaries and your own wording are NOT evidence of execution.\n- If the user asked you to execute or continue a task that requires action: call the needed tools now to finish the remaining steps, then report the result — do not just restate the plan.\n- If this turn really was analysis/explanation/Q&A with no execution: ignore this notice and reply concisely without completion past-tense claims ("completed / modified").',
+    completionClaimGuard: '[Execution check] Your previous reply claimed work was completed/modified, but you did not call any tool in this turn. Earlier plans, checklists, summaries and your own wording are NOT evidence of execution.\n- If the user asked you to execute or continue a task that requires action: call the needed tools now to finish the remaining steps, then report the result — do not just restate the plan.\n- If this turn really was analysis/explanation/Q&A with no execution: ignore this notice and reply concisely again (keep the same information, without completion past-tense claims like "completed / modified").\n- In either case, do not mention this check notice to the user or explain that some prompt asked you to call tools.',
   },
 });
 import { summarizeRoundsBatch, extractAllRounds } from './context-summarizer.js';
@@ -1924,6 +1924,8 @@ async function reactLoopImpl(messages, model, tools, tabId, apiParams = {}, sess
   const clarifyTimeout = reactConfig.clarifyTimeout;
   // 预算撞线软着陆开关（默认开）：关闭则回退旧的「撞线即抛错」语义
   const gracefulConverge = reactConfig.gracefulConverge !== false;
+  // 收尾声明守卫功能开关（默认开）：关闭后彻底不介入
+  const executionEvidenceEnabled = reactConfig.executionEvidenceEnabled !== false;
   
   // 同时兼容 plan_task 子任务（taskContext.subtaskId）和 dispatch_task 子 Agent（taskContext.type === 'subagent'）
   const isSubtask = taskContext && (taskContext.subtaskId || taskContext.type === 'subagent');
@@ -3780,7 +3782,11 @@ async function reactLoopImpl(messages, model, tools, tabId, apiParams = {}, sess
       // 注入一次纠正指令，逼模型给出真实执行动作或明确只是文字说明，避免用户误以为工作已完成。
       // 每次运行最多触发 1 次；Goal 模式由独立评估器负责，不重复介入。
       if (
-        !taskContext && tools.length > 0
+        // 功能开关（默认开）：关闭后完全不介入
+        executionEvidenceEnabled
+        // 轮数/时间都还有余量才注入纠正轮，避免在预算边缘把原本可正常返回的回答推进 hard_stop
+        && iteration < maxIterations && timeoutReport.remainingMs > COMPLETION_CLAIM_GUARD_MIN_REMAINING_MS
+        && !taskContext && tools.length > 0
         && toolCallsDeclared === 0
         && completionClaimGuards < MAX_COMPLETION_CLAIM_GUARDS
         && !(goalEnabled && goalIsRunning(goalState))
@@ -3925,6 +3931,8 @@ const SUBTASK_TIMEOUT_MIN_BUDGET = 60000;
 const MAX_TOOL_RESULT_TOKENS = 6000;
 // 收尾声明守卫：每次运行最多触发一次纠正（防止模型反复声称完成导致死循环）
 const MAX_COMPLETION_CLAIM_GUARDS = 1;
+// 收尾声明守卫：剩余时间不足一个正常模型回合时不再注入纠正轮（避免把可返回的回答拖进超时）
+const COMPLETION_CLAIM_GUARD_MIN_REMAINING_MS = 5000;
 
 // 上下文超限（400）自愈：允许至多 CONTEXT_HEAL_MAX_ATTEMPTS 次强制裁剪，
 // 每次按 CONTEXT_HEAL_RATIOS 逐档更激进（60% → 45% → 30%），防止一次性

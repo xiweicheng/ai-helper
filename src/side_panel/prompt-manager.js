@@ -1034,6 +1034,7 @@ export async function sendPromptByCode(code) {
         compaction: state.activeCompaction,
         historyBudget,
         currentMessage: currentMsg,
+        includeExecutionEvidence: state.chatConfig.executionEvidenceEnabled !== false,
       });
 
       // 压缩摘要注入 system prompt（S 受 preserveSystem 保护，不会被自动裁剪丢弃）

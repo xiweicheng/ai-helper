@@ -1526,6 +1526,7 @@ async function handleSelectionPromptClick(prompt, selectedText) {
         compaction: state.activeCompaction,
         historyBudget,
         currentMessage: currentMsg,
+        includeExecutionEvidence: state.chatConfig.executionEvidenceEnabled !== false,
       });
 
       // 压缩摘要注入 system prompt（S 受 preserveSystem 保护，不会被自动裁剪丢弃）
@@ -3224,6 +3225,11 @@ document.addEventListener('DOMContentLoaded', async () => {
       }
       if (changes.enableExecutionLog) {
         state.chatConfig.enableExecutionLog = changes.enableExecutionLog.newValue;
+      }
+      if (changes.executionEvidenceEnabled) {
+        state.chatConfig.executionEvidenceEnabled = changes.executionEvidenceEnabled.newValue !== false;
+        // 证据附录影响历史 token 估算，切换后刷新上下文占用指示器
+        updateContextIndicator();
       }
       if (changes.showMessageTimestamp) {
         const visible = changes.showMessageTimestamp.newValue !== false;

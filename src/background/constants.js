@@ -33,6 +33,9 @@ export const DEFAULT_REACT_CONFIG = {
   gracefulConverge: true,
   enableToolPreselect: false, // 是否启用工具预筛选（默认关闭）
   toolConfirmationEnabled: true,  // 是否启用敏感操作确认（关闭后敏感操作直接放行）
+  // 执行证据与完成声明守卫（功能开关，默认开）：关闭后历史消息不补执行证据、
+  // 收尾零工具调用守卫也不介入，行为完全回到引入该机制之前
+  executionEvidenceEnabled: true,
   // 内网地址访问（SEC-03）：B2 语义 —— 默认关，且允许列表默认为空；
   // 开启总闸但列表为空时仍拒绝全部内网，必须逐台主机加白名单
   networkAccessEnabled: false,
@@ -120,7 +123,8 @@ export const DEFAULT_CHAT_CONFIG = {
   // 队列「自动顺带」：运行中的任务在迭代边界自动带上队首一条（不打断原任务）
   queueAutoCarry: true,               // 总开关，默认开；关掉只剩手动 ⚡
   queueAutoCarryEveryNIterations: 3,  // 至少间隔 N 轮才再带一条（防一口气把队列倒进上下文）
-  enableFollowupSuggestions: true     // AI 回答后生成推荐追问（额外一次轻量模型调用）
+  enableFollowupSuggestions: true,    // AI 回答后生成推荐追问（额外一次轻量模型调用）
+  executionEvidenceEnabled: true      // 历史消息补执行证据（功能开关，默认开）
 };
 
 // ==================== 工具定义（按类别拆分到 tools/ 目录） ====================

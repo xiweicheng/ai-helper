@@ -57,6 +57,8 @@ export function selectHistoryForSend(history, {
   compaction = null,
   historyBudget = Number.POSITIVE_INFINITY,
   currentMessage = null,
+  // 历史消息跨轮执行证据（过渡开关，默认开；关闭时完全按旧行为不补附录）
+  includeExecutionEvidence = true,
 } = {}) {
   const current = currentMessage || { role: 'user', content: '' };
 
@@ -97,7 +99,7 @@ export function selectHistoryForSend(history, {
     const msg = historyWithoutCurrent[i];
     // 为历史 assistant 消息补真实执行记录（跨轮执行证据，仅用于发送的副本，不改原消息），
     // 证据文本一并计入预算，避免预算估算与真实发送不一致
-    const prepared = annotateHistoryMessage(msg);
+    const prepared = includeExecutionEvidence ? annotateHistoryMessage(msg) : msg;
     // 剥离图片后估算，避免图片 token 导致过度裁剪
     const strippedMsg = { ...prepared, content: stripImagesFromContent(prepared.content) };
     const msgTokens = estimateMessagesTokens([strippedMsg]);
@@ -180,6 +182,7 @@ export function computeContextUsage({
   compaction = null,
   isolateChat = true,
   userConfiguredWindow = 0,
+  includeExecutionEvidence = true,
 } = {}) {
   const contextWindow = getContextWindow(model, userConfiguredWindow, customModelMap);
 
@@ -200,6 +203,7 @@ export function computeContextUsage({
     compaction: effectiveCompaction,
     historyBudget: Number.POSITIVE_INFINITY,
     currentMessage: current,
+    includeExecutionEvidence,
   });
 
   // 发送口径 B：与真实发送同源，按 historyBudget 从后往前保留并生成规则摘要
@@ -222,6 +226,7 @@ export function computeContextUsage({
       compaction: effectiveCompaction,
       historyBudget,
       currentMessage: current,
+      includeExecutionEvidence,
     });
   }
 
@@ -284,10 +289,11 @@ export function computeContextUsage({
  * - 超长时只压"最旧的一段连续前缀"（见 materialBudgetTokens），更新的消息保持原样继续下发
  * - 当前输入框未发送的内容不参与压缩素材
  */
-export function assembleCompactionMaterial(history, { maxMemoryMessages = null, compaction = null, materialBudgetTokens = Number.POSITIVE_INFINITY } = {}) {
+export function assembleCompactionMaterial(history, { maxMemoryMessages = null, compaction = null, materialBudgetTokens = Number.POSITIVE_INFINITY, includeExecutionEvidence = true } = {}) {
   const selection = selectHistoryForSend(history, {
     isolateChat: true,
     maxMemoryMessages,
+    includeExecutionEvidence,
     compaction,
     historyBudget: Number.POSITIVE_INFINITY,
     currentMessage: null,

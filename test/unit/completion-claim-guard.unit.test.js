@@ -50,4 +50,9 @@ describe('react-loop 收尾声明守卫接线', () => {
   test('⑦ 中英文案 key 均已注册', () => {
     expect(LOOP.match(/completionClaimGuard:/g)?.length || 0).toBeGreaterThanOrEqual(2);
   });
+
+  test('⑧ 过渡开关默认开启（executionEvidenceEnabled !== false）并门控守卫', () => {
+    expect(LOOP).toMatch(/const executionEvidenceEnabled = reactConfig\.executionEvidenceEnabled !== false;/);
+    expect(LOOP).toMatch(/executionEvidenceEnabled\s*(?:\/\/[^\n]*\n\s*)*&& iteration < maxIterations/);
+  });
 });
