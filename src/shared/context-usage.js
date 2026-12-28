@@ -12,6 +12,7 @@ import {
 } from './token-counter.js';
 import { t, registerTranslations } from './i18n.js';
 import { OLD_SUMMARY_MARKER, MATERIAL_TOTAL_MAX_CHARS, sanitizeMaterialContent } from './compaction-prompt.js';
+import { annotateHistoryMessage } from './execution-evidence.js';
 
 registerTranslations('zh', {
   contextUsage: {
@@ -94,11 +95,14 @@ export function selectHistoryForSend(history, {
   let keptTokens = estimateMessagesTokens([current]);
   for (let i = historyWithoutCurrent.length - 1; i >= 0; i--) {
     const msg = historyWithoutCurrent[i];
+    // 为历史 assistant 消息补真实执行记录（跨轮执行证据，仅用于发送的副本，不改原消息），
+    // 证据文本一并计入预算，避免预算估算与真实发送不一致
+    const prepared = annotateHistoryMessage(msg);
     // 剥离图片后估算，避免图片 token 导致过度裁剪
-    const strippedMsg = { ...msg, content: stripImagesFromContent(msg.content) };
+    const strippedMsg = { ...prepared, content: stripImagesFromContent(prepared.content) };
     const msgTokens = estimateMessagesTokens([strippedMsg]);
     if (keptTokens + msgTokens <= historyBudget) {
-      keptHistory.unshift(msg);
+      keptHistory.unshift(prepared);
       keptTokens += msgTokens;
     } else {
       break;

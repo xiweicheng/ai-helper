@@ -57,6 +57,7 @@ import { evaluateGoal } from './goal-evaluator.js';
 import { setGoal as persistGoalToStore, getGoal as readGoalMirror, updateGoal as updateGoalInStore } from './goal-store.js';
 import { buildResumeState } from './checkpoint-state.js';
 import { drainPendingInjections, dropPendingInjections, buildInjectionContent } from './injection.js';
+import { looksLikeCompletionClaim } from '../shared/completion-claim.js';
 
 // 注册 reactLoop 命名空间翻译
 registerTranslations('zh', {
@@ -122,6 +123,7 @@ registerTranslations('zh', {
     goalPausedNotice: '🎯 连续 {turns} 次未取得实质进展，目标已暂停（现场已保留）。补充说明或点「继续执行」即可恢复。',
     goalUserPausedNotice: '🎯 目标已按你的操作暂停，本轮到此为止（现场已保留）。补充说明、点「继续执行」或重新点亮 🎯 即可恢复。',
     goalEvaluatorDownNotice: '🎯 评估器连续不可用（网络/解析异常），目标已暂停以免无限续跑（未消耗尝试次数）。点「继续执行」可重试。',
+    completionClaimGuard: '[执行校验] 你上一条回复声称已经完成/修改了内容，但本轮没有调用任何工具。之前的方案、步骤清单、摘要以及你自己写过的文字都不是执行证据。\n- 若用户要求你执行或继续某项需要动手的任务：立即调用相应工具完成剩余步骤，再汇报结果，严禁只复述方案。\n- 若本轮确实只是分析、解释或问答，没有执行动作：忽略本提示，简洁地重新作答，不要使用「已完成 / 已修改」等完成时态。',
   },
 });
 
@@ -187,6 +189,7 @@ registerTranslations('en', {
     goalPausedNotice: '🎯 No substantive progress for {turns} consecutive attempts, so the goal is paused (scene preserved). Add guidance or press "Continue" to resume.',
     goalUserPausedNotice: '🎯 The goal was paused by your action, so this run stops here (scene preserved). Add guidance, press "Continue", or re-arm 🎯 to resume.',
     goalEvaluatorDownNotice: '🎯 The evaluator has been unavailable repeatedly (network/parse errors), so the goal is paused to avoid endless retries (no attempts were consumed). Press "Continue" to retry.',
+    completionClaimGuard: '[Execution check] Your previous reply claimed work was completed/modified, but you did not call any tool in this turn. Earlier plans, checklists, summaries and your own wording are NOT evidence of execution.\n- If the user asked you to execute or continue a task that requires action: call the needed tools now to finish the remaining steps, then report the result — do not just restate the plan.\n- If this turn really was analysis/explanation/Q&A with no execution: ignore this notice and reply concisely without completion past-tense claims ("completed / modified").',
   },
 });
 import { summarizeRoundsBatch, extractAllRounds } from './context-summarizer.js';
@@ -1516,6 +1519,8 @@ async function reactLoopImpl(messages, model, tools, tabId, apiParams = {}, sess
 
   let iteration = 0;
   let totalReflectionRounds = 0; // 单次 ReAct 循环内反思总轮数，防止 API 调用次数远超 maxIterations
+  let toolCallsDeclared = 0; // 本 run 内模型声明过的工具调用总数（收尾声明守卫用）
+  let completionClaimGuards = 0; // 收尾声明守卫触发次数（每次运行最多 1 次）
   let currentMessages = [...messages];
   const toolResultCache = new Map(); // 单次 ReAct 循环内的工具结果缓存
   const CACHE_TTL_MS = 60000; // 缓存条目 60 秒过期，同一轮对话内有效
@@ -3007,6 +3012,8 @@ async function reactLoopImpl(messages, model, tools, tabId, apiParams = {}, sess
         // 是同一引用；若到轮末重排时再实时读 assistantMessage.tool_calls 会拿到 undefined 崩溃。
         // 此处在可能被裁剪前先把声明顺序固化，供重排使用
         const roundToolCallOrder = assistantMessage.tool_calls.map((tc, i) => [tc.id, i]);
+        // 收尾声明守卫：记录本轮真实发生过的工具调用（含失败/被拒），用于判断收尾声明是否有执行支撑
+        toolCallsDeclared += assistantMessage.tool_calls.length;
         currentMessages.push(assistantMessage);
         await trimMessages();
         
@@ -3768,6 +3775,25 @@ async function reactLoopImpl(messages, model, tools, tabId, apiParams = {}, sess
 
       logger.debug('[Background] ReAct loop complete,finalcontent length:', content.length);
 
+      // 收尾声明守卫：本轮一次工具都没调用，却用完成时态声称已修改/已完成
+      // （典型故障：历史讨论过方案 → 用户说「继续」→ 模型把方案结论当已执行直接复述）。
+      // 注入一次纠正指令，逼模型给出真实执行动作或明确只是文字说明，避免用户误以为工作已完成。
+      // 每次运行最多触发 1 次；Goal 模式由独立评估器负责，不重复介入。
+      if (
+        !taskContext && tools.length > 0
+        && toolCallsDeclared === 0
+        && completionClaimGuards < MAX_COMPLETION_CLAIM_GUARDS
+        && !(goalEnabled && goalIsRunning(goalState))
+        && looksLikeCompletionClaim(content)
+      ) {
+        completionClaimGuards++;
+        logger.warn('[Background] completion claim without any tool call in this run, injecting correction notice');
+        if (content) currentMessages.push(buildHistoryAssistantMessage(model, content, reasoningContent));
+        currentMessages.push({ role: 'user', content: t('reactLoop.completionClaimGuard') });
+        await saveCheckpointNow('completion_claim_guard');
+        continue;
+      }
+
       // 目标模式（唯一接线点）：模型交回纯文本 = 一次「收尾尝试」。
       // 先把现场与 checkpoint 都保着，让独立评估器判——未达成则注入纠正指令并 continue，
       // 达成/判不可能才允许走到下面「清 checkpoint + 后置反思」的正常收尾。
@@ -3897,6 +3923,8 @@ const SUBTASK_TIMEOUT_MIN_BUDGET = 60000;
 // 工具结果截断：单条工具结果最大 token 数，避免 page_content / fetch_url 等大结果撑爆上下文。
 // 模块级：截断/卸载与观察提示（getToolObservationHint）同源引用，防止阈值漂移
 const MAX_TOOL_RESULT_TOKENS = 6000;
+// 收尾声明守卫：每次运行最多触发一次纠正（防止模型反复声称完成导致死循环）
+const MAX_COMPLETION_CLAIM_GUARDS = 1;
 
 // 上下文超限（400）自愈：允许至多 CONTEXT_HEAL_MAX_ATTEMPTS 次强制裁剪，
 // 每次按 CONTEXT_HEAL_RATIOS 逐档更激进（60% → 45% → 30%），防止一次性
