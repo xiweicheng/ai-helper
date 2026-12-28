@@ -98,16 +98,58 @@ describe('followup-generator 解析与提示词', () => {
   });
 
   test('解析代码围栏 / 对象字段 / 带编号列表并去重限 3 条', () => {
-    expect(generator.parseFollowups('```json\n["A？","B？"]\n```')).toEqual(['A？', 'B？']);
-    expect(generator.parseFollowups('{"questions":["Q1？","Q2？"]}')).toEqual(['Q1？', 'Q2？']);
-    expect(generator.parseFollowups('1. 问题一？\n2. 问题二？\n- 问题一？\n\n3) 问题三？\n4. 问题四？'))
-      .toEqual(['问题一？', '问题二？', '问题三？']);
+    expect(generator.parseFollowups('```json\n["运行测试","提交变更"]\n```')).toEqual(['运行测试', '提交变更']);
+    expect(generator.parseFollowups('{"suggestions":["运行测试","提交变更"]}')).toEqual(['运行测试', '提交变更']);
+    expect(generator.parseFollowups('1. 运行测试\n2. 提交变更\n- 运行测试\n\n3) 修复告警\n4. 部署上线'))
+      .toEqual(['运行测试', '提交变更', '修复告警']);
   });
 
   test('非法或空输入返回空数组', () => {
     expect(generator.parseFollowups('')).toEqual([]);
     expect(generator.parseFollowups('   ')).toEqual([]);
     expect(generator.parseFollowups('没有可解析的内容')).toEqual([]);
+  });
+
+  test('兜底解析接受动作指令行，同时忽略解释性引导语与问句', () => {
+    expect(generator.parseFollowups('下一步可以按方案 B 修改并运行测试\n运行 npm run build 验证\n以下是一些建议：\n希望对你有帮助\n要不要继续修改？\n需要我做别的吗？'))
+      .toEqual(['下一步可以按方案 B 修改并运行测试', '运行 npm run build 验证']);
+  });
+
+  test('提示词要求下一步建议全部为可执行指令并放首位', () => {
+    const { system } = generator.buildFollowupPrompt({ question: '帮我改一下', answer: '下一步建议运行测试' });
+    expect(system).toContain('指令句');
+    expect(system).toContain('不要生成追问问题');
+    expect(system).toContain('不要改写成问句');
+    expect(system).toContain('选择/确认型指令');
+    expect(system).toContain('放在数组第一位');
+  });
+
+  test('工具摘要提炼工具名/关键参数/状态，重复操作合并并保留最差状态', () => {
+    const summary = generator.buildToolSummary([
+      { nodeType: 'thinking', status: 'success' },
+      { nodeType: 'tool_exec', status: 'processing', nodeName: '工具执行开始' },
+      { nodeType: 'tool_exec', status: 'success', action: { name: 'execute_command', params: { command: 'npm run build' } } },
+      { nodeType: 'tool_exec', status: 'failed', action: { name: 'execute_command', params: { command: 'npm test' } } },
+      { nodeType: 'tool_exec', status: 'success', action: { name: 'agent_file', params: { action: 'edit', path: 'src/a.js' } } },
+      { nodeType: 'tool_exec', status: 'failed', action: { name: 'execute_command', params: { command: 'npm run build' } } },
+    ]);
+    expect(summary).toContain('- execute_command: npm run build（失败）');
+    expect(summary).toContain('- execute_command: npm test（失败）');
+    expect(summary).toContain('- agent_file: edit src/a.js（成功）');
+    expect(summary.split('\n').filter(l => l.includes('npm run build'))).toHaveLength(1);
+    expect(generator.buildToolSummary([])).toBe('');
+    expect(generator.buildToolSummary([{ nodeType: 'tool_exec', status: 'success' }])).toBe('');
+  });
+
+  test('工具摘要作为独立区块追加，不挤占问答字符额度', () => {
+    const longA = '答'.repeat(7000);
+    const longSummary = `- execute_command: ${'x'.repeat(1000)}`;
+    const { user } = generator.buildFollowupPrompt({ question: '问'.repeat(1500), answer: longA, toolSummary: longSummary });
+    expect(user).toContain('[本轮已执行的工具操作');
+    const answerBlock = user.split('[AI 回答]\n')[1].split('\n\n[本轮已执行的工具操作')[0];
+    expect(answerBlock.length).toBeLessThanOrEqual(6000);
+    const summaryBlock = user.split('基于结果提出后续步骤）]\n')[1];
+    expect(summaryBlock.length).toBeLessThanOrEqual(600);
   });
 
   test('提示词会截断过长的问题与回答，且保留回答末尾的下一步建议', () => {
@@ -268,6 +310,75 @@ describe('followup-suggestions DOM 与交互', () => {
     await new Promise(r => setTimeout(r, 0));
     expect(mocks.sendSuggestedQuestion).toHaveBeenCalledTimes(2);
     expect(document.querySelector('.followup-suggestions')).toBeNull();
+  });
+
+  test('JSON 模式：400/422 去参重试一次并记住该模型，后续不再携带 response_format', async () => {
+    const actualGenerator = await vi.importActual('../../src/side_panel/followup-generator.js');
+    const storageData = {
+      apiBase: 'https://api.test/v1',
+      modelName: 'test-model',
+      streamEnabled: false,
+    };
+    const prevGet = chrome.storage.local.get;
+    const prevSet = chrome.storage.local.set;
+    chrome.storage.local.get = (keys, cb) => {
+      const result = {};
+      for (const key of (Array.isArray(keys) ? keys : [keys])) {
+        if (key in storageData) result[key] = storageData[key];
+      }
+      if (typeof cb === 'function') { cb(result); return; }
+      return Promise.resolve(result);
+    };
+    chrome.storage.local.set = async (payload) => { Object.assign(storageData, payload); };
+    const bodies = [];
+    const fakeFetch = async (_url, init) => {
+      const body = JSON.parse(init.body);
+      bodies.push(body);
+      if (body.response_format) {
+        return {
+          ok: false,
+          status: 400,
+          headers: { get: () => 'application/json' },
+          text: async () => 'response_format is not supported',
+        };
+      }
+      return {
+        ok: true,
+        status: 200,
+        headers: { get: () => 'application/json' },
+        text: async () => '',
+        json: async () => ({ choices: [{ message: { content: '{"suggestions":["运行测试"]}' } }] }),
+      };
+    };
+    try {
+      const first = await actualGenerator.generateFollowups({
+        question: '帮我改代码',
+        answer: '已改完',
+        executionLog: [{ nodeType: 'tool_exec', status: 'success', action: { name: 'agent_file', params: { action: 'edit', path: 'src/a.js' } } }],
+        model: 'test-model',
+        fetchImpl: fakeFetch,
+      });
+      expect(first).toEqual(['运行测试']);
+      expect(bodies).toHaveLength(2);
+      expect(bodies[0].response_format).toEqual({ type: 'json_object' });
+      expect(bodies[0].messages[1].content).toContain('agent_file: edit src/a.js');
+      expect(bodies[1].response_format).toBeUndefined();
+      expect(storageData.jsonModeUnsupportedModels['https://api.test/v1|test-model']).toBeTruthy();
+
+      const second = await actualGenerator.generateFollowups({
+        question: '再改一个',
+        answer: '改完',
+        model: 'test-model',
+        fetchImpl: fakeFetch,
+      });
+      expect(second).toEqual(['运行测试']);
+      expect(bodies).toHaveLength(3);
+      expect(bodies[2].response_format).toBeUndefined();
+      expect(bodies[2].messages[1].content).not.toContain('[本轮已执行的工具操作');
+    } finally {
+      chrome.storage.local.get = prevGet;
+      chrome.storage.local.set = prevSet;
+    }
   });
 
   test('历史重渲染不会中止在途推荐追问，完成后挂载到新渲染的 DOM', async () => {

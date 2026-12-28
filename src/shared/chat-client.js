@@ -40,6 +40,65 @@ export async function readStreamEnabledFromStorage() {
   return res?.streamEnabled !== false;
 }
 
+// JSON 模式不兼容模型缓存：部分网关/模型以 400/422 拒绝 response_format，
+// 确认被拒后按「端点|模型」记住，后续直接不带参数，避免每次多一次失败往返
+const JSON_MODE_UNSUPPORTED_STORAGE_KEY = 'jsonModeUnsupportedModels';
+const JSON_MODE_UNSUPPORTED_MAX_ENTRIES = 100;
+
+function buildJsonModeCacheKey(apiBase, model) {
+  const base = String(apiBase || '').trim().replace(/\/+$/, '');
+  const name = String(model || '').trim();
+  return base && name ? `${base}|${name}` : '';
+}
+
+function readJsonModeUnsupportedMap() {
+  return new Promise((resolve) => {
+    try {
+      chrome.storage.local.get([JSON_MODE_UNSUPPORTED_STORAGE_KEY], (res) => {
+        const map = res?.[JSON_MODE_UNSUPPORTED_STORAGE_KEY];
+        resolve(map && typeof map === 'object' && !Array.isArray(map) ? map : {});
+      });
+    } catch {
+      resolve({});
+    }
+  });
+}
+
+/**
+ * 该端点+模型是否已被确认不支持 response_format（json_object）
+ * @param {string} apiBase
+ * @param {string} model
+ * @returns {Promise<boolean>}
+ */
+export async function isJsonModeUnsupported(apiBase, model) {
+  const key = buildJsonModeCacheKey(apiBase, model);
+  if (!key) return false;
+  const map = await readJsonModeUnsupportedMap();
+  return !!map[key];
+}
+
+/**
+ * 记住某端点+模型不支持 response_format，后续调用不再携带该参数
+ * @param {string} apiBase
+ * @param {string} model
+ * @returns {Promise<void>}
+ */
+export async function markJsonModeUnsupported(apiBase, model) {
+  const key = buildJsonModeCacheKey(apiBase, model);
+  if (!key) return;
+  const map = await readJsonModeUnsupportedMap();
+  if (map[key]) return;
+  map[key] = Date.now();
+  const entries = Object.entries(map);
+  if (entries.length > JSON_MODE_UNSUPPORTED_MAX_ENTRIES) {
+    entries.sort((a, b) => Number(b[1]) - Number(a[1]));
+    for (const [oldKey] of entries.slice(JSON_MODE_UNSUPPORTED_MAX_ENTRIES)) delete map[oldKey];
+  }
+  try {
+    await chrome.storage.local.set({ [JSON_MODE_UNSUPPORTED_STORAGE_KEY]: map });
+  } catch { /* 存储失败不影响主流程，最多下次多一次 400 重试 */ }
+}
+
 /**
  * 按流式开关改写请求体：开启时补 stream/stream_options（含 include_usage，
  * 保证流式下 token 统计不丢），关闭时显式 stream:false 并移除 stream_options
@@ -279,4 +338,35 @@ export async function callChatCompletion(apiUrl, { headers, body, useStream, sig
 
   const data = await response.json();
   return { ok: true, status: response.status, data };
+}
+
+/**
+ * 带 JSON 模式（response_format: json_object）的聊天补全：先按已缓存的模型兼容性决定是否携带；
+ * 若模型/网关以 400/422 拒绝该参数，去掉参数重试一次，并在去参后确认成功时记住该模型不再携带。
+ * 返回值形状与 callChatCompletion 完全一致。
+ * 注意：json_object 要求消息中出现 "JSON" 字样且顶层应为 JSON 对象（非数组）。
+ * @param {string} apiUrl - chat/completions 完整地址
+ * @param {Object} options - 同 callChatCompletion
+ * @returns {Promise<{ ok: boolean, status: number, data: Object|null, errorText?: string }>}
+ */
+export async function callChatCompletionWithJsonMode(apiUrl, options = {}) {
+  const { body } = options;
+  const apiBase = String(apiUrl || '').replace(/\/chat\/completions\/?$/, '');
+  const model = body?.model;
+  if (await isJsonModeUnsupported(apiBase, model)) {
+    return callChatCompletion(apiUrl, options);
+  }
+  const result = await callChatCompletion(apiUrl, {
+    ...options,
+    body: { ...body, response_format: { type: 'json_object' } },
+  });
+  if (result.ok || ![400, 422].includes(result.status)) return result;
+
+  // 参数类错误：去掉 response_format 重试一次；仅重试成功才确认是该参数被拒并写入缓存，
+  // 避免把模型不存在、上下文超长等无关 400 误记成 JSON 模式不兼容
+  const retry = await callChatCompletion(apiUrl, options);
+  if (retry.ok) {
+    await markJsonModeUnsupported(apiBase, model);
+  }
+  return retry;
 }

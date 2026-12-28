@@ -17,31 +17,31 @@ import { saveChatHistory, sendSuggestedQuestion } from './chat-manager.js';
 
 registerTranslations('zh', {
   followupSuggestions: {
-    title: '推荐追问',
-    ariaLabel: '推荐追问',
+    title: '下一步建议',
+    ariaLabel: '下一步建议',
     importTitleMac: '带入输入框继续编辑（⌘+点击）',
     importTitle: '带入输入框继续编辑（Ctrl+点击）',
     sendHintMac: '点击直接发送，⌘+点击带入输入框',
     sendHint: '点击直接发送，Ctrl+点击带入输入框',
     refreshTitle: '换一批',
-    closeTitle: '关闭推荐追问',
-    closeConfirmTitle: '关闭推荐追问',
-    closeConfirmMessage: '确定要关闭 AI 推荐追问吗？\n关闭后，仍可前往设置页的「AI 回答后生成推荐追问」重新打开。',
+    closeTitle: '关闭下一步建议',
+    closeConfirmTitle: '关闭下一步建议',
+    closeConfirmMessage: '确定要关闭 AI 下一步建议吗？\n关闭后，仍可前往设置页的「AI 回答后生成下一步建议」重新打开。',
   },
 });
 
 registerTranslations('en', {
   followupSuggestions: {
-    title: 'Suggested follow-ups',
-    ariaLabel: 'Suggested follow-ups',
+    title: 'Suggested next steps',
+    ariaLabel: 'Suggested next steps',
     importTitleMac: 'Insert into input to edit (⌘+click)',
     importTitle: 'Insert into input to edit (Ctrl+click)',
     sendHintMac: 'Click to send, ⌘+click to insert into input',
     sendHint: 'Click to send, Ctrl+click to insert into input',
     refreshTitle: 'Try another batch',
-    closeTitle: 'Turn off suggested follow-ups',
-    closeConfirmTitle: 'Turn off suggested follow-ups',
-    closeConfirmMessage: 'Turn off suggested follow-ups?\nYou can turn them back on later in Settings under "Generate suggested follow-ups after AI answers".',
+    closeTitle: 'Turn off suggested next steps',
+    closeConfirmTitle: 'Turn off suggested next steps',
+    closeConfirmMessage: 'Turn off suggested next steps?\nYou can turn them back on later in Settings under "Generate suggested next steps after AI answers".',
   },
 });
 
@@ -343,6 +343,7 @@ async function regenerateFollowups(messageEl, refreshBtn) {
       question,
       answer,
       exclude: Array.isArray(entry.followups) ? entry.followups : [],
+      executionLog: Array.isArray(entry.executionLog) ? entry.executionLog : [],
       model: followupModel,
       providerProfileId: followupProviderId,
       sessionId,
@@ -467,6 +468,7 @@ export function handleAnswerCompleted(detail = {}) {
   generateFollowups({
     question,
     answer,
+    executionLog: Array.isArray(entry.executionLog) ? entry.executionLog : [],
     model: followupModel,
     providerProfileId: followupProviderId,
     sessionId,
