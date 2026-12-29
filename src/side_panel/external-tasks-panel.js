@@ -18,6 +18,9 @@ import state from './state.js';
 /** 接入指引：文档站「本地代理服务 → 外部任务接入指南」（创建密钥 / curl / 命令行 / 触发） */
 const GUIDE_URL = `${DOCS_URL}wiki/本地代理服务/外部任务接入指南/`;
 
+// 「允许使用工具」开关偏好的持久化 key：记住上次勾选状态，下次执行时自动恢复
+const STORAGE_EXEC_USE_TOOLS = 'externalTaskExecUseTools';
+
 function openGuide() {
   const url = encodeURI(GUIDE_URL);
   if (globalThis.chrome?.tabs?.create) {
@@ -955,7 +958,6 @@ export function initExternalTasksPanel() {
   function openExecute(task) {
     pendingExecuteTask = task;
     execMode = 'new';
-    execUseTools = false;
     const busy = state.isGenerating === true;
     const modes = overlayExecute.querySelectorAll('.ext-mode');
     modes.forEach((el) => {
@@ -969,7 +971,7 @@ export function initExternalTasksPanel() {
     const sel = document.getElementById('extExecuteModel');
     sel.innerHTML = `<option value="">${t('extTaskPanel.modelLoading')}</option>`;
     fillModelOptions(sel).catch(() => {});
-    document.getElementById('extExecuteTools').classList.remove('on');
+    document.getElementById('extExecuteTools').classList.toggle('on', execUseTools);
     overlayExecute.classList.add('open');
   }
 
@@ -1176,6 +1178,7 @@ export function initExternalTasksPanel() {
     if (e.target.closest('#extExecuteTools')) {
       execUseTools = !execUseTools;
       document.getElementById('extExecuteTools').classList.toggle('on', execUseTools);
+      try { chrome.storage.local.set({ [STORAGE_EXEC_USE_TOOLS]: execUseTools }).catch(() => {}); } catch { /* 忽略 */ }
     }
   });
 
@@ -1272,7 +1275,14 @@ export function initExternalTasksPanel() {
   // 缓存变化即重算入口状态：面板关闭时后台跑完任务只会更新缓存，
   // 不再靠 RUN_STATE/CHANGED 广播（收不到时图标会一直转圈、角标不消失）
   chrome.storage.onChanged.addListener((changes, areaName) => {
-    if (areaName !== 'local' || !changes.externalTasksCache) return;
+    if (areaName !== 'local') return;
+    if (changes[STORAGE_EXEC_USE_TOOLS]) {
+      execUseTools = !!changes[STORAGE_EXEC_USE_TOOLS].newValue;
+      if (overlayExecute.classList.contains('open')) {
+        document.getElementById('extExecuteTools').classList.toggle('on', execUseTools);
+      }
+    }
+    if (!changes.externalTasksCache) return;
     const next = changes.externalTasksCache.newValue;
     if (!next || !Array.isArray(next.tasks)) return;
     tasks = next.tasks;
@@ -1287,6 +1297,10 @@ export function initExternalTasksPanel() {
   updateExternalTasksPanelVisibility(state.agentPlatform?.connected === true);
   // 首次静默读缓存（秒开），随后后台强制同步一次拿最新
   (async () => {
+    try {
+      const stored = await chrome.storage.local.get([STORAGE_EXEC_USE_TOOLS]);
+      if (stored?.[STORAGE_EXEC_USE_TOOLS] !== undefined) execUseTools = !!stored[STORAGE_EXEC_USE_TOOLS];
+    } catch { /* 忽略 */ }
     try {
       const cache = (await chrome.storage.local.get('externalTasksCache'))?.externalTasksCache;
       if (cache?.tasks) { tasks = cache.tasks; render(); }

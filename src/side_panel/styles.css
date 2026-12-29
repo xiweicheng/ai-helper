@@ -12258,6 +12258,7 @@ body {
 }
 
 .selection-answer-popup .sap-turn-question {
+  position: relative;
   align-self: flex-end;
   max-width: 86%;
   padding: 8px 11px;
@@ -12274,6 +12275,89 @@ body {
   color: var(--text-primary);
   white-space: pre-wrap;
   word-break: break-word;
+}
+
+/* 问题气泡内的选中内容引用块：随问题一起展示在该轮历史中 */
+.selection-answer-popup .sap-turn-q-quote {
+  margin-bottom: 6px;
+  padding: 4px 8px;
+  border-left: 2px solid rgba(var(--brand-violet-rgb), 0.55);
+  border-radius: 0 6px 6px 0;
+  background: rgba(var(--brand-violet-rgb), 0.07);
+  text-align: left;
+  max-height: 96px;
+  overflow-y: auto;
+}
+.selection-answer-popup .sap-turn-q-quote-label {
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 1.4;
+  color: var(--brand-violet-600);
+  margin-bottom: 2px;
+}
+.selection-answer-popup .sap-turn-q-quote-text {
+  font-size: 11.5px;
+  line-height: 1.5;
+  color: var(--text-secondary);
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+/* 用户问题气泡操作条：与主会话 .message.user .message-toolbar 一致，悬停时浮在气泡上方，不遮挡问题文字 */
+.selection-answer-popup .sap-turn-q-actions {
+  position: absolute;
+  top: -16px;
+  right: 8px;
+  bottom: auto;
+  left: auto;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  gap: 1px;
+  padding: 1px;
+  border-radius: 6px;
+  background: rgba(var(--surface-rgb), 0.85);
+  box-shadow: 0 2px 6px var(--shadow-sm);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.15s ease;
+}
+.selection-answer-popup .sap-turn-question:hover .sap-turn-q-actions,
+.selection-answer-popup .sap-turn-q-actions:focus-within {
+  opacity: 1;
+  pointer-events: auto;
+}
+.selection-answer-popup .sap-turn-q-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: none;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--text-tertiary);
+  cursor: pointer;
+  transition: background 0.15s ease, color 0.15s ease;
+}
+.selection-answer-popup .sap-turn-q-btn:hover {
+  background: rgba(var(--overlay-rgb), 0.08);
+  color: var(--text-primary);
+}
+.selection-answer-popup .sap-turn-q-btn.sap-turn-q-copy.copied {
+  color: var(--success-500);
+}
+.selection-answer-popup .sap-turn-q-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+.selection-answer-popup .sap-turn-q-icon svg,
+.selection-answer-popup .sap-turn-q-btn > svg {
+  width: 12px;
+  height: 12px;
+  display: block;
 }
 
 /* 回答正文：收紧首尾间距与行内代码视觉重量 */
@@ -12910,6 +12994,50 @@ body {
 }
 .selection-answer-popup .sap-at-chip-close:hover {
   background: rgba(var(--brand-rgb), 0.18);
+}
+
+/* 浮层内再次划词追加的选中片段 chips */
+.selection-answer-popup .sap-selection-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.selection-answer-popup .sap-selection-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  max-width: 100%;
+  padding: 2px 4px 2px 8px;
+  border-radius: 10px;
+  font-size: 11px;
+  line-height: 1.5;
+  background: rgba(var(--brand-violet-rgb), 0.12);
+  color: var(--brand-violet-600);
+}
+.selection-answer-popup .sap-selection-chip-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 180px;
+}
+.selection-answer-popup .sap-selection-chip-close {
+  border: none;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+  width: 15px;
+  height: 15px;
+  border-radius: 50%;
+  padding: 0;
+  font-size: 12px;
+  line-height: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+.selection-answer-popup .sap-selection-chip-close:hover {
+  background: rgba(var(--brand-violet-rgb), 0.18);
 }
 
 .selection-answer-popup .sap-prompt-header,

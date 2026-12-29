@@ -1286,3 +1286,86 @@ describe('自定义问答：操作数量展示与窗口持久化', () => {
     expect(body).toContain('{ signal: instanceAbort?.signal }');
   });
 });
+
+describe('自定义问答：用户消息操作、浮层内划词与逐级浮层', () => {
+  it('已发送用户问题气泡支持复制/编辑/删除；编辑回填输入框且不删原轮次，删除整轮后重建历史', () => {
+    expect(modSrc).toContain('createQuestionActions(turnData)');
+    const createBody = fnBody(modSrc, 'function createQuestionActions');
+    expect(createBody).toContain('sap-turn-q-copy');
+    expect(createBody).toContain('sap-turn-q-edit');
+    expect(createBody).toContain('sap-turn-q-del');
+    expect(createBody).toContain('copyTurnQuestion');
+    expect(createBody).toContain('handleEditQuestion');
+    expect(createBody).toContain('handleDeleteTurn');
+    const editBody = fnBody(modSrc, 'function handleEditQuestion');
+    expect(editBody).toContain("input.value = turnData.question || ''");
+    expect(editBody).toContain('popupImages = (turnData.images || [])');
+    expect(editBody).toContain('renderPopupAttachments()');
+    expect(editBody).not.toContain('popupTurns.pop');
+    const delBody = fnBody(modSrc, 'function handleDeleteTurn');
+    expect(delBody).toContain('window.showCustomConfirm');
+    expect(delBody).toContain('popupTurns.splice(index, 1)');
+    expect(delBody).toContain('rebuildPopupHistory()');
+    expect(delBody).toContain('persistCustomQaRecord()');
+    expect(cssSrc).toContain('.selection-answer-popup .sap-turn-q-actions');
+  });
+
+  it('浮层内划词复用主会话菜单：指令/自定义问答逐级开新浮窗，添加到对话追加到当前浮层上下文', () => {
+    const showBody = fnBody(modSrc, 'function openSelectionContextMenu');
+    expect(showBody).toContain('p.enabledInMenu === true');
+    expect(showBody).toContain('openNestedPromptFromSelection');
+    expect(showBody).toContain('openNestedCustomAskFromSelection');
+    expect(showBody).toContain("t('sidePanel.addToConversationMenuItem')");
+    // 右侧对话图标语义统一为「在当前会话中执行」：主会话在主会话执行，浮层在浮层自身会话执行
+    expect(showBody).toContain('menu-item-chat-btn');
+    expect(showBody).toContain("t('sidePanel.sendToChatTooltip')");
+    expect(showBody).toContain('executePromptInCurrentPopup');
+    const execBody = fnBody(modSrc, 'function executePromptInCurrentPopup');
+    expect(execBody).toContain("currentQuestion = prompt.content || ''");
+    expect(execBody).toContain('pendingPromptSelection = {');
+    // 选中内容不放进输入区 chips，而是作为本轮引用内容随问题展示在历史气泡里
+    expect(execBody).not.toContain('addPopupSelectionEntry');
+    expect(execBody).toContain('sendRequest()');
+    expect(fnBody(modSrc, 'function appendPopupTurn')).toContain('sap-turn-q-quote');
+    expect(fnBody(modSrc, 'function sendRequest')).toContain('quotedSelection: turnQuoteSelection');
+    expect(cssSrc).toContain('.selection-answer-popup .sap-turn-q-quote');
+    const nested = fnBody(modSrc, 'function openNestedPromptFromSelection');
+    expect(nested).toContain('getSourceSnapshot()');
+    expect(nested).toContain('openSelectionAnswerPopup(prompt, selectedText, x, y, rangeSnapshot, { source })');
+    const nestedCustom = fnBody(modSrc, 'function openNestedCustomAskFromSelection');
+    expect(nestedCustom).toContain('openSelectionCustomAskPopup(selectedText, x, y, rangeSnapshot, { source })');
+    // 子浮窗继承来源快照（会话/助手/模型），不继承父级问答历史
+    expect(fnBody(modSrc, 'function openPrompt')).toContain('applySourceSnapshot(options.source)');
+    expect(fnBody(modSrc, 'function openCustom(')).toContain('applySourceSnapshot(options.source)');
+    const initBody = fnBody(modSrc, 'function initPopupSelectionMenu');
+    expect(initBody).toContain('if (state.enableSelectionQuery)');
+    expect(initBody).toContain('addPopupSelectionEntry');
+    expect(fnBody(modSrc, 'function addSelectedTextToPopupContext')).toContain('addPopupSelectionEntry');
+    expect(fnBody(modSrc, 'function syncPopupSelectionContext'))
+      .toContain("currentSelectedText = textParts.join('\\n\\n---\\n\\n')");
+    expect(cssSrc).toContain('.selection-answer-popup .sap-selection-chips');
+    // 追加的选中上下文只作用于本轮：发送后清除输入框上方 chips，且重新生成/转入对话仍能取到该轮快照
+    const sendBody = fnBody(modSrc, 'function sendRequest');
+    expect(sendBody).toContain('currentTurnData.selectedTextSnapshot = currentSelectedText;');
+    expect(sendBody).toContain('clearPopupSelectionExtras();');
+    expect(sendBody).toContain('syncPopupSelectionContext();');
+    expect(fnBody(modSrc, 'function handleRegenerateTurn')).toContain('turnData.selectedTextSnapshot');
+    // Esc 先收起划词菜单，再关闭浮窗
+    expect(fnBody(modSrc, 'function handleEscapeKey')).toContain('inst?.handleEscape?.()');
+  });
+
+  it('浮层内选中内容可提取所在轮次原文作为上下文', () => {
+    const answer = document.createElement('div');
+    answer.className = 'sap-turn-answer';
+    answer.textContent = '浮层回答中包含关键术语耗散结构。';
+    document.body.appendChild(answer);
+    const textNode = answer.firstChild;
+    const start = answer.textContent.indexOf('耗散结构');
+    const range = document.createRange();
+    range.setStart(textNode, start);
+    range.setEnd(textNode, start + 4);
+    const r = extractSelectionContext(range, '耗散结构');
+    expect(r.context).toBe(answer.textContent);
+    expect(r.truncated).toBe(false);
+  });
+});

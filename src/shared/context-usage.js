@@ -12,7 +12,7 @@ import {
 } from './token-counter.js';
 import { t, registerTranslations } from './i18n.js';
 import { OLD_SUMMARY_MARKER, MATERIAL_TOTAL_MAX_CHARS, sanitizeMaterialContent } from './compaction-prompt.js';
-import { annotateHistoryMessage } from './execution-evidence.js';
+import { expandHistoryMessageForSend } from './execution-evidence.js';
 
 registerTranslations('zh', {
   contextUsage: {
@@ -64,7 +64,7 @@ export function selectHistoryForSend(history, {
 
   // 记忆层：不携带历史
   if (!isolateChat) {
-    return { messages: [current], keptHistory: [], compactionApplied: false, trimmedCount: 0, historySummaryText: null };
+    return { messages: [current], keptHistory: [], sendHistory: [], compactionApplied: false, trimmedCount: 0, historySummaryText: null };
   }
 
   const all = Array.isArray(history) ? history : [];
@@ -94,18 +94,22 @@ export function selectHistoryForSend(history, {
 
   // 预算层：从后往前保留至 historyBudget（与现有发送路径实现一致）
   const keptHistory = [];
+  // sendHistory 是发送用的展开序列：历史 assistant 消息若带真实工具执行记录，
+  // 会展开为原生 tool_calls + tool 结果消息对（结构化证据，不往正文塞文字），整组计入预算
+  const sendHistory = [];
   let keptTokens = estimateMessagesTokens([current]);
   for (let i = historyWithoutCurrent.length - 1; i >= 0; i--) {
     const msg = historyWithoutCurrent[i];
-    // 为历史 assistant 消息补真实执行记录（跨轮执行证据，仅用于发送的副本，不改原消息），
-    // 证据文本一并计入预算，避免预算估算与真实发送不一致
-    const prepared = includeExecutionEvidence ? annotateHistoryMessage(msg) : msg;
+    const preparedList = includeExecutionEvidence
+      ? expandHistoryMessageForSend(msg, msg.messageId || i)
+      : [msg];
     // 剥离图片后估算，避免图片 token 导致过度裁剪
-    const strippedMsg = { ...prepared, content: stripImagesFromContent(prepared.content) };
-    const msgTokens = estimateMessagesTokens([strippedMsg]);
-    if (keptTokens + msgTokens <= historyBudget) {
-      keptHistory.unshift(prepared);
-      keptTokens += msgTokens;
+    const strippedList = preparedList.map((m) => ({ ...m, content: stripImagesFromContent(m.content) }));
+    const groupTokens = estimateMessagesTokens(strippedList);
+    if (keptTokens + groupTokens <= historyBudget) {
+      keptHistory.unshift(msg);
+      sendHistory.unshift(...preparedList);
+      keptTokens += groupTokens;
     } else {
       break;
     }
@@ -125,8 +129,9 @@ export function selectHistoryForSend(history, {
   }
 
   return {
-    messages: [...keptHistory, current],
+    messages: [...sendHistory, current],
     keptHistory,
+    sendHistory,
     compactionApplied,
     trimmedCount,
     historySummaryText,
@@ -215,7 +220,7 @@ export function computeContextUsage({
       return stripped === m.content ? m : { ...m, content: stripped };
     })
     : []);
-  const eligibleForEstimate = stripHistoryImages(fullSelection.keptHistory);
+  const eligibleForEstimate = stripHistoryImages(fullSelection.sendHistory || fullSelection.keptHistory);
   const fullHistoryRaw = estimateMessagesTokens(eligibleForEstimate);
   const currentRaw = inputText && inputText.trim() ? estimateMessagesTokens([current]) : 0;
   let sentSelection = fullSelection;
@@ -252,7 +257,7 @@ export function computeContextUsage({
   const usedTokens = systemTokens + toolTokens + historyTokens + inputTokens;
 
   const sentHistoryTokens = getCalibratedTokens(
-    estimateMessagesTokens(stripHistoryImages(sentSelection.keptHistory)),
+    estimateMessagesTokens(stripHistoryImages(sentSelection.sendHistory || sentSelection.keptHistory)),
     model
   );
   const sentTokens = getCalibratedTokens(sentSystemRaw, model) + toolTokens + sentHistoryTokens + inputTokens;

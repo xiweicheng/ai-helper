@@ -23,7 +23,7 @@ import { getCurrentAgentPrompt } from './agent-manager.js';
 import { loadMermaid } from './libs-loader.js';
 import { generateFollowups } from './followup-generator.js';
 import { isFullscreenActive, closeMessageFullscreen } from './message-fullscreen.js';
-import { escapeHtml, escapeAttr, showToast, getApiParams, formatTokenCount, showTokenPopup, getSystemPrompt } from './utils.js';
+import { escapeHtml, escapeAttr, showToast, getApiParams, formatTokenCount, showTokenPopup, getSystemPrompt, copyToClipboard } from './utils.js';
 import { isEphemeralSessionId } from '../shared/session-id.js';
 import { addToInputHistory } from './input-history.js';
 import { resolveHistoryNav } from './input-history-nav.js';
@@ -68,7 +68,7 @@ import {
 } from './agent-at-selector.js';
 import { getOpenTabs } from './page-selector.js';
 import { getState as getModelProfilesState, resolveAgentProviderFromState, requiresReasoningContentHistory, attachReasoningContentToHistory } from '../shared/model-profiles.js';
-import { saveCustomQaSession, getCustomQaSession } from '../storage/custom-qa-store.js';
+import { saveCustomQaSession, getCustomQaSession, deleteCustomQaSession } from '../storage/custom-qa-store.js';
 import {
   getVisibleSkills,
   getSkillScopeLabel,
@@ -174,6 +174,13 @@ registerTranslations('zh', {
     popupJumpToSession: '跳转到主会话',
     popupJumpSessionMissing: '主会话已不存在',
     popupSavedToArchive: '自定义问答已留存到「收纳箱 → 自定义问答」',
+    popupUserCopy: '复制',
+    popupUserEdit: '编辑',
+    popupUserDelete: '删除',
+    popupQuestionCopied: '已复制问题',
+    popupDeleteConfirmTitle: '删除消息',
+    popupDeleteConfirmMessage: '删除后该轮问答将从当前浮层历史中移除，且无法恢复。确定要删除吗？',
+    popupQuotedContentLabel: '选中内容',
   },
 });
 
@@ -271,6 +278,13 @@ registerTranslations('en', {
     popupJumpToSession: 'Open source session',
     popupJumpSessionMissing: 'The source session no longer exists',
     popupSavedToArchive: 'Custom Q&A saved to Storage → Q&A',
+    popupUserCopy: 'Copy',
+    popupUserEdit: 'Edit',
+    popupUserDelete: 'Delete',
+    popupQuestionCopied: 'Question copied',
+    popupDeleteConfirmTitle: 'Delete message',
+    popupDeleteConfirmMessage: 'This Q&A turn will be removed from the popup history and cannot be recovered. Delete anyway?',
+    popupQuotedContentLabel: 'Selected content',
   },
 });
 
@@ -321,9 +335,10 @@ function normalizeContextWhitespace(text) {
 export function extractSelectionContext(range, selectedText) {
   if (!range) return { context: '', truncated: false };
 
-  // 反查选中节点所属的消息元素
+  // 反查选中节点所属的消息元素（主会话消息或浮层内某轮问答/问题气泡）
   const anchorNode = range.startContainer;
-  const messageEl = anchorNode?.parentElement?.closest?.('.message');
+  const anchorEl = anchorNode?.nodeType === 1 ? anchorNode : anchorNode?.parentElement;
+  const messageEl = anchorEl?.closest?.('.message, .sap-turn-answer, .sap-turn-q-text');
   if (!messageEl) return { context: '', truncated: false };
 
   const fullText = normalizeContextWhitespace(messageEl.textContent);
@@ -582,6 +597,20 @@ function createPopupInstance() {
   // 界面历史流中的全部轮次（含问题、答案、附件快照、操作按钮）
   let popupTurns = [];
   let currentTurnData = null;
+  // ===== 浮层内再次划词：选中内容上下文 chips 与逐级浮窗菜单 =====
+  // 基础选中内容（打开浮层时带进来的那段）；额外划词追加进 popupExtraSelections
+  let popupBaseSelection = { text: '', context: '', truncated: false };
+  let popupExtraSelections = [];
+  let popupSelectionMenuEl = null;
+  let popupSelectionMenuText = '';
+  let popupSelectionMenuRange = null;
+  let popupSelectionMenuContext = { context: '', truncated: false };
+  let popupSelectionMenuMouseX = 0;
+  let popupSelectionMenuMouseY = 0;
+  // 「在当前会话中执行」时本轮单独携带的选中引用（不进入输入区 chips，发送后即消耗）
+  let pendingPromptSelection = null;
+  // 重新生成时还原该轮引用内容展示
+  let pendingQuoteSelection = null;
 
   // ===== 留存（收纳箱 → 自定义问答） =====
   // 记录 id：新开自定义问答时生成，从收纳箱恢复时沿用，保证续聊覆盖同一条记录
@@ -673,6 +702,7 @@ function createPopupInstance() {
           <div class="sap-attachment-images"></div>
           <div class="sap-attachment-files"></div>
         </div>
+        <div class="sap-selection-chips" style="display:none;"></div>
         <div class="sap-at-chips" style="display:none;"></div>
         <div class="sap-input-box">
           <textarea class="sap-input" rows="1"></textarea>
@@ -749,6 +779,8 @@ function createPopupInstance() {
     initPopupVoice();
     // 图片/文件附件：粘贴截图、上传、拖拽、$ 引用工作目录文件
     initPopupAttachments();
+    // 浮层内划词：弹出与主会话一致的菜单，可逐级打开下一级浮层/追加选中内容
+    initPopupSelectionMenu();
     // 全屏切换：右上角按钮 + 双击标题栏（与其它侧边浮层同一套语义）
     bindFullscreenButton(
       popupEl.querySelector('.sap-fs-btn'),
@@ -2366,6 +2398,368 @@ function createPopupInstance() {
     }
   }
 
+  // ==================== 浮层内划词：选中内容上下文 + 逐级浮窗菜单 ====================
+
+  function setPopupBaseSelection(text, contextText, truncated) {
+    popupBaseSelection = { text: text || '', context: contextText || '', truncated: !!truncated };
+    syncPopupSelectionContext();
+  }
+
+  /** 把基础选中内容与后续划词追加的片段拼成发送用的上下文 */
+  function syncPopupSelectionContext() {
+    const textParts = [];
+    const contextParts = [];
+    let truncated = false;
+    if (popupBaseSelection.text) textParts.push(popupBaseSelection.text);
+    if (popupBaseSelection.context) contextParts.push(popupBaseSelection.context);
+    if (popupBaseSelection.truncated) truncated = true;
+    for (const item of popupExtraSelections) {
+      if (item?.text) textParts.push(item.text);
+      if (item?.context) contextParts.push(item.context);
+      if (item?.truncated) truncated = true;
+    }
+    currentSelectedText = textParts.join('\n\n---\n\n');
+    currentContextText = contextParts.join('\n\n---\n\n');
+    currentTruncated = truncated;
+    renderPopupSelectionChips();
+  }
+
+  function renderPopupSelectionChips() {
+    const wrap = popupEl?.querySelector('.sap-selection-chips');
+    if (!wrap) return;
+    if (popupExtraSelections.length === 0) {
+      wrap.style.display = 'none';
+      wrap.innerHTML = '';
+      return;
+    }
+    wrap.style.display = '';
+    wrap.innerHTML = popupExtraSelections.map((item, index) => {
+      const preview = (item.text || '').replace(/\s+/g, ' ').trim();
+      const label = preview.length > 40 ? `${preview.slice(0, 40)}…` : preview;
+      return `
+        <span class="sap-selection-chip" title="${escapeAttr(item.text || '')}">
+          <span class="sap-selection-chip-text">${escapeHtml(label)}</span>
+          <button type="button" class="sap-selection-chip-close" data-selection-index="${index}" title="${escapeAttr(t('sidePanel.popupAtRemove'))}" aria-label="${escapeAttr(t('sidePanel.popupAtRemove'))}">×</button>
+        </span>`;
+    }).join('');
+    wrap.querySelectorAll('.sap-selection-chip-close').forEach((btn) => {
+      btn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        const index = Number(btn.dataset.selectionIndex);
+        if (!Number.isInteger(index) || index < 0 || index >= popupExtraSelections.length) return;
+        popupExtraSelections.splice(index, 1);
+        syncPopupSelectionContext();
+      });
+    });
+  }
+
+  function addPopupSelectionEntry({ text, context = '', truncated = false } = {}, { replace = false } = {}) {
+    const selected = String(text || '').trim();
+    // 划词总开关开启时与主会话一致：新的一次选中顶掉上一次自动添加的选中内容
+    if (replace) popupExtraSelections = [];
+    if (!selected) {
+      if (replace) syncPopupSelectionContext();
+      return false;
+    }
+    if (popupBaseSelection.text === selected || popupExtraSelections.some((item) => item.text === selected)) {
+      if (replace) syncPopupSelectionContext();
+      return false;
+    }
+    popupExtraSelections.push({
+      text: selected,
+      context: context || '',
+      truncated: !!truncated,
+    });
+    syncPopupSelectionContext();
+    return true;
+  }
+
+  function clearPopupSelectionExtras() {
+    popupExtraSelections = [];
+    renderPopupSelectionChips();
+  }
+
+  function isInPopupSelectionScope(node) {
+    const el = node?.nodeType === 1 ? node : node?.parentElement;
+    if (!el || !popupEl || !popupEl.contains(el)) return false;
+    if (el.closest('.sap-input-area, .sap-header, .sap-status, .sap-selection, .sap-selection-chips')) return false;
+    if (!el.closest('.sap-turn-answer, .sap-turn-q-text')) return false;
+    if (el.closest('.sap-turn-actions, .sap-followups, .code-block-toolbar, .table-toolbar, .mermaid-toolbar')) return false;
+    return true;
+  }
+
+  function ensurePopupSelectionMenu() {
+    if (popupSelectionMenuEl?.isConnected) return popupSelectionMenuEl;
+    const menu = document.createElement('div');
+    menu.className = 'selection-floating-menu sap-selection-menu';
+    menu.innerHTML = `
+      <div class="menu-header">
+        <span class="menu-header-title"></span>
+        <div class="menu-header-actions">
+          <button class="menu-copy-btn" type="button">
+            <svg viewBox="0 0 16 16" fill="currentColor">
+              <path d="M0 6.75C0 5.784.784 5 1.75 5h1.5a.75.75 0 0 1 0 1.5h-1.5a.25.25 0 0 0-.25.25v7.5c0 .138.112.25.25.25h7.5a.25.25 0 0 0 .25-.25v-1.5a.75.75 0 0 1 1.5 0v1.5A1.75 1.75 0 0 1 9.25 16h-7.5A1.75 1.75 0 0 1 0 14.25zM5 1.75C5 .784 5.784 0 6.75 0h7.5C15.216 0 16 .784 16 1.75v7.5A1.75 1.75 0 0 1 14.25 11h-7.5A1.75 1.75 0 0 1 5 9.25zm1.75-.25a.25.25 0 0 0-.25.25v7.5c0 .138.112.25.25.25h7.5a.25.25 0 0 0 .25-.25v-7.5a.25.25 0 0 0-.25-.25z"/>
+            </svg>
+          </button>
+        </div>
+      </div>
+      <div class="menu-items"></div>
+      <div class="menu-footer"></div>
+    `;
+    document.body.appendChild(menu);
+    const copyBtn = menu.querySelector('.menu-copy-btn');
+    copyBtn?.addEventListener('click', (e) => {
+      e.stopPropagation();
+      if (!popupSelectionMenuText) return;
+      const pendingText = popupSelectionMenuText;
+      copyToClipboard(pendingText, copyBtn);
+      showToast(t('sidePanel.popupCopied'), 'success');
+      window.getSelection()?.removeAllRanges();
+      hidePopupSelectionMenu();
+    });
+    popupSelectionMenuEl = menu;
+    return menu;
+  }
+
+  function hidePopupSelectionMenu() {
+    if (popupSelectionMenuEl) popupSelectionMenuEl.classList.remove('show');
+    popupSelectionMenuText = '';
+    popupSelectionMenuRange = null;
+    popupSelectionMenuContext = { context: '', truncated: false };
+  }
+
+  function destroyPopupSelectionMenu() {
+    hidePopupSelectionMenu();
+    if (popupSelectionMenuEl) {
+      popupSelectionMenuEl.remove();
+      popupSelectionMenuEl = null;
+    }
+  }
+
+  function positionSelectionContextMenu(menu, mouseX, mouseY, itemCount, showAdd) {
+    const viewportWidth = window.innerWidth;
+    const viewportHeight = window.innerHeight;
+    const estimatedMenuHeight = 40 + itemCount * 36 + 45 + (showAdd ? 36 : 0);
+    const estimatedMenuWidth = 180;
+    const menuOffset = 30;
+    let top = mouseY - estimatedMenuHeight - menuOffset;
+    let left = mouseX - 20;
+    if (top < 8) top = mouseY + menuOffset;
+    if (left + estimatedMenuWidth > viewportWidth - 8) {
+      left = mouseX - estimatedMenuWidth - menuOffset;
+      if (left < 8) left = mouseX + 20;
+    }
+    if (left < 8) left = 8;
+    if (top + estimatedMenuHeight > viewportHeight - 8) {
+      top = mouseY - estimatedMenuHeight - menuOffset;
+      if (top < 8) top = 8;
+    }
+    menu.style.top = top + 'px';
+    menu.style.left = left + 'px';
+    menu.style.maxHeight = Math.min(320, Math.max(120, viewportHeight - top - 20)) + 'px';
+  }
+
+  function openNestedPromptFromSelection(prompt, selectedText, range, anchorEl) {
+    const rangeSnapshot = range ? range.cloneRange() : null;
+    const rect = anchorEl?.getBoundingClientRect?.();
+    const x = rect ? rect.left + rect.width / 2 : popupSelectionMenuMouseX;
+    const y = rect ? rect.bottom : popupSelectionMenuMouseY;
+    const source = getSourceSnapshot();
+    window.getSelection()?.removeAllRanges();
+    hidePopupSelectionMenu();
+    openSelectionAnswerPopup(prompt, selectedText, x, y, rangeSnapshot, { source });
+  }
+
+  // 右侧图标：在当前浮层会话中执行指令（新增一轮），不另开下级浮窗。
+  // 选中内容作为本轮引用内容随问题一起展示在问题气泡里，不放进输入区 chips
+  function executePromptInCurrentPopup(prompt, selectedText, contextInfo) {
+    if (!prompt) return;
+    window.getSelection()?.removeAllRanges();
+    hidePopupSelectionMenu();
+    if (isStreaming) return;
+    pendingPromptSelection = {
+      selectedText: selectedText || '',
+      contextText: contextInfo?.context || '',
+      truncated: !!contextInfo?.truncated,
+    };
+    const input = popupEl?.querySelector('.sap-input');
+    if (input) input.value = '';
+    currentQuestion = prompt.content || '';
+    sendRequest();
+  }
+
+  function openNestedCustomAskFromSelection(selectedText, range, anchorEl) {
+    const rangeSnapshot = range ? range.cloneRange() : null;
+    const rect = anchorEl?.getBoundingClientRect?.();
+    const x = rect ? rect.left + rect.width / 2 : popupSelectionMenuMouseX;
+    const y = rect ? rect.bottom : popupSelectionMenuMouseY;
+    const source = getSourceSnapshot();
+    window.getSelection()?.removeAllRanges();
+    hidePopupSelectionMenu();
+    openSelectionCustomAskPopup(selectedText, x, y, rangeSnapshot, { source });
+  }
+
+  function addSelectedTextToPopupContext(text, contextInfo) {
+    addPopupSelectionEntry({
+      text,
+      context: contextInfo?.context || '',
+      truncated: !!contextInfo?.truncated,
+    });
+    window.getSelection()?.removeAllRanges();
+    hidePopupSelectionMenu();
+    if (popupEl && !popupEl.classList.contains('show-input')) popupEl.classList.add('show-input');
+    focusInput();
+  }
+
+  function openSelectionContextMenu(selectedText, mouseX, mouseY, range, contextInfo) {
+    // 同一时刻只保留当前窗口的划词菜单
+    for (const inst of popupInstances) {
+      if (inst !== api) inst.hideSelectionMenu?.();
+    }
+    const menu = ensurePopupSelectionMenu();
+    const menuPrompts = (state.customPrompts || []).filter((p) => p.enabledInMenu === true);
+    popupSelectionMenuText = selectedText || '';
+    popupSelectionMenuRange = range ? range.cloneRange() : null;
+    popupSelectionMenuContext = { context: contextInfo?.context || '', truncated: !!contextInfo?.truncated };
+
+    menu.querySelector('.menu-header-title').textContent = t('sidePanel.askBasedOnSelection');
+    const copyBtn = menu.querySelector('.menu-copy-btn');
+    if (copyBtn) copyBtn.title = t('sidePanel.copySelectionTooltip');
+    const itemsEl = menu.querySelector('.menu-items');
+    const footerEl = menu.querySelector('.menu-footer');
+    itemsEl.innerHTML = '';
+    footerEl.innerHTML = '';
+
+    menuPrompts.forEach((prompt) => {
+      const raw = String(prompt.content || '');
+      const displayContent = raw.length > 10 ? `${raw.substring(0, 10)}...` : raw;
+      const item = document.createElement('div');
+      item.className = 'menu-item';
+      item.innerHTML = `
+        <span class="menu-item-label">${escapeHtml(displayContent)}</span>
+        <span class="menu-item-actions">
+          <span class="menu-item-code">/${escapeHtml(prompt.code || '')}</span>
+          <button class="menu-item-chat-btn" type="button" title="${escapeAttr(t('sidePanel.sendToChatTooltip'))}" aria-label="${escapeAttr(t('sidePanel.sendToChatTooltip'))}">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8z"/>
+            </svg>
+          </button>
+        </span>
+      `;
+      // 整行点击：在下一级浮窗中执行该指令
+      item.addEventListener('click', (e) => {
+        e.stopPropagation();
+        const rangeSnapshot = popupSelectionMenuRange ? popupSelectionMenuRange.cloneRange() : null;
+        const text = popupSelectionMenuText || selectedText;
+        openNestedPromptFromSelection(prompt, text, rangeSnapshot, item);
+      });
+      // 右侧对话图标：在当前浮层会话里直接执行（与主会话菜单同一语义：在哪层菜单点，就在哪层会话执行）
+      item.querySelector('.menu-item-chat-btn').addEventListener('click', (e) => {
+        e.stopPropagation();
+        const text = popupSelectionMenuText || selectedText;
+        const ctx = { ...popupSelectionMenuContext };
+        executePromptInCurrentPopup(prompt, text, ctx);
+      });
+      itemsEl.appendChild(item);
+    });
+
+    const divider = document.createElement('div');
+    divider.className = 'menu-divider';
+    footerEl.appendChild(divider);
+
+    const customItem = document.createElement('div');
+    customItem.className = 'menu-item menu-item-custom';
+    customItem.innerHTML = `
+      <span class="menu-item-custom-label">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M12 20h9"/>
+          <path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4z"/>
+        </svg>
+        <span>${escapeHtml(t('sidePanel.customAskMenuItem'))}</span>
+      </span>
+    `;
+    customItem.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const rangeSnapshot = popupSelectionMenuRange ? popupSelectionMenuRange.cloneRange() : null;
+      const text = popupSelectionMenuText || selectedText;
+      openNestedCustomAskFromSelection(text, rangeSnapshot, customItem);
+    });
+    footerEl.appendChild(customItem);
+
+    // 与主会话一致：划词总开关关闭时，才需要手动「添加到对话」
+    const showAddToConversation = !state.enableSelectionQuery;
+    if (showAddToConversation) {
+      const addItem = document.createElement('div');
+      addItem.className = 'menu-item menu-item-custom menu-item-add-to-conversation';
+      addItem.innerHTML = `
+        <span class="menu-item-custom-label">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M12 3v12"/>
+            <path d="m7 10 5 5 5-5"/>
+            <path d="M4 20h16"/>
+          </svg>
+          <span>${escapeHtml(t('sidePanel.addToConversationMenuItem'))}</span>
+        </span>
+      `;
+      addItem.addEventListener('click', (e) => {
+        e.stopPropagation();
+        const text = popupSelectionMenuText || selectedText;
+        const ctx = { ...popupSelectionMenuContext };
+        addSelectedTextToPopupContext(text, ctx);
+      });
+      footerEl.appendChild(addItem);
+    }
+
+    // 菜单挂 body 且要压过所有浮层窗口
+    const topZ = POPUP_BASE_Z_INDEX + popupFrontOrder.length + 5;
+    menu.style.zIndex = String(topZ);
+    positionSelectionContextMenu(menu, mouseX, mouseY, menuPrompts.length, showAddToConversation);
+    menu.classList.add('show');
+  }
+
+  function initPopupSelectionMenu() {
+    if (!popupEl) return;
+    const signal = instanceAbort?.signal;
+    document.addEventListener('mousedown', (e) => {
+      if (!popupEl?.contains(e.target)) return;
+      if (e.target.closest?.('.sap-input-area, .sap-header, .sap-status')) return;
+      popupSelectionMenuMouseX = e.clientX;
+      popupSelectionMenuMouseY = e.clientY;
+    }, { signal });
+    document.addEventListener('mouseup', (e) => {
+      if (!popupEl?.contains(e.target)) return;
+      if (e.target.closest?.('.sap-input-area, .sap-header, .sap-status')) return;
+      popupSelectionMenuMouseX = e.clientX;
+      popupSelectionMenuMouseY = e.clientY;
+      setTimeout(() => {
+        if (!popupEl) return;
+        const selection = window.getSelection();
+        if (!selection || selection.isCollapsed || !selection.toString().trim()) {
+          hidePopupSelectionMenu();
+          return;
+        }
+        const selectedText = selection.toString().trim();
+        if (!isInPopupSelectionScope(selection.anchorNode)) {
+          hidePopupSelectionMenu();
+          return;
+        }
+        const range = selection.getRangeAt(0).cloneRange();
+        const { context, truncated } = extractSelectionContext(range, selectedText);
+        if (state.enableSelectionQuery) {
+          // 与主会话划词自动挂载一致：新选中内容替换上一次，而不是累积多条引用
+          addPopupSelectionEntry({ text: selectedText, context, truncated }, { replace: true });
+        }
+        openSelectionContextMenu(selectedText, popupSelectionMenuMouseX, popupSelectionMenuMouseY, range, { context, truncated });
+      }, 50);
+    }, { signal });
+    // 点击菜单以外任意位置收起菜单
+    document.addEventListener('mousedown', (e) => {
+      if (!popupSelectionMenuEl?.classList.contains('show')) return;
+      if (popupSelectionMenuEl.contains(e.target)) return;
+      hidePopupSelectionMenu();
+    }, { capture: true, signal });
+  }
+
   // 输入区：中文输入法组词时按 Enter 选词不能误发送，用 composition 状态兜底
   function initAskInput() {
     const input = popupEl.querySelector('.sap-input');
@@ -2797,6 +3191,16 @@ function createPopupInstance() {
         btn.setAttribute('aria-label', t(key));
       });
     });
+    [
+      ['.sap-turn-q-copy', 'sidePanel.popupUserCopy'],
+      ['.sap-turn-q-edit', 'sidePanel.popupUserEdit'],
+      ['.sap-turn-q-del', 'sidePanel.popupUserDelete'],
+    ].forEach(([selector, key]) => {
+      popupEl.querySelectorAll(selector).forEach((btn) => {
+        btn.title = t(key);
+        btn.setAttribute('aria-label', t(key));
+      });
+    });
     const attachBtn = popupEl.querySelector('.sap-attach-btn');
     if (attachBtn) {
       attachBtn.title = t('sidePanel.popupAttachAdd');
@@ -2958,6 +3362,7 @@ function createPopupInstance() {
     if (!popupEl) return;
     const target = !!next;
     if (target === minimized) return;
+    if (target) hidePopupSelectionMenu();
     if (target && isPanelFullscreen(popupEl)) {
       exitPanelFullscreen(popupEl);
       syncFullscreenButton(popupEl.querySelector('.sap-fs-btn'), false);
@@ -3162,6 +3567,141 @@ function createPopupInstance() {
       completion: formatTokenCount(summary.completionTokens),
     });
     tag.innerHTML = `<span class="token-tag-icon">⬤</span><span class="token-tag-value">${formatTokenCount(summary.totalTokens)}</span>`;
+  }
+
+  // 用户问题气泡上的操作条：复制 / 编辑（回填输入框，重新发送会新增一轮）/ 删除整轮
+  function createQuestionActions(turnData) {
+    const actions = document.createElement('div');
+    actions.className = 'sap-turn-q-actions';
+    const icons = {
+      copy: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg>',
+      edit: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 20h9"/><path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4z"/></svg>',
+      del: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="3 6 5 6 21 6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg>',
+    };
+    const defs = [
+      { className: 'sap-turn-q-btn sap-turn-q-copy', icon: icons.copy, labelKey: 'sidePanel.popupUserCopy', onClick: (e) => copyTurnQuestion(turnData, e.currentTarget) },
+      { className: 'sap-turn-q-btn sap-turn-q-edit', icon: icons.edit, labelKey: 'sidePanel.popupUserEdit', onClick: () => handleEditQuestion(turnData) },
+      { className: 'sap-turn-q-btn sap-turn-q-del', icon: icons.del, labelKey: 'sidePanel.popupUserDelete', onClick: () => handleDeleteTurn(turnData) },
+    ];
+    for (const def of defs) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = def.className;
+      btn.innerHTML = `<span class="sap-turn-q-icon">${def.icon}</span>`;
+      btn.title = t(def.labelKey);
+      btn.setAttribute('aria-label', t(def.labelKey));
+      btn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        def.onClick(e);
+      });
+      actions.appendChild(btn);
+    }
+    return actions;
+  }
+
+  function copyTurnQuestion(turnData, btn) {
+    const text = turnData?.question || '';
+    if (!text) return;
+    copyToClipboard(text, btn);
+    showToast(t('sidePanel.popupQuestionCopied'), 'success');
+  }
+
+  // 编辑：把该轮问题与附件回填到输入框；不删除原轮次，重新发送按主会话语义在末尾新增一轮
+  function handleEditQuestion(turnData) {
+    if (isStreaming || !turnData) return;
+    const input = popupEl?.querySelector('.sap-input');
+    if (!input) return;
+    popupAttachmentVersion++;
+    popupImages = (turnData.images || [])
+      .map((img) => {
+        const compressedUrl = img?.compressedUrl || img?.dataUrl || img?.originalUrl || '';
+        const originalUrl = img?.originalUrl || compressedUrl;
+        if (!compressedUrl && !originalUrl) return null;
+        return {
+          originalUrl,
+          compressedUrl: compressedUrl || originalUrl,
+          dataUrl: img?.dataUrl || compressedUrl,
+          width: img?.width,
+          height: img?.height,
+        };
+      })
+      .filter(Boolean);
+    popupFiles = (turnData.files || []).map((file) => {
+      const entry = {
+        name: file?.name || '',
+        size: file?.size || 0,
+        type: file?.type || '',
+        text: file?.text || '',
+        status: file?.status === 'error' ? 'error' : 'done',
+        path: file?.path || '',
+      };
+      if (!entry.text && entry.path) entry.status = 'extracting';
+      return entry;
+    });
+    renderPopupAttachments();
+    popupFiles
+      .filter((entry) => entry.status === 'extracting' && entry.path)
+      .forEach((entry) => { processPopupWorkspaceFile(entry.path, entry); });
+    input.value = turnData.question || '';
+    input.style.height = '';
+    input.style.overflowY = '';
+    inputHistoryIndex = -1;
+    hidePopupPromptSelector();
+    hidePopupFileSelector();
+    hidePopupAtSelector();
+    if (popupEl && !popupEl.classList.contains('show-input')) popupEl.classList.add('show-input');
+    autoResizeInput();
+    updateSendState();
+    focusInput();
+    const body = popupEl?.querySelector('.sap-body');
+    if (body) body.scrollTop = body.scrollHeight;
+  }
+
+  // 删除：确认后移除整轮问答（问题 + 答案），并同步多轮上下文与留存
+  async function handleDeleteTurn(turnData) {
+    if (isStreaming || !turnData) return;
+    const showConfirm = typeof window !== 'undefined' && typeof window.showCustomConfirm === 'function'
+      ? window.showCustomConfirm.bind(window)
+      : null;
+    if (!showConfirm) return;
+    let confirmed = false;
+    try {
+      confirmed = await showConfirm(t('sidePanel.popupDeleteConfirmMessage'), t('sidePanel.popupDeleteConfirmTitle'));
+    } catch {
+      confirmed = false;
+    }
+    if (!confirmed) return;
+    const index = popupTurns.indexOf(turnData);
+    if (index === -1) return;
+    stopSpeechWithin(turnData.el);
+    turnData.el?.remove();
+    popupTurns.splice(index, 1);
+    if (currentTurnData === turnData) {
+      currentTurnData = null;
+      currentTurnEl = null;
+      currentTurnAnswerEl = null;
+    }
+    clearPopupFollowups();
+    rebuildPopupHistory();
+    showTurnActions();
+    if (!popupTurns.some((turn) => turn.completed && turn.answer)) {
+      popupEl?.classList.remove('has-result');
+    }
+    recordDirty = true;
+    if (popupTurns.some((turn) => turn.completed && turn.answer)) {
+      persistCustomQaRecord();
+    } else if (recordId) {
+      // 所有轮次都删光了：同步清理已留存的旧记录，避免重开收纳箱/刷新后已删内容又回来
+      const staleId = recordId;
+      recordId = null;
+      recordCreatedAt = null;
+      recordDirty = false;
+      deleteCustomQaSession(staleId).catch((err) => {
+        logger.debug('[SelectionPopup] delete empty custom qa record failed:', err?.message || err);
+      });
+    }
+    schedulePersistOpenPopupStates();
+    updateSendState();
   }
 
   // 操作条：只展示图标（窗口小、工具多，带文字容易展示不全），文案走 title / aria-label
@@ -3612,16 +4152,18 @@ function createPopupInstance() {
   }
 
   // 在历史流末尾追加一轮问答：右侧问题气泡（含引用上下文/图片/文件附件）+ 回答 + 附着在该轮的操作按钮
-  function appendPopupTurn(question, { showQuestion = true, images = [], files = [], refs = [] } = {}) {
+  function appendPopupTurn(question, { showQuestion = true, images = [], files = [], refs = [], quotedSelection = '' } = {}) {
     const answer = popupEl?.querySelector('.sap-answer');
     if (!answer) return;
     const turn = document.createElement('div');
     turn.className = 'sap-turn';
 
     const hasAttachments = images.length > 0 || files.length > 0;
-    if (showQuestion || hasAttachments || refs.length > 0) {
+    let questionEl = null;
+    if (showQuestion || hasAttachments || refs.length > 0 || quotedSelection) {
       const q = document.createElement('div');
       q.className = 'sap-turn-question';
+      questionEl = q;
       if (refs.length > 0) {
         const refsWrap = document.createElement('div');
         refsWrap.className = 'sap-turn-files sap-turn-refs';
@@ -3633,6 +4175,18 @@ function createPopupInstance() {
           refsWrap.appendChild(chip);
         }
         q.appendChild(refsWrap);
+      }
+      if (quotedSelection) {
+        const quote = document.createElement('div');
+        quote.className = 'sap-turn-q-quote';
+        const label = document.createElement('div');
+        label.className = 'sap-turn-q-quote-label';
+        label.textContent = t('sidePanel.popupQuotedContentLabel');
+        const quoteText = document.createElement('div');
+        quoteText.className = 'sap-turn-q-quote-text';
+        quoteText.textContent = quotedSelection;
+        quote.append(label, quoteText);
+        q.appendChild(quote);
       }
       if (showQuestion && question) {
         const text = document.createElement('div');
@@ -3695,6 +4249,7 @@ function createPopupInstance() {
       images: images.slice(),
       files: files.slice(),
       refs: refs.slice(),
+      quotedSelection: quotedSelection || '',
       modelName: '',
       providerProfileId: '',
       providerName: '',
@@ -3720,6 +4275,12 @@ function createPopupInstance() {
     const actionsEl = createTurnActions(turnData);
     turnData.actionsEl = actionsEl;
     turn.appendChild(actionsEl);
+    if (questionEl && showQuestion && question) {
+      const qActions = createQuestionActions(turnData);
+      questionEl.appendChild(qActions);
+      turnData.questionEl = questionEl;
+      turnData.qActionsEl = qActions;
+    }
 
     answer.appendChild(turn);
     popupTurns.push(turnData);
@@ -3751,6 +4312,7 @@ function createPopupInstance() {
       images: meta.images || [],
       files: meta.files || [],
       refs: meta.refs || [],
+      quotedSelection: meta.quotedSelection || '',
     });
     // 首轮问答：隐藏操作区直到结果出现；追问时保留已有轮次的操作区避免布局跳动
     if (!hasPreviousTurns) el.classList.remove('has-result');
@@ -3941,6 +4503,7 @@ function createPopupInstance() {
       followupController = null;
     }
     closeTurnExportMenu();
+    destroyPopupSelectionMenu();
     if (popupEl) {
       // 关闭前收尾：本窗口正在朗读的回答先停掉，再销毁 DOM（避免播放态残留）
       stopSpeechWithin(popupEl);
@@ -4213,11 +4776,13 @@ function createPopupInstance() {
     const assistantContent = answerText;
     const questionContent = questionText;
 
-    // 构造与对话流一致的消息格式，写入会话
-    const compressedCtx = currentContextText
-      ? `[${t('sidePanel.popupContextLabel')}]\n${currentContextText}\n\n`
+    // 构造与对话流一致的消息格式，写入会话（优先用该轮实际发送时的选中内容快照，追加选中内容发送后已从输入区清除）
+    const transferSelectedText = turnData?.selectedTextSnapshot ?? currentSelectedText;
+    const transferContextText = turnData?.contextTextSnapshot ?? currentContextText;
+    const compressedCtx = transferContextText
+      ? `[${t('sidePanel.popupContextLabel')}]\n${transferContextText}\n\n`
       : '';
-    const userMessage = `${compressedCtx}[${t('sidePanel.selectedContentLabel')}]\n${currentSelectedText}\n\n[${t('sidePanel.userQuestionLabel')}]\n${questionContent}`;
+    const userMessage = `${compressedCtx}[${t('sidePanel.selectedContentLabel')}]\n${transferSelectedText}\n\n[${t('sidePanel.userQuestionLabel')}]\n${questionContent}`;
 
     // 动态导入避免循环依赖
     import('./chat-manager.js').then(({ addMessage }) => {
@@ -4289,6 +4854,15 @@ function createPopupInstance() {
         status: 'done',
       })),
       refs: (turn.refs || []).slice(),
+      quotedSelection: turn.quotedSelection || '',
+      // 该轮实际发送时的选中内容快照：重开/重新生成/转入对话需要还原本轮追加的引用上下文
+      ...(typeof turn.selectedTextSnapshot === 'string'
+        ? {
+          selectedTextSnapshot: turn.selectedTextSnapshot,
+          contextTextSnapshot: turn.contextTextSnapshot || '',
+          truncatedSnapshot: !!turn.truncatedSnapshot,
+        }
+        : {}),
       withTools: !!turn.withTools,
       modelName: turn.modelName || '',
       providerProfileId: turn.providerProfileId || '',
@@ -4313,18 +4887,7 @@ function createPopupInstance() {
       contextText: currentContextText || '',
       truncated: !!currentTruncated,
       turns,
-      source: {
-        sessionId: sourceSessionId || null,
-        agentId: sourceAgentId || null,
-        agentToolIds: sourceAgentToolIds ?? null,
-        agentSkillIds: sourceAgentSkillIds ?? null,
-        agentMcpExcludedServerIds: sourceAgentMcpExcludedServerIds ?? null,
-        model: sourceModel || '',
-        imageModel: sourceImageModel || '',
-        temperature: sourceTemperature,
-        topP: sourceTopP,
-        reasoningEffort: sourceReasoningEffort,
-      },
+      source: getSourceSnapshot(),
       createdAt: recordCreatedAt || new Date().toISOString(),
       updatedAt: new Date().toISOString(),
     };
@@ -4357,9 +4920,7 @@ function createPopupInstance() {
     const { context: contextText, truncated } = extractSelectionContext(range, selectedText);
 
     currentQuestion = prompt.content;
-    currentSelectedText = selectedText;
-    currentContextText = contextText;
-    currentTruncated = truncated;
+    setPopupBaseSelection(selectedText, contextText, truncated);
 
     // 与自定义问答一致：顶部展示本次划选的原文，方便用户对照答案
     const selectionEl = ensurePopupEl().querySelector('.sap-selection-text');
@@ -4374,9 +4935,7 @@ function createPopupInstance() {
     const { context: contextText, truncated } = extractSelectionContext(range, selectedText);
 
     currentQuestion = '';
-    currentSelectedText = selectedText;
-    currentContextText = contextText;
-    currentTruncated = truncated;
+    setPopupBaseSelection(selectedText, contextText, truncated);
     currentResult = '';
     isStreaming = false;
     inputHistoryIndex = -1;
@@ -4431,6 +4990,13 @@ function createPopupInstance() {
     lastTurnFiles = turnData.files.slice();
     currentQuestion = turnData.question;
     lastRequestWithTools = turnData.withTools;
+    // 重新生成沿用该轮发送时的选中内容快照（输入区里追加的选中上下文已在发送后清除）
+    if (turnData.selectedTextSnapshot !== undefined) {
+      currentSelectedText = turnData.selectedTextSnapshot;
+      currentContextText = turnData.contextTextSnapshot || '';
+      currentTruncated = !!turnData.truncatedSnapshot;
+    }
+    pendingQuoteSelection = turnData.quotedSelection || '';
     sendRequest({ regenerate: true });
   }
 
@@ -4440,7 +5006,10 @@ function createPopupInstance() {
     pendingUserContent = '';
     lastTurnImages = [];
     lastTurnFiles = [];
+    pendingPromptSelection = null;
+    pendingQuoteSelection = null;
     clearPopupTurns();
+    clearPopupSelectionExtras();
   }
 
   // 用已存快照（问题/选中/上下文）发起一次请求；重新生成、追问复用同一份上下文
@@ -4567,14 +5136,67 @@ function createPopupInstance() {
       turnRefs.push(t('sidePanel.popupMcpChip', { name: svc.serverName }));
     });
 
+    // 本轮额外引用内容（输入区 chips / 菜单「在当前会话中执行」携带的选中内容）：
+    // 只对本轮生效，既进入发送上下文，也作为引用块展示在问题气泡中
+    let turnQuoteSelection = '';
+    let consumedExtraSelection = false;
+    if (!regenerate) {
+      const extraTexts = [];
+      const extraContexts = [];
+      let extraTruncated = false;
+      for (const item of popupExtraSelections) {
+        if (item?.text) extraTexts.push(item.text);
+        if (item?.context) extraContexts.push(item.context);
+        if (item?.truncated) extraTruncated = true;
+      }
+      if (pendingPromptSelection) {
+        // 划词总开关开启时，mouseup 已把同一段选中文本自动加入 popupExtraSelections，
+        // 菜单「在当前会话中执行」再带同一份会重复，按文本去重只保留一份
+        const pendingText = (pendingPromptSelection.selectedText || '').trim();
+        const alreadyAdded = pendingText
+          && popupExtraSelections.some((item) => (item?.text || '').trim() === pendingText);
+        if (!alreadyAdded) {
+          if (pendingPromptSelection.selectedText) extraTexts.push(pendingPromptSelection.selectedText);
+          if (pendingPromptSelection.contextText) extraContexts.push(pendingPromptSelection.contextText);
+          if (pendingPromptSelection.truncated) extraTruncated = true;
+        }
+      }
+      if (extraTexts.length > 0 || extraContexts.length > 0) {
+        const baseTexts = popupBaseSelection.text ? [popupBaseSelection.text] : [];
+        const baseContexts = popupBaseSelection.context ? [popupBaseSelection.context] : [];
+        currentSelectedText = [...baseTexts, ...extraTexts].join('\n\n---\n\n');
+        currentContextText = [...baseContexts, ...extraContexts].join('\n\n---\n\n');
+        currentTruncated = !!popupBaseSelection.truncated || extraTruncated;
+        turnQuoteSelection = extraTexts.join('\n\n---\n\n');
+        consumedExtraSelection = true;
+      }
+      pendingPromptSelection = null;
+    } else {
+      turnQuoteSelection = pendingQuoteSelection || '';
+      pendingQuoteSelection = null;
+    }
+
     // 重新生成的历史已在 handleRegenerateTurn 中重建，这里统一追加新一轮问答
+    const turnMeta = { images: imagesSnapshot, files: filesSnapshot, refs: turnRefs };
     showPopup(
       currentQuestion || t('sidePanel.popupCustomTitle'),
       withTools ? t('sidePanel.popupExecuting') : null,
-      { images: imagesSnapshot, files: filesSnapshot, refs: turnRefs }
+      { ...turnMeta, quotedSelection: turnQuoteSelection }
     );
 
+    // 记录本轮实际使用的选中内容快照，供重新生成 / 转入对话 / 留存恢复复用
+    if (currentTurnData) {
+      currentTurnData.selectedTextSnapshot = currentSelectedText;
+      currentTurnData.contextTextSnapshot = currentContextText;
+      currentTurnData.truncatedSnapshot = currentTruncated;
+    }
     const messages = buildPopupMessages(currentSelectedText, currentContextText, currentQuestion, currentTruncated);
+    // 通过菜单「添加到对话」或划词自动追加的选中内容只对本轮生效：
+    // 发送后立即清掉输入框上方引用的上下文 chips，保留本次浮层打开时的顶部原始选区
+    if (!regenerate && consumedExtraSelection) {
+      clearPopupSelectionExtras();
+      syncPopupSelectionContext();
+    }
     // 与主会话共享同一份系统提示词（助手 / 工作目录 / 执行环境 / 工具与产物规则），
     // 再追加划词场景的语境约束；否则浮层拿不到工作目录等前置信息，任务执行结果会与主会话不一致。
     // 会话取打开浮层时的来源会话：中途切走的会话与这次提问无关，不能改变提示词里的目录/助手。
@@ -4913,6 +5535,22 @@ function createPopupInstance() {
    * 从收纳箱恢复时当前会话可能已经换过，必须回到当初这段问答的来源会话配置。
    * @param {Object} source
    */
+  /** 当前实例锁定的来源会话快照：留存与下级浮窗都继承同一份配置 */
+  function getSourceSnapshot() {
+    return {
+      sessionId: sourceSessionId || null,
+      agentId: sourceAgentId || null,
+      agentToolIds: sourceAgentToolIds ?? null,
+      agentSkillIds: sourceAgentSkillIds ?? null,
+      agentMcpExcludedServerIds: sourceAgentMcpExcludedServerIds ?? null,
+      model: sourceModel || '',
+      imageModel: sourceImageModel || '',
+      temperature: sourceTemperature,
+      topP: sourceTopP,
+      reasoningEffort: sourceReasoningEffort,
+    };
+  }
+
   function applySourceSnapshot(source = {}) {
     sourceSessionId = source.sessionId || null;
     sourceAgentId = source.agentId || null;
@@ -4933,6 +5571,7 @@ function createPopupInstance() {
       images: turn.images || [],
       files: turn.files || [],
       refs: turn.refs || [],
+      quotedSelection: turn.quotedSelection || '',
     });
     const turnData = currentTurnData;
     if (!turnData) return;
@@ -4943,6 +5582,11 @@ function createPopupInstance() {
     turnData.providerName = turn.providerName || '';
     turnData.answer = turn.answer || '';
     turnData.reasoningContent = turn.reasoningContent || null;
+    if (typeof turn.selectedTextSnapshot === 'string') {
+      turnData.selectedTextSnapshot = turn.selectedTextSnapshot;
+      turnData.contextTextSnapshot = turn.contextTextSnapshot || '';
+      turnData.truncatedSnapshot = !!turn.truncatedSnapshot;
+    }
     turnData.completed = !!turn.answer;
     turnData.isActive = false;
     turnData.createdAt = turn.createdAt || null;
@@ -4978,9 +5622,7 @@ function createPopupInstance() {
     currentResult = '';
     const turns = Array.isArray(record.turns) ? record.turns : [];
     currentQuestion = turns[turns.length - 1]?.question || '';
-    currentSelectedText = record.selectedText || '';
-    currentContextText = record.contextText || '';
-    currentTruncated = !!record.truncated;
+    setPopupBaseSelection(record.selectedText || '', record.contextText || '', !!record.truncated);
     inputHistoryIndex = -1;
 
     hidePopupPromptSelector();
@@ -5039,11 +5681,15 @@ function createPopupInstance() {
   }
 
   // 实例入口：每次打开新建一个窗口，互不复用 DOM / 状态
-  function openPrompt(prompt, selectedText, mouseX, mouseY, range) {
+  function openPrompt(prompt, selectedText, mouseX, mouseY, range, options = {}) {
     ensurePopupEl();
     bringPopupToFront(popupEl);
     positionPopup(mouseX, mouseY);
-    captureSourceContext();
+    if (options?.source) {
+      applySourceSnapshot(options.source);
+    } else {
+      captureSourceContext();
+    }
     isCustomMode = false;
     inputHistoryIndex = -1;
     // 预置指令浮层不进入留存，清掉可能残留的记录 id
@@ -5059,12 +5705,17 @@ function createPopupInstance() {
     doRequest(prompt, selectedText, range || state.currentSelectionRange);
   }
 
-  function openCustom(selectedText, mouseX, mouseY, range) {
+  function openCustom(selectedText, mouseX, mouseY, range, options = {}) {
     ensurePopupEl();
     bringPopupToFront(popupEl);
     positionPopup(mouseX, mouseY);
-    // 自定义问答可能打开很久后才输入发送：来源会话必须在这里就锁定
-    captureSourceContext();
+    // 自定义问答可能打开很久后才输入发送：来源会话必须在这里就锁定；
+    // 从浮层菜单继续打开下级浮窗时继承上级锁定的来源快照，不跟随当前实时会话
+    if (options?.source) {
+      applySourceSnapshot(options.source);
+    } else {
+      captureSourceContext();
+    }
     isCustomMode = true;
     openCustomAsk(selectedText, range || state.currentSelectionRange);
   }
@@ -5102,6 +5753,13 @@ function createPopupInstance() {
   api.close = closePopup;
   api.isVisible = isPopupVisible;
   api.handleStreamMessage = handleStreamMessage;
+  api.hideSelectionMenu = hidePopupSelectionMenu;
+  api.handleEscape = () => {
+    if (!popupSelectionMenuEl?.classList.contains('show')) return false;
+    window.getSelection()?.removeAllRanges();
+    hidePopupSelectionMenu();
+    return true;
+  };
   return api;
 }
 
@@ -5282,6 +5940,7 @@ function handleEscapeKey(e) {
   const target = [...popupFrontOrder].reverse().find((el) => el.classList.contains('show'));
   if (!target) return;
   const inst = [...popupInstances].find((item) => item.el === target);
+  if (inst?.handleEscape?.()) return;
   inst?.close?.();
 }
 
@@ -5332,13 +5991,13 @@ export function initSelectionAnswerPopup() {
  * @param {Range} [range] - 选区 Range 快照（调用方需在清除选区前先 cloneRange 传入）
  * @returns {Object} 窗口实例句柄
  */
-export function openSelectionAnswerPopup(prompt, selectedText, mouseX, mouseY, range) {
+export function openSelectionAnswerPopup(prompt, selectedText, mouseX, mouseY, range, options = {}) {
   if (!selectedText || !prompt) return null;
 
   ensureStreamListener();
   const instance = createPopupInstance();
   popupInstances.add(instance);
-  instance.openPrompt(prompt, selectedText, mouseX, mouseY, range);
+  instance.openPrompt(prompt, selectedText, mouseX, mouseY, range, options);
   return instance;
 }
 
@@ -5350,13 +6009,13 @@ export function openSelectionAnswerPopup(prompt, selectedText, mouseX, mouseY, r
  * @param {Range} [range] - 选区 Range 快照（调用方需在清除选区前先 cloneRange 传入）
  * @returns {Object} 窗口实例句柄
  */
-export function openSelectionCustomAskPopup(selectedText, mouseX, mouseY, range) {
+export function openSelectionCustomAskPopup(selectedText, mouseX, mouseY, range, options = {}) {
   if (!selectedText) return null;
 
   ensureStreamListener();
   const instance = createPopupInstance();
   popupInstances.add(instance);
-  instance.openCustom(selectedText, mouseX, mouseY, range);
+  instance.openCustom(selectedText, mouseX, mouseY, range, options);
   return instance;
 }
 

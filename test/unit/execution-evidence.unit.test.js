@@ -1,9 +1,9 @@
-// execution-evidence 单元测试：历史 assistant 消息的执行证据附录 + 接入 selectHistoryForSend
+// execution-evidence 单元测试：历史工具执行记录还原为原生 tool_calls 回放 + 接入 selectHistoryForSend
 import { describe, test, expect } from 'vitest';
 import {
   summarizeToolParams,
-  buildExecutionEvidenceNote,
-  annotateHistoryMessage,
+  extractExecutionToolRecords,
+  expandHistoryMessageForSend,
 } from '../../src/shared/execution-evidence.js';
 import { selectHistoryForSend } from '../../src/shared/context-usage.js';
 
@@ -31,96 +31,117 @@ describe('summarizeToolParams', () => {
   });
 });
 
-describe('buildExecutionEvidenceNote', () => {
-  test('executionLog 不是数组时返回空串（无记录不臆造证据）', () => {
-    expect(buildExecutionEvidenceNote(undefined)).toBe('');
-    expect(buildExecutionEvidenceNote(null)).toBe('');
+describe('extractExecutionToolRecords', () => {
+  test('非数组 / 空日志 / 非 tool_exec 节点 → 空数组（不臆造证据）', () => {
+    expect(extractExecutionToolRecords(undefined)).toEqual([]);
+    expect(extractExecutionToolRecords([])).toEqual([]);
+    expect(extractExecutionToolRecords([{ nodeType: 'api_call', status: 'success', apiRequest: {} }])).toEqual([]);
   });
 
-  test('空日志 / 无 Agent 运行痕迹（旧数据、纯对话、非 ReAct 的 usage 包装节点）→ 不标注，避免误导与 token 浪费', () => {
-    expect(buildExecutionEvidenceNote([])).toBe('');
-    expect(buildExecutionEvidenceNote([{ nodeType: 'usage', status: 'success' }])).toBe('');
-    // 非流式 / 无工具路径把 usage 包装成 api_call，但没有 apiRequest 字段，不算 Agent 运行痕迹
-    expect(buildExecutionEvidenceNote([
-      { nodeType: 'api_call', nodeName: 'API Call', status: 'success', apiResponse: { tokenUsage: { total_tokens: 10 } } },
-    ])).toBe('');
-  });
-
-  test('没有任何 tool_exec 但走过 Agent 循环（含带 apiRequest 的 api_call）→ 明确标注本轮未调用任何工具', () => {
-    const note = buildExecutionEvidenceNote([
-      { nodeType: 'api_call', status: 'success', apiRequest: { messageCount: 2, toolCount: 5 } },
-      { nodeType: 'tool_exec', status: 'processing', action: { name: 'agent_file' } }, // 非终态不计入
-    ]);
-    expect(note).toContain('未调用任何工具');
-    expect(note).not.toContain('agent_file');
-  });
-
-  test('有工具记录时列出名称、状态、关键入参；失败附错误原因', () => {
-    const note = buildExecutionEvidenceNote([
+  test('提取成功/失败/取消的工具记录，失败带错误文案、取消标记 CANCELLED', () => {
+    const records = extractExecutionToolRecords([
       okEntry('agent_file', { action: 'write', path: 'src/a.js' }),
-      { nodeType: 'tool_exec', status: 'failed', action: { name: 'agent_exec', params: { command: 'npm run build' } }, error: 'timeout' },
-      { nodeType: 'tool_exec', status: 'cancelled', action: { name: 'manage_tab', params: {} }, error: 'user denied' },
+      okEntry('agent_exec', { command: 'npm test' }, { status: 'failed', error: 'exit 1' }),
+      okEntry('agent_exec', { command: 'rm -rf x' }, { status: 'cancelled' }),
     ]);
-    expect(note).toContain('agent_file ✓ (action=write, path=src/a.js)');
-    expect(note).toContain('agent_exec ✗ (command=npm run build)');
-    expect(note).toContain('timeout');
-    expect(note).toContain('manage_tab ⊘');
+    expect(records).toHaveLength(3);
+    expect(records[0]).toMatchObject({
+      name: 'agent_file',
+      status: 'success',
+      paramsText: 'action=write, path=src/a.js',
+      resultText: 'OK (action=write, path=src/a.js)',
+    });
+    expect(records[1].resultText).toBe('ERROR: exit 1');
+    expect(records[2].resultText).toBe('CANCELLED');
   });
 
-  test('超过上限时只保留最近若干条并注明省略数量', () => {
-    const entries = Array.from({ length: 15 }, (_, i) => okEntry('agent_file', { path: `f${i}.js` }));
-    const note = buildExecutionEvidenceNote(entries);
-    expect(note).toContain('5');
-    expect(note).toContain('f14.js');
-    expect(note).not.toContain('f0.js');
-    expect(note.length).toBeLessThanOrEqual(1100);
-  });
-});
-
-describe('annotateHistoryMessage', () => {
-  test('非 assistant / 无 executionLog / 空 executionLog / 已有 tool_calls 的消息原样返回', () => {
-    const user = { role: 'user', content: 'hi', executionLog: [] };
-    expect(annotateHistoryMessage(user)).toBe(user);
-    const legacy = { role: 'assistant', content: '方案如下' };
-    expect(annotateHistoryMessage(legacy)).toBe(legacy);
-    const emptyLog = { role: 'assistant', content: '旧数据无日志', executionLog: [] };
-    expect(annotateHistoryMessage(emptyLog)).toBe(emptyLog);
-    const realTools = { role: 'assistant', content: 'done', tool_calls: [{ id: 't1' }], executionLog: [] };
-    expect(annotateHistoryMessage(realTools)).toBe(realTools);
-  });
-
-  test('字符串 content 追加证据但不修改原消息', () => {
-    const msg = {
-      role: 'assistant',
-      content: '已按方案完成',
-      executionLog: [{ nodeType: 'api_call', status: 'success', apiRequest: { messageCount: 2, toolCount: 5 } }],
-    };
-    const out = annotateHistoryMessage(msg);
-    expect(out).not.toBe(msg);
-    expect(out.content).toContain('已按方案完成');
-    expect(out.content).toContain('未调用任何工具');
-    expect(msg.content).toBe('已按方案完成');
-  });
-
-  test('多段数组 content 追加一个 text part', () => {
-    const msg = {
-      role: 'assistant',
-      content: [{ type: 'text', text: '方案' }],
-      executionLog: [okEntry('agent_file', { path: 'a.js' })],
-    };
-    const out = annotateHistoryMessage(msg);
-    expect(Array.isArray(out.content)).toBe(true);
-    expect(out.content).toHaveLength(2);
-    expect(out.content[1].type).toBe('text');
-    expect(out.content[1].text).toContain('agent_file ✓');
-    expect(msg.content).toHaveLength(1);
+  test('超过上限时只保留最近 10 条', () => {
+    const log = Array.from({ length: 15 }, (_, i) => okEntry('agent_exec', { command: `cmd${i}` }));
+    const records = extractExecutionToolRecords(log);
+    expect(records).toHaveLength(10);
+    expect(records[0].paramsText).toBe('command=cmd5');
+    expect(records[9].paramsText).toBe('command=cmd14');
   });
 });
 
-describe('selectHistoryForSend 接入执行证据', () => {
-  const current = { role: 'user', content: '继续' };
+describe('expandHistoryMessageForSend', () => {
+  test('非 assistant / 已有真实 tool_calls 的消息原样返回', () => {
+    const userMsg = { role: 'user', content: '继续' };
+    expect(expandHistoryMessageForSend(userMsg)).toEqual([userMsg]);
+    const withToolCalls = { role: 'assistant', content: '', tool_calls: [{ id: 't1' }] };
+    expect(expandHistoryMessageForSend(withToolCalls)).toEqual([withToolCalls]);
+  });
 
-  test('历史 assistant 消息带上其 executionLog 证据，原历史对象不受影响', () => {
+  test('无工具执行记录的计划/文字回答：不追加任何文本附注，原样返回', () => {
+    const plan = {
+      role: 'assistant',
+      content: '方案：第一步改 a.js……',
+      executionLog: [{ nodeType: 'api_call', status: 'success', apiRequest: { messageCount: 2 } }],
+      messageId: 'm1',
+    };
+    const out = expandHistoryMessageForSend(plan, 'm1');
+    expect(out).toHaveLength(1);
+    expect(out[0]).toBe(plan);
+    expect(out[0].content).toBe('方案：第一步改 a.js……');
+  });
+
+  test('有工具执行记录：还原为 assistant(tool_calls) + tool 结果 + 原 assistant 文本', () => {
+    const msg = {
+      role: 'assistant',
+      content: '第一步完成',
+      executionLog: [okEntry('agent_file', { action: 'write', path: 'src/a.js' })],
+      messageId: 'm4',
+    };
+    const out = expandHistoryMessageForSend(msg, 'm4');
+    expect(out).toHaveLength(3);
+    expect(out[0].role).toBe('assistant');
+    expect(out[0].content).toBe('');
+    expect(out[0].tool_calls).toHaveLength(1);
+    expect(out[0].tool_calls[0].type).toBe('function');
+    expect(out[0].tool_calls[0].id).toBe('call_hist_m4_0');
+    expect(out[0].tool_calls[0].function.name).toBe('agent_file');
+    expect(JSON.parse(out[0].tool_calls[0].function.arguments)).toEqual({ action: 'write', path: 'src/a.js' });
+
+    expect(out[1].role).toBe('tool');
+    expect(out[1].tool_call_id).toBe('call_hist_m4_0');
+    expect(out[1].content).toBe('OK (action=write, path=src/a.js)');
+
+    expect(out[2].role).toBe('assistant');
+    expect(out[2].content).toBe('第一步完成');
+    // 原消息不被修改
+    expect(msg.content).toBe('第一步完成');
+    expect(msg.tool_calls).toBeUndefined();
+  });
+
+  test('多段数组 content：工具回放后保留原多段消息', () => {
+    const msg = {
+      role: 'assistant',
+      content: [{ type: 'text', text: '如图' }],
+      executionLog: [okEntry('agent_file', { action: 'read', path: 'a.png' })],
+      messageId: 'm5',
+    };
+    const out = expandHistoryMessageForSend(msg, 'm5');
+    expect(out).toHaveLength(3);
+    expect(out[2].content).toEqual([{ type: 'text', text: '如图' }]);
+  });
+
+  test('tool_call id 按 seed 确定性生成，非法字符被规范化', () => {
+    const msg = {
+      role: 'assistant',
+      content: '完成',
+      executionLog: [okEntry('agent_exec', { command: 'pwd' }), okEntry('agent_file', { path: 'a.js' })],
+    };
+    const out = expandHistoryMessageForSend(msg, 'sess-1/msg:2');
+    expect(out[0].tool_calls.map((c) => c.id)).toEqual(['call_hist_sess_1_msg_2_0', 'call_hist_sess_1_msg_2_1']);
+    expect(out[1].tool_call_id).toBe('call_hist_sess_1_msg_2_0');
+    expect(out[2].tool_call_id).toBe('call_hist_sess_1_msg_2_1');
+  });
+});
+
+describe('selectHistoryForSend 接入结构化执行证据', () => {
+  const current = { role: 'user', content: '继续', messageId: 'm5' };
+
+  test('已执行轮带回放 tool_calls + tool 结果，计划轮保持纯文本（不再往正文注入附注）', () => {
     const history = [
       { role: 'user', content: '给个方案', messageId: 'm1' },
       {
@@ -138,15 +159,24 @@ describe('selectHistoryForSend 接入执行证据', () => {
       },
     ];
     const r = selectHistoryForSend(history, { isolateChat: true, currentMessage: current });
-    const planMsg = r.messages.find((m) => m.messageId === 'm2');
-    const step1Msg = r.messages.find((m) => m.messageId === 'm4');
-    expect(planMsg.content).toContain('未调用任何工具');
-    expect(step1Msg.content).toContain('agent_file ✓ (action=write, path=src/a.js)');
+    const planMsg = r.messages.find((m) => m.content === '方案：第一步改 a.js……');
+    expect(planMsg).toBeTruthy();
+    expect(planMsg.content).not.toContain('未调用任何工具');
+    expect(planMsg.content).not.toContain('执行记录');
+    // 第 1 步变成真实 tool_calls + tool 结果 + 原文本
+    const callMsg = r.messages.find((m) => m.role === 'assistant' && m.tool_calls);
+    expect(callMsg.tool_calls[0].function.name).toBe('agent_file');
+    const toolMsg = r.messages.find((m) => m.role === 'tool');
+    expect(toolMsg.tool_call_id).toBe(callMsg.tool_calls[0].id);
+    expect(toolMsg.content).toContain('action=write, path=src/a.js');
     // 原历史消息保持纯净（UI/存储不受影响）
     expect(history[1].content).toBe('方案：第一步改 a.js……');
+    expect(history[3].content).toBe('第一步完成');
+    // 消息以当前用户消息结尾
+    expect(r.messages[r.messages.length - 1]).toEqual(current);
   });
 
-  test('无 executionLog 字段 / 空日志的历史消息保持原样（不额外注入）', () => {
+  test('无 executionLog 字段 / 空日志的历史消息保持原样', () => {
     const history = [
       { role: 'assistant', content: '普通回答', messageId: 'm1' },
       { role: 'assistant', content: '旧会话回答', executionLog: [], messageId: 'm2' },
@@ -154,21 +184,16 @@ describe('selectHistoryForSend 接入执行证据', () => {
     const r = selectHistoryForSend(history, { isolateChat: true, currentMessage: current });
     expect(r.messages[0].content).toBe('普通回答');
     expect(r.messages[1].content).toBe('旧会话回答');
+    expect(r.messages.some((m) => m.tool_calls)).toBe(false);
   });
 
-  test('过渡开关关闭（includeExecutionEvidence=false）→ 完全按旧行为不追加证据', () => {
+  test('功能开关关闭（includeExecutionEvidence=false）→ 完全按旧行为不展开回放', () => {
     const history = [
-      {
-        role: 'assistant',
-        content: '方案：第一步改 a.js……',
-        executionLog: [{ nodeType: 'api_call', status: 'success', apiRequest: { messageCount: 2, toolCount: 5 } }],
-        messageId: 'm1',
-      },
       {
         role: 'assistant',
         content: '第一步完成',
         executionLog: [okEntry('agent_file', { action: 'write', path: 'src/a.js' })],
-        messageId: 'm2',
+        messageId: 'm1',
       },
     ];
     const r = selectHistoryForSend(history, {
@@ -176,7 +201,8 @@ describe('selectHistoryForSend 接入执行证据', () => {
       currentMessage: current,
       includeExecutionEvidence: false,
     });
-    expect(r.messages[0].content).toBe('方案：第一步改 a.js……');
-    expect(r.messages[1].content).toBe('第一步完成');
+    expect(r.messages[0].content).toBe('第一步完成');
+    expect(r.messages.some((m) => m.tool_calls)).toBe(false);
+    expect(r.messages.some((m) => m.role === 'tool')).toBe(false);
   });
 });

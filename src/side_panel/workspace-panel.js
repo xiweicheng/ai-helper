@@ -979,12 +979,12 @@ export function initWorkspacePanel() {
           </svg>
           <span class="workspace-preview-filename" id="workspacePreviewFilename"></span>
           <span class="workspace-preview-linecount" id="workspacePreviewLineCount"></span>
-          <button class="workspace-preview-nav-btn workspace-preview-icon-btn" id="workspacePreviewPrevDiffBtn" style="display:none;" title="${t('gitView.prevChangedFile')}" aria-label="${t('gitView.prevChangedFile')}">
+          <button class="workspace-preview-nav-btn workspace-preview-icon-btn" id="workspacePreviewPrevDiffBtn" style="display:none;" title="${t('gitView.prevChangedFile')} ([)" aria-label="${t('gitView.prevChangedFile')} ([)">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" width="13" height="13">
               <polyline points="18 15 12 9 6 15"/>
             </svg>
           </button>
-          <button class="workspace-preview-nav-btn workspace-preview-icon-btn" id="workspacePreviewNextDiffBtn" style="display:none;" title="${t('gitView.nextChangedFile')}" aria-label="${t('gitView.nextChangedFile')}">
+          <button class="workspace-preview-nav-btn workspace-preview-icon-btn" id="workspacePreviewNextDiffBtn" style="display:none;" title="${t('gitView.nextChangedFile')} (])" aria-label="${t('gitView.nextChangedFile')} (])">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" width="13" height="13">
               <polyline points="6 9 12 15 18 9"/>
             </svg>

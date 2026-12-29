@@ -262,6 +262,13 @@ export async function _checkForAbandonedCheckpoint() {
 
   // 检查 messageHistory 中是否已经有带 resumable: true 的消息（避免重复添加）
   const hasResumableMessage = state.messageHistory.some(msg => msg.resumable);
+  // 同一现场的中断提示只应存在一条：resumable 标记可能因异常路径被清掉（历史遗留数据），
+  // 这里按「中断提示文案前缀」再兜一层，避免每次切回会话都重复追加一条相同提示。
+  const interruptedPrefix = t('chatResume.taskInterrupted', { elapsed: '' });
+  const existingInterruptHint = state.messageHistory.find(
+    msg => msg && msg.role === 'assistant'
+      && (msg.interrupted || (typeof msg.content === 'string' && msg.content.startsWith(interruptedPrefix)))
+  );
 
   // 检查 DOM 中是否有"继续执行"按钮
   // 会话切换时可能用旧缓存恢复，缓存中可能没有按钮（因为按钮是异步添加的）
@@ -285,16 +292,21 @@ export async function _checkForAbandonedCheckpoint() {
     // 这里再补一张「任务执行被中断」只会在每次切回会话时重复堆叠提示。
     if (resp.checkpoint?.interruptedReason === 'user_cancelled') return;
 
-    // 已有可续跑消息但 DOM 缺按钮（缓存恢复的旧快照）：只给原消息补挂按钮，
-    // 绝不再新增一条提示——否则来回切会话会不断复现「任务执行被中断」。
-    if (hasResumableMessage) {
-      const resumableMsg = state.messageHistory.find(msg => msg.resumable);
-      const targetEl = resumableMsg?.messageId
-        ? chatContainer?.querySelector(`[data-message-id="${resumableMsg.messageId}"]`)
+    // 已有可续跑消息或已存在同一条中断提示但 DOM 缺按钮（缓存恢复的旧快照 / 历史遗留
+    // 被异常清掉标记的数据）：只给原消息恢复标记并补挂按钮，绝不再新增一条提示——
+    // 否则来回切会话会不断复现「任务执行被中断」。
+    if (hasResumableMessage || existingInterruptHint) {
+      const targetMsg = state.messageHistory.find(msg => msg.resumable) || existingInterruptHint;
+      if (targetMsg && !targetMsg.resumable) {
+        targetMsg.resumable = true;
+        saveChatHistory();
+      }
+      const targetEl = targetMsg?.messageId
+        ? chatContainer?.querySelector(`[data-message-id="${targetMsg.messageId}"]`)
         : null;
       if (targetEl && !targetEl.querySelector('.resume-task-btn')) {
-        targetEl.dataset.resumable = String(resumableMsg.resumable);
-        _mountResumeButton(targetEl, resumableMsg.resumable);
+        targetEl.dataset.resumable = String(targetMsg?.resumable || true);
+        _mountResumeButton(targetEl, targetMsg?.resumable || true);
       }
       return;
     }

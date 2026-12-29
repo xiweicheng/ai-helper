@@ -1264,7 +1264,7 @@ chrome.runtime?.onMessage?.addListener?.((message, sender, sendResponse) => {
       }).catch(() => {
         sendResponse({ exists: false, running: false });
       });
-      return;
+      return true;  // 异步 sendResponse：必须返回 true 保持消息通道
     }
     isScheduledSessionRunning(sessionId).then(async (scheduledRunning) => {
       const running = scheduledRunning

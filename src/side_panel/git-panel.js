@@ -4745,6 +4745,8 @@ function closePreview() {
   delete overlay.dataset.previewName;
   const content = $('workspacePreviewContent');
   if (content) content.innerHTML = '';
+  diffNavState = null;
+  updateDiffNavButtons();
 }
 
 function confirmRevertCommit(hash) {
@@ -7539,9 +7541,26 @@ function init() {
   });
 
   document.addEventListener('keydown', (event) => {
-    if (event.key !== 'Escape') return;
-    if (state.contextMenu) closeContextMenu();
-    closeAiMenu();
+    if (event.key === 'Escape') {
+      if (state.contextMenu) closeContextMenu();
+      closeAiMenu();
+      return;
+    }
+    // 变更 diff 预览：单键快捷键 [ / ] 切换上一个 / 下一个变更文件
+    if ((event.key === '[' || event.key === ']')
+      && !event.ctrlKey && !event.metaKey && !event.altKey && !event.shiftKey && !event.isComposing) {
+      const overlay = $('workspacePreviewArea');
+      const previewVisible = overlay && overlay.style.display !== 'none';
+      const navBtn = $('workspacePreviewPrevDiffBtn');
+      const navVisible = navBtn && navBtn.style.display !== 'none';
+      if (!previewVisible || !navVisible || !diffNavState || diffNavState.list.length < 2) return;
+      if (sourceViewerEl || document.querySelector('.modal-overlay.show')) return;
+      const target = event.target;
+      if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA'
+        || target.tagName === 'SELECT' || target.isContentEditable)) return;
+      event.preventDefault();
+      navigateDiff(event.key === '[' ? -1 : 1);
+    }
   });
 
   const commitBtn = $('gitCommitBtn');
