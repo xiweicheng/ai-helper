@@ -19926,6 +19926,7 @@ body {
   display: flex;
   align-items: center;
   gap: 6px;
+  min-height: 28px;
   padding: 4px 6px;
   border-radius: 5px;
   cursor: pointer;
@@ -19968,15 +19969,34 @@ body {
   color: var(--text-secondary);
 }
 
+.git-change-stats {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 20px;
+  flex-shrink: 0;
+  font-size: 11px;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+}
+
+.git-change-stat-add { color: var(--success-500); }
+.git-change-stat-del { color: var(--danger-500); }
+
+/* 操作按钮默认不占位，悬停时替换右侧行数统计，避免静态时右侧出现空白区域 */
 .git-change-actions {
-  display: flex;
+  display: none;
+  align-items: center;
+  height: 20px;
   gap: 2px;
-  opacity: 0;
-  transition: opacity 0.15s;
 }
 
 .git-change-item:hover .git-change-actions {
-  opacity: 1;
+  display: flex;
+}
+
+.git-change-item:hover .git-change-stats {
+  display: none;
 }
 
 .git-status-badge {

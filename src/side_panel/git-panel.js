@@ -1252,6 +1252,23 @@ function renderChangeLabel(label) {
   return `<span class="git-change-dir">${escapeHtml(dir)}</span><span class="git-change-file">${escapeHtml(file)}</span>`;
 }
 
+/**
+ * 文件增删行数：仅展示非零项（如 +12、-3），二进制或无法统计时不展示
+ * @param {object} change
+ * @param {'staged'|'unstaged'} group
+ */
+function renderChangeStats(change, group) {
+  const stat = change.stats && change.stats[group];
+  if (!stat) return '';
+  const additions = Number(stat.additions) || 0;
+  const deletions = Number(stat.deletions) || 0;
+  if (additions <= 0 && deletions <= 0) return '';
+  const parts = [];
+  if (additions > 0) parts.push(`<span class="git-change-stat-add">+${additions}</span>`);
+  if (deletions > 0) parts.push(`<span class="git-change-stat-del">-${deletions}</span>`);
+  return `<span class="git-change-stats">${parts.join('')}</span>`;
+}
+
 function renderChangeRow(change, group, options = {}) {
   const label = options.label !== undefined ? options.label : displayPath(change.path);
   const title = change.oldPath
@@ -1278,6 +1295,7 @@ function renderChangeRow(change, group, options = {}) {
     <div class="git-change-item ${rowClass}" data-path="${escapeHtml(change.path)}" data-group="${group}" title="${escapeHtml(title)}"${indent}>
       <span class="git-status-badge ${statusClass(change.code)}">${escapeHtml(change.code)}</span>
       <span class="git-change-name">${renderChangeLabel(label)}</span>
+      ${renderChangeStats(change, group)}
       <span class="git-change-actions">
         ${conflictActions}
         ${action}
@@ -6843,7 +6861,13 @@ function buildHeadSignature(repo) {
 function buildStatusSignature(repo, repos) {
   if (!repo) return `none:${repos.length}`;
   const changes = (repo.changes || [])
-    .map(change => `${change.path}:${change.code}:${change.staged ? 1 : 0}:${change.unstaged ? 1 : 0}`)
+    .map((change) => {
+      const staged = change.stats && change.stats.staged;
+      const unstaged = change.stats && change.stats.unstaged;
+      const stagedSig = staged ? `${staged.additions},${staged.deletions}` : '';
+      const unstagedSig = unstaged ? `${unstaged.additions},${unstaged.deletions}` : '';
+      return `${change.path}:${change.code}:${change.staged ? 1 : 0}:${change.unstaged ? 1 : 0}:${stagedSig}:${unstagedSig}`;
+    })
     .join('|');
   return [
     repo.root,

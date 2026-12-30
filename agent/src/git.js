@@ -610,6 +610,127 @@ export function getScopePrefix(repoRoot, workdir) {
   return toPosix(rel);
 }
 
+// 未跟踪文件行数统计的单文件读取上限：超出或二进制文件不展示行数统计
+const MAX_UNTRACKED_STAT_BYTES = 1024 * 1024;
+// 未跟踪文件统计缓存：key 为真实文件绝对路径，按 mtime/size 失效。
+// 自动刷新每 5 秒触发一次，避免重复读取上千个未变化的未跟踪文件（如未忽略的 node_modules）
+const UNTRACKED_STATS_CACHE_MAX = 5000;
+const untrackedStatsCache = new Map();
+
+/**
+ * 解析 `git diff --numstat -z` 输出，返回 path -> { additions, deletions }。
+ * 二进制文件（输出为 `-\t-\tpath`）不参与行数统计，直接忽略；
+ * 重命名/复制条目为 `add\tdel\t\0oldPath\0newPath\0`，按新路径归并。
+ * @param {string} output
+ * @returns {Map<string, {additions: number, deletions: number}>}
+ */
+function parseNumstatZ(output) {
+  const tokens = String(output || '').split('\0');
+  const stats = new Map();
+  for (let i = 0; i < tokens.length; i += 1) {
+    const token = tokens[i];
+    if (!token) continue;
+    const firstTab = token.indexOf('\t');
+    if (firstTab < 0) continue;
+    const secondTab = token.indexOf('\t', firstTab + 1);
+    if (secondTab < 0) continue;
+    let filePath = token.slice(secondTab + 1);
+    if (!filePath) {
+      const oldPath = tokens[i + 1] || '';
+      const newPath = tokens[i + 2] || '';
+      i += 2;
+      filePath = newPath || oldPath;
+    }
+    if (!filePath) continue;
+    const additions = Number(token.slice(0, firstTab));
+    const deletions = Number(token.slice(firstTab + 1, secondTab));
+    if (Number.isFinite(additions) && Number.isFinite(deletions)) {
+      stats.set(filePath, { additions, deletions });
+    }
+  }
+  return stats;
+}
+
+/**
+ * 读取已暂存 / 未暂存分组的文件增删行数（各调用一次 git diff --numstat）
+ * @param {string} repoRoot
+ * @param {string} scoped 工作目录相对仓库根的前缀，空串表示整个仓库
+ * @returns {Promise<{staged: Map, unstaged: Map}>}
+ */
+async function getDiffStats(repoRoot, scoped) {
+  const scopeArgs = scoped ? ['--', scoped] : [];
+  const base = ['--no-optional-locks', 'diff', '--numstat', '-z', '--no-ext-diff', '--no-color'];
+  const [unstagedRes, stagedRes] = await Promise.all([
+    runGit([...base, ...scopeArgs], repoRoot),
+    runGit([...base, '--cached', ...scopeArgs], repoRoot),
+  ]);
+  return {
+    staged: stagedRes.ok ? parseNumstatZ(stagedRes.stdout) : new Map(),
+    unstaged: unstagedRes.ok ? parseNumstatZ(unstagedRes.stdout) : new Map(),
+  };
+}
+
+/**
+ * 未跟踪文件不在 git diff 输出中，直接按文件内容统计新增行数；
+ * 符号链接（如 node_modules/.bin 下的入口脚本）跟随到真实文件后再统计；
+ * 二进制、目标越出仓库或超过大小上限时返回 null（不展示统计）。
+ * @param {string} repoRoot
+ * @param {string} relPath 仓库内相对路径
+ */
+function countUntrackedFileStats(repoRoot, relPath) {
+  try {
+    const abs = join(repoRoot, relPath);
+    const info = lstatSync(abs);
+    let target = abs;
+    let targetInfo = info;
+    if (!info.isFile()) {
+      if (!info.isSymbolicLink()) return null;
+      const real = realpathSync(abs);
+      if (!isInside(safeRealpath(repoRoot), real)) return null;
+      targetInfo = statSync(real);
+      if (!targetInfo.isFile()) return null;
+      target = real;
+    }
+    if (targetInfo.size > MAX_UNTRACKED_STAT_BYTES) return null;
+
+    const cached = untrackedStatsCache.get(target);
+    if (cached && cached.mtimeMs === targetInfo.mtimeMs && cached.size === targetInfo.size) {
+      untrackedStatsCache.delete(target);
+      untrackedStatsCache.set(target, cached);
+      return cached.stats;
+    }
+
+    const buf = readFileSync(target);
+    let stats = null;
+    if (buf.length === 0) {
+      stats = { additions: 0, deletions: 0 };
+    } else if (!buf.subarray(0, 8000).includes(0)) {
+      let additions = 0;
+      let idx = buf.indexOf(10);
+      while (idx !== -1) {
+        additions += 1;
+        idx = buf.indexOf(10, idx + 1);
+      }
+      // 末尾没有换行符时最后一行也要计入
+      if (buf[buf.length - 1] !== 10) additions += 1;
+      stats = { additions, deletions: 0 };
+    }
+
+    untrackedStatsCache.delete(target);
+    untrackedStatsCache.set(target, {
+      mtimeMs: targetInfo.mtimeMs,
+      size: targetInfo.size,
+      stats,
+    });
+    while (untrackedStatsCache.size > UNTRACKED_STATS_CACHE_MAX) {
+      untrackedStatsCache.delete(untrackedStatsCache.keys().next().value);
+    }
+    return stats;
+  } catch {
+    return null;
+  }
+}
+
 /**
  * 读取工作目录可见范围内的工作区状态
  * @param {{root: string, mode: string}} repo
@@ -638,10 +759,23 @@ export async function getStatus(repo, workdir) {
   }));
   const totalChanges = allChanges.length;
   const truncatedChanges = totalChanges > MAX_CHANGES;
-  const changes = truncatedChanges ? allChanges.slice(0, MAX_CHANGES) : allChanges;
+  const limited = truncatedChanges ? allChanges.slice(0, MAX_CHANGES) : allChanges;
 
-  const branchInfo = await getBranchInfo(repo.root);
-  const operationState = await getOperationState(repo.root);
+  const [diffStats, branchInfo, operationState] = await Promise.all([
+    limited.length > 0 ? getDiffStats(repo.root, scoped) : Promise.resolve(null),
+    getBranchInfo(repo.root),
+    getOperationState(repo.root),
+  ]);
+
+  const changes = limited.map((entry) => {
+    let unstaged = diffStats ? (diffStats.unstaged.get(entry.path) || null) : null;
+    const staged = diffStats ? (diffStats.staged.get(entry.path) || null) : null;
+    if (!unstaged && entry.kind === 'untracked') {
+      unstaged = countUntrackedFileStats(repo.root, entry.path);
+    }
+    return { ...entry, stats: { staged, unstaged } };
+  });
+
   // 冲突文件数按仓库统计（不受工作目录范围限制），供冲突横幅判断是否可继续
   let conflictCount = 0;
   if (operationState.type) {
