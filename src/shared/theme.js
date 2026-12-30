@@ -1,12 +1,14 @@
 /**
  * AI Helper 主题读写与跨环境同步
  * 机制来源：docs/superpowers/specs/2026-10-18-theme-switching-design.md §3
- * 约定：偏好 preference = 'light' | 'dark' | 'system'（持久化于 chrome.storage.local 的 appTheme）；
+ * 约定：偏好 preference = 'light' | 'dark' | 'system'（持久化于插件级 chrome.storage.local 的 appTheme）；
  *      生效值 resolved = 'light' | 'dark'（写到 <html data-theme> 上，供 CSS 变量翻转）。
- * 防闪烁：模块顶层同步读 localStorage 镜像 appThemeResolved 立即打标，正式值由 initTheme() 覆盖。
+ * 防闪烁：主题解析完成前由 theme.css 遮挡 body（html:not([data-theme])），模块加载即预读插件级存储，
+ *        initTheme() 解析完成后才写入 data-theme 显形，不再使用页面级 localStorage 镜像。
  */
 
 const KEY = 'appTheme';
+const LEGACY_MIRROR_KEY = 'appThemeResolved';
 const VALID = ['light', 'dark', 'system'];
 let preference = 'light';
 let resolved = 'light';
@@ -21,7 +23,6 @@ function apply(next) {
   if (typeof document !== 'undefined') {
     document.documentElement.setAttribute('data-theme', next);
   }
-  try { localStorage.setItem('appThemeResolved', next); } catch (e) { /* 隐私模式兜底 */ }
   // 仅在生效值真正变化时通知订阅者：吞掉本页 setTheme→onChanged 回声与 system 未变的重复触发
   if (!changed) return;
   subscribers.slice().forEach((cb) => {
@@ -36,16 +37,39 @@ function resolve(pref) {
   return pref === 'dark' ? 'dark' : 'light';
 }
 
-// 防闪烁：顶层同步读镜像缓存，早于 initTheme() 的异步 storage 读取先落一次属性
-(function applyFromCache() {
-  try {
-    const v = (typeof localStorage !== 'undefined') && localStorage.getItem('appThemeResolved');
-    if (v === 'dark' || v === 'light') {
-      resolved = v;
-      if (typeof document !== 'undefined') document.documentElement.setAttribute('data-theme', v);
+function readStoredPreference() {
+  return new Promise((resolvePromise) => {
+    let settled = false;
+    const finish = (value) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      resolvePromise(value);
+    };
+    // 兜底：存储异常时也不让页面一直处于遮挡状态
+    const timer = setTimeout(() => finish(null), 1500);
+    try {
+      if (typeof chrome === 'undefined' || !chrome.storage || !chrome.storage.local || !chrome.storage.local.get) {
+        finish(null);
+        return;
+      }
+      chrome.storage.local.get([KEY], (o) => {
+        if (chrome.runtime && chrome.runtime.lastError) { finish(null); return; }
+        finish(o || {});
+      });
+    } catch (e) {
+      finish(null);
     }
-  } catch (e) { /* 忽略 */ }
-})();
+  });
+}
+
+// 模块加载即开始读取插件级偏好，与后续脚本解析/初始化并行，缩短首帧等待
+let storedPreferencePromise = null;
+function loadStoredPreferenceOnce() {
+  if (!storedPreferencePromise) storedPreferencePromise = readStoredPreference();
+  return storedPreferencePromise;
+}
+void loadStoredPreferenceOnce();
 
 export function getTheme() { return preference; }
 export function getResolvedTheme() { return resolved; }
@@ -67,17 +91,18 @@ export async function initTheme() {
     });
     listenerBound = true;
   }
-  const stored = await new Promise((r) => {
-    try {
-      chrome.storage.local.get([KEY], (o) => {
-        if (chrome.runtime && chrome.runtime.lastError) { r(null); return; }
-        r(o || {});
-      });
-    } catch (e) { r(null); }
-  });
-  // storage 读取失败时保留顶层镜像已应用的生效主题，不强行回落 light（避免暗色用户偶发变亮）
-  if (stored === null) return;
-  preference = VALID.includes(stored[KEY]) ? stored[KEY] : 'light';
+  const stored = await loadStoredPreferenceOnce();
+  if (stored !== null) {
+    // 清理旧版本遗留的页面级镜像键（仅在正式存储读取成功后清理）
+    try { localStorage.removeItem(LEGACY_MIRROR_KEY); } catch (e) { /* 隐私模式忽略 */ }
+    preference = VALID.includes(stored[KEY]) ? stored[KEY] : 'light';
+  } else {
+    // 存储读取失败：沿用旧镜像已解析的生效主题，避免暗色用户偶发变亮；
+    // 仍会 apply 一次确保 data-theme 落地、解除首帧遮挡
+    let mirror = null;
+    try { mirror = localStorage.getItem(LEGACY_MIRROR_KEY); } catch (e) { /* 隐私模式忽略 */ }
+    if (mirror === 'light' || mirror === 'dark') preference = mirror;
+  }
   apply(resolve(preference));
 }
 

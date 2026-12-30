@@ -5,6 +5,21 @@
  * data-theme 由 src/shared/theme.js 写在 <html> 上：'light' | 'dark'。
  */
 
+/* 主题解析完成前（<html> 尚未写入 data-theme）隐藏内容，避免暗色用户首帧闪白；
+   背景按系统配色预铺，等待期间只呈现同色空白而非错误配色的界面。 */
+html:not([data-theme]) {
+  background: #ffffff;
+}
+html:not([data-theme]) body {
+  visibility: hidden;
+}
+@media (prefers-color-scheme: dark) {
+  html:not([data-theme]) {
+    background: #16181d;
+    color-scheme: dark;
+  }
+}
+
 :root {
   color-scheme: light;
 

@@ -49,12 +49,6 @@ function parseMru(value) {
   return Array.isArray(arr) ? arr.filter(id => typeof id === 'string') : [];
 }
 
-function persistMruCache() {
-  try {
-    sessionStorage.setItem(MRU_STORAGE_KEY, JSON.stringify(mru));
-  } catch { /* 忽略 */ }
-}
-
 function persistMruStore() {
   if (!chromeStore) return;
   try {
@@ -64,15 +58,10 @@ function persistMruStore() {
 }
 
 function persistMru() {
-  persistMruCache();
   persistMruStore();
 }
 
 async function loadMru() {
-  // 先同步读窗口内缓存，保证首次打开即可用；再以 chrome.storage.local 为准（跨窗口/重启保留）
-  try {
-    mru = parseMru(sessionStorage.getItem(MRU_STORAGE_KEY));
-  } catch { /* 存储不可用则退回内存序 */ }
   if (!chromeStore) return;
   try {
     const result = await chromeStore.get([MRU_STORAGE_KEY]);
@@ -83,9 +72,17 @@ async function loadMru() {
     } else {
       mru = stored;
     }
-    persistMru();
-  } catch { /* 读写失败时继续使用缓存顺序 */ }
+    persistMruStore();
+  } catch { /* 读写失败时继续使用内存顺序 */ }
 }
+
+let mruReady = null;
+/** 尽快开始读取持久化 MRU：缩短进入面板后首次按 Alt+W 前的空窗 */
+function ensureMruLoaded() {
+  if (!mruReady) mruReady = chromeStore ? loadMru() : Promise.resolve();
+  return mruReady;
+}
+ensureMruLoaded();
 
 function remember(id) {
   if (!id) return;
@@ -480,7 +477,7 @@ function onKeyUp(e) {
 export function initSessionSwitcher() {
   if (initialized) return;
   initialized = true;
-  void loadMru();
+  void ensureMruLoaded();
   // 提前取代理默认目录：打开浮层时未绑定会话的目录行能直接有值
   void loadWorkdirDefaults();
 

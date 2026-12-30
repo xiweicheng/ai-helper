@@ -3279,6 +3279,8 @@ export function restoreMessageFromHtmlLite(htmlContent, messageId = null, record
 function bindRestoredMessageElement(messageEl, resumable) {
   // 修复旧快照里「空 thinking-content 挂了耗时」导致耗时跑到最右侧的问题
   repairEmptyThinkingDurations(messageEl);
+  // 旧快照工具标题栏里打勾状态在耗时左侧，统一挪到耗时右侧（垂直对齐）
+  repairToolHeaderStatusOrder(messageEl);
 
   // 历史缓存里的思考标记是「浮动兄弟节点」：换行时浮动会把后续行挤出缩进。
   // 恢复时把耗时挪到正文右侧（首行末尾），标记并入首段内联，并清掉段落开头空白（含全角），
@@ -3626,6 +3628,22 @@ export function finalizeRestoredHistory(container) {
 }
 
 /**
+ * 旧快照工具标题栏里打勾状态位于耗时左侧，统一挪到耗时右侧，保证多行图标垂直对齐
+ * @param {HTMLElement} container
+ */
+function repairToolHeaderStatusOrder(container) {
+  container.querySelectorAll('.tool-call-header').forEach((header) => {
+    const status = header.querySelector('.tool-result-status');
+    const duration = header.querySelector('.tool-result-duration');
+    if (!status || !duration) return;
+    // 仅当状态在耗时之前时才需要挪动
+    if (status.compareDocumentPosition(duration) & Node.DOCUMENT_POSITION_FOLLOWING) {
+      duration.after(status);
+    }
+  });
+}
+
+/**
  * 把容器内所有思考耗时标记归位到正文里（批量版）
  * @param {HTMLElement} container
  */
@@ -3720,6 +3738,7 @@ export function rebindAllMessages(container) {
 
   // 修复旧缓存里的空思考容器耗时 + 连续工具卡片分组
   repairEmptyThinkingDurations(container);
+  repairToolHeaderStatusOrder(container);
   normalizeToolCallGroups(container);
   refreshToolGroupHeaders(container);
   bindToolGroupHeaders(container);

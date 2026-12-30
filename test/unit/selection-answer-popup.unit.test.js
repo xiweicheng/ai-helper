@@ -335,6 +335,9 @@ describe('自定义问答：先输入再发送（接线守卫）', () => {
     expect(showBody).toContain('const hasPreviousTurns = !!(answer && answer.querySelector(\'.sap-turn\'));');
     expect(showBody).toContain('images: meta.images || []');
     expect(showBody).toContain('files: meta.files || []');
+    // 预置指令首次回答也展示用户问题气泡（与自定义问答统一为一问一答形式）
+    expect(showBody).toContain('showQuestion: true');
+    expect(showBody).not.toContain('showQuestion: isCustomMode || hasPreviousTurns');
     const appendBody = fnBody(modSrc, 'function appendPopupTurn');
     expect(appendBody).toContain("turn.className = 'sap-turn'");
     expect(appendBody).toContain("q.className = 'sap-turn-question'");
@@ -359,11 +362,14 @@ describe('自定义问答：先输入再发送（接线守卫）', () => {
     expect(fnBody(modSrc, 'function createTurnActions')).toContain("actions.className = 'sap-turn-actions'");
     const showActionsBody = fnBody(modSrc, 'function showTurnActions');
     expect(showActionsBody).toContain("const regenBtn = turn.actionsEl.querySelector('.sap-turn-regen');");
-    expect(showActionsBody).toContain("regenBtn.style.display = (isLatest && turn.completed) ? '' : 'none';");
+    expect(showActionsBody).toContain('const hasToolSteps = (turn.toolStepCount || 0) > 0;');
+    expect(showActionsBody).toContain("regenBtn.style.display = (isLatest && turn.completed && !hasToolSteps) ? '' : 'none';");
     // 重新生成只允许针对最新一轮：仅移除最后一轮，保留之前的问答流
     const regenBody = fnBody(modSrc, 'function handleRegenerateTurn');
     expect(regenBody).toContain('const index = popupTurns.indexOf(turnData);');
     expect(regenBody).toContain('if (index === -1 || index !== popupTurns.length - 1) return;');
+    // 有工具执行记录的轮次隐藏并禁用重新生成，避免工具副作用重复触发
+    expect(regenBody).toContain('if ((turnData.toolStepCount || 0) > 0) return;');
     expect(regenBody).toContain('turnData.el?.remove();');
     expect(regenBody).toContain('popupTurns.pop();');
     expect(regenBody).toContain('rebuildPopupHistory();');
@@ -671,11 +677,12 @@ describe('自定义问答：先输入再发送（接线守卫）', () => {
     expect(cssSrc).toContain('.selection-answer-popup .sap-input-box');
   });
 
-  it('预置提问的浮层在答案出来后露出追问输入框', () => {
-    const doneIdx = modSrc.indexOf("message.type === 'SIDEPANEL_POPUP_STREAM_DONE'");
-    expect(doneIdx).toBeGreaterThan(-1);
-    const tail = modSrc.slice(doneIdx, doneIdx + 1600);
-    expect(tail).toContain("if (!isCustomMode) popupEl.classList.add('show-input')");
+  it('预置指令浮层打开即显示追问输入区，执行中不塌陷底部圆角', () => {
+    const openBody = fnBody(modSrc, 'function openPrompt');
+    expect(openBody).toContain("popupEl.classList.add('show-input')");
+    expect(cssSrc).toContain('.selection-answer-popup:not(.show-input) .sap-status');
+    expect(cssSrc).toContain('border-bottom-left-radius: 12px;');
+    expect(cssSrc).toContain('border-bottom-right-radius: 12px;');
   });
 });
 
@@ -1083,7 +1090,7 @@ describe('自定义问答留存、滚到底部与跳转主会话', () => {
     expect(initBody).toContain('const edge = btn.offsetWidth / 2 + 6;');
     expect(initBody).toContain('const positions = { left: edge, center: cw / 2, right: Math.max(edge, cw - edge) };');
     expect(initBody).toContain("btn.classList.add(`pos-${best}`)");
-    expect(initBody).toContain('localStorage.setItem(POPUP_SCROLL_POS_KEY, best)');
+    expect(initBody).toContain('setUiPref(POPUP_SCROLL_POS_KEY, best)');
     expect(initBody).toContain('function switchToInlineLeft()');
     // 内联 left 用「中心 - 半径」落位，右侧拖到底也不会溢出出横向滚动条
     expect(initBody).toContain('btn.style.left = `${currentLeft - btnRect.width / 2}px`;');
@@ -1110,6 +1117,8 @@ describe('自定义问答留存、滚到底部与跳转主会话', () => {
     expect(cssSrc).toContain('.selection-answer-popup .sap-scroll-bottom-badge.pulsing');
     expect(cssSrc).toContain('@keyframes badgePulse');
     // 左右贴边尺度与主会话对齐（6px + 内容区 12px 内边距 ≈ 主会话 20px）
+    // 贴底尺度参考主会话：抵消内容区下内边距，按钮距底部边框约 8px
+    expect(cssSrc).toContain('bottom: -2px;');
     expect(cssSrc).toContain('.selection-answer-popup .sap-scroll-bottom-btn.pos-left { left: 6px;');
     expect(cssSrc).toContain('.selection-answer-popup .sap-scroll-bottom-btn.pos-right { left: auto; right: 6px;');
   });
@@ -1171,15 +1180,30 @@ describe('自定义问答留存、滚到底部与跳转主会话', () => {
     expect(sessionUiSrc).toContain('session.customQaHint');
   });
 
-  it('关闭自定义问答提示「已移入收纳箱」：预置指令浮层与转入对话不提示', () => {
+  it('关闭浮层提示「已移入收纳箱」：有完整问答即提示（含预置指令首轮），转入对话不重复提示', () => {
     const closeBody = fnBody(modSrc, 'function closePopup');
-    // 仅自定义问答 + 存在完整问答轮次时提示
-    expect(closeBody).toContain('const showArchiveHint = !options?.skipArchiveHint && isCustomMode && hasPersistableTurns();');
+    // 浮层会话（自定义问答、预置指令首轮、分叉窗口）+ 存在完整问答轮次时提示
+    expect(closeBody).toContain('const showArchiveHint = !options?.skipArchiveHint && hasPersistableTurns();');
     expect(closeBody).toContain("showToast(t('sidePanel.popupSavedToArchive'), 'info')");
     expect(fnBody(modSrc, 'function hasPersistableTurns')).toContain('turn.completed && turn.answer');
     // 转入对话自身已有 Toast，关闭时不再叠加留存提示
     expect(fnBody(modSrc, 'function handleTransferToChat')).toContain('closePopup({ skipArchiveHint: true })');
     expect(modSrc).toContain("popupSavedToArchive: '自定义问答已留存到「收纳箱 → 自定义问答」'");
+  });
+
+  it('预置指令与分叉会话均参与留存：首轮回答完成或中断保留内容后即落库', () => {
+    // 不再设置“未追问不归档”的门槛
+    expect(modSrc).not.toContain('archiveEligible');
+    const promptBody = fnBody(modSrc, 'function openPrompt');
+    expect(promptBody).toContain('recordDirty = false;');
+    const persistBody = fnBody(modSrc, 'function persistCustomQaRecord');
+    expect(persistBody).toContain('if (!force && !recordDirty) return;');
+    // 中断保留部分回答同样计为可归档轮次并落库
+    const stopBody = fnBody(modSrc, 'function stopPopupTask');
+    expect(stopBody).toContain('recordDirty = true;');
+    expect(stopBody).toContain('persistCustomQaRecord();');
+    expect(fnBody(modSrc, 'function openCustomAsk')).toContain('recordDirty = false;');
+    expect(fnBody(modSrc, 'function openRecord')).toContain('recordId = record.id;');
   });
 });
 
@@ -1367,5 +1391,93 @@ describe('自定义问答：用户消息操作、浮层内划词与逐级浮层'
     const r = extractSelectionContext(range, '耗散结构');
     expect(r.context).toBe(answer.textContent);
     expect(r.truncated).toBe(false);
+  });
+});
+
+describe('自定义问答：支持 fork 会话（独立浮层窗口）', () => {
+  it('每轮回答操作条支持分叉：复制到此条消息为止并作为新的自定义问答窗口打开', () => {
+    const createBody = fnBody(modSrc, 'function createTurnActions');
+    expect(createBody).toContain('sap-turn-action sap-turn-fork');
+    expect(createBody).toContain('sidePanel.popupFork');
+    expect(createBody).toContain('handleForkTurn(turnData)');
+    const forkBody = fnBody(modSrc, 'async function handleForkTurn');
+    expect(forkBody).toContain('popupTurns.slice(0, index + 1)');
+    expect(forkBody).toContain('map(serializeTurnForRecord)');
+    expect(forkBody).toContain('popupForkSuffix');
+    expect(forkBody).toContain('forkMetadata');
+    expect(forkBody).toContain('saveCustomQaSession(forkedRecord)');
+    expect(forkBody).toContain('openForkedRecordPopup(forkedRecord');
+    // 所有浮层会话均参与留存，分叉窗口始终立即写入归档区
+    expect(forkBody).not.toContain('sourceArchivable');
+    expect(forkBody).toContain('openForkedRecordPopup(forkedRecord, anchorRect)');
+    const openForkedBody = fnBody(modSrc, 'function openForkedRecordPopup');
+    expect(openForkedBody).toContain('createPopupInstance()');
+    expect(openForkedBody).toContain('instance.openRecord(record, { anchorRect })');
+    // 分叉窗口沿用带「- 分叉」的记录标题与分叉元信息；继续发消息后标题跟随新问题且不再追加后缀
+    const buildBody = fnBody(modSrc, 'function buildCustomQaRecord');
+    expect(buildBody).toContain('const latestQuestion = (turns[turns.length - 1].question');
+    expect(buildBody).toContain("latestQuestion === String(forkMetadata.upToQuestion || '').trim()");
+    expect(buildBody).toContain('${baseTitle} - ${t(\'sidePanel.popupForkSuffix\')}');
+    expect(buildBody).toContain('forkMetadata ? { forkMetadata }');
+    const openRecordBody = fnBody(modSrc, 'function openRecord');
+    expect(openRecordBody).toContain('recordTitle = record.title ||');
+    expect(openRecordBody).toContain('isInitialFork && recordTitle ? recordTitle : buildPopupTitleForQuestion(restoredQuestion)');
+    expect(openRecordBody).toContain('recordId = record.id;');
+    expect(openRecordBody).toContain('schedulePersistOpenPopupStates();');
+    expect(openRecordBody).not.toContain('isDraft');
+    // 预置指令、自定义问答与分叉窗口继续追问时标题统一跟随最新问题，不再追加「- 分叉」后缀
+    const helperBody = fnBody(modSrc, 'function buildPopupTitleForQuestion');
+    expect(helperBody).toContain("return String(question || '').trim() || t('sidePanel.popupCustomTitle');");
+    expect(helperBody).not.toContain('popupForkSuffix');
+    expect(fnBody(modSrc, 'function submitQuestion')).toContain('setPopupTitle(buildPopupTitleForQuestion(question));');
+    const sendBody2 = fnBody(modSrc, 'async function sendRequest');
+    expect(sendBody2).toContain('buildPopupTitleForQuestion(currentQuestion)');
+    // 重新生成保留当前标题（初始分叉仍保留「- 分叉」）
+    expect(sendBody2).toContain('popupTitleText || buildPopupTitleForQuestion(currentQuestion)');
+  });
+});
+
+describe('自定义问答：页面截图（整页 / 区域）', () => {
+  it('输入区提供截图按钮与整页/区域菜单，截图结果附加到浮层图片附件', () => {
+    expect(modSrc).toContain('class="sap-screenshot-btn"');
+    expect(modSrc).toContain('sidePanel.popupScreenshot');
+    expect(modSrc).toContain('sidePanel.popupScreenshotFull');
+    expect(modSrc).toContain('sidePanel.popupScreenshotRegion');
+    const initBody = fnBody(modSrc, 'function initPopupScreenshot');
+    expect(initBody).toContain('openShotMenu(btn)');
+    expect(fnBody(modSrc, 'function openShotMenu')).toContain('btn.dataset.shotKind = item.kind');
+    const runBody = fnBody(modSrc, 'async function runPopupCapture');
+    expect(runBody).toContain("import('./image-helpers.js')");
+    expect(runBody).toContain('captureFullPageScreenshotBlob()');
+    expect(runBody).toContain('captureRegionScreenshotBlob()');
+    expect(runBody).toContain('addPopupImage(blob)');
+    // 执行中禁用、图片识别关闭时隐藏（与主会话一致）
+    expect(fnBody(modSrc, 'function updateSendState')).toContain('screenshotBtn.disabled = isStreaming');
+    expect(fnBody(modSrc, 'function updateSendState')).toContain("screenshotBtn.style.display = state.enableImageInput ? '' : 'none'");
+    expect(cssSrc).toContain('.selection-answer-popup .sap-screenshot-btn');
+    expect(cssSrc).toContain('.selection-answer-popup .sap-shot-menu');
+  });
+});
+
+describe('自定义问答：左侧问题列表定位（参考主会话）', () => {
+  it('左侧提供问题把手与问题列表，悬停展开/可钉住，点击条目定位到对应轮次', () => {
+    expect(modSrc).toContain('class="sap-nav"');
+    expect(modSrc).toContain('class="sap-nav-handle"');
+    expect(modSrc).toContain('class="sap-nav-panel"');
+    expect(modSrc).toContain('class="sap-nav-list"');
+    const renderBody = fnBody(modSrc, 'function renderPopupQuestionNav');
+    expect(renderBody).toContain('buildNavDensityBuckets(total, POPUP_NAV_RAIL_HEIGHT)');
+    expect(renderBody).toContain('data-turn-index="${index}"');
+    expect(renderBody).toContain('sidePanel.popupNavTitle');
+    expect(fnBody(modSrc, 'function initPopupQuestionNav')).toContain('setPopupNavPinned(!popupNavPinned)');
+    expect(fnBody(modSrc, 'function scrollPopupToTurn')).toContain("behavior: 'smooth'");
+    expect(fnBody(modSrc, 'function updatePopupNavActive')).toContain('popupNavBuckets.findIndex');
+    expect(fnBody(modSrc, 'function showTurnActions')).toContain('renderPopupQuestionNav();');
+    expect(fnBody(modSrc, 'function updatePopupScrollButton')).toContain('updatePopupNavActive();');
+    expect(fnBody(modSrc, 'function clearPopupTurns')).toContain('renderPopupQuestionNav();');
+    expect(cssSrc).toContain('.selection-answer-popup .sap-nav-handle');
+    expect(cssSrc).toContain('.selection-answer-popup .sap-nav-panel');
+    expect(cssSrc).toContain('.selection-answer-popup .sap-nav-item.current');
+    expect(cssSrc).toContain('.selection-answer-popup.sap-minimized .sap-nav');
   });
 });

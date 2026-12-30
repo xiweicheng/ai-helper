@@ -132,9 +132,9 @@ export async function switchToSession(sessionId) {
  * 这正是“沉默的僵尸数据”：既占着存储，又永远等不到派发。
  * 附件跟条目同生命周期，一并清理（失败也不阻塞删除，只多占磁盘）。
  */
-export async function deleteSession(sessionId) {
+export async function deleteSession(sessionId, options = {}) {
   await detachSessionSideEffects(sessionId);
-  const ok = await store.deleteStoreSession(sessionId);
+  const ok = await store.deleteStoreSession(sessionId, options);
   if (ok) {
     // 与回收站删除同一事件语义：停靠条等外部 UI 立刻移除该会话条目
     try {
@@ -151,9 +151,9 @@ export async function deleteSession(sessionId) {
  * 区别只在落库：这里只打 deletedAt，消息 / 收藏 / 目录绑定保留，30 天内可恢复。
  * ReAct checkpoint 在存储层一并删除，防止后台 auto-resume 把已删除会话续跑起来。
  */
-export async function trashSession(sessionId) {
+export async function trashSession(sessionId, options = {}) {
   await detachSessionSideEffects(sessionId);
-  const ok = await store.trashSession(sessionId);
+  const ok = await store.trashSession(sessionId, options);
   if (ok) {
     // 停靠条 / 其它外部 UI 以该事件为准移除条目（与归档的 session-archived 同语义）
     try {

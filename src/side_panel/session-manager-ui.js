@@ -488,10 +488,7 @@ export async function renderSessionTabs(prefetchedData = null) {
       if (e.button !== 1) return;
       e.preventDefault();
       e.stopPropagation();
-      notifyDroppedJobs((await isSessionEmpty(session))
-        ? await deleteSessionCountingJobs(session.id)
-        : await moveSessionToTrashCountingJobs(session.id));
-      await reloadAfterDelete();
+      await handleMiddleClickDeleteSession(session.id);
     });
 
     // 拖拽排序支持
@@ -877,9 +874,10 @@ function createGroupHeader(groupKey, groupLabel, count, { ignoreCollapsed = fals
  * @param {boolean} [options.draggable=false] - 是否允许拖拽调整顺序（仅左栏的「手动排序」模式）
  * @param {boolean} [options.ignoreCollapsed=false] - 搜索时忽略折叠态，直接展示匹配项
  * @param {boolean} [options.showLastQuestion=false] - 是否在标题下显示最近一次提问（仅左栏）
+ * @param {boolean} [options.middleClickDelete=false] - 是否支持鼠标中键直接删除会话（左栏）
  * @param {string} [options.emptyText=''] - 空列表文案（收藏过滤态与普通搜索的空态语义不同）
  */
-function renderSessionListView({ listEl, filteredSessions, highlightIndex, onSelect, grouped = true, draggable = false, ignoreCollapsed = false, showLastQuestion = false, emptyText = '' }) {
+function renderSessionListView({ listEl, filteredSessions, highlightIndex, onSelect, grouped = true, draggable = false, ignoreCollapsed = false, showLastQuestion = false, middleClickDelete = false, emptyText = '' }) {
   if (!listEl) return;
 
   // 列表重绘会丢弃菜单所依附的行：先收起行内「更多」菜单，避免浮空菜单指向已不存在的行
@@ -925,7 +923,7 @@ function renderSessionListView({ listEl, filteredSessions, highlightIndex, onSel
     }
 
     const index = itemIndex++;
-    const item = createSessionListItem(session, { index, highlightIndex, onSelect, grouped, showLastQuestion });
+    const item = createSessionListItem(session, { index, highlightIndex, onSelect, grouped, showLastQuestion, middleClickDelete });
     if (draggable) bindListDrag(item, session.id);
     listEl.appendChild(item);
   });
@@ -1000,7 +998,7 @@ async function handleSidebarDrop(draggedId, targetId) {
  * 行操作后的刷新：数据变化最终都会走 renderSessionTabs → refreshSidebarView 同步左栏，
  * 这里顺带刷新全屏列表的过滤态即可（面板隐藏时调用无副作用）。
  */
-function createSessionListItem(session, { index, highlightIndex, onSelect, grouped = false, showLastQuestion = false }) {
+function createSessionListItem(session, { index, highlightIndex, onSelect, grouped = false, showLastQuestion = false, middleClickDelete = false }) {
   const item = document.createElement('div');
   item.className = 'session-dropdown-item';
   item.dataset.sessionId = session.id;
@@ -1147,6 +1145,16 @@ function createSessionListItem(session, { index, highlightIndex, onSelect, group
     e.preventDefault();
     await onSelect(session.id);
   });
+
+  // 鼠标中键直接删除会话（与横向标签栏同一套手感和语义）
+  if (middleClickDelete) {
+    item.addEventListener('mousedown', async (e) => {
+      if (e.button !== 1) return;
+      e.preventDefault();
+      e.stopPropagation();
+      await handleMiddleClickDeleteSession(session.id);
+    });
+  }
 
   return item;
 }
@@ -1371,7 +1379,7 @@ async function handleDropdownSelectSession(sessionId) {
  */
 async function deleteSessionCountingJobs(sessionId) {
   const count = getQueuedCount(sessionId) + getRecent(sessionId).length;
-  await deleteSession(sessionId);
+  await deleteSession(sessionId, { nextActiveId: pickNeighborSessionId(sessionId) });
   return count;
 }
 
@@ -1382,9 +1390,42 @@ async function deleteSessionCountingJobs(sessionId) {
  */
 async function moveSessionToTrashCountingJobs(sessionId) {
   const count = getQueuedCount(sessionId) + getRecent(sessionId).length;
-  await trashSession(sessionId);
+  await trashSession(sessionId, { nextActiveId: pickNeighborSessionId(sessionId) });
   void purgeExpiredTrash();
   return count;
+}
+
+/**
+ * 会话离开列表后应「就近选中」的会话 id：按左栏当前展示顺序取紧邻项。
+ * 优先取下方邻居 —— 列表上移补位后选中行仍停在原位，列表不会跳动；
+ * 没有下方则取上方邻居；找不到相邻项返回 null。
+ * @param {string} removedId
+ * @returns {string|null}
+ */
+function pickNeighborSessionId(removedId) {
+  const all = state.sessions || [];
+  const sidebarEl = document.getElementById('sessionSidebar');
+  const sidebarExpanded = !!sidebarEl?.classList.contains('expanded');
+  let ordered = null;
+  if (sidebarExpanded) {
+    const displayed = sidebarState.filteredSessions;
+    if (displayed?.some((s) => s.id === removedId)) ordered = displayed;
+    if (!ordered) {
+      // 左栏展开但过滤结果不含该项时，按左栏同一套排序口径重建展示顺序
+      ordered = sidebarState.sortMode === SIDEBAR_SORT_RECENT
+        ? sortByUpdatedAt([...all])
+        : [...all].reverse();
+    }
+  } else {
+    // 左栏未展开时用户看到的是顶部横向标签栏：与 state.sessions 的展示顺序保持一致
+    ordered = [...all];
+  }
+  const index = ordered.findIndex((s) => s.id === removedId);
+  if (index === -1) return null;
+  const next = ordered[index + 1];
+  if (next) return next.id;
+  const prev = ordered[index - 1];
+  return prev ? prev.id : null;
 }
 
 /**
@@ -1413,6 +1454,22 @@ async function isSessionEmpty(session) {
 function notifyDroppedJobs(count) {
   if (count <= 0) return;
   showToast(t('queue.sessionDropped', { count }), 'info', 3000);
+}
+
+/**
+ * 鼠标中键直接删除会话：空会话物理删除、有内容进回收站（无确认），
+ * 横向标签栏与左侧会话列表共用同一套语义。
+ * @param {string} sessionId
+ */
+async function handleMiddleClickDeleteSession(sessionId) {
+  const session = (state.sessions || []).find(s => s.id === sessionId);
+  if (!session) return;
+  notifyDroppedJobs((await isSessionEmpty(session))
+    ? await deleteSessionCountingJobs(session.id)
+    : await moveSessionToTrashCountingJobs(session.id));
+  await reloadAfterDelete();
+  // 全屏会话列表处于打开态时同步刷新过滤结果（左栏由 renderSessionTabs 尾部的 refreshSidebarView 刷新）
+  filterDropdownSessions(document.getElementById('sessionDropdownSearch')?.value || '');
 }
 
 async function handleDropdownCloseSession(sessionId) {
@@ -1741,6 +1798,8 @@ function renderSidebarList() {
     ignoreCollapsed: !!keyword.trim(),
     // 左栏带「最近提问」副标题，方便在凌乱的会话名之间认出最近聊的是什么
     showLastQuestion: true,
+    // 与横向标签栏一致：鼠标中键直接删除会话
+    middleClickDelete: true,
     emptyText: emptyListText(keyword),
   });
   if (listEl && prevScrollTop > 0) listEl.scrollTop = prevScrollTop;
@@ -2301,6 +2360,8 @@ export async function archiveSessionFlow(sessionId) {
   }
 
   const wasActive = sessionId === state.activeSessionId;
+  // 归档前先按列表展示顺序算好就近邻居：归档后该会话从列表消失，定位不到原位置了
+  const nextActiveId = wasActive ? pickNeighborSessionId(sessionId) : null;
   const res = await archiveSession(sessionId);
   if (!res?.ok) {
     if (res?.reason === 'running') showToast(t('session.archiveBusyRunning'), 'warning');
@@ -2313,7 +2374,7 @@ export async function archiveSessionFlow(sessionId) {
   document.dispatchEvent(new CustomEvent('session-archived', { detail: { sessionId } }));
 
   if (wasActive) {
-    await switchAwayFromArchived(sessionId);
+    await switchAwayFromArchived(sessionId, nextActiveId);
   } else {
     const sessionsData = await loadSessions();
     state.sessions = sessionsData.list;
@@ -2325,17 +2386,20 @@ export async function archiveSessionFlow(sessionId) {
 }
 
 /**
- * 归档掉当前会话后把面板切到剩余会话里最近更新的一个；一个都没有就新建一个空会话。
+ * 归档掉当前会话后把面板切到就近邻居（没有可用邻居时退到最近更新的一个）；
+ * 一个都没有就新建一个空会话。
  * 不复用 newSession()：那条路径会先 saveCurrentSession()，把内存态写回刚归档的会话。
  */
-async function switchAwayFromArchived(archivedId) {
-  // 这里只要摘要：list 仅用于挑「最近更新的下一个会话」，目标会话的完整历史
+async function switchAwayFromArchived(archivedId, nextActiveId = null) {
+  // 这里只要摘要：list 仅用于确认邻居 / 兜底挑一个会话，目标会话的完整历史
   // 由 handleSessionSwitch 内部读取。别顺手赋给 state.sessions —— 摘要没有
   // messageHistory，会顶掉完整记录（archiveSessionFlow 的非当前会话分支才需要完整读）。
   const sessionsData = await loadSessions({ withActiveHistory: false });
-  const remaining = sortByUpdatedAt([...sessionsData.list]).filter((s) => s.id !== archivedId);
+  const remaining = sessionsData.list.filter((s) => s.id !== archivedId);
   if (remaining.length > 0) {
-    await handleSessionSwitch(remaining[0].id);
+    const target = remaining.find((s) => s.id === nextActiveId)
+      || sortByUpdatedAt([...remaining])[0];
+    await handleSessionSwitch(target.id);
     return;
   }
   // createSession 内部会把 DB 的 activeSessionId 指向新会话，再用 reloadAfterDelete 水合面板状态

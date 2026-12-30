@@ -20,6 +20,7 @@ import { createFullscreenButton } from './message-fullscreen.js';
 import { getMessageExecutionLog, getMessageTextContent, writeMessageDatasetAttrs } from './message-dataset.js';
 import { createSpeakButton } from './message-speech.js';
 import { scheduleStreamSnapshot, cancelPendingStreamSnapshot, clearStreamSnapshot } from './stream-snapshot.js';
+import { getUiPref, setUiPref } from '../shared/ui-prefs.js';
 
 registerTranslations('zh', {
   chatStream: {
@@ -457,9 +458,19 @@ function initScrollToBottomBtn() {
   if (!btn || btn.dataset.bound) return;
   btn.dataset.bound = '1';
 
-  // 恢复保存的按钮位置（localStorage）
-  const savedPos = localStorage.getItem('scrollBtnPosition') || 'center';
-  btn.classList.add(`pos-${savedPos}`);
+  // 恢复保存的按钮位置（插件级存储；旧 localStorage 值首次读取时迁移）
+  const SCROLL_BTN_POS_KEY = 'scrollBtnPosition';
+  let posDirty = false;
+  const applySavedPos = (pos) => {
+    const valid = (pos === 'left' || pos === 'center' || pos === 'right') ? pos : 'center';
+    btn.classList.remove('pos-left', 'pos-center', 'pos-right');
+    btn.classList.add(`pos-${valid}`);
+  };
+  btn.classList.add('pos-center');
+  void getUiPref(SCROLL_BTN_POS_KEY, SCROLL_BTN_POS_KEY, 'center').then((savedPos) => {
+    if (posDirty) return;
+    applySavedPos(savedPos);
+  });
 
   // ---------- 拖拽相关状态 ----------
   let dragActive = false;      // 是否正在拖拽
@@ -483,17 +494,19 @@ function initScrollToBottomBtn() {
       if (dist < bestDist) { bestDist = dist; best = key; }
     }
     // 应用位置类（清除旧类、内联样式，设置新类）
+    posDirty = true;
     btn.classList.remove('pos-left', 'pos-center', 'pos-right');
     btn.classList.add(`pos-${best}`);
     btn.style.left = '';
     btn.style.marginLeft = '';
     btn.style.right = '';
-    // 持久化
-    localStorage.setItem('scrollBtnPosition', best);
+    // 持久化到插件级存储
+    setUiPref(SCROLL_BTN_POS_KEY, best);
   }
 
   /** 切换到内联 left 以便自由拖拽（仅在首次实质移动时调用） */
   function switchToInlineLeft() {
+    posDirty = true;
     const container = document.getElementById('chatContainer');
     const btnRect = btn.getBoundingClientRect();
     const containerRect = container ? container.getBoundingClientRect() : null;
@@ -2464,15 +2477,15 @@ export function appendToolResult(result, streamingElement) {
     // 此处只展示状态行，不重复展示完整输出内容
     const isExecCommand = card.getAttribute('data-meta-type') === 'exec';
     
-    // 将状态和耗时插入到标题栏中（替换执行中位置）
+    // 将耗时和状态插入到标题栏中（耗时在左、打勾状态在右，保证多行状态图标垂直对齐）
     const header = card.querySelector('.tool-call-header');
     const statusHtml = `
+      ${result.duration ? `<span class="tool-result-duration">${formatDuration(result.duration)}</span>` : ''}
       <span class="tool-result-status ${result.success ? 'success' : 'fail'}">
         ${result.success 
           ? '<svg viewBox="0 0 24 24" fill="currentColor" width="16" height="16"><path d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm-2 15l-5-5 1.41-1.41L10 14.17l7.59-7.59L19 8l-9 9z"/></svg>' 
           : '<svg viewBox="0 0 24 24" fill="currentColor" width="16" height="16"><path d="M12 2C6.47 2 2 6.47 2 12s4.47 10 10 10 10-4.47 10-10S17.53 2 12 2zm5 13.59L15.59 17 12 13.41 8.41 17 7 15.59 10.59 12 7 8.41 8.41 7 12 10.59 15.59 7 17 8.41 13.41 12 17 15.59z"/></svg>'}
       </span>
-      ${result.duration ? `<span class="tool-result-duration">${formatDuration(result.duration)}</span>` : ''}
       ${truncateNote}
     `;
     // 状态信息插入到 chevron 前面，使 chevron 始终在最末尾（与思考过程 header 一致）
@@ -2595,8 +2608,8 @@ export function createPreSelectCard(entry) {
       </svg>
       <span class="tool-call-name">${t('chatStream.toolPreselect')}</span>
       ${headerInfoHtml}
-      <span class="tool-result-status ${isFailed ? 'fail' : 'success'}">${statusSvg}</span>
       ${duration ? `<span class="tool-result-duration">${duration}</span>` : ''}
+      <span class="tool-result-status ${isFailed ? 'fail' : 'success'}">${statusSvg}</span>
       <svg class="tool-call-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="6 9 12 15 18 9"/></svg>
     </div>
     <div class="tool-call-body">

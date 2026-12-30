@@ -985,7 +985,7 @@ export async function switchToSession(sessionId) {
 /**
  * 删除指定会话
  */
-export async function deleteStoreSession(sessionId) {
+export async function deleteStoreSession(sessionId, { nextActiveId = null } = {}) {
   // 仅用于计算「就近激活」的相邻会话：摘要足够（order/createdAt 都是标量字段），
   // 不读 messageHistory，避免删除时把全部会话正文拉进内存。
   let summaries = null;
@@ -1039,28 +1039,41 @@ export async function deleteStoreSession(sessionId) {
     logger.warn('[SessionStore] cleanup bookmarks failed:', e);
   }
 
-  // 如果删除的是当前活跃会话，就近激活：优先右侧紧邻，无右侧则左侧紧邻
+  // 如果删除的是当前活跃会话，就近激活：优先 UI 算好的相邻会话，否则按 order 取相邻项
   if (activeId === sessionId) {
-    // 按显示顺序排序（与 loadSessions 保持一致）
-    const sorted = [...allSessions].sort((a, b) => {
-      if (a.order !== undefined && b.order !== undefined) return a.order - b.order;
-      if (a.order !== undefined) return -1;
-      if (b.order !== undefined) return 1;
-      return new Date(a.createdAt) - new Date(b.createdAt);
-    });
-    const deletedIndex = sorted.findIndex(s => s.id === sessionId);
-    const remaining = sorted.filter((s) => s.id !== sessionId);
-
-    if (remaining.length > 0) {
-      // 就近激活：取同位置（右侧邻居），若已超出则取最后一个（左侧邻居）
-      const fallbackIndex = Math.min(deletedIndex, remaining.length - 1);
-      await idb.setActiveSessionId(remaining[fallbackIndex].id);
-    } else {
-      await idb.setActiveSessionId(null);
-    }
+    await idb.setActiveSessionId(pickNextActiveIdAfterRemoval(allSessions, sessionId, nextActiveId));
   }
 
   return true;
+}
+
+/**
+ * 会话离开列表后应激活的会话：只在可见会话（非归档、非回收站）里挑，
+ * 避免选中一个列表里看不见的会话（面板会停在空态）。
+ *
+ * 顺序：优先调用方传入的「就近邻居」（UI 按当前列表展示顺序算好），
+ * 其次按 order 取同位置的相邻项（与 loadSessions 展示顺序一致）。
+ *
+ * @param {Array} allSessions 移除前的会话快照（需包含被移除会话，用于定位原位置）
+ * @param {string} removedId 离开列表的会话 id
+ * @param {string|null} [preferredId] UI 指定的就近邻居 id
+ * @returns {string|null}
+ */
+function pickNextActiveIdAfterRemoval(allSessions, removedId, preferredId = null) {
+  const sorted = [...allSessions].sort((a, b) => {
+    if (a.order !== undefined && b.order !== undefined) return a.order - b.order;
+    if (a.order !== undefined) return -1;
+    if (b.order !== undefined) return 1;
+    return new Date(a.createdAt) - new Date(b.createdAt);
+  });
+  // 保留被移除会话占位，索引才对得上；其余只留可见项
+  const visible = sorted.filter((s) => s.id === removedId || (!s.archivedAt && !s.deletedAt));
+  const remaining = visible.filter((s) => s.id !== removedId);
+  if (remaining.length === 0) return null;
+  if (preferredId && remaining.some((s) => s.id === preferredId)) return preferredId;
+  const removedIndex = visible.findIndex((s) => s.id === removedId);
+  const fallbackIndex = Math.min(removedIndex < 0 ? 0 : removedIndex, remaining.length - 1);
+  return remaining[fallbackIndex].id;
 }
 
 /**
@@ -1307,7 +1320,7 @@ const DAY_MS = 24 * 60 * 60 * 1000;
  * @param {string} sessionId
  * @returns {Promise<boolean>}
  */
-export async function trashSession(sessionId) {
+export async function trashSession(sessionId, { nextActiveId = null } = {}) {
   if (!sessionId) return false;
   const session = await idb.getSession(sessionId);
   if (!session) return false;
@@ -1317,6 +1330,16 @@ export async function trashSession(sessionId) {
   // 归档与回收站互斥：从归档态直接删除时不能留下两个标记
   if (session.archivedAt) delete session.archivedAt;
 
+  const activeId = await idb.getActiveSessionId();
+  const wasActive = activeId === sessionId;
+  // 写库前留存会话快照：被回收会话随后带上 deletedAt，就定位不到原位置了
+  let allSessions = null;
+  if (wasActive) {
+    let summaries = null;
+    try { summaries = await idb.getAllSessionSummaries(); } catch { /* 回退全量读 */ }
+    allSessions = summaries ?? await idb.getAllSessions();
+  }
+
   const ok = await idb.putSession(session);
   if (!ok) return false;
 
@@ -1324,9 +1347,8 @@ export async function trashSession(sessionId) {
   await cleanupCheckpointForSession(sessionId);
 
   // 删掉的是当前会话：必须同步迁移活跃指向，否则面板会停在一个列表里不存在的会话上
-  const activeId = await idb.getActiveSessionId();
-  if (activeId === sessionId) {
-    await idb.setActiveSessionId(await nextActiveIdAfterRemoval(sessionId));
+  if (wasActive) {
+    await idb.setActiveSessionId(pickNextActiveIdAfterRemoval(allSessions, sessionId, nextActiveId));
     // 被回收的就是当前会话：目录绑定随之失效，避免 chip / 队列继续按已回收目录解析
     state.sessionWorkdir = null;
     state.workdirAgentId = null;
@@ -1334,28 +1356,6 @@ export async function trashSession(sessionId) {
     try { document.dispatchEvent(new CustomEvent('session-workdir-changed')); } catch { /* background 无 document */ }
   }
   return true;
-}
-
-/**
- * 某个会话离开列表（进回收站）后应激活的会话：优先右侧紧邻，其次左侧，都没有则 null。
- * 与 deleteStoreSession 的“就近激活”口径一致，但排除归档 / 回收站会话。
- */
-async function nextActiveIdAfterRemoval(removedId) {
-  // 只用于挑相邻会话：摘要字段（order/createdAt/archivedAt/deletedAt）足够
-  let summaries = null;
-  try { summaries = await idb.getAllSessionSummaries(); } catch { /* 回退全量读 */ }
-  const all = summaries ?? await idb.getAllSessions();
-  const sorted = [...all].sort((a, b) => {
-    if (a.order !== undefined && b.order !== undefined) return a.order - b.order;
-    if (a.order !== undefined) return -1;
-    if (b.order !== undefined) return 1;
-    return new Date(a.createdAt) - new Date(b.createdAt);
-  });
-  const removedIndex = sorted.findIndex((s) => s.id === removedId);
-  const remaining = sorted.filter((s) => s.id !== removedId && !s.archivedAt && !s.deletedAt);
-  if (remaining.length === 0) return null;
-  const fallbackIndex = Math.min(removedIndex < 0 ? 0 : removedIndex, remaining.length - 1);
-  return remaining[fallbackIndex].id;
 }
 
 /**

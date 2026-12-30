@@ -276,7 +276,7 @@ describe('回收站调度与 UI 接线（源码守卫）', () => {
   it('普通删除走回收站，空会话才物理删除', () => {
     const src = read('src/side_panel/session-manager-ui.js');
     expect(src).toContain('async function moveSessionToTrashCountingJobs');
-    expect(src).toContain('await trashSession(sessionId)');
+    expect(src).toMatch(/await trashSession\(sessionId[,)]/);
     expect(src).toContain('function isSessionEmpty');
     // Tab 关闭 / 中键 / 右键菜单 / 全部删除 / 快捷键都先判断空会话
     const calls = src.match(/isSessionEmpty\(/g) || [];

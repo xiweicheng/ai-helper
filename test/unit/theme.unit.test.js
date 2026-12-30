@@ -46,14 +46,14 @@ describe('theme.js', () => {
     expect(document.documentElement.getAttribute('data-theme')).toBe('light');
   });
 
-  it('setTheme(dark) 落盘 appTheme 并翻转属性', async () => {
+  it('setTheme(dark) 落盘 appTheme 并翻转属性，不再写 localStorage 镜像', async () => {
     mockStorage({});
     const { initTheme, setTheme } = await import('../../src/shared/theme.js');
     await initTheme();
     await setTheme('dark');
     expect(chrome.storage.local.set).toHaveBeenCalledWith({ appTheme: 'dark' }, expect.any(Function));
     expect(document.documentElement.getAttribute('data-theme')).toBe('dark');
-    expect(localStorage.getItem('appThemeResolved')).toBe('dark');
+    expect(localStorage.getItem('appThemeResolved')).toBeNull();
   });
 
   it('system 偏好按 prefers-color-scheme 解析并订阅变化', async () => {
@@ -86,10 +86,20 @@ describe('theme.js', () => {
     expect(document.documentElement.getAttribute('data-theme')).toBe('dark');
   });
 
-  it('模块顶层立即应用 localStorage 镜像（防闪烁）', async () => {
+  it('模块顶层不预设 data-theme（由 theme.css 遮挡首帧），initTheme 解析后再应用', async () => {
+    mockStorage({ appTheme: 'dark' });
+    const { initTheme } = await import('../../src/shared/theme.js');
+    expect(document.documentElement.getAttribute('data-theme')).toBeNull();
+    await initTheme();
+    expect(document.documentElement.getAttribute('data-theme')).toBe('dark');
+  });
+
+  it('清理旧版本遗留的 localStorage 镜像键', async () => {
     localStorage.setItem('appThemeResolved', 'dark');
-    mockStorage({});
-    await import('../../src/shared/theme.js');
+    mockStorage({ appTheme: 'dark' });
+    const { initTheme } = await import('../../src/shared/theme.js');
+    await initTheme();
+    expect(localStorage.getItem('appThemeResolved')).toBeNull();
     expect(document.documentElement.getAttribute('data-theme')).toBe('dark');
   });
 
@@ -116,8 +126,8 @@ describe('theme.js', () => {
     expect(calls).toBe(2);
   });
 
-  it('storage.get 报 lastError 时保留镜像主题，不回落 light', async () => {
-    localStorage.setItem('appThemeResolved', 'dark'); // 顶层镜像已应用 dark
+  it('storage.get 报 lastError 时沿用旧镜像主题，并应用 data-theme 解除遮挡', async () => {
+    localStorage.setItem('appThemeResolved', 'dark');
     globalThis.chrome = {
       storage: {
         local: {
@@ -132,5 +142,7 @@ describe('theme.js', () => {
     await initTheme();
     expect(getResolvedTheme()).toBe('dark');
     expect(document.documentElement.getAttribute('data-theme')).toBe('dark');
+    // 读取失败时保留镜像，供下次启动继续兜底；不提前清掉
+    expect(localStorage.getItem('appThemeResolved')).toBe('dark');
   });
 });

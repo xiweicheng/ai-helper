@@ -150,6 +150,18 @@ export function renderImagePreviews() {
 }
 
 /**
+ * 全页面截图（仅产出图片 Blob，不落主输入框附件）
+ * 供主会话与自定义问答浮层共用，调用方自行决定附加目标。
+ * @returns {Promise<Blob>}
+ */
+export async function captureFullPageScreenshotBlob() {
+  const response = await chrome.runtime.sendMessage({ type: 'CAPTURE_TAB' });
+  if (!response?.dataUrl) throw new Error('CAPTURE_TAB failed');
+  const res = await fetch(response.dataUrl);
+  return res.blob();
+}
+
+/**
  * 全页面截图：截取整个可见标签页
  */
 export async function captureFullPageScreenshot() {
@@ -158,13 +170,9 @@ export async function captureFullPageScreenshot() {
     return;
   }
   try {
-    const response = await chrome.runtime.sendMessage({ type: 'CAPTURE_TAB' });
-    if (response?.dataUrl) {
-      const res = await fetch(response.dataUrl);
-      const blob = await res.blob();
-      compressAndAttachImage(blob);
-      showToast(t('imageHelper.screenshotSuccess'));
-    }
+    const blob = await captureFullPageScreenshotBlob();
+    compressAndAttachImage(blob);
+    showToast(t('imageHelper.screenshotSuccess'));
   } catch (err) {
     logger.error('[SidePanel] full page screenshot failed:', err);
     showToast(t('imageHelper.screenshotFailed'));
@@ -172,45 +180,61 @@ export async function captureFullPageScreenshot() {
 }
 
 /**
+ * 区域截图（仅产出裁剪后的图片 Blob）：先让用户在活跃标签页上拖拽选择区域，再截取并裁剪
+ * 用户取消或选区过小时返回 null。供主会话与自定义问答浮层共用。
+ * @returns {Promise<Blob|null>}
+ */
+export async function captureRegionScreenshotBlob() {
+  const tabId = await getCurrentActiveTabId();
+  if (!tabId) {
+    const err = new Error('no active tab');
+    err.code = 'NO_ACTIVE_TAB';
+    throw err;
+  }
+  // 向 content script 发送消息，启动区域选择
+  const rect = await chrome.tabs.sendMessage(tabId, { type: 'START_REGION_SELECTION' });
+  if (!rect) return null; // 用户取消或区域太小
+
+  logger.debug('[SidePanel] regionselectresult:', rect);
+
+  // 先截取整个可见区域
+  const capResponse = await chrome.runtime.sendMessage({ type: 'CAPTURE_TAB' });
+  if (!capResponse?.dataUrl) throw new Error('CAPTURE_TAB failed');
+
+  // 裁剪图片
+  const croppedDataUrl = await cropImage(capResponse.dataUrl, rect);
+  if (!croppedDataUrl) {
+    const err = new Error('crop failed');
+    err.code = 'CROP_FAILED';
+    throw err;
+  }
+
+  // 转为 blob 返回
+  const res = await fetch(croppedDataUrl);
+  return res.blob();
+}
+
+/**
  * 区域截图：先让用户在活跃标签页上拖拽选择区域，再截取并裁剪
  */
 export async function captureRegionScreenshot() {
-  const tabId = await getCurrentActiveTabId();
-  if (!tabId) {
-    showToast(t('imageHelper.noActiveTab'));
-    return;
-  }
-
   try {
-    // 向 content script 发送消息，启动区域选择
-    const rect = await chrome.tabs.sendMessage(tabId, { type: 'START_REGION_SELECTION' });
-
-    if (!rect) {
-      // 用户取消或区域太小
+    const blob = await captureRegionScreenshotBlob();
+    if (!blob) return;
+    compressAndAttachImage(blob);
+  } catch (err) {
+    if (err?.code === 'NO_ACTIVE_TAB') {
+      showToast(t('imageHelper.noActiveTab'));
       return;
     }
-
-    logger.debug('[SidePanel] regionselectresult:', rect);
-
-    // 先截取整个可见区域
-    const capResponse = await chrome.runtime.sendMessage({ type: 'CAPTURE_TAB' });
-    if (!capResponse?.dataUrl) {
-      showToast(t('imageHelper.screenshotFailed'));
-      return;
-    }
-
-    // 裁剪图片
-    const croppedDataUrl = await cropImage(capResponse.dataUrl, rect);
-    if (!croppedDataUrl) {
+    if (err?.code === 'CROP_FAILED') {
       showToast(t('imageHelper.cropFailed'));
       return;
     }
-
-    // 转为 blob 并附加
-    const res = await fetch(croppedDataUrl);
-    const blob = await res.blob();
-    compressAndAttachImage(blob);
-  } catch (err) {
+    if (err?.message === 'CAPTURE_TAB failed') {
+      showToast(t('imageHelper.screenshotFailed'));
+      return;
+    }
     logger.error('[SidePanel] region screenshot failed:', err);
     showToast(t('imageHelper.regionScreenshotFailed'));
   }
