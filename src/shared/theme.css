@@ -23,6 +23,9 @@ html:not([data-theme]) body {
 :root {
   color-scheme: light;
 
+  /* 界面字号缩放系数：由 src/shared/font-scale.js 写到 <html> 内联样式覆盖，默认 1 = 100% */
+  --ui-font-scale: 1;
+
   /* 表面 */
   --bg-page: #ffffff;
   --bg-surface: #ffffff;

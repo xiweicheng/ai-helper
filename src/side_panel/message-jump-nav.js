@@ -4,6 +4,7 @@
 // import 的模块，真实浏览器测试才能用真鼠标/键盘驱动 hover、pin、Esc 这些
 // 源码守卫测不到的路径。分组/过滤/渲染等纯逻辑在 utils.js（buildMessageJumpGroups 等）。
 import { t } from '../shared/i18n.js';
+import state from './state.js';
 import {
   buildMessageJumpGroups,
   buildNavDensityBuckets,
@@ -14,6 +15,7 @@ import {
   renderQuestionListHtml,
   focusMessageInView,
   scrollElementIntoChatView,
+  showToast,
 } from './utils.js';
 
 /**
@@ -340,6 +342,87 @@ export function initMessageJumpNav() {
     setNavPinned(!isNavPinned);
   }
 
+  // ========== 问题列表条目操作（复制/带入输入框/分叉/删除） ==========
+
+  /** 删除整组问答（用户问题 + 该问题下的 AI 回答），只弹一次确认 */
+  async function deleteQuestionGroup(group) {
+    const userEl = group.userElement || group.start;
+    const targets = [
+      userEl,
+      ...(group.elements || []).filter(
+        (el) => el && el !== userEl && el.classList && el.classList.contains('assistant')
+      ),
+    ].filter(Boolean);
+    if (targets.length === 0) return;
+    const showConfirm = typeof window !== 'undefined' && typeof window.showCustomConfirm === 'function'
+      ? window.showCustomConfirm.bind(window)
+      : null;
+    if (showConfirm) {
+      const confirmed = await showConfirm(t('chat.navDeleteConfirmMessage'), t('chat.navDeleteConfirmTitle'));
+      if (!confirmed) return;
+    }
+    const { deleteMessage } = await import('./chat-manager.js');
+    for (const el of targets) {
+      if (el.isConnected) await deleteMessage(el, true);
+    }
+  }
+
+  /**
+   * 在问题列表条目上执行操作：复用主会话消息级能力，不触发条目定位滚动。
+   * 分叉基于该问题下方的 AI 回答消息（含），而不是停在用户问题本身。
+   */
+  async function handleQuestionAction(action, item, btn) {
+    if (!item) return false;
+    const group = navJumpGroups.find(
+      (g) => ((g.userElement || g.start).dataset && (g.userElement || g.start).dataset.messageId) === item.dataset.messageId
+    );
+    if (!group) return false;
+    const anchor = group.userElement || group.start;
+    if (action === 'copy') {
+      const { copyMessage } = await import('./chat-copy.js');
+      copyMessage(anchor, btn);
+      showToast(t('chat.navQuestionCopied'));
+      return true;
+    }
+    if (action === 'insert') {
+      const { editAndResendMessage } = await import('./chat-manager.js');
+      editAndResendMessage(anchor);
+      return true;
+    }
+    if (action === 'fork') {
+      const forkMessageId = item.dataset.forkMessageId || '';
+      if (!forkMessageId) return true;
+      const { handleDuplicateSession } = await import('./session-manager-ui.js');
+      await handleDuplicateSession(state.activeSessionId, forkMessageId);
+      return true;
+    }
+    if (action === 'del') {
+      await deleteQuestionGroup(group);
+      return true;
+    }
+    return false;
+  }
+
+  function activateQuestionItem(item) {
+    if (!item || !item.dataset.messageId) return;
+    const group = navJumpGroups.find(
+      (g) => ((g.userElement || g.start).dataset && (g.userElement || g.start).dataset.messageId) === item.dataset.messageId
+    );
+    if (!group) return;
+    const anchor = group.userElement || group.start;
+    // 与收藏/搜索共用定位口径：贴顶 + 多帧校正（含高亮），避免占位高度导致落点偏移
+    if (!focusMessageInView(anchor.dataset.messageId)) {
+      scrollElementIntoChatView(anchor, { align: 'start', behavior: 'instant' });
+      anchor.classList.add('bookmark-highlight');
+      setTimeout(() => anchor.classList.remove('bookmark-highlight'), 2000);
+    }
+    if (!isNavPinned) {
+      collapseChatNavReturningFocus();
+    } else {
+      updateActiveQuestion();
+    }
+  }
+
   // ========== 接线 ==========
 
   if (chatNavUp) {
@@ -385,6 +468,14 @@ export function initMessageJumpNav() {
       // 列表内 ↑/↓ 在条目间移动焦点（搜索框不参与，Home/End 跳首尾）
       chatNavQuestionPanel.addEventListener('keydown', (e) => {
         if (e.target.matches('[data-role="nav-search"]')) return;
+        if ((e.key === 'Enter' || e.key === ' ') && !e.target.closest('.chat-nav-question-action')) {
+          const item = e.target.closest('.chat-nav-question-item');
+          if (item) {
+            e.preventDefault();
+            activateQuestionItem(item);
+            return;
+          }
+        }
         const items = Array.from(chatNavQuestionPanel.querySelectorAll('.chat-nav-question-item'));
         if (items.length === 0) return;
         const current = items.indexOf(document.activeElement);
@@ -400,24 +491,19 @@ export function initMessageJumpNav() {
       });
       // 事件委托：列表重建后无需重新绑定，条目按 messageId 定位避免索引错位
       chatNavQuestionPanel.addEventListener('click', (e) => {
+        const actionBtn = e.target.closest('.chat-nav-question-action');
+        if (actionBtn) {
+          e.stopPropagation();
+          const item = actionBtn.closest('.chat-nav-question-item');
+          if (!item) return;
+          void handleQuestionAction(actionBtn.dataset.navAction, item, actionBtn).then(() => {
+            if (!isNavPinned) collapseChatNavReturningFocus();
+          });
+          return;
+        }
         const item = e.target.closest('.chat-nav-question-item');
-        if (!item || !item.dataset.messageId) return;
-        const group = navJumpGroups.find(
-          g => (g.userElement || g.start).dataset.messageId === item.dataset.messageId
-        );
-        if (!group) return;
-        const anchor = group.userElement || group.start;
-        // 与收藏/搜索共用定位口径：贴顶 + 多帧校正（含高亮），避免占位高度导致落点偏移
-        if (!focusMessageInView(anchor.dataset.messageId)) {
-          scrollElementIntoChatView(anchor, { align: 'start', behavior: 'instant' });
-          anchor.classList.add('bookmark-highlight');
-          setTimeout(() => anchor.classList.remove('bookmark-highlight'), 2000);
-        }
-        if (!isNavPinned) {
-          collapseChatNavReturningFocus();
-        } else {
-          updateActiveQuestion();
-        }
+        if (!item) return;
+        activateQuestionItem(item);
       });
     }
   }

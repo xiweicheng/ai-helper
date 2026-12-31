@@ -1380,6 +1380,39 @@ let modalOverlay = null;
 // 立即定位会在预览前展开工作目录面板（用户期望双击只预览），
 // 延迟 250ms 等待 dblclick 取消 pending 定位
 let pendingLocateTimer = null;
+// 从自定义问答浮层打开的产物弹框：定位/预览需要把工作目录面板抬到浮层之上
+let modalAbovePopup = false;
+let railAbovePopupObserver = null;
+
+/**
+ * 将右侧轨道（工作目录面板的层叠父级）临时抬到浮层窗口与产物弹框之上，
+ * 面板收起后自动恢复原层级，避免轨道入口长期压住浮层。
+ */
+function elevateWorkspaceAbovePopup() {
+  if (typeof document === 'undefined') return;
+  const rail = document.querySelector('.side-rail');
+  const panel = document.getElementById('workspacePanel');
+  if (!rail || !panel) return;
+  rail.classList.add('above-popup');
+  if (typeof MutationObserver === 'undefined') return;
+  if (railAbovePopupObserver) railAbovePopupObserver.disconnect();
+  railAbovePopupObserver = new MutationObserver(() => {
+    if (!panel.classList.contains('expanded')) {
+      clearWorkspaceAbovePopup();
+    }
+  });
+  railAbovePopupObserver.observe(panel, { attributes: true, attributeFilter: ['class'] });
+}
+
+/** 恢复轨道默认层级并停止监听 */
+function clearWorkspaceAbovePopup() {
+  if (railAbovePopupObserver) {
+    railAbovePopupObserver.disconnect();
+    railAbovePopupObserver = null;
+  }
+  const rail = typeof document !== 'undefined' ? document.querySelector('.side-rail') : null;
+  if (rail) rail.classList.remove('above-popup');
+}
 
 // 排序状态
 let artifactsSortKey = null; // 'name' | 'type' | 'time'
@@ -1606,6 +1639,7 @@ export async function previewArtifact(artifact) {
     showToast(t('artifacts.previewNotSupported'), 'info');
     return;
   }
+  if (modalAbovePopup) elevateWorkspaceAbovePopup();
   try {
     await previewArtifactFile(artifact.path, artifact.fileName || getFileName(artifact.path));
   } catch (err) {
@@ -1620,6 +1654,7 @@ export async function previewArtifact(artifact) {
 export async function locateArtifact(artifact) {
   if (!artifact || !artifact.path) return;
   closeWorkspacePreview().catch(() => {});
+  if (modalAbovePopup) elevateWorkspaceAbovePopup();
   try {
     await locateFileInWorkspace(artifact.path);
   } catch (err) {
@@ -1832,10 +1867,13 @@ export function preFilterDeletedArtifacts(artifacts) {
  * 已删除（rm 追踪）的在打开前即过滤；目录外和不存在的在异步验证后过滤。
  * @param {Array} artifacts - 产物列表（会被原地过滤修改）
  * @param {HTMLElement} [sourceBtn] - 触发弹框的按钮元素（用于更新 badge）
+ * @param {{abovePopup?: boolean}} [options] - abovePopup: 从自定义问答浮层触发时提升到浮层之上
  */
-export function showArtifactsModal(artifacts, sourceBtn) {
+export function showArtifactsModal(artifacts, sourceBtn, options = {}) {
   // 如果已有弹框，先移除
   hideArtifactsModal();
+  // 记录本次弹框是否来自自定义问答浮层，供定位/预览时决定是否抬高层级
+  modalAbovePopup = !!options.abovePopup;
 
   if (!artifacts) return;
 
@@ -1912,17 +1950,23 @@ export function showArtifactsModal(artifacts, sourceBtn) {
   modal.appendChild(footer);
   modalOverlay.appendChild(modal);
 
-  // 嵌入模式检测：工作目录面板为 embedded 布局时，overlay 挂载到左侧对话区域
-  // （mainLeft）内，遮罩仅覆盖对话区，不遮挡右侧嵌入的工作目录区域
   let mountTarget = document.body;
-  const workspaceContainer = document.getElementById('workspacePanelContainer');
-  if (workspaceContainer && workspaceContainer.classList.contains('embedded')) {
-    const mainLeft = document.getElementById('mainLeft');
-    if (mainLeft) {
-      modalOverlay.classList.add('embedded-mode');
-      // 确保 mainLeft 作为 absolute 定位的包含块
-      mainLeft.style.position = 'relative';
-      mountTarget = mainLeft;
+  if (options.abovePopup) {
+    // 自定义问答浮层（z-index 10009）高于默认弹框层级：挂在 body 并提升到浮层之上，
+    // 不能走下面的嵌入式挂载，否则会被 mainLeft 的裁剪范围挡住
+    modalOverlay.classList.add('above-popup-mode');
+  } else {
+    // 嵌入模式检测：工作目录面板为 embedded 布局时，overlay 挂载到左侧对话区域
+    // （mainLeft）内，遮罩仅覆盖对话区，不遮挡右侧嵌入的工作目录区域
+    const workspaceContainer = document.getElementById('workspacePanelContainer');
+    if (workspaceContainer && workspaceContainer.classList.contains('embedded')) {
+      const mainLeft = document.getElementById('mainLeft');
+      if (mainLeft) {
+        modalOverlay.classList.add('embedded-mode');
+        // 确保 mainLeft 作为 absolute 定位的包含块
+        mainLeft.style.position = 'relative';
+        mountTarget = mainLeft;
+      }
     }
   }
   mountTarget.appendChild(modalOverlay);
@@ -1980,6 +2024,7 @@ export function showArtifactsModal(artifacts, sourceBtn) {
  * 隐藏产物弹框
  */
 export function hideArtifactsModal() {
+  modalAbovePopup = false;
   // 取消 pending 的单击定位（弹窗已关闭，不应再展开工作目录定位）
   if (pendingLocateTimer) {
     clearTimeout(pendingLocateTimer);
@@ -1988,6 +2033,11 @@ export function hideArtifactsModal() {
   if (modalOverlay) {
     modalOverlay.remove();
     modalOverlay = null;
+  }
+  // 浮层已关闭时恢复轨道默认层级；浮层仍在则保留，方便继续查看预览结果，
+  // 待工作目录面板收起后由 observer 自动恢复
+  if (!document.querySelector?.('.selection-answer-popup.show')) {
+    clearWorkspaceAbovePopup();
   }
   // 关闭弹框不收起工作区面板/预览：工作目录中已打开的文件预览界面保持不变
 }

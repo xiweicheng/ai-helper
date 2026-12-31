@@ -71,16 +71,16 @@ export function showResumeDialog(options = {}) {
 
     const title = document.createElement('h3');
     title.textContent = t(options.budgetEnded ? 'chatResume.budgetTitle' : 'chatResume.title');
-    title.style.cssText = 'margin:0 0 8px 0;font-size:16px;color:var(--text-primary);';
+    title.style.cssText = 'margin:0 0 8px 0;font-size:calc(16px * var(--ui-font-scale, 1));color:var(--text-primary);';
 
     const desc = document.createElement('p');
     desc.textContent = t(options.budgetEnded ? 'chatResume.budgetDesc' : 'chatResume.desc');
-    desc.style.cssText = 'margin:0 0 16px 0;font-size:13px;color:var(--text-secondary);line-height:1.5;';
+    desc.style.cssText = 'margin:0 0 16px 0;font-size:calc(13px * var(--ui-font-scale, 1));color:var(--text-secondary);line-height:1.5;';
 
     const textarea = document.createElement('textarea');
     textarea.className = 'resume-dialog-textarea';
     textarea.placeholder = t('chatResume.placeholder');
-    textarea.style.cssText = 'width:100%;min-height:80px;padding:8px 12px;border:1px solid var(--border-default);border-radius:4px;font-size:13px;resize:vertical;box-sizing:border-box;font-family:inherit;line-height:1.5;';
+    textarea.style.cssText = 'width:100%;min-height:80px;padding:8px 12px;border:1px solid var(--border-default);border-radius:4px;font-size:calc(13px * var(--ui-font-scale, 1));resize:vertical;box-sizing:border-box;font-family:inherit;line-height:1.5;';
     textarea.rows = 3;
 
     const btnContainer = document.createElement('div');
@@ -88,11 +88,11 @@ export function showResumeDialog(options = {}) {
 
     const cancelBtn = document.createElement('button');
     cancelBtn.textContent = t('common.cancel');
-    cancelBtn.style.cssText = 'padding:6px 16px;border:1px solid var(--border-default);background:var(--bg-surface);color:var(--text-secondary);border-radius:4px;cursor:pointer;font-size:13px;';
+    cancelBtn.style.cssText = 'padding:6px 16px;border:1px solid var(--border-default);background:var(--bg-surface);color:var(--text-secondary);border-radius:4px;cursor:pointer;font-size:calc(13px * var(--ui-font-scale, 1));';
 
     const confirmBtn = document.createElement('button');
     confirmBtn.textContent = t('chatResume.continueBtn');
-    confirmBtn.style.cssText = 'padding:6px 16px;border:none;background:var(--info-500);color:var(--text-inverse);border-radius:4px;cursor:pointer;font-size:13px;font-weight:500;';
+    confirmBtn.style.cssText = 'padding:6px 16px;border:none;background:var(--info-500);color:var(--text-inverse);border-radius:4px;cursor:pointer;font-size:calc(13px * var(--ui-font-scale, 1));font-weight:500;';
 
     btnContainer.appendChild(cancelBtn);
     btnContainer.appendChild(confirmBtn);

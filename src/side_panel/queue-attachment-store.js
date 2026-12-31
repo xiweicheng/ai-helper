@@ -5,96 +5,147 @@
 //      图片 base64 动辄数百 KB，排 20 条时每次入队/出队都要重写数 MB，面板会明显卡顿。
 //   2. 附件体积不受控，混在队列状态里会让"崩溃只丢措辞不丢条目"的加固变得不可靠。
 //
-// 为什么用独立数据库，不复用 storage/db.js：
-//   那边有版本升级 + 连接恢复的复杂逻辑（DB_VERSION 变更会牵动 SW 与面板两条连接），
-//   为存附件而提升它的版本风险大于收益。附件生命周期独立（条目终结即可删），
-//   独立库反而便于整体清理。
+// 存储统一复用主库 ai-helper-db 的 queueAttachments store（v11 起）：
+//   原先独立建库造成同一插件存在两个 IndexedDB，既冗余也让连接/版本管理变复杂；
+//   合入主库后沿用 db.js 的升级与连接恢复逻辑，首次访问时把旧库数据迁移过来并删除旧库。
 //
 // 失败策略：任何异常都不向上抛。附件存不进去时由调用方退化为"本实例内存副本"，
 // 并如实告知用户"面板重载后会丢失"，绝不假装成功。
 
-const DB_NAME = 'ai-helper-queue-attachments';
-const DB_VERSION = 1;
-const STORE = 'attachments';
+import { withStore as withMainStore } from '../storage/db.js';
+
+const STORE = 'queueAttachments';
+/** 合并前的独立库（仅用于一次性迁移后删除） */
+const LEGACY_DB_NAME = 'ai-helper-queue-attachments';
+const LEGACY_STORE = 'attachments';
 
 /** 单条附件的持久化上限；超过则拒绝落盘，由调用方降级为内存副本 */
 export const MAX_ATTACHMENT_BYTES = 25 * 1024 * 1024;
 
-let dbPromise = null;
 /** 测试注入的适配器（null = 使用真实 IndexedDB） */
 let adapter = null;
+/** 旧库迁移只做一次 */
+let migrationPromise = null;
 
-function openDB() {
-  return new Promise((resolve, reject) => {
-    const request = indexedDB.open(DB_NAME, DB_VERSION);
-    request.onupgradeneeded = (event) => {
-      const db = event.target.result;
-      if (!db.objectStoreNames.contains(STORE)) {
-        const store = db.createObjectStore(STORE, { keyPath: 'id' });
-        // 会话维度批量清理（删除会话 / 迁移孤儿）
-        store.createIndex('sessionId', 'sessionId', { unique: false });
-      }
+function withStore(mode, fn) {
+  return withMainStore(STORE, mode, fn);
+}
+
+/** 打开旧库读取全部附件记录；ok=false 表示读取失败（此时不能删除旧库，避免丢数据） */
+function readLegacyRecords() {
+  return new Promise((resolve) => {
+    let request;
+    let created = false;
+    let blocked = false;
+    const fail = () => resolve({ ok: false, records: [] });
+    try {
+      request = indexedDB.open(LEGACY_DB_NAME);
+    } catch {
+      fail();
+      return;
+    }
+    request.onupgradeneeded = () => {
+      // 旧库原本不存在（打开时被新建）：没有任何记录可迁移
+      created = true;
     };
     request.onsuccess = (event) => {
       const db = event.target.result;
-      // 与主库同样处理：版本变更时主动让路，避免阻塞其它上下文升级
-      db.onversionchange = () => {
+      if (blocked) {
         try { db.close(); } catch { /* ignore */ }
-        dbPromise = null;
-      };
-      resolve(db);
+        return;
+      }
+      if (created || !db.objectStoreNames.contains(LEGACY_STORE)) {
+        try { db.close(); } catch { /* ignore */ }
+        resolve({ ok: true, records: [] });
+        return;
+      }
+      try {
+        const tx = db.transaction(LEGACY_STORE, 'readonly');
+        const req = tx.objectStore(LEGACY_STORE).getAll();
+        let settled = false;
+        const done = (result) => {
+          if (settled) return;
+          settled = true;
+          try { db.close(); } catch { /* ignore */ }
+          resolve(result);
+        };
+        req.onsuccess = () => done({ ok: true, records: req.result || [] });
+        req.onerror = () => done({ ok: false, records: [] });
+        tx.onabort = () => done({ ok: false, records: [] });
+      } catch {
+        try { db.close(); } catch { /* ignore */ }
+        fail();
+      }
     };
-    request.onerror = () => reject(request.error || new Error('idb_open_failed'));
-    request.onblocked = () => { /* 等待其它连接释放，不 reject */ };
+    request.onerror = () => fail();
+    request.onblocked = () => {
+      blocked = true;
+      fail();
+    };
   });
 }
 
-function getDB() {
-  if (!dbPromise) dbPromise = openDB();
-  return dbPromise;
+function deleteLegacyDB() {
+  return new Promise((resolve) => {
+    try {
+      const req = indexedDB.deleteDatabase(LEGACY_DB_NAME);
+      req.onsuccess = () => resolve();
+      req.onerror = () => resolve();
+      req.onblocked = () => resolve();
+    } catch {
+      resolve();
+    }
+  });
 }
 
-function withStore(mode, fn) {
-  return getDB().then((db) => new Promise((resolve, reject) => {
-    let tx;
-    try {
-      tx = db.transaction(STORE, mode);
-    } catch (err) {
-      dbPromise = null;   // 连接可能已失效，下次重开
-      reject(err);
-      return;
+/**
+ * 把旧库附件迁入主库 queueAttachments，成功后删除旧库。
+ * 迁移失败时保留旧库，下次启动重试（put 幂等，不会重复写入）。
+ */
+async function migrateLegacyDB() {
+  if (typeof indexedDB === 'undefined') return;
+  try {
+    if (typeof indexedDB.databases === 'function') {
+      const dbs = await indexedDB.databases();
+      if (!dbs.some((d) => d && d.name === LEGACY_DB_NAME)) return;
     }
-    const store = tx.objectStore(STORE);
-    let result = null;
-    const set = (v) => { result = v; };
-    try {
-      fn(store, set);
-    } catch (err) {
-      reject(err);
-      return;
+    const { ok, records } = await readLegacyRecords();
+    if (!ok) return;
+    const valid = records.filter((r) => r && r.id);
+    if (valid.length > 0) {
+      await withStore('readwrite', (store) => {
+        for (const record of valid) store.put(record);
+      });
     }
-    tx.oncomplete = () => resolve(result);
-    tx.onerror = () => reject(tx.error || new Error('idb_tx_failed'));
-    tx.onabort = () => reject(tx.error || new Error('idb_tx_aborted'));
-  }));
+    await deleteLegacyDB();
+  } catch { /* 迁移失败不阻断附件读写：旧库保留，下次启动再试 */ }
 }
 
-/** 真实 IndexedDB 适配器 */
+function ensureLegacyMigration() {
+  if (!migrationPromise) migrationPromise = migrateLegacyDB();
+  return migrationPromise;
+}
+
+/** 真实 IndexedDB 适配器（走主库统一连接） */
 function idbAdapter() {
   return {
     async put(record) {
+      await ensureLegacyMigration();
       await withStore('readwrite', (store) => { store.put(record); });
     },
     async get(id) {
+      await ensureLegacyMigration();
       return withStore('readonly', (store, set) => {
         const req = store.get(id);
         req.onsuccess = () => set(req.result || null);
       });
     },
     async remove(id) {
+      await ensureLegacyMigration();
       await withStore('readwrite', (store) => { store.delete(id); });
     },
     async removeBySession(sessionId) {
+      await ensureLegacyMigration();
       await withStore('readwrite', (store) => {
         const req = store.index('sessionId').getAllKeys(sessionId);
         req.onsuccess = () => {
@@ -103,6 +154,7 @@ function idbAdapter() {
       });
     },
     async allKeys() {
+      await ensureLegacyMigration();
       return withStore('readonly', (store, set) => {
         const req = store.getAllKeys();
         req.onsuccess = () => set(req.result || []);
@@ -252,5 +304,5 @@ export function __setAdapterForTest(next) {
 
 export function __resetForTest() {
   adapter = null;
-  dbPromise = null;
+  migrationPromise = null;
 }

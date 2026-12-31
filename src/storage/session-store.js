@@ -1456,30 +1456,30 @@ export async function purgeExpiredTrash({ retentionDays = TRASH_RETENTION_DAYS, 
 }
 
 /**
- * 清空当前对话时保存一份快照（旧通道，与「会话归档区」不是同一件事）。
- * 快照进独立 archivedSessions 表（上限 20、仅 RAG 的 all_sessions 检索可见），
- * 随后原地清空当前会话的消息与压缩记录：会话本身（ID / 标题 / 目录绑定 / 配置）保留，
- * 不再删除旧会话并另建新会话。用户可见的「归档 / 恢复 / 彻底删除」走
- * archiveSession / unarchiveSession / listArchivedSessions（会话对象上的 archivedAt 字段）。
+ * 清空会话的公共落库实现：先保存一份快照（旧通道，与「会话归档区」不是同一件事），
+ * 再原地清空该会话的消息与压缩记录，会话本身（ID / 标题 / 目录绑定 / 配置）保留。
+ * 快照进独立 archivedSessions 表（上限 20、仅 RAG 的 all_sessions 检索可见）。
+ * 用户可见的「归档 / 恢复 / 彻底删除」走 archiveSession / listArchivedSessions
+ * （会话对象上的 archivedAt 字段），与本函数不是同一件事。
+ * @param {object} session 待清空的完整会话记录
+ * @param {Array} messages 快照用的消息列表
+ * @returns {Promise<boolean>} 是否完成清空
  */
-export async function archiveCurrentSession() {
-  if (!state.messageHistory || state.messageHistory.length === 0) return;
-
-  const currentSession = await idb.getSession(state.activeSessionId);
-  if (!currentSession) return;
+async function archiveAndClearSession(session, messages) {
+  if (!session || !Array.isArray(messages) || messages.length === 0) return false;
 
   // 手动重命名/分叉的会话保留其自定义标题，其余取首条用户消息
-  const keepCustomTitle = currentSession.titleManuallySet || currentSession.forkMetadata;
-  const firstUserMsg = state.messageHistory.find((m) => m.role === 'user');
+  const keepCustomTitle = session.titleManuallySet || session.forkMetadata;
+  const firstUserMsg = messages.find((m) => m.role === 'user');
   const title = keepCustomTitle
-    ? currentSession.title || t('session.unnamedSession')
+    ? session.title || t('session.unnamedSession')
     : (firstUserMsg
       ? getTextContent(firstUserMsg.content).substring(0, 50).replace(/\n/g, ' ')
-      : currentSession.title || t('session.unnamedSession'));
+      : session.title || t('session.unnamedSession'));
 
   const archivedId = Date.now().toString(36) + Math.random().toString(36).substring(2, 8);
 
-  const sanitizedMessages = state.messageHistory.map((msg) => ({
+  const sanitizedMessages = messages.map((msg) => ({
     role: msg.role,
     content: msg.content || '',
     executionLog: msg.executionLog || [],
@@ -1507,7 +1507,7 @@ export async function archiveCurrentSession() {
   await idb.replaceArchivedSessions(archiveSessions);
 
   // 原地清空消息与上下文压缩记录，保留会话自身（标题/工作目录绑定/配置不变）
-  const clearedSession = await idb.getSession(currentSession.id);
+  const clearedSession = await idb.getSession(session.id);
   if (!clearedSession) return false;
   clearedSession.messageHistory = [];
   // 消息清空后「最近提问」必须一起清掉，否则列表还挂着已归档的旧话题
@@ -1516,9 +1516,37 @@ export async function archiveCurrentSession() {
   clearedSession.isGenerating = false;
   clearedSession.updatedAt = new Date().toISOString();
   await idb.putSession(clearedSession);
-  await cleanupCheckpointForSession(currentSession.id);
+  await cleanupCheckpointForSession(session.id);
 
   return true;
+}
+
+/**
+ * 清空当前对话时保存一份快照并原地清空当前会话的消息。
+ * 当前会话的消息以面板内存态为准（可能还未落库），因此使用 state.messageHistory。
+ */
+export async function archiveCurrentSession() {
+  if (!state.messageHistory || state.messageHistory.length === 0) return;
+  const currentSession = await idb.getSession(state.activeSessionId);
+  if (!currentSession) return;
+  return archiveAndClearSession(currentSession, state.messageHistory);
+}
+
+/**
+ * 清空任意指定会话的消息（会话右键菜单「清空会话」入口，非当前会话走这里）。
+ * 消息以数据库记录为准；会话本身保留，后续仍可继续在该会话内提问。
+ * @param {string} sessionId
+ * @returns {Promise<{ok: boolean, reason?: 'missing'|'empty'}>}
+ */
+export async function clearSessionMessages(sessionId) {
+  await init();
+  if (!sessionId) return { ok: false, reason: 'missing' };
+  const session = await idb.getSession(sessionId);
+  if (!session) return { ok: false, reason: 'missing' };
+  const messages = Array.isArray(session.messageHistory) ? session.messageHistory : [];
+  if (messages.length === 0) return { ok: false, reason: 'empty' };
+  const done = await archiveAndClearSession(session, messages);
+  return done ? { ok: true } : { ok: false, reason: 'missing' };
 }
 
 /**

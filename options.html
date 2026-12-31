@@ -61,6 +61,19 @@
       <span class="hint" style="display:block;margin-top:6px;" data-i18n="settings.themeHint">主题即时生效并在所有页面同步</span>
     </div>
 
+    <div class="form-group" id="fontSizeGroup">
+      <label data-i18n="settings.fontSize">字体大小</label>
+      <div class="font-scale-stepper" id="fontScaleStepper">
+        <button type="button" class="font-scale-step-btn" id="fontScaleMinusBtn" data-i18n-title="settings.fontSizeDecrease" title="缩小字体">−</button>
+        <div class="font-scale-value">
+          <input type="text" id="fontScaleInput" inputmode="numeric" autocomplete="off" value="100">
+          <span class="font-scale-percent">%</span>
+        </div>
+        <button type="button" class="font-scale-step-btn" id="fontScalePlusBtn" data-i18n-title="settings.fontSizeIncrease" title="放大字体">+</button>
+      </div>
+      <span class="hint" style="display:block;margin-top:6px;" data-i18n="settings.fontSizeHint">支持 80%–150%，界面文字按比例缩放，即时生效并在所有页面同步</span>
+    </div>
+
     <div class="form-group">
       <label data-i18n="settings.language">界面语言</label>
       <div class="model-selector">
@@ -143,7 +156,7 @@
         <div class="add-model-form" id="addModelForm" style="display:none;">
           <input type="text" id="addModelName" data-i18n-placeholder="settings.modelNameInputPlaceholder" placeholder="模型名称（如 gpt-4o）">
           <input type="number" id="addModelContextWindow" data-i18n-placeholder="settings.contextWindowPlaceholder" placeholder="上下文窗口大小（tokens）" min="0" max="2000000" step="1000">
-          <span class="hint-text" style="font-size:11px;color:var(--text-tertiary);margin-top:-4px;" data-i18n="settings.contextWindowHint">128K=128000, 200K=200000, 1M=1000000, 留空则自动推断</span>
+          <span class="hint-text" style="font-size:calc(11px * var(--ui-font-scale, 1));color:var(--text-tertiary);margin-top:-4px;" data-i18n="settings.contextWindowHint">128K=128000, 200K=200000, 1M=1000000, 留空则自动推断</span>
           <div class="add-model-form-actions">
             <button type="button" class="btn-primary" id="confirmAddModelBtn" data-i18n="settings.confirmAdd">确认添加</button>
             <button type="button" class="btn-cancel" id="cancelAddModelBtn" data-i18n="common.cancel">取消</button>
@@ -213,7 +226,7 @@
         <div class="add-model-form" id="addImageModelForm" style="display:none;">
           <input type="text" id="addImageModelName" data-i18n-placeholder="settings.modelNameInputPlaceholder" placeholder="模型名称（如 gpt-4o）">
           <input type="number" id="addImageModelContextWindow" data-i18n-placeholder="settings.contextWindowPlaceholder" placeholder="上下文窗口大小（tokens）" min="0" max="2000000" step="1000">
-          <span class="hint-text" style="font-size:11px;color:var(--text-tertiary);margin-top:-4px;" data-i18n="settings.contextWindowHint">128K=128000, 200K=200000, 1M=1000000, 留空则自动推断</span>
+          <span class="hint-text" style="font-size:calc(11px * var(--ui-font-scale, 1));color:var(--text-tertiary);margin-top:-4px;" data-i18n="settings.contextWindowHint">128K=128000, 200K=200000, 1M=1000000, 留空则自动推断</span>
           <div class="add-model-form-actions">
             <button type="button" class="btn-primary" id="confirmAddImageModelBtn" data-i18n="settings.confirmAdd">确认添加</button>
             <button type="button" class="btn-cancel" id="cancelAddImageModelBtn" data-i18n="common.cancel">取消</button>
@@ -241,7 +254,7 @@
         <div id="webSearchEndpointGroup" style="display:none;margin-top:10px;">
           <label for="webSearchEndpoint" data-i18n="webSearch.endpointLabel">搜索接口地址</label>
           <input type="text" id="webSearchEndpoint" autocomplete="off" data-i18n-placeholder="webSearch.endpointPlaceholderSearxng" placeholder="https://searx.example.com 或 http://localhost:8080">
-          <span id="webSearchEndpointHint" class="hint" style="display:block;margin-top:4px;font-size:12px;color:var(--text-secondary);line-height:1.5;" data-i18n="webSearch.endpointHintSearxng">（SearXNG 地址，如 https://searx.example.com 或 http://localhost:8080；后端自动请求 /search?format=json；本机/内网地址需先在「推理」页开启内网访问并加入白名单）</span>
+          <span id="webSearchEndpointHint" class="hint" style="display:block;margin-top:4px;font-size:calc(12px * var(--ui-font-scale, 1));color:var(--text-secondary);line-height:1.5;" data-i18n="webSearch.endpointHintSearxng">（SearXNG 地址，如 https://searx.example.com 或 http://localhost:8080；后端自动请求 /search?format=json；本机/内网地址需先在「推理」页开启内网访问并加入白名单）</span>
         </div>
 
         <div id="webSearchKeyGroup" style="display:none;margin-top:10px;">
@@ -263,7 +276,7 @@
 
         <div id="webSearchCustomGroup" style="display:none;margin-top:10px;">
           <label style="font-weight:500;" data-i18n="webSearch.customTitle">自定义接口参数</label>
-          <span class="hint" style="display:block;margin:4px 0 8px;font-size:12px;color:var(--text-secondary);line-height:1.5;" data-i18n="webSearch.customHint">自定义接口会按 GET/POST 发送查询词，并自动从常见响应结构（results / data.webPages.value / organic_results / items 等）提取 title/url/snippet；非标准响应请填写「结果数组路径」。</span>
+          <span class="hint" style="display:block;margin:4px 0 8px;font-size:calc(12px * var(--ui-font-scale, 1));color:var(--text-secondary);line-height:1.5;" data-i18n="webSearch.customHint">自定义接口会按 GET/POST 发送查询词，并自动从常见响应结构（results / data.webPages.value / organic_results / items 等）提取 title/url/snippet；非标准响应请填写「结果数组路径」。</span>
           <div class="web-search-custom-grid">
             <div>
               <label for="webSearchMethodInput" data-i18n="webSearch.methodLabel">请求方式</label>
@@ -295,7 +308,7 @@
           </div>
         </div>
 
-        <p style="font-size:12px;color:var(--text-tertiary);margin-top:8px;line-height:1.5;" data-i18n="webSearch.privacyHint">查询词会发送给所选搜索服务；返回结果会作为不可信外部内容交给模型处理。</p>
+        <p style="font-size:calc(12px * var(--ui-font-scale, 1));color:var(--text-tertiary);margin-top:8px;line-height:1.5;" data-i18n="webSearch.privacyHint">查询词会发送给所选搜索服务；返回结果会作为不可信外部内容交给模型处理。</p>
       </div>
     </div>
 
@@ -319,7 +332,7 @@
         </div>
         <textarea id="systemPrompt" rows="15" style="padding-right: 88px;"></textarea>
       </div>
-      <p style="font-size: 12px; color: var(--text-tertiary); margin-top: 5px;" data-i18n="settings.systemPromptTip">
+      <p style="font-size: calc(12px * var(--ui-font-scale, 1)); color: var(--text-tertiary); margin-top: 5px;" data-i18n="settings.systemPromptTip">
         💡 提示：系统提示词用于定义 AI 助手的行为和角色。
       </p>
     </div>
@@ -352,27 +365,27 @@
         <input type="checkbox" id="completionSoundEnabled">
         <span class="toggle-text" data-i18n="settings.completionSound">播放提示音（成功与失败音效不同）</span>
       </label>
-      <span class="hint" style="display:block;margin:4px 0 0 50px;font-size:12px;color:var(--text-secondary);line-height:1.5;" data-i18n="settings.completionSoundHint">成功时“叮-咚”升调，失败时“咚-叮”降调；用户主动取消不播放</span>
+      <span class="hint" style="display:block;margin:4px 0 0 50px;font-size:calc(12px * var(--ui-font-scale, 1));color:var(--text-secondary);line-height:1.5;" data-i18n="settings.completionSoundHint">成功时“叮-咚”升调，失败时“咚-叮”降调；用户主动取消不播放</span>
       <label class="toggle-label" style="margin-top:10px;">
         <input type="checkbox" id="completionConfettiEnabled">
         <span class="toggle-text" data-i18n="settings.completionConfetti">播放彩带动画</span>
       </label>
-      <span class="hint" style="display:block;margin:4px 0 0 50px;font-size:12px;color:var(--text-secondary);line-height:1.5;" data-i18n="settings.completionConfettiHint">仅在回答成功完成时播放；失败和取消不播放</span>
+      <span class="hint" style="display:block;margin:4px 0 0 50px;font-size:calc(12px * var(--ui-font-scale, 1));color:var(--text-secondary);line-height:1.5;" data-i18n="settings.completionConfettiHint">仅在回答成功完成时播放；失败和取消不播放</span>
       <label class="toggle-label" style="margin-top:10px;">
         <input type="checkbox" id="completionNotificationEnabled">
         <span class="toggle-text" data-i18n="settings.completionNotification">任务完成或失败时弹出桌面通知</span>
       </label>
-      <span class="hint" style="display:block;margin:4px 0 0 50px;font-size:12px;color:var(--text-secondary);line-height:1.5;" data-i18n="settings.completionNotificationHint">仅在看不到侧边栏时弹出；成功自动消失，失败停留至手动关闭；点击通知打开侧边栏</span>
+      <span class="hint" style="display:block;margin:4px 0 0 50px;font-size:calc(12px * var(--ui-font-scale, 1));color:var(--text-secondary);line-height:1.5;" data-i18n="settings.completionNotificationHint">仅在看不到侧边栏时弹出；成功自动消失，失败停留至手动关闭；点击通知打开侧边栏</span>
       <label class="toggle-label" style="margin-top:10px;">
         <input type="checkbox" id="scheduledNotificationEnabled">
         <span class="toggle-text" data-i18n="settings.scheduledNotification">定时任务完成或失败时弹出桌面通知</span>
       </label>
-      <span class="hint" style="display:block;margin:4px 0 0 50px;font-size:12px;color:var(--text-secondary);line-height:1.5;" data-i18n="settings.scheduledNotificationHint">定时任务在后台执行、无声音等其他提醒渠道，开关开启时总是弹出；默认开启，可手动关闭</span>
+      <span class="hint" style="display:block;margin:4px 0 0 50px;font-size:calc(12px * var(--ui-font-scale, 1));color:var(--text-secondary);line-height:1.5;" data-i18n="settings.scheduledNotificationHint">定时任务在后台执行、无声音等其他提醒渠道，开关开启时总是弹出；默认开启，可手动关闭</span>
       <label class="toggle-label" style="margin-top:10px;">
         <input type="checkbox" id="externalTaskNotifyEnabled">
         <span class="toggle-text" data-i18n="settings.externalTaskNotification">外部任务到达、完成或失败时弹出桌面通知</span>
       </label>
-      <span class="hint" style="display:block;margin:4px 0 0 50px;font-size:12px;color:var(--text-secondary);line-height:1.5;" data-i18n="settings.externalTaskNotificationHint">外部任务由第三方系统或命令行提交、需你手动触发，开关同时控制「新任务到达」与「执行结束」通知；默认开启，可手动关闭</span>
+      <span class="hint" style="display:block;margin:4px 0 0 50px;font-size:calc(12px * var(--ui-font-scale, 1));color:var(--text-secondary);line-height:1.5;" data-i18n="settings.externalTaskNotificationHint">外部任务由第三方系统或命令行提交、需你手动触发，开关同时控制「新任务到达」与「执行结束」通知；默认开启，可手动关闭</span>
     </div>
 
     <div class="form-group">
@@ -380,7 +393,7 @@
         <input type="checkbox" id="interactionNotificationEnabled">
         <span class="toggle-text" data-i18n="settings.interactionNotification">AI 需要你确认或澄清时提醒我</span>
       </label>
-      <span class="hint" style="display:block;margin:4px 0 0 50px;font-size:12px;color:var(--text-secondary);line-height:1.5;" data-i18n="settings.interactionNotificationHint">推理循环等待你操作时弹桌面提醒；仅在看得到侧边栏时不打扰，点击通知打开侧边栏</span>
+      <span class="hint" style="display:block;margin:4px 0 0 50px;font-size:calc(12px * var(--ui-font-scale, 1));color:var(--text-secondary);line-height:1.5;" data-i18n="settings.interactionNotificationHint">推理循环等待你操作时弹桌面提醒；仅在看得到侧边栏时不打扰，点击通知打开侧边栏</span>
     </div>
 
     <div class="form-group">
@@ -404,7 +417,7 @@
         <input type="checkbox" id="usageTipsEnabled" checked>
         <span class="toggle-text" data-i18n="settings.usageTips">在输入框上方轮播使用技巧</span>
       </label>
-      <span class="hint" style="display:block;margin:4px 0 0 50px;font-size:12px;color:var(--text-secondary);line-height:1.5;" data-i18n="settings.usageTipsHint">轮换展示插件与 AI 的使用技巧；悬停可暂停查看全文，点「不再显示」即可关闭</span>
+      <span class="hint" style="display:block;margin:4px 0 0 50px;font-size:calc(12px * var(--ui-font-scale, 1));color:var(--text-secondary);line-height:1.5;" data-i18n="settings.usageTipsHint">轮换展示插件与 AI 的使用技巧；悬停可暂停查看全文，点「不再显示」即可关闭</span>
     </div>
 
     <div class="form-group">
@@ -412,12 +425,12 @@
         <input type="checkbox" id="queueAutoCarry" checked>
         <span class="toggle-text" data-i18n="settings.queueAutoCarry">任务执行中，自动把排队的消息顺带进当前任务</span>
       </label>
-      <span class="hint" style="display:block;margin:4px 0 0 50px;font-size:12px;color:var(--text-secondary);line-height:1.5;" data-i18n="settings.queueAutoCarryHint">不打断原任务：在推理循环的自然断点把队首一条并入本轮，一次只带 1 条；关闭后只能手动点队列里的 ⚡</span>
+      <span class="hint" style="display:block;margin:4px 0 0 50px;font-size:calc(12px * var(--ui-font-scale, 1));color:var(--text-secondary);line-height:1.5;" data-i18n="settings.queueAutoCarryHint">不打断原任务：在推理循环的自然断点把队首一条并入本轮，一次只带 1 条；关闭后只能手动点队列里的 ⚡</span>
       <div id="queueAutoCarryIntervalRow" style="display:flex;align-items:center;gap:8px;margin:10px 0 0 50px;flex-wrap:wrap;">
-        <span style="font-size:13px;color:var(--text-secondary);" data-i18n="settings.queueAutoCarryEveryN">至少间隔</span>
+        <span style="font-size:calc(13px * var(--ui-font-scale, 1));color:var(--text-secondary);" data-i18n="settings.queueAutoCarryEveryN">至少间隔</span>
         <input type="number" id="queueAutoCarryEveryNIterations" class="input-number-compact" min="1" max="20" value="3">
-        <span style="font-size:13px;color:var(--text-secondary);" data-i18n="settings.queueAutoCarryEveryNUnit">轮</span>
-        <span style="font-size:12px;color:var(--text-secondary);" data-i18n="settings.queueAutoCarryEveryNHint">（同一个任务最多带 3 条，避免把队列全搬进上下文而挤掉原任务）</span>
+        <span style="font-size:calc(13px * var(--ui-font-scale, 1));color:var(--text-secondary);" data-i18n="settings.queueAutoCarryEveryNUnit">轮</span>
+        <span style="font-size:calc(12px * var(--ui-font-scale, 1));color:var(--text-secondary);" data-i18n="settings.queueAutoCarryEveryNHint">（同一个任务最多带 3 条，避免把队列全搬进上下文而挤掉原任务）</span>
       </div>
     </div>
 
@@ -427,19 +440,19 @@
         <input type="radio" name="sidePanelScope" value="global">
         <span class="toggle-text" data-i18n="settings.sidePanelScopeGlobal">全局模式</span>
       </label>
-      <span class="hint" style="display:block;margin:4px 0 0 26px;font-size:12px;color:var(--text-secondary);" data-i18n="settings.sidePanelScopeGlobalHint">同一窗口内所有标签页共享同一份侧边栏实例，切换标签页时始终可见</span>
+      <span class="hint" style="display:block;margin:4px 0 0 26px;font-size:calc(12px * var(--ui-font-scale, 1));color:var(--text-secondary);" data-i18n="settings.sidePanelScopeGlobalHint">同一窗口内所有标签页共享同一份侧边栏实例，切换标签页时始终可见</span>
       <label class="toggle-label" style="cursor:pointer;margin-top:10px;">
         <input type="radio" name="sidePanelScope" value="tab-specific">
         <span class="toggle-text" data-i18n="settings.sidePanelScopeTab">标签页绑定模式</span>
       </label>
-      <span class="hint" style="display:block;margin:4px 0 0 26px;font-size:12px;color:var(--text-secondary);" data-i18n="settings.sidePanelScopeTabHint">侧边栏仅在打开它的标签页可见，切换到其他标签页时自动隐藏</span>
+      <span class="hint" style="display:block;margin:4px 0 0 26px;font-size:calc(12px * var(--ui-font-scale, 1));color:var(--text-secondary);" data-i18n="settings.sidePanelScopeTabHint">侧边栏仅在打开它的标签页可见，切换到其他标签页时自动隐藏</span>
       <!-- 自动分组是「标签页绑定模式」的二级选项：只在选中绑定模式时显示，未选中时整块隐藏 -->
       <div id="autoGroupTabsWrap" style="display:none;margin:8px 0 0 26px;">
         <label class="toggle-label" style="cursor:pointer;">
           <input type="checkbox" id="autoGroupTabs">
           <span class="toggle-text" data-i18n="settings.autoGroupTabs">把打开侧边栏的标签页归入分组</span>
         </label>
-        <span class="hint" style="display:block;margin:4px 0 0 26px;font-size:12px;color:var(--text-secondary);" data-i18n="settings.autoGroupTabsHint">把这些标签页归入一个彩色标签组便于识别（标签页会被移动到分组所在位置），关闭某个标签页的侧边栏或切回全局模式时会移出分组</span>
+        <span class="hint" style="display:block;margin:4px 0 0 26px;font-size:calc(12px * var(--ui-font-scale, 1));color:var(--text-secondary);" data-i18n="settings.autoGroupTabsHint">把这些标签页归入一个彩色标签组便于识别（标签页会被移动到分组所在位置），关闭某个标签页的侧边栏或切回全局模式时会移出分组</span>
       </div>
     </div>
 
@@ -534,7 +547,7 @@
           <span class="toggle-switch"></span>
           <span id="toolConfirmationEnabledLabel" data-i18n="react.enabled">已启用</span>
         </label>
-        <div class="info-text" style="font-size: 12px; color: var(--text-tertiary); margin-top: 4px;">
+        <div class="info-text" style="font-size: calc(12px * var(--ui-font-scale, 1)); color: var(--text-tertiary); margin-top: 4px;">
           <span data-i18n="react.toolConfirmationDesc1">启用后，当模型执行敏感操作（工具调用、命令执行等）时，会弹出确认框等待用户确认。</span><br>
           <span data-i18n="react.toolConfirmationDesc2">关闭后，所有操作将直接放行执行，无需确认。</span>
         </div>
@@ -550,7 +563,7 @@
           <span class="toggle-switch"></span>
           <span id="networkAccessEnabledLabel" data-i18n="react.disabled">已停用</span>
         </label>
-        <div class="info-text" style="font-size: 12px; color: var(--text-tertiary); margin-top: 4px;">
+        <div class="info-text" style="font-size: calc(12px * var(--ui-font-scale, 1)); color: var(--text-tertiary); margin-top: 4px;">
           <span data-i18n="react.networkAccessDesc1">默认关闭：工具只能访问公网地址，127.0.0.1、localhost、192.168.x.x 等本机与内网地址会被直接拒绝。</span><br>
           <span data-i18n="react.networkAccessDesc2">开启后仍需在下方的允许列表中逐台添加主机；列表为空时依然拒绝全部内网。关闭开关只是收起该区块，不会清空已录入的列表。</span>
         </div>
@@ -575,7 +588,7 @@
           <span class="toggle-switch"></span>
           <span id="completionVerificationEnabledLabel" data-i18n="react.disabled">已停用</span>
         </label>
-        <div class="info-text" style="font-size: 12px; color: #999; margin-top: 4px;">
+        <div class="info-text" style="font-size: calc(12px * var(--ui-font-scale, 1)); color: #999; margin-top: 4px;">
           <span data-i18n="react.completionVerificationDesc1">启用后，子任务执行完成时会依据其完成标准独立取证核验，未达标的项目会如实标注上报给模型，而不是默认"跑完即成功"。取证不限于网页 DOM，还包括经由本地 Agent 执行的命令（如测试/构建的退出码）与文件检查（存在/内容）。属客观取证（查环境是否真的达成目标），与"AI 自我反思"的主观自评互补、不重复。</span><br>
           <span data-i18n="react.completionVerificationDesc2">关闭后，子任务完成状态与校验前逐字节一致，不追加任何取证与标注。</span>
         </div>
@@ -591,7 +604,7 @@
           <span class="toggle-switch"></span>
           <span id="completionVerificationRerunEnabledLabel" data-i18n="react.disabled">已停用</span>
         </label>
-        <div class="info-text" style="font-size: 12px; color: #999; margin-top: 4px;">
+        <div class="info-text" style="font-size: calc(12px * var(--ui-font-scale, 1)); color: #999; margin-top: 4px;">
           <span data-i18n="react.completionVerificationRerunDesc1">开启后，独立取证发现子任务确有缺项（未达标）时，会把"还缺什么"作为新指令追加给该子任务并再跑一轮，直到达标或触及安全上限（缺项必须逐轮严格减少、次数上限、时间/token 预算、取消或超时即停）。测试/构建类"允许档"命令可被自动执行取证；需确认或被安全策略拒绝的命令绝不强制运行，只判为无法取证。开启此项会执行命令并增加耗时与 token 消耗，默认关闭。</span><br>
           <span data-i18n="react.completionVerificationRerunDesc2">关闭时（默认），行为与"仅标注、不重跑"逐字节一致：未达标只如实上报，绝不自动补跑。</span>
         </div>
@@ -608,7 +621,7 @@
           <span class="toggle-switch"></span>
           <span id="reflectionToggleLabel" data-i18n="react.disabled">已停用</span>
         </label>
-        <div class="info-text" style="font-size: 12px; color: var(--text-tertiary); margin-top: 4px;">
+        <div class="info-text" style="font-size: calc(12px * var(--ui-font-scale, 1)); color: var(--text-tertiary); margin-top: 4px;">
           <span data-i18n="reflection.desc1">启用后，AI 会在推理循环结束后对结果自我评估，评分低于阈值时自动修订或重新执行。尤其适合无客观判据的开放式任务（问答/写作/分析）——这类任务完成度校验不会介入。</span><br>
           <span data-i18n="reflection.desc2">关闭后收起下方二级开关；启用反思会增加 API 调用次数，建议按需权衡。</span>
         </div>
@@ -648,7 +661,7 @@
           <span class="toggle-switch"></span>
           <span id="goalEnabledLabel" data-i18n="react.enabled">已启用</span>
         </label>
-        <div class="info-text" style="font-size: 12px; color: var(--text-tertiary); margin-top: 4px;">
+        <div class="info-text" style="font-size: calc(12px * var(--ui-font-scale, 1)); color: var(--text-tertiary); margin-top: 4px;">
           <span data-i18n="react.goalModeDesc1">启用后，侧边栏输入区出现 🎯 开关；点亮的那轮任务会作为会话目标持续自动推进。评估是往当前会话模型发一次独立短调用（温度 0，只输出一个 JSON 裁决），不会引入第二个模型。</span><br>
           <span data-i18n="react.goalModeDesc2">推进节奏内置：最多 20 轮收尾尝试，时间上限跟随上方「整体循环超时」。撞线后目标标为「预算耗尽」并保留现场，点「继续」再给 20 轮，不会自动接走重跑。</span><br>
           <span data-i18n="react.goalModeDesc3">关闭后：引擎不评估不续跑、后台拒绝设定目标，行为与未实现目标模式时一致；已落库的目标现场保留，重新开启可继续。</span>
@@ -665,7 +678,7 @@
           <span class="toggle-switch"></span>
           <span id="goalIntentDetectionLabel" data-i18n="react.enabled">已启用</span>
         </label>
-        <div class="info-text" style="font-size: 12px; color: var(--text-tertiary); margin-top: 4px;">
+        <div class="info-text" style="font-size: calc(12px * var(--ui-font-scale, 1)); color: var(--text-tertiary); margin-top: 4px;">
           <span data-i18n="react.goalIntentDesc1">开启后，即使没点亮 🎯 开关，你说“按目标模式一直跑下去”这类话时也会自动开启本轮目标，并给出可撤销提示。是发送前的确定性正则判定，不交给模型自己选。</span><br>
           <span data-i18n="react.goalIntentDesc2">识别出的目标不会自动放行敏感操作：能越过确认弹窗的授权只能由你亲手点开关授予。</span>
         </div>
@@ -681,7 +694,7 @@
           <span class="toggle-switch"></span>
           <span id="enableExecutionLogLabel" data-i18n="react.enabled">已启用</span>
         </label>
-        <div class="info-text" style="font-size: 12px; color: var(--text-tertiary); margin-top: 4px;">
+        <div class="info-text" style="font-size: calc(12px * var(--ui-font-scale, 1)); color: var(--text-tertiary); margin-top: 4px;">
           <span data-i18n="react.enableExecutionLogDesc1">启用后，消息底部会显示"执行日志"按钮，点击可查看 API 调用和工具执行的详细过程。</span><br>
           <span data-i18n="react.enableExecutionLogDesc2">关闭后，消息底部不再显示该按钮。</span>
         </div>
@@ -697,7 +710,7 @@
           <span class="toggle-switch"></span>
           <span id="executionEvidenceEnabledLabel" data-i18n="react.enabled">已启用</span>
         </label>
-        <div class="info-text" style="font-size: 12px; color: var(--text-tertiary); margin-top: 4px;">
+        <div class="info-text" style="font-size: calc(12px * var(--ui-font-scale, 1)); color: var(--text-tertiary); margin-top: 4px;">
           <span data-i18n="react.executionEvidenceEnabledDesc1">开启后，历史对话会附带真实的工具执行记录；当模型未调用任何工具却声称「已完成」时，会自动纠正一次，避免把方案当成已执行。</span><br>
           <span data-i18n="react.executionEvidenceEnabledDesc2">关闭后，不再附加执行记录，也不做完成声明校验；普通对话与工具调用不受影响。</span>
         </div>
@@ -713,7 +726,7 @@
           <span class="toggle-switch"></span>
           <span id="streamEnabledLabel" data-i18n="react.enabled">已启用</span>
         </label>
-        <div class="info-text" style="font-size: 12px; color: var(--text-tertiary); margin-top: 4px;">
+        <div class="info-text" style="font-size: calc(12px * var(--ui-font-scale, 1)); color: var(--text-tertiary); margin-top: 4px;">
           <span data-i18n="react.streamingDesc1">开启后 AI 回复会实时逐字显示，代理端命令执行时也会实时输出，提供更快的反馈感知。</span><br>
           <span data-i18n="react.streamingDesc2">如果遇到兼容性问题，可关闭此开关回退到一次性输出模式。</span>
         </div>
@@ -867,7 +880,7 @@
         <div class="form-group" id="pairCodeGroup">
           <label><span data-i18n="agentConfig.pairCode">配对码</span> <span class="hint" data-i18n="agentConfig.pairCodeHint">（点下方「生成配对码」，或查看 Agent 终端）</span></label>
           <div style="display: flex; gap: 8px;">
-            <input type="text" id="agentPairCode" data-i18n-placeholder="agentConfig.pairCodePlaceholder" placeholder="6位配对码" maxlength="6" style="flex: 1; text-align: center; font-size: 20px; letter-spacing: 8px;" autocomplete="off">
+            <input type="text" id="agentPairCode" data-i18n-placeholder="agentConfig.pairCodePlaceholder" placeholder="6位配对码" maxlength="6" style="flex: 1; text-align: center; font-size: calc(20px * var(--ui-font-scale, 1)); letter-spacing: 8px;" autocomplete="off">
             <button class="btn btn-primary" id="agentConnectBtn" style="width: auto; flex-shrink: 0; min-width: 80px;" data-i18n="agentConfig.connect">连接</button>
           </div>
           <div style="display: flex; align-items: center; gap: 8px; margin-top: 8px;">
@@ -1286,9 +1299,9 @@
         <label style="display: flex; align-items: center; gap: 8px; cursor: pointer; font-weight: 500; color: var(--text-secondary);">
           <input type="checkbox" id="exportIncludeSecrets" style="width: 16px; height: 16px;">
           <span data-i18n="configDialog.includeSecrets">包含 API 密钥</span>
-          <span style="font-size: 12px; color: var(--warning-500); font-weight: normal;" data-i18n="configDialog.secretWarn">⚠ 敏感信息，请确保文件安全</span>
+          <span style="font-size: calc(12px * var(--ui-font-scale, 1)); color: var(--warning-500); font-weight: normal;" data-i18n="configDialog.secretWarn">⚠ 敏感信息，请确保文件安全</span>
         </label>
-        <p style="margin-top: 12px; font-size: 13px; color: var(--text-tertiary);" data-i18n="configDialog.exportDesc">
+        <p style="margin-top: 12px; font-size: calc(13px * var(--ui-font-scale, 1)); color: var(--text-tertiary);" data-i18n="configDialog.exportDesc">
           导出文件将包含除 Agent 连接信息外的所有配置，可选择是否包含 API 密钥。
         </p>
       </div>
@@ -1307,7 +1320,7 @@
         <button class="modal-close-btn" id="importConfigCloseBtn" data-i18n-title="common.close" title="关闭">✕</button>
       </div>
       <div style="padding: 8px 0;">
-        <p id="importSummary" style="font-size: 13px; color: var(--text-tertiary); margin-bottom: 16px;"></p>
+        <p id="importSummary" style="font-size: calc(13px * var(--ui-font-scale, 1)); color: var(--text-tertiary); margin-bottom: 16px;"></p>
         <label style="display: flex; align-items: center; gap: 8px; cursor: pointer; font-weight: 500; color: var(--text-secondary); margin-bottom: 12px;">
           <input type="radio" name="importStrategy" id="importStrategyMerge" value="merge" checked style="width: auto;">
           <span data-i18n="configDialog.mergeImport">合并导入 — 仅覆盖文件中存在的配置项，保留其他</span>
@@ -1332,8 +1345,8 @@
         <button class="modal-close-btn" id="profileModalCloseBtn" data-i18n-title="common.close" title="关闭">✕</button>
       </div>
       <div style="padding: 8px 0;">
-        <p id="profileModalMessage" style="display:none; font-size: 13px; color: var(--text-tertiary); margin-bottom: 12px;"></p>
-        <input type="text" id="profileNameInput" data-i18n-placeholder="settings.profileNamePlaceholder" placeholder="配置名称（如 DeepSeek 官方、我的中转）" style="width: 100%; padding: 10px 12px; border: 1px solid var(--border-default); border-radius: 6px; font-size: 14px; box-sizing: border-box;">
+        <p id="profileModalMessage" style="display:none; font-size: calc(13px * var(--ui-font-scale, 1)); color: var(--text-tertiary); margin-bottom: 12px;"></p>
+        <input type="text" id="profileNameInput" data-i18n-placeholder="settings.profileNamePlaceholder" placeholder="配置名称（如 DeepSeek 官方、我的中转）" style="width: 100%; padding: 10px 12px; border: 1px solid var(--border-default); border-radius: 6px; font-size: calc(14px * var(--ui-font-scale, 1)); box-sizing: border-box;">
       </div>
       <div class="modal-actions">
         <button class="btn btn-secondary" id="profileModalCancelBtn" data-i18n="common.cancel">取消</button>

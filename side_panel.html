@@ -60,12 +60,6 @@
           </svg>
         </button>
         <div class="header-more-dropdown" id="headerMoreDropdown">
-          <button class="header-dropdown-item" id="clearChatBtn">
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-              <path d="M3 6h18M19 6v14a2 2 0 01-2 2H7a2 2 0 01-2-2V6m3 0V4a2 2 0 012-2h4a2 2 0 012 2v2"/>
-            </svg>
-            <span data-i18n="header.clearChat">清除对话</span>
-          </button>
           <button class="header-dropdown-item" id="exportChatBtn">
             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
               <path d="M21 15v4a2 2 0 01-2 2H5a2 2 0 01-2-2v-4M7 10l5 5 5-5M12 15V3"/>
@@ -126,18 +120,45 @@
             <svg class="submenu-chevron" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"/></svg>
           </button>
           <div class="theme-submenu" id="themeSubmenu">
-            <button class="theme-submenu-item" data-theme-value="system">
-              <span data-i18n="settings.themeSystem">跟随系统</span>
-              <svg class="theme-submenu-check" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6L9 17l-5-5"/></svg>
-            </button>
-            <button class="theme-submenu-item" data-theme-value="light">
-              <span data-i18n="settings.themeLight">亮色</span>
-              <svg class="theme-submenu-check" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6L9 17l-5-5"/></svg>
-            </button>
-            <button class="theme-submenu-item" data-theme-value="dark">
-              <span data-i18n="settings.themeDark">暗色</span>
-              <svg class="theme-submenu-check" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6L9 17l-5-5"/></svg>
-            </button>
+            <div class="theme-option-group" role="radiogroup">
+              <button type="button" class="theme-option-btn" data-theme-value="system"><span data-i18n="settings.themeSystem">跟随系统</span></button>
+              <button type="button" class="theme-option-btn" data-theme-value="light"><span data-i18n="settings.themeLight">亮色</span></button>
+              <button type="button" class="theme-option-btn" data-theme-value="dark"><span data-i18n="settings.themeDark">暗色</span></button>
+            </div>
+          </div>
+          <button class="header-dropdown-item header-dropdown-parent" id="languageToggleBtn" aria-haspopup="true" aria-expanded="false" data-i18n-title="header.languageTitle" title="选择界面语言">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <circle cx="12" cy="12" r="10"/>
+              <path d="M2 12h20"/>
+              <path d="M12 2a15.3 15.3 0 014 10 15.3 15.3 0 01-4 10 15.3 15.3 0 01-4-10 15.3 15.3 0 014-10z"/>
+            </svg>
+            <span id="languageToggleLabel">界面语言</span>
+            <svg class="submenu-chevron" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"/></svg>
+          </button>
+          <div class="theme-submenu" id="languageSubmenu">
+            <div class="theme-option-group" role="radiogroup">
+              <button type="button" class="theme-option-btn" data-language-code="zh">中文</button>
+              <button type="button" class="theme-option-btn" data-language-code="en">English</button>
+            </div>
+          </div>
+          <button class="header-dropdown-item header-dropdown-parent" id="fontScaleToggleBtn" aria-haspopup="true" aria-expanded="false" data-i18n-title="header.fontSizeTitle" title="选择字体大小">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M4 7V4h16v3"/>
+              <path d="M9 20h6"/>
+              <path d="M12 4v16"/>
+            </svg>
+            <span id="fontScaleLabel">字体大小</span>
+            <svg class="submenu-chevron" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"/></svg>
+          </button>
+          <div class="theme-submenu font-scale-submenu" id="fontScaleSubmenu">
+            <div class="font-scale-stepper">
+              <button type="button" class="font-scale-step-btn" id="fontScaleMinusBtn" data-i18n-title="settings.fontSizeDecrease" title="缩小字体">−</button>
+              <div class="font-scale-value">
+                <input type="text" id="fontScaleInput" inputmode="numeric" autocomplete="off" value="100">
+                <span class="font-scale-percent">%</span>
+              </div>
+              <button type="button" class="font-scale-step-btn" id="fontScalePlusBtn" data-i18n-title="settings.fontSizeIncrease" title="放大字体">+</button>
+            </div>
           </div>
           <button class="header-dropdown-item" id="versionInfoBtn">
             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
@@ -379,7 +400,7 @@
   <div class="modal-overlay" id="toolsPopupOverlay">
     <div class="modal-container" style="max-width: 520px; width: 90%; height: 520px; display: flex; flex-direction: column;">
       <button class="prompt-modal-close" id="toolsPopupClose" data-i18n-title="common.close" title="关闭">×</button>
-      <button id="toolStatsBtn" data-i18n-title="toolStats.btnTitle" title="工具使用统计" style="position: absolute; top: 12px; right: 45px; width: 28px; height: 28px; border: none; border-radius: 6px; background: transparent; color: var(--text-tertiary); font-size: 16px; cursor: pointer; display: flex; align-items: center; justify-content: center; transition: all 0.2s;">
+      <button id="toolStatsBtn" data-i18n-title="toolStats.btnTitle" title="工具使用统计" style="position: absolute; top: 12px; right: 45px; width: 28px; height: 28px; border: none; border-radius: 6px; background: transparent; color: var(--text-tertiary); font-size: calc(16px * var(--ui-font-scale, 1)); cursor: pointer; display: flex; align-items: center; justify-content: center; transition: all 0.2s;">
         <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
           <line x1="18" y1="20" x2="18" y2="10"/>
           <line x1="12" y1="20" x2="12" y2="4"/>
@@ -389,11 +410,11 @@
       <div class="modal-title" data-i18n="toolPanel.title">工具配置</div>
       <div style="display: flex; align-items: center; gap: 6px; margin-bottom: 12px;">
         <div style="flex: 1; min-width: 0; position: relative;">
-          <input type="text" id="toolsSearchInput" data-i18n-placeholder="toolPanel.searchPlaceholder" placeholder="搜索工具名称或描述..." style="width: 100%; padding: 8px 34px 8px 12px; border: 1px solid var(--border-default); border-radius: 8px; font-size: 13px; outline: none; box-sizing: border-box;">
-          <button type="button" id="toolsSearchClear" style="position: absolute; right: 6px; top: 50%; transform: translateY(-50%); border: none; background: transparent; color: var(--text-tertiary); font-size: 15px; cursor: pointer; display: none; padding: 4px 6px; line-height: 1; border-radius: 50%;" data-i18n-title="toolPanel.clearSearch" title="清除搜索">✕</button>
+          <input type="text" id="toolsSearchInput" data-i18n-placeholder="toolPanel.searchPlaceholder" placeholder="搜索工具名称或描述..." style="width: 100%; padding: 8px 34px 8px 12px; border: 1px solid var(--border-default); border-radius: 8px; font-size: calc(13px * var(--ui-font-scale, 1)); outline: none; box-sizing: border-box;">
+          <button type="button" id="toolsSearchClear" style="position: absolute; right: 6px; top: 50%; transform: translateY(-50%); border: none; background: transparent; color: var(--text-tertiary); font-size: calc(15px * var(--ui-font-scale, 1)); cursor: pointer; display: none; padding: 4px 6px; line-height: 1; border-radius: 50%;" data-i18n-title="toolPanel.clearSearch" title="清除搜索">✕</button>
         </div>
-        <button type="button" id="toolsSelectAll" style="flex-shrink: 0; padding: 6px 8px; border: 1px solid var(--border-default); border-radius: 6px; background: var(--bg-surface); color: var(--text-secondary); font-size: 12px; line-height: 1.2; white-space: nowrap; cursor: pointer; transition: all 0.2s ease;"><span data-i18n="common.selectAll">全选</span></button>
-        <button type="button" id="toolsSelectNone" style="flex-shrink: 0; padding: 6px 8px; border: 1px solid var(--border-default); border-radius: 6px; background: var(--bg-surface); color: var(--text-secondary); font-size: 12px; line-height: 1.2; white-space: nowrap; cursor: pointer; transition: all 0.2s ease;"><span data-i18n="common.deselectAll">取消全选</span></button>
+        <button type="button" id="toolsSelectAll" style="flex-shrink: 0; padding: 6px 8px; border: 1px solid var(--border-default); border-radius: 6px; background: var(--bg-surface); color: var(--text-secondary); font-size: calc(12px * var(--ui-font-scale, 1)); line-height: 1.2; white-space: nowrap; cursor: pointer; transition: all 0.2s ease;"><span data-i18n="common.selectAll">全选</span></button>
+        <button type="button" id="toolsSelectNone" style="flex-shrink: 0; padding: 6px 8px; border: 1px solid var(--border-default); border-radius: 6px; background: var(--bg-surface); color: var(--text-secondary); font-size: calc(12px * var(--ui-font-scale, 1)); line-height: 1.2; white-space: nowrap; cursor: pointer; transition: all 0.2s ease;"><span data-i18n="common.deselectAll">取消全选</span></button>
         <button type="button" id="toolsEnabledUnusedBtn" class="tools-unused-filter-btn" data-i18n="toolPanel.enabledUnused" data-i18n-title="toolPanel.enabledUnusedHint" title="仅显示已启用但本会话未使用过的工具" style="display: none;">启用未使用</button>
         <button type="button" id="toolsUnusedOnlyBtn" class="tools-unused-filter-btn" data-i18n="toolPanel.unusedOnly" data-i18n-title="toolPanel.unusedOnlyHint" title="仅显示本会话未使用过的工具" style="display: none;">未使用</button>
       </div>
@@ -403,63 +424,63 @@
         <button type="button" class="tools-usage-trim-btn" id="toolsUsageTrimBtn" data-i18n="toolPanel.trimBtn">按本会话使用精简</button>
       </div>
       <div style="display: flex; gap: 8px; margin-bottom: 12px;">
-        <button type="button" class="category-btn category-all" data-category="all" style="padding: 6px 12px; border: none; border-radius: 16px; background: linear-gradient(135deg, var(--brand-500) 0%, var(--brand-accent) 100%); color: var(--text-on-brand); font-size: 13px; cursor: pointer; flex-shrink: 0; transition: all 0.2s ease;">
+        <button type="button" class="category-btn category-all" data-category="all" style="padding: 6px 12px; border: none; border-radius: 16px; background: linear-gradient(135deg, var(--brand-500) 0%, var(--brand-accent) 100%); color: var(--text-on-brand); font-size: calc(13px * var(--ui-font-scale, 1)); cursor: pointer; flex-shrink: 0; transition: all 0.2s ease;">
           <span data-i18n="toolPanel.categoryAll">全部</span>
-          <span class="category-badge" id="badge-all" style="margin-left: 4px; padding: 1px 5px; background: rgba(255,255,255,0.25); border-radius: 10px; font-size: 11px; min-width: 18px; text-align: center;">0</span>
+          <span class="category-badge" id="badge-all" style="margin-left: 4px; padding: 1px 5px; background: rgba(255,255,255,0.25); border-radius: 10px; font-size: calc(11px * var(--ui-font-scale, 1)); min-width: 18px; text-align: center;">0</span>
         </button>
         <div id="toolsCategories" style="flex: 1; overflow-x: auto; white-space: nowrap; -webkit-overflow-scrolling: touch; scrollbar-width: thin;">
           <div style="display: inline-flex; gap: 8px; padding: 4px 0; width: max-content;">
-          <button type="button" class="category-btn" data-category="page_interaction" style="padding: 6px 12px; border: 1px solid var(--border-subtle); border-radius: 16px; background: var(--bg-surface); color: var(--text-secondary); font-size: 13px; cursor: pointer; flex-shrink: 0; transition: all 0.2s ease;">
+          <button type="button" class="category-btn" data-category="page_interaction" style="padding: 6px 12px; border: 1px solid var(--border-subtle); border-radius: 16px; background: var(--bg-surface); color: var(--text-secondary); font-size: calc(13px * var(--ui-font-scale, 1)); cursor: pointer; flex-shrink: 0; transition: all 0.2s ease;">
             <span data-i18n="toolCategory.page_interaction">🖱️ 页面交互</span>
-            <span class="category-badge" id="badge-page_interaction" style="margin-left: 4px; padding: 1px 5px; background: var(--bg-subtle); border-radius: 10px; font-size: 11px; min-width: 18px; text-align: center; color: var(--text-tertiary);">0</span>
+            <span class="category-badge" id="badge-page_interaction" style="margin-left: 4px; padding: 1px 5px; background: var(--bg-subtle); border-radius: 10px; font-size: calc(11px * var(--ui-font-scale, 1)); min-width: 18px; text-align: center; color: var(--text-tertiary);">0</span>
           </button>
-          <button type="button" class="category-btn" data-category="form_operation" style="padding: 6px 12px; border: 1px solid var(--border-subtle); border-radius: 16px; background: var(--bg-surface); color: var(--text-secondary); font-size: 13px; cursor: pointer; flex-shrink: 0; transition: all 0.2s ease;">
+          <button type="button" class="category-btn" data-category="form_operation" style="padding: 6px 12px; border: 1px solid var(--border-subtle); border-radius: 16px; background: var(--bg-surface); color: var(--text-secondary); font-size: calc(13px * var(--ui-font-scale, 1)); cursor: pointer; flex-shrink: 0; transition: all 0.2s ease;">
             <span data-i18n="toolCategory.form_operation">📝 表单操作</span>
-            <span class="category-badge" id="badge-form_operation" style="margin-left: 4px; padding: 1px 5px; background: var(--bg-subtle); border-radius: 10px; font-size: 11px; min-width: 18px; text-align: center; color: var(--text-tertiary);">0</span>
+            <span class="category-badge" id="badge-form_operation" style="margin-left: 4px; padding: 1px 5px; background: var(--bg-subtle); border-radius: 10px; font-size: calc(11px * var(--ui-font-scale, 1)); min-width: 18px; text-align: center; color: var(--text-tertiary);">0</span>
           </button>
-          <button type="button" class="category-btn" data-category="content_extraction" style="padding: 6px 12px; border: 1px solid var(--border-subtle); border-radius: 16px; background: var(--bg-surface); color: var(--text-secondary); font-size: 13px; cursor: pointer; flex-shrink: 0; transition: all 0.2s ease;">
+          <button type="button" class="category-btn" data-category="content_extraction" style="padding: 6px 12px; border: 1px solid var(--border-subtle); border-radius: 16px; background: var(--bg-surface); color: var(--text-secondary); font-size: calc(13px * var(--ui-font-scale, 1)); cursor: pointer; flex-shrink: 0; transition: all 0.2s ease;">
             <span data-i18n="toolCategory.content_extraction">📄 内容提取</span>
-            <span class="category-badge" id="badge-content_extraction" style="margin-left: 4px; padding: 1px 5px; background: var(--bg-subtle); border-radius: 10px; font-size: 11px; min-width: 18px; text-align: center; color: var(--text-tertiary);">0</span>
+            <span class="category-badge" id="badge-content_extraction" style="margin-left: 4px; padding: 1px 5px; background: var(--bg-subtle); border-radius: 10px; font-size: calc(11px * var(--ui-font-scale, 1)); min-width: 18px; text-align: center; color: var(--text-tertiary);">0</span>
           </button>
-          <button type="button" class="category-btn" data-category="tab_management" style="padding: 6px 12px; border: 1px solid var(--border-subtle); border-radius: 16px; background: var(--bg-surface); color: var(--text-secondary); font-size: 13px; cursor: pointer; flex-shrink: 0; transition: all 0.2s ease;">
+          <button type="button" class="category-btn" data-category="tab_management" style="padding: 6px 12px; border: 1px solid var(--border-subtle); border-radius: 16px; background: var(--bg-surface); color: var(--text-secondary); font-size: calc(13px * var(--ui-font-scale, 1)); cursor: pointer; flex-shrink: 0; transition: all 0.2s ease;">
             <span data-i18n="toolCategory.tab_management">📑 标签页管理</span>
-            <span class="category-badge" id="badge-tab_management" style="margin-left: 4px; padding: 1px 5px; background: var(--bg-subtle); border-radius: 10px; font-size: 11px; min-width: 18px; text-align: center; color: var(--text-tertiary);">0</span>
+            <span class="category-badge" id="badge-tab_management" style="margin-left: 4px; padding: 1px 5px; background: var(--bg-subtle); border-radius: 10px; font-size: calc(11px * var(--ui-font-scale, 1)); min-width: 18px; text-align: center; color: var(--text-tertiary);">0</span>
           </button>
-          <button type="button" class="category-btn" data-category="bookmark_history" style="padding: 6px 12px; border: 1px solid var(--border-subtle); border-radius: 16px; background: var(--bg-surface); color: var(--text-secondary); font-size: 13px; cursor: pointer; flex-shrink: 0; transition: all 0.2s ease;">
+          <button type="button" class="category-btn" data-category="bookmark_history" style="padding: 6px 12px; border: 1px solid var(--border-subtle); border-radius: 16px; background: var(--bg-surface); color: var(--text-secondary); font-size: calc(13px * var(--ui-font-scale, 1)); cursor: pointer; flex-shrink: 0; transition: all 0.2s ease;">
             <span data-i18n="toolCategory.bookmark_history">🔖 书签历史</span>
-            <span class="category-badge" id="badge-bookmark_history" style="margin-left: 4px; padding: 1px 5px; background: var(--bg-subtle); border-radius: 10px; font-size: 11px; min-width: 18px; text-align: center; color: var(--text-tertiary);">0</span>
+            <span class="category-badge" id="badge-bookmark_history" style="margin-left: 4px; padding: 1px 5px; background: var(--bg-subtle); border-radius: 10px; font-size: calc(11px * var(--ui-font-scale, 1)); min-width: 18px; text-align: center; color: var(--text-tertiary);">0</span>
           </button>
-          <button type="button" class="category-btn" data-category="storage_management" style="padding: 6px 12px; border: 1px solid var(--border-subtle); border-radius: 16px; background: var(--bg-surface); color: var(--text-secondary); font-size: 13px; cursor: pointer; flex-shrink: 0; transition: all 0.2s ease;">
+          <button type="button" class="category-btn" data-category="storage_management" style="padding: 6px 12px; border: 1px solid var(--border-subtle); border-radius: 16px; background: var(--bg-surface); color: var(--text-secondary); font-size: calc(13px * var(--ui-font-scale, 1)); cursor: pointer; flex-shrink: 0; transition: all 0.2s ease;">
             <span data-i18n="toolCategory.storage_management">💾 存储管理</span>
-            <span class="category-badge" id="badge-storage_management" style="margin-left: 4px; padding: 1px 5px; background: var(--bg-subtle); border-radius: 10px; font-size: 11px; min-width: 18px; text-align: center; color: var(--text-tertiary);">0</span>
+            <span class="category-badge" id="badge-storage_management" style="margin-left: 4px; padding: 1px 5px; background: var(--bg-subtle); border-radius: 10px; font-size: calc(11px * var(--ui-font-scale, 1)); min-width: 18px; text-align: center; color: var(--text-tertiary);">0</span>
           </button>
-          <button type="button" class="category-btn" data-category="network_request" style="padding: 6px 12px; border: 1px solid var(--border-subtle); border-radius: 16px; background: var(--bg-surface); color: var(--text-secondary); font-size: 13px; cursor: pointer; flex-shrink: 0; transition: all 0.2s ease;">
+          <button type="button" class="category-btn" data-category="network_request" style="padding: 6px 12px; border: 1px solid var(--border-subtle); border-radius: 16px; background: var(--bg-surface); color: var(--text-secondary); font-size: calc(13px * var(--ui-font-scale, 1)); cursor: pointer; flex-shrink: 0; transition: all 0.2s ease;">
             <span data-i18n="toolCategory.network_request">🌐 网络请求</span>
-            <span class="category-badge" id="badge-network_request" style="margin-left: 4px; padding: 1px 5px; background: var(--bg-subtle); border-radius: 10px; font-size: 11px; min-width: 18px; text-align: center; color: var(--text-tertiary);">0</span>
+            <span class="category-badge" id="badge-network_request" style="margin-left: 4px; padding: 1px 5px; background: var(--bg-subtle); border-radius: 10px; font-size: calc(11px * var(--ui-font-scale, 1)); min-width: 18px; text-align: center; color: var(--text-tertiary);">0</span>
           </button>
-          <button type="button" class="category-btn" data-category="media_output" style="padding: 6px 12px; border: 1px solid var(--border-subtle); border-radius: 16px; background: var(--bg-surface); color: var(--text-secondary); font-size: 13px; cursor: pointer; flex-shrink: 0; transition: all 0.2s ease;">
+          <button type="button" class="category-btn" data-category="media_output" style="padding: 6px 12px; border: 1px solid var(--border-subtle); border-radius: 16px; background: var(--bg-surface); color: var(--text-secondary); font-size: calc(13px * var(--ui-font-scale, 1)); cursor: pointer; flex-shrink: 0; transition: all 0.2s ease;">
             <span data-i18n="toolCategory.media_output">📷 媒体与输出</span>
-            <span class="category-badge" id="badge-media_output" style="margin-left: 4px; padding: 1px 5px; background: var(--bg-subtle); border-radius: 10px; font-size: 11px; min-width: 18px; text-align: center; color: var(--text-tertiary);">0</span>
+            <span class="category-badge" id="badge-media_output" style="margin-left: 4px; padding: 1px 5px; background: var(--bg-subtle); border-radius: 10px; font-size: calc(11px * var(--ui-font-scale, 1)); min-width: 18px; text-align: center; color: var(--text-tertiary);">0</span>
           </button>
-          <button type="button" class="category-btn" data-category="debug_dev" style="padding: 6px 12px; border: 1px solid var(--border-subtle); border-radius: 16px; background: var(--bg-surface); color: var(--text-secondary); font-size: 13px; cursor: pointer; flex-shrink: 0; transition: all 0.2s ease;">
+          <button type="button" class="category-btn" data-category="debug_dev" style="padding: 6px 12px; border: 1px solid var(--border-subtle); border-radius: 16px; background: var(--bg-surface); color: var(--text-secondary); font-size: calc(13px * var(--ui-font-scale, 1)); cursor: pointer; flex-shrink: 0; transition: all 0.2s ease;">
             <span data-i18n="toolCategory.debug_dev">🔧 调试开发</span>
-            <span class="category-badge" id="badge-debug_dev" style="margin-left: 4px; padding: 1px 5px; background: var(--bg-subtle); border-radius: 10px; font-size: 11px; min-width: 18px; text-align: center; color: var(--text-tertiary);">0</span>
+            <span class="category-badge" id="badge-debug_dev" style="margin-left: 4px; padding: 1px 5px; background: var(--bg-subtle); border-radius: 10px; font-size: calc(11px * var(--ui-font-scale, 1)); min-width: 18px; text-align: center; color: var(--text-tertiary);">0</span>
           </button>
-          <button type="button" class="category-btn" data-category="ai_collaboration" style="padding: 6px 12px; border: 1px solid var(--border-subtle); border-radius: 16px; background: var(--bg-surface); color: var(--text-secondary); font-size: 13px; cursor: pointer; flex-shrink: 0; transition: all 0.2s ease;">
+          <button type="button" class="category-btn" data-category="ai_collaboration" style="padding: 6px 12px; border: 1px solid var(--border-subtle); border-radius: 16px; background: var(--bg-surface); color: var(--text-secondary); font-size: calc(13px * var(--ui-font-scale, 1)); cursor: pointer; flex-shrink: 0; transition: all 0.2s ease;">
             <span data-i18n="toolCategory.ai_collaboration">🤖 AI协作</span>
-            <span class="category-badge" id="badge-ai_collaboration" style="margin-left: 4px; padding: 1px 5px; background: var(--bg-subtle); border-radius: 10px; font-size: 11px; min-width: 18px; text-align: center; color: var(--text-tertiary);">0</span>
+            <span class="category-badge" id="badge-ai_collaboration" style="margin-left: 4px; padding: 1px 5px; background: var(--bg-subtle); border-radius: 10px; font-size: calc(11px * var(--ui-font-scale, 1)); min-width: 18px; text-align: center; color: var(--text-tertiary);">0</span>
           </button>
-          <button type="button" class="category-btn" data-category="local_agent" style="padding: 6px 12px; border: 1px solid var(--border-subtle); border-radius: 16px; background: var(--bg-surface); color: var(--text-secondary); font-size: 13px; cursor: pointer; flex-shrink: 0; transition: all 0.2s ease;">
+          <button type="button" class="category-btn" data-category="local_agent" style="padding: 6px 12px; border: 1px solid var(--border-subtle); border-radius: 16px; background: var(--bg-surface); color: var(--text-secondary); font-size: calc(13px * var(--ui-font-scale, 1)); cursor: pointer; flex-shrink: 0; transition: all 0.2s ease;">
             <span data-i18n="toolCategory.local_agent">🖥️ 代理</span>
-            <span class="category-badge" id="badge-local_agent" style="margin-left: 4px; padding: 1px 5px; background: var(--bg-subtle); border-radius: 10px; font-size: 11px; min-width: 18px; text-align: center; color: var(--text-tertiary);">0</span>
+            <span class="category-badge" id="badge-local_agent" style="margin-left: 4px; padding: 1px 5px; background: var(--bg-subtle); border-radius: 10px; font-size: calc(11px * var(--ui-font-scale, 1)); min-width: 18px; text-align: center; color: var(--text-tertiary);">0</span>
           </button>
-          <button type="button" class="category-btn" data-category="mcp" style="padding: 6px 12px; border: 1px solid var(--border-subtle); border-radius: 16px; background: var(--bg-surface); color: var(--text-secondary); font-size: 13px; cursor: pointer; flex-shrink: 0; transition: all 0.2s ease;">
+          <button type="button" class="category-btn" data-category="mcp" style="padding: 6px 12px; border: 1px solid var(--border-subtle); border-radius: 16px; background: var(--bg-surface); color: var(--text-secondary); font-size: calc(13px * var(--ui-font-scale, 1)); cursor: pointer; flex-shrink: 0; transition: all 0.2s ease;">
             <span data-i18n="toolCategory.mcp">🔌 MCP</span>
-            <span class="category-badge" id="badge-mcp" style="margin-left: 4px; padding: 1px 5px; background: var(--bg-subtle); border-radius: 10px; font-size: 11px; min-width: 18px; text-align: center; color: var(--text-tertiary);">0</span>
+            <span class="category-badge" id="badge-mcp" style="margin-left: 4px; padding: 1px 5px; background: var(--bg-subtle); border-radius: 10px; font-size: calc(11px * var(--ui-font-scale, 1)); min-width: 18px; text-align: center; color: var(--text-tertiary);">0</span>
           </button>
-          <button type="button" class="category-btn" data-category="knowledge" style="padding: 6px 12px; border: 1px solid var(--border-subtle); border-radius: 16px; background: var(--bg-surface); color: var(--text-secondary); font-size: 13px; cursor: pointer; flex-shrink: 0; transition: all 0.2s ease;">
+          <button type="button" class="category-btn" data-category="knowledge" style="padding: 6px 12px; border: 1px solid var(--border-subtle); border-radius: 16px; background: var(--bg-surface); color: var(--text-secondary); font-size: calc(13px * var(--ui-font-scale, 1)); cursor: pointer; flex-shrink: 0; transition: all 0.2s ease;">
             <span data-i18n="toolCategory.knowledge">📚 知识库</span>
-            <span class="category-badge" id="badge-knowledge" style="margin-left: 4px; padding: 1px 5px; background: var(--bg-subtle); border-radius: 10px; font-size: 11px; min-width: 18px; text-align: center; color: var(--text-tertiary);">0</span>
+            <span class="category-badge" id="badge-knowledge" style="margin-left: 4px; padding: 1px 5px; background: var(--bg-subtle); border-radius: 10px; font-size: calc(11px * var(--ui-font-scale, 1)); min-width: 18px; text-align: center; color: var(--text-tertiary);">0</span>
           </button>
           </div>
         </div>
@@ -472,12 +493,12 @@
           <label class="tool-preselect-toggle" id="toolsPreselectToggleLabel" data-i18n-title="toolPanel.preselectHint" title="开启：AI 先判断哪些工具可能用得上，只传相关工具。好处是 Token 省了，但万一判断不准，漏掉了关键工具，任务可能做不好&#10;关闭：全部启用的工具一次性给模型。没有判断开销，启动更快，但工具太多会浪费 Token">
             <input type="checkbox" id="toolsPreselectToggle" checked style="display: none;">
             <span class="toggle-switch"></span>
-            <span id="toolsPreselectToggleText" style="font-size: 12px; color: var(--text-secondary);" data-i18n="toolPanel.preselect">工具预筛选</span>
+            <span id="toolsPreselectToggleText" style="font-size: calc(12px * var(--ui-font-scale, 1)); color: var(--text-secondary);" data-i18n="toolPanel.preselect">工具预筛选</span>
           </label>
           <label class="tool-preselect-toggle" id="toolConfirmToggleLabel" data-i18n-title="toolPanel.confirmHint" title="启用后，当模型执行敏感操作（工具调用、命令执行等）时，会弹出确认框等待用户确认。&#10;关闭后，所有操作将直接放行执行，无需确认。">
             <input type="checkbox" id="toolConfirmToggle" checked style="display: none;">
             <span class="toggle-switch"></span>
-            <span id="toolConfirmToggleText" style="font-size: 12px; color: var(--text-secondary);" data-i18n="react.toolConfirmation">敏感操作确认</span>
+            <span id="toolConfirmToggleText" style="font-size: calc(12px * var(--ui-font-scale, 1)); color: var(--text-secondary);" data-i18n="react.toolConfirmation">敏感操作确认</span>
           </label>
         </div>
         <div class="modal-btns">
@@ -492,7 +513,7 @@
   <div class="modal-overlay" id="toolStatsOverlay" style="display: none;">
     <div class="modal-container">
       <button class="prompt-modal-close" id="toolStatsClose" data-i18n-title="common.close" title="关闭">×</button>
-      <button id="toolStatsRefreshBtn" data-i18n-title="common.refresh" title="刷新" style="position: absolute; top: 12px; right: 45px; width: 28px; height: 28px; border: none; border-radius: 6px; background: transparent; color: var(--text-tertiary); font-size: 14px; cursor: pointer; display: flex; align-items: center; justify-content: center;">
+      <button id="toolStatsRefreshBtn" data-i18n-title="common.refresh" title="刷新" style="position: absolute; top: 12px; right: 45px; width: 28px; height: 28px; border: none; border-radius: 6px; background: transparent; color: var(--text-tertiary); font-size: calc(14px * var(--ui-font-scale, 1)); cursor: pointer; display: flex; align-items: center; justify-content: center;">
         <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
           <polyline points="23 4 23 10 17 10"/>
           <polyline points="1 20 1 14 7 14"/>
@@ -522,29 +543,29 @@
         <button type="button" class="tool-stats-trim-btn" id="toolStatsTrimBtn" data-i18n="toolStats.trimBtn">按本会话使用精简</button>
       </div>
       <div style="margin-bottom: 10px; display: flex; align-items: center; justify-content: space-between;">
-        <span id="toolStatsSubtitle" style="font-size: 12px; color: var(--text-tertiary);">当前会话维度的工具调用情况</span>
+        <span id="toolStatsSubtitle" style="font-size: calc(12px * var(--ui-font-scale, 1)); color: var(--text-tertiary);">当前会话维度的工具调用情况</span>
         <div>
-          <span id="toolStatsSummary" style="font-size: 12px; color: var(--text-tertiary); margin-right: 12px;"></span>
-          <button id="toolStatsClearBtn" data-i18n-title="toolStats.clearTitle" data-i18n="common.clear" title="清空统计" style="padding: 2px 10px; border: 1px solid var(--border-default); border-radius: 4px; background: var(--bg-surface); color: var(--danger-500); font-size: 12px; cursor: pointer;">清空</button>
+          <span id="toolStatsSummary" style="font-size: calc(12px * var(--ui-font-scale, 1)); color: var(--text-tertiary); margin-right: 12px;"></span>
+          <button id="toolStatsClearBtn" data-i18n-title="toolStats.clearTitle" data-i18n="common.clear" title="清空统计" style="padding: 2px 10px; border: 1px solid var(--border-default); border-radius: 4px; background: var(--bg-surface); color: var(--danger-500); font-size: calc(12px * var(--ui-font-scale, 1)); cursor: pointer;">清空</button>
         </div>
       </div>
       <div style="flex: 1; overflow-y: auto;">
         <div id="toolStatsLoading" style="text-align: center; padding: 60px; color: var(--text-tertiary);" data-i18n="common.loading">加载中...</div>
-        <table id="toolStatsTable" style="display: none; width: 100%; border-collapse: collapse; font-size: 13px;">
+        <table id="toolStatsTable" style="display: none; width: 100%; border-collapse: collapse; font-size: calc(13px * var(--ui-font-scale, 1));">
           <thead>
             <tr style="position: sticky; top: 0; background: var(--bg-subtle); z-index: 1;">
-              <th id="sortByName" data-sort="name" style="padding: 8px 10px; text-align: left; font-weight: 600; color: var(--text-secondary); border-bottom: 2px solid var(--border-default); cursor: pointer; user-select: none; white-space: nowrap;"><span data-i18n="toolStats.usedTools">已使用工具</span> <span class="sort-indicator" style="font-size: 10px;"></span></th>
-              <th id="sortByCallCount" data-sort="callCount" style="padding: 8px 10px; text-align: right; font-weight: 600; color: var(--text-secondary); border-bottom: 2px solid var(--border-default); cursor: pointer; user-select: none; white-space: nowrap;"><span data-i18n="toolStats.calls">调用</span> <span class="sort-indicator" style="font-size: 10px;">▼</span></th>
-              <th id="sortBySuccessCount" data-sort="successCount" style="padding: 8px 10px; text-align: right; font-weight: 600; color: var(--text-secondary); border-bottom: 2px solid var(--border-default); cursor: pointer; user-select: none; white-space: nowrap;"><span data-i18n="toolStats.success">成功</span> <span class="sort-indicator" style="font-size: 10px;"></span></th>
-              <th id="sortBySuccessRate" data-sort="successRate" style="padding: 8px 10px; text-align: left; font-weight: 600; color: var(--text-secondary); border-bottom: 2px solid var(--border-default); cursor: pointer; user-select: none; white-space: nowrap;"><span data-i18n="toolStats.successRate">成功率</span> <span class="sort-indicator" style="font-size: 10px;"></span></th>
-              <th id="sortByDuration" data-sort="duration" style="padding: 8px 8px; text-align: right; font-weight: 600; color: var(--text-secondary); border-bottom: 2px solid var(--border-default); cursor: pointer; user-select: none; white-space: nowrap;"><span data-i18n="toolStats.avgDuration">平均耗时</span> <span class="sort-indicator" style="font-size: 10px;"></span></th>
-              <th id="sortByLastUsed" data-sort="lastUsed" style="padding: 8px 8px; text-align: right; font-weight: 600; color: var(--text-secondary); border-bottom: 2px solid var(--border-default); cursor: pointer; user-select: none; white-space: nowrap;"><span data-i18n="toolStats.lastUsed">最近使用</span> <span class="sort-indicator" style="font-size: 10px;"></span></th>
+              <th id="sortByName" data-sort="name" style="padding: 8px 10px; text-align: left; font-weight: 600; color: var(--text-secondary); border-bottom: 2px solid var(--border-default); cursor: pointer; user-select: none; white-space: nowrap;"><span data-i18n="toolStats.usedTools">已使用工具</span> <span class="sort-indicator" style="font-size: calc(10px * var(--ui-font-scale, 1));"></span></th>
+              <th id="sortByCallCount" data-sort="callCount" style="padding: 8px 10px; text-align: right; font-weight: 600; color: var(--text-secondary); border-bottom: 2px solid var(--border-default); cursor: pointer; user-select: none; white-space: nowrap;"><span data-i18n="toolStats.calls">调用</span> <span class="sort-indicator" style="font-size: calc(10px * var(--ui-font-scale, 1));">▼</span></th>
+              <th id="sortBySuccessCount" data-sort="successCount" style="padding: 8px 10px; text-align: right; font-weight: 600; color: var(--text-secondary); border-bottom: 2px solid var(--border-default); cursor: pointer; user-select: none; white-space: nowrap;"><span data-i18n="toolStats.success">成功</span> <span class="sort-indicator" style="font-size: calc(10px * var(--ui-font-scale, 1));"></span></th>
+              <th id="sortBySuccessRate" data-sort="successRate" style="padding: 8px 10px; text-align: left; font-weight: 600; color: var(--text-secondary); border-bottom: 2px solid var(--border-default); cursor: pointer; user-select: none; white-space: nowrap;"><span data-i18n="toolStats.successRate">成功率</span> <span class="sort-indicator" style="font-size: calc(10px * var(--ui-font-scale, 1));"></span></th>
+              <th id="sortByDuration" data-sort="duration" style="padding: 8px 8px; text-align: right; font-weight: 600; color: var(--text-secondary); border-bottom: 2px solid var(--border-default); cursor: pointer; user-select: none; white-space: nowrap;"><span data-i18n="toolStats.avgDuration">平均耗时</span> <span class="sort-indicator" style="font-size: calc(10px * var(--ui-font-scale, 1));"></span></th>
+              <th id="sortByLastUsed" data-sort="lastUsed" style="padding: 8px 8px; text-align: right; font-weight: 600; color: var(--text-secondary); border-bottom: 2px solid var(--border-default); cursor: pointer; user-select: none; white-space: nowrap;"><span data-i18n="toolStats.lastUsed">最近使用</span> <span class="sort-indicator" style="font-size: calc(10px * var(--ui-font-scale, 1));"></span></th>
             </tr>
           </thead>
           <tbody id="toolStatsTableBody"></tbody>
         </table>
         <div id="toolStatsUnusedSection" style="display: none; margin-top: 16px;">
-          <div id="toolStatsUnusedTitle" style="font-size: 12px; font-weight: 600; color: var(--text-tertiary); margin-bottom: 6px;">本会话未使用的已启用工具</div>
+          <div id="toolStatsUnusedTitle" style="font-size: calc(12px * var(--ui-font-scale, 1)); font-weight: 600; color: var(--text-tertiary); margin-bottom: 6px;">本会话未使用的已启用工具</div>
           <div id="toolStatsUnusedList" style="display: flex; flex-wrap: wrap; gap: 6px 4px;"></div>
         </div>
         <div id="toolStatsEmpty" style="display: none; text-align: center; padding: 60px; color: var(--text-tertiary);" data-i18n="toolStats.noData">暂无统计数据</div>
@@ -556,7 +577,7 @@
   <div class="modal-overlay" id="tokenStatsOverlay" style="display: none;">
     <div class="modal-container">
       <button class="prompt-modal-close" id="tokenStatsClose" data-i18n-title="common.close" title="关闭">×</button>
-      <button id="tokenStatsRefreshBtn" data-i18n-title="common.refresh" title="刷新" style="position: absolute; top: 12px; right: 45px; width: 28px; height: 28px; border: none; border-radius: 6px; background: transparent; color: var(--text-tertiary); font-size: 14px; cursor: pointer; display: flex; align-items: center; justify-content: center;">
+      <button id="tokenStatsRefreshBtn" data-i18n-title="common.refresh" title="刷新" style="position: absolute; top: 12px; right: 45px; width: 28px; height: 28px; border: none; border-radius: 6px; background: transparent; color: var(--text-tertiary); font-size: calc(14px * var(--ui-font-scale, 1)); cursor: pointer; display: flex; align-items: center; justify-content: center;">
         <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
           <polyline points="23 4 23 10 17 10"/>
           <polyline points="1 20 1 14 7 14"/>
@@ -570,8 +591,8 @@
       </button>
       <div class="modal-title" data-i18n="tokenStatsPanel.title">🪙 Token 使用统计</div>
       <div style="margin-bottom: 12px; display: flex; align-items: center; justify-content: space-between;">
-        <span style="font-size: 12px; color: var(--text-tertiary);" data-i18n="tokenStatsPanel.subtitle">单次问答 ReAct 会话维度 & 总体维度</span>
-        <button id="tokenStatsClearBtn" data-i18n-title="toolStats.clearTitle" data-i18n="common.clear" title="清空统计" style="padding: 2px 10px; border: 1px solid var(--border-default); border-radius: 4px; background: var(--bg-surface); color: var(--danger-500); font-size: 12px; cursor: pointer;">清空</button>
+        <span style="font-size: calc(12px * var(--ui-font-scale, 1)); color: var(--text-tertiary);" data-i18n="tokenStatsPanel.subtitle">单次问答 ReAct 会话维度 & 总体维度</span>
+        <button id="tokenStatsClearBtn" data-i18n-title="toolStats.clearTitle" data-i18n="common.clear" title="清空统计" style="padding: 2px 10px; border: 1px solid var(--border-default); border-radius: 4px; background: var(--bg-surface); color: var(--danger-500); font-size: calc(12px * var(--ui-font-scale, 1)); cursor: pointer;">清空</button>
       </div>
       
       <!-- 顶部固定卡片：3 个核心数字（趋势 Tab 显示） -->
@@ -591,11 +612,11 @@
           <!-- Tab 1: 趋势 -->
           <div id="tokenTabTrend" class="token-tab-content active">
             <div id="tokenSessionSection" style="margin-bottom: 14px;">
-              <div style="font-size: 13px; font-weight: 600; color: var(--text-secondary); margin-bottom: 8px;" data-i18n="tokenStatsPanel.currentSession">当前会话</div>
+              <div style="font-size: calc(13px * var(--ui-font-scale, 1)); font-weight: 600; color: var(--text-secondary); margin-bottom: 8px;" data-i18n="tokenStatsPanel.currentSession">当前会话</div>
               <div id="tokenSessionStats"></div>
             </div>
             <div id="tokenRecentSection">
-              <div style="font-size: 13px; font-weight: 600; color: var(--text-secondary); margin-bottom: 6px;" data-i18n="tokenStatsPanel.recentCalls">近期调用</div>
+              <div style="font-size: calc(13px * var(--ui-font-scale, 1)); font-weight: 600; color: var(--text-secondary); margin-bottom: 6px;" data-i18n="tokenStatsPanel.recentCalls">近期调用</div>
               <div id="tokenRecentCalls"></div>
             </div>
           </div>
@@ -618,15 +639,15 @@
             <!-- 全局 sparkline（flex:1 自适应填满剩余高度） -->
             <div style="margin-bottom: 14px; flex: 1; min-height: 0; display: flex; flex-direction: column;">
               <div style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 6px;">
-                <span id="tokenGlobalSparklineTitle" style="font-size: 11px; color: var(--text-tertiary);" data-i18n="tokenStatsPanel.globalSparklineTitle">近 30 天趋势</span>
-                <span id="tokenGlobalSparklinePeak" style="font-size: 10px; color: var(--text-tertiary);"></span>
+                <span id="tokenGlobalSparklineTitle" style="font-size: calc(11px * var(--ui-font-scale, 1)); color: var(--text-tertiary);" data-i18n="tokenStatsPanel.globalSparklineTitle">近 30 天趋势</span>
+                <span id="tokenGlobalSparklinePeak" style="font-size: calc(10px * var(--ui-font-scale, 1)); color: var(--text-tertiary);"></span>
               </div>
               <div id="tokenGlobalSparkline" style="flex: 1; min-height: 0;"></div>
             </div>
             
             <!-- 全局统计卡片 -->
             <div style="margin-bottom: 14px;">
-              <div style="font-size: 13px; font-weight: 600; color: var(--text-secondary); margin-bottom: 8px;" data-i18n="tokenStatsPanel.globalStats">全局统计</div>
+              <div style="font-size: calc(13px * var(--ui-font-scale, 1)); font-weight: 600; color: var(--text-secondary); margin-bottom: 8px;" data-i18n="tokenStatsPanel.globalStats">全局统计</div>
               <div id="tokenOverallStats"></div>
             </div>
           </div>
@@ -639,10 +660,10 @@
   <div class="modal-overlay" id="customConfirmOverlay" style="display: none;">
     <div class="modal-container" style="max-width: 380px; width: 90%;">
       <div class="modal-title" id="customConfirmTitle" data-i18n="customConfirm.defaultTitle">确认操作</div>
-      <div class="modal-message" id="customConfirmMessage" style="color: var(--text-secondary); font-size: 14px; margin-bottom: 20px; line-height: 1.6;"></div>
+      <div class="modal-message" id="customConfirmMessage" style="color: var(--text-secondary); font-size: calc(14px * var(--ui-font-scale, 1)); margin-bottom: 20px; line-height: 1.6;"></div>
       <div style="display: flex; justify-content: flex-end; gap: 10px;">
-        <button id="customConfirmCancelBtn" style="padding: 8px 20px; border: 1px solid var(--border-default); border-radius: 6px; background: var(--bg-surface); color: var(--text-secondary); font-size: 14px; cursor: pointer;" data-i18n="common.cancel">取消</button>
-        <button id="customConfirmOkBtn" style="padding: 8px 20px; border: none; border-radius: 6px; background: var(--danger-500); color: var(--text-on-brand); font-size: 14px; cursor: pointer;" data-i18n="common.confirm">确认</button>
+        <button id="customConfirmCancelBtn" style="padding: 8px 20px; border: 1px solid var(--border-default); border-radius: 6px; background: var(--bg-surface); color: var(--text-secondary); font-size: calc(14px * var(--ui-font-scale, 1)); cursor: pointer;" data-i18n="common.cancel">取消</button>
+        <button id="customConfirmOkBtn" style="padding: 8px 20px; border: none; border-radius: 6px; background: var(--danger-500); color: var(--text-on-brand); font-size: calc(14px * var(--ui-font-scale, 1)); cursor: pointer;" data-i18n="common.confirm">确认</button>
       </div>
     </div>
   </div>
@@ -1112,18 +1133,6 @@
   </div>
   </div>
   
-  <!-- 确认模态框 -->
-  <div class="modal-overlay" id="confirmModal">
-    <div class="modal-container">
-      <div class="modal-title" data-i18n="chat.confirmClearTitle">确认清除</div>
-      <div class="modal-message" data-i18n="chat.confirmClearMessage">确定要清除所有对话历史吗？</div>
-      <div class="modal-actions">
-        <button class="modal-btn cancel" id="modalCancelBtn" data-i18n="common.cancel">取消</button>
-        <button class="modal-btn confirm" id="modalConfirmBtn" data-i18n="common.ok">确定</button>
-      </div>
-    </div>
-  </div>
-  
   <!-- 删除确认模态框 -->
   <div class="modal-overlay" id="deleteConfirmModal" style="z-index: 10100;">
     <div class="modal-container">
@@ -1178,8 +1187,8 @@
       </div>
       <div style="margin-bottom: 16px;">
         <input type="text" id="editPromptIndex" placeholder="" style="display: none;">
-        <input type="text" id="newPromptCode" data-i18n-placeholder="promptManager.codePlaceholder" placeholder="编码（如：translate）" style="width: 100%; padding: 8px; margin-bottom: 8px; border: 1px solid var(--border-default); border-radius: 6px; font-size: 13px;">
-        <textarea id="newPromptContent" data-i18n-placeholder="promptManager.contentPlaceholder" placeholder="指令内容，如：请将以下内容翻译成英文：" rows="3" style="width: 100%; padding: 8px; border: 1px solid var(--border-default); border-radius: 6px; font-size: 13px; resize: vertical; font-family: inherit;"></textarea>
+        <input type="text" id="newPromptCode" data-i18n-placeholder="promptManager.codePlaceholder" placeholder="编码（如：translate）" style="width: 100%; padding: 8px; margin-bottom: 8px; border: 1px solid var(--border-default); border-radius: 6px; font-size: calc(13px * var(--ui-font-scale, 1));">
+        <textarea id="newPromptContent" data-i18n-placeholder="promptManager.contentPlaceholder" placeholder="指令内容，如：请将以下内容翻译成英文：" rows="3" style="width: 100%; padding: 8px; border: 1px solid var(--border-default); border-radius: 6px; font-size: calc(13px * var(--ui-font-scale, 1)); resize: vertical; font-family: inherit;"></textarea>
       </div>
       <div class="modal-actions">
         <button class="modal-btn cancel" id="promptManageCancelBtn" data-i18n="common.cancel">取消</button>
@@ -1198,8 +1207,8 @@
             <div class="clarify-title" id="confirmTitle">操作确认</div>
             <div class="clarify-question" id="confirmMessage">模型请求执行敏感操作，是否允许？</div>
             <div class="confirm-tool-name" id="confirmToolName" style="font-weight: 600; color: var(--warning-500); margin-top: 4px;"></div>
-            <div class="confirm-args" id="confirmArgsSummary" style="display: none; font-size: 12px; color: var(--text-secondary); margin-top: 8px; padding: 8px; background: var(--bg-subtle); border-radius: 4px;"></div>
-            <div class="confirm-countdown" id="confirmCountdown" style="margin-top: 12px; font-size: 13px; color: var(--warning-500); display: flex; align-items: center; gap: 6px;">
+            <div class="confirm-args" id="confirmArgsSummary" style="display: none; font-size: calc(12px * var(--ui-font-scale, 1)); color: var(--text-secondary); margin-top: 8px; padding: 8px; background: var(--bg-subtle); border-radius: 4px;"></div>
+            <div class="confirm-countdown" id="confirmCountdown" style="margin-top: 12px; font-size: calc(13px * var(--ui-font-scale, 1)); color: var(--warning-500); display: flex; align-items: center; gap: 6px;">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="16" height="16"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>
               <span id="confirmCountdownText">剩余时间: 3:00</span>
             </div>
@@ -1457,9 +1466,9 @@
   <!-- 图片预览弹窗 -->
   <div class="modal-overlay" id="imagePreviewOverlay" style="z-index: 10020;">
     <div class="modal-container image-preview-container" style="max-width:90vw;max-height:90vh;padding:12px;background:transparent;box-shadow:none;">
-      <button class="image-preview-close" data-i18n-title="common.close" title="关闭" style="position:absolute;top:8px;right:8px;width:32px;height:32px;border:none;border-radius:50%;background:var(--scrim);color:var(--text-on-brand);font-size:20px;cursor:pointer;z-index:3;">×</button>
-      <button class="image-preview-download" id="imagePreviewDownload" data-i18n-title="imageEditor.downloadImage" title="下载图片" style="position:absolute;top:8px;right:48px;width:32px;height:32px;border:none;border-radius:50%;background:var(--scrim);color:var(--text-on-brand);font-size:16px;cursor:pointer;z-index:3;display:flex;align-items:center;justify-content:center;">↓</button>
-      <button class="image-preview-edit" id="imagePreviewEdit" data-i18n-title="imageEditor.editImage" title="编辑图片" style="position:absolute;top:8px;right:88px;width:32px;height:32px;border:none;border-radius:50%;background:var(--scrim);color:var(--text-on-brand);font-size:16px;cursor:pointer;z-index:3;display:flex;align-items:center;justify-content:center;">✏️</button>
+      <button class="image-preview-close" data-i18n-title="common.close" title="关闭" style="position:absolute;top:8px;right:8px;width:32px;height:32px;border:none;border-radius:50%;background:var(--scrim);color:var(--text-on-brand);font-size:calc(20px * var(--ui-font-scale, 1));cursor:pointer;z-index:3;">×</button>
+      <button class="image-preview-download" id="imagePreviewDownload" data-i18n-title="imageEditor.downloadImage" title="下载图片" style="position:absolute;top:8px;right:48px;width:32px;height:32px;border:none;border-radius:50%;background:var(--scrim);color:var(--text-on-brand);font-size:calc(16px * var(--ui-font-scale, 1));cursor:pointer;z-index:3;display:flex;align-items:center;justify-content:center;">↓</button>
+      <button class="image-preview-edit" id="imagePreviewEdit" data-i18n-title="imageEditor.editImage" title="编辑图片" style="position:absolute;top:8px;right:88px;width:32px;height:32px;border:none;border-radius:50%;background:var(--scrim);color:var(--text-on-brand);font-size:calc(16px * var(--ui-font-scale, 1));cursor:pointer;z-index:3;display:flex;align-items:center;justify-content:center;">✏️</button>
       <button class="image-preview-nav prev" id="imagePreviewPrev" data-i18n-title="imageEditor.prevImage" title="上一张" style="display:none;">◀</button>
       <button class="image-preview-nav next" id="imagePreviewNext" data-i18n-title="imageEditor.nextImage" title="下一张" style="display:none;">▶</button>
       <div id="imagePreviewViewport" style="overflow:hidden;display:flex;align-items:center;justify-content:center;max-width:calc(90vw - 24px);max-height:calc(90vh - 24px);border-radius:8px;position:relative;">
@@ -1567,12 +1576,12 @@
       <div style="flex: 1; overflow-y: auto; padding-right: 4px;">
       <div style="display: flex; gap: 12px; margin-bottom: 12px;">
         <div style="flex: 1;">
-          <label style="font-size: 12px; color: var(--text-secondary); display: block; margin-bottom: 4px;" data-i18n="agentEditor.nameLabel">名称</label>
-          <input type="text" id="agentEditName" data-i18n-placeholder="agentEditor.namePlaceholder" placeholder="助手名称" style="width: 100%; height: 34px; box-sizing: border-box; padding: 0 8px; border: 1px solid var(--border-default); border-radius: 6px; font-size: 13px;">
+          <label style="font-size: calc(12px * var(--ui-font-scale, 1)); color: var(--text-secondary); display: block; margin-bottom: 4px;" data-i18n="agentEditor.nameLabel">名称</label>
+          <input type="text" id="agentEditName" data-i18n-placeholder="agentEditor.namePlaceholder" placeholder="助手名称" style="width: 100%; height: 34px; box-sizing: border-box; padding: 0 8px; border: 1px solid var(--border-default); border-radius: 6px; font-size: calc(13px * var(--ui-font-scale, 1));">
         </div>
         <div style="width: 70px; position: relative;">
-          <label style="font-size: 12px; color: var(--text-secondary); display: block; margin-bottom: 4px;" data-i18n="agentEditor.icon">图标</label>
-          <button type="button" id="agentEditIconBtn" style="width: 100%; height: 34px; box-sizing: border-box; padding: 0; border: 1px solid var(--border-default); border-radius: 6px; font-size: 18px; text-align: center; background: var(--bg-surface); cursor: pointer; display: flex; align-items: center; justify-content: center; line-height: 1;">🤖</button>
+          <label style="font-size: calc(12px * var(--ui-font-scale, 1)); color: var(--text-secondary); display: block; margin-bottom: 4px;" data-i18n="agentEditor.icon">图标</label>
+          <button type="button" id="agentEditIconBtn" style="width: 100%; height: 34px; box-sizing: border-box; padding: 0; border: 1px solid var(--border-default); border-radius: 6px; font-size: calc(18px * var(--ui-font-scale, 1)); text-align: center; background: var(--bg-surface); cursor: pointer; display: flex; align-items: center; justify-content: center; line-height: 1;">🤖</button>
           <input type="hidden" id="agentEditIcon" value="🤖">
           <div class="emoji-picker" id="emojiPicker" style="display:none;">
             <div class="emoji-search-bar">
@@ -1587,24 +1596,24 @@
       </div>
 
       <div style="margin-bottom: 12px;">
-        <label style="font-size: 12px; color: var(--text-secondary); display: block; margin-bottom: 4px;" data-i18n="agentEditor.descLabel">简短描述</label>
-          <input type="text" id="agentEditDesc" data-i18n-placeholder="agentEditor.descPlaceholder" placeholder="这个助手擅长什么？" style="width: 100%; padding: 8px; border: 1px solid var(--border-default); border-radius: 6px; font-size: 13px;">
+        <label style="font-size: calc(12px * var(--ui-font-scale, 1)); color: var(--text-secondary); display: block; margin-bottom: 4px;" data-i18n="agentEditor.descLabel">简短描述</label>
+          <input type="text" id="agentEditDesc" data-i18n-placeholder="agentEditor.descPlaceholder" placeholder="这个助手擅长什么？" style="width: 100%; padding: 8px; border: 1px solid var(--border-default); border-radius: 6px; font-size: calc(13px * var(--ui-font-scale, 1));">
       </div>
 
       <div style="margin-bottom: 12px;">
-        <label style="font-size: 12px; color: var(--text-secondary); display: block; margin-bottom: 4px;" data-i18n="agentEditor.templateQuickCreate">模板快速创建</label>
-          <select id="agentTemplateSelect" style="width: 100%; padding: 8px; border: 1px solid var(--border-default); border-radius: 6px; font-size: 13px;">
+        <label style="font-size: calc(12px * var(--ui-font-scale, 1)); color: var(--text-secondary); display: block; margin-bottom: 4px;" data-i18n="agentEditor.templateQuickCreate">模板快速创建</label>
+          <select id="agentTemplateSelect" style="width: 100%; padding: 8px; border: 1px solid var(--border-default); border-radius: 6px; font-size: calc(13px * var(--ui-font-scale, 1));">
             <option value="" data-i18n="agentEditor.selectTemplate">-- 选择模板（可选） --</option>
           </select>
       </div>
 
       <div style="margin-bottom: 12px;">
-        <label style="font-size: 12px; color: var(--text-secondary); display: block; margin-bottom: 4px;" data-i18n="agentEditor.systemPrompt">系统提示词（定义助手的角色和能力）</label>
-          <textarea id="agentEditPrompt" data-i18n-placeholder="agentEditor.promptPlaceholder" placeholder="你是一个专业的..." rows="6" style="width: 100%; padding: 8px; border: 1px solid var(--border-default); border-radius: 6px; font-size: 13px; resize: vertical; font-family: inherit;"></textarea>
+        <label style="font-size: calc(12px * var(--ui-font-scale, 1)); color: var(--text-secondary); display: block; margin-bottom: 4px;" data-i18n="agentEditor.systemPrompt">系统提示词（定义助手的角色和能力）</label>
+          <textarea id="agentEditPrompt" data-i18n-placeholder="agentEditor.promptPlaceholder" placeholder="你是一个专业的..." rows="6" style="width: 100%; padding: 8px; border: 1px solid var(--border-default); border-radius: 6px; font-size: calc(13px * var(--ui-font-scale, 1)); resize: vertical; font-family: inherit;"></textarea>
       </div>
 
       <div style="margin-bottom: 12px;">
-        <label style="font-size: 12px; color: var(--text-secondary); display: block; margin-bottom: 4px;"><span data-i18n="agentEditor.availableTools">可用工具</span> <span id="agentToolCount" style="color: var(--text-tertiary);"></span><span data-i18n="agentEditor.toolsInheritGlobal">（不勾选则继承全局工具设置）</span></label>
+        <label style="font-size: calc(12px * var(--ui-font-scale, 1)); color: var(--text-secondary); display: block; margin-bottom: 4px;"><span data-i18n="agentEditor.availableTools">可用工具</span> <span id="agentToolCount" style="color: var(--text-tertiary);"></span><span data-i18n="agentEditor.toolsInheritGlobal">（不勾选则继承全局工具设置）</span></label>
         <div id="agentToolActions" style="display: flex; gap: 6px; margin-bottom: 6px; align-items: center;">
           <button type="button" class="agent-tool-action-btn" data-action="selectAll" data-i18n="common.selectAll">全选</button>
           <button type="button" class="agent-tool-action-btn" data-action="deselectAll" data-i18n="common.deselectAll">取消全选</button>
@@ -1618,7 +1627,7 @@
       </div>
 
       <div style="margin-bottom: 12px;">
-        <label style="font-size: 12px; color: var(--text-secondary); display: block; margin-bottom: 4px;"><span data-i18n="agentEditor.availableSkills">可用技能</span> <span id="agentSkillCount" style="color: var(--text-tertiary);"></span><span data-i18n="agentEditor.skillsInheritAll">（不勾选则使用全部启用技能）</span></label>
+        <label style="font-size: calc(12px * var(--ui-font-scale, 1)); color: var(--text-secondary); display: block; margin-bottom: 4px;"><span data-i18n="agentEditor.availableSkills">可用技能</span> <span id="agentSkillCount" style="color: var(--text-tertiary);"></span><span data-i18n="agentEditor.skillsInheritAll">（不勾选则使用全部启用技能）</span></label>
         <div id="agentSkillActions" style="display: flex; gap: 6px; margin-bottom: 6px; align-items: center;">
           <button type="button" class="agent-tool-action-btn" data-action="selectAllSkills" data-i18n="common.selectAll">全选</button>
           <button type="button" class="agent-tool-action-btn" data-action="deselectAllSkills" data-i18n="common.deselectAll">取消全选</button>
@@ -1632,16 +1641,16 @@
       </div>
 
       <div style="margin-bottom: 12px;">
-        <label style="font-size: 12px; color: var(--text-secondary); display: block; margin-bottom: 4px;" data-i18n="agentEditor.modelSettings">模型设置（留空则使用全局设置）</label>
+        <label style="font-size: calc(12px * var(--ui-font-scale, 1)); color: var(--text-secondary); display: block; margin-bottom: 4px;" data-i18n="agentEditor.modelSettings">模型设置（留空则使用全局设置）</label>
         <div style="display: flex; gap: 12px;">
           <div style="flex: 1; position: relative;">
-            <input type="text" id="agentEditModel" data-i18n-placeholder="agentEditor.modelPlaceholder" placeholder="选择或输入模型名称" autocomplete="off" style="width: 100%; padding: 8px; border: 1px solid var(--border-default); border-radius: 6px; font-size: 13px;">
+            <input type="text" id="agentEditModel" data-i18n-placeholder="agentEditor.modelPlaceholder" placeholder="选择或输入模型名称" autocomplete="off" style="width: 100%; padding: 8px; border: 1px solid var(--border-default); border-radius: 6px; font-size: calc(13px * var(--ui-font-scale, 1));">
             <input type="hidden" id="agentEditModelValue">
             <input type="hidden" id="agentEditModelProviderId">
             <div class="agent-model-menu" id="agentModelMenu" style="display:none;"></div>
           </div>
           <div style="width: 160px;">
-            <select id="agentEditTempPreset" style="width: 100%; padding: 8px; border: 1px solid var(--border-default); border-radius: 6px; font-size: 13px; color: var(--text-primary);">
+            <select id="agentEditTempPreset" style="width: 100%; padding: 8px; border: 1px solid var(--border-default); border-radius: 6px; font-size: calc(13px * var(--ui-font-scale, 1)); color: var(--text-primary);">
               <option value="" data-i18n="agentEditor.noPreset">不设置（使用全局）</option>
             </select>
           </div>
@@ -1658,7 +1667,7 @@
       </div>
 
       <div style="margin-bottom: 16px; display: flex; gap: 16px;">
-        <label class="check-toggle" style="display: inline-flex; align-items: center; gap: 6px; cursor: pointer; font-size: 13px; color: var(--text-secondary);">
+        <label class="check-toggle" style="display: inline-flex; align-items: center; gap: 6px; cursor: pointer; font-size: calc(13px * var(--ui-font-scale, 1)); color: var(--text-secondary);">
           <input type="checkbox" id="agentEditAllowSub" style="display:none;">
           <span class="checkmark"></span>
           <span data-i18n="agentEditor.allowSubAgent">允许作为子助手被调度</span>
@@ -1712,8 +1721,8 @@
       </button>
       <div class="modal-title" data-i18n="auditLog.title">📋 命令执行审计</div>
       <div style="margin-bottom: 10px; display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
-        <span style="font-size: 12px; color: var(--text-tertiary);" data-i18n="auditLog.categoryFilter">分类筛选:</span>
-        <select id="auditLogCategoryFilter" style="padding: 4px 8px; border: 1px solid var(--border-default); border-radius: 4px; font-size: 12px;">
+        <span style="font-size: calc(12px * var(--ui-font-scale, 1)); color: var(--text-tertiary);" data-i18n="auditLog.categoryFilter">分类筛选:</span>
+        <select id="auditLogCategoryFilter" style="padding: 4px 8px; border: 1px solid var(--border-default); border-radius: 4px; font-size: calc(12px * var(--ui-font-scale, 1));">
           <option value="" data-i18n="auditLog.filterAll">全部</option>
           <option value="exec" data-i18n="auditLog.filterCommand">命令执行</option>
           <option value="fs" data-i18n="auditLog.filterFile">文件操作</option>
@@ -1723,8 +1732,8 @@
           <option value="config" data-i18n="auditLog.filterConfig">配置</option>
           <option value="terminal" data-i18n="auditLog.filterTerminal">终端</option>
         </select>
-        <span style="font-size: 12px; color: var(--text-tertiary); margin-left: 8px;" data-i18n="auditLog.countLabel">条数:</span>
-        <select id="auditLogLimit" style="padding: 4px 8px; border: 1px solid var(--border-default); border-radius: 4px; font-size: 12px;">
+        <span style="font-size: calc(12px * var(--ui-font-scale, 1)); color: var(--text-tertiary); margin-left: 8px;" data-i18n="auditLog.countLabel">条数:</span>
+        <select id="auditLogLimit" style="padding: 4px 8px; border: 1px solid var(--border-default); border-radius: 4px; font-size: calc(12px * var(--ui-font-scale, 1));">
           <option value="50" data-i18n="auditLog.recent50">最近50条</option>
           <option value="100" data-i18n="auditLog.recent100">最近100条</option>
           <option value="200" selected data-i18n="auditLog.recent200">最近200条</option>
@@ -1732,15 +1741,15 @@
         </select>
       </div>
       <div style="margin-bottom: 10px; position: relative;">
-        <input type="text" id="auditLogSearch" data-i18n-placeholder="auditLog.searchPlaceholder" placeholder="搜索操作名、命令或路径..." style="width: 100%; padding: 8px 32px 8px 10px; border: 1px solid var(--border-default); border-radius: 6px; font-size: 12px; outline: none; box-sizing: border-box;">
-        <button type="button" id="auditLogSearchClear" style="position: absolute; right: 8px; top: 50%; transform: translateY(-50%); border: none; background: transparent; color: var(--text-tertiary); font-size: 14px; cursor: pointer; display: none; padding: 2px 6px; line-height: 1; border-radius: 50%;" data-i18n-title="common.clear" title="清除">✕</button>
+        <input type="text" id="auditLogSearch" data-i18n-placeholder="auditLog.searchPlaceholder" placeholder="搜索操作名、命令或路径..." style="width: 100%; padding: 8px 32px 8px 10px; border: 1px solid var(--border-default); border-radius: 6px; font-size: calc(12px * var(--ui-font-scale, 1)); outline: none; box-sizing: border-box;">
+        <button type="button" id="auditLogSearchClear" style="position: absolute; right: 8px; top: 50%; transform: translateY(-50%); border: none; background: transparent; color: var(--text-tertiary); font-size: calc(14px * var(--ui-font-scale, 1)); cursor: pointer; display: none; padding: 2px 6px; line-height: 1; border-radius: 50%;" data-i18n-title="common.clear" title="清除">✕</button>
       </div>
       <div style="flex: 1; overflow-y: auto;" id="auditLogContent">
         <div id="auditLogLoading" style="text-align: center; padding: 60px; color: var(--text-tertiary);" data-i18n="common.loading">加载中...</div>
         <div id="auditLogEmpty" style="display: none; text-align: center; padding: 60px; color: var(--text-tertiary);" data-i18n="auditLog.noLogs">暂无审计日志</div>
         <div id="auditLogList" style="display: none;"></div>
       </div>
-      <div style="padding-top: 8px; border-top: 1px solid var(--border-subtle); font-size: 11px; color: var(--text-tertiary); text-align: center;" data-i18n="auditLog.defaultRange">
+      <div style="padding-top: 8px; border-top: 1px solid var(--border-subtle); font-size: calc(11px * var(--ui-font-scale, 1)); color: var(--text-tertiary); text-align: center;" data-i18n="auditLog.defaultRange">
         默认查询最近7天的审计日志
       </div>
     </div>

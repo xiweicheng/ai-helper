@@ -300,7 +300,7 @@ function showObjectiveDialog(defaultValue = '') {
         <div class="modal-title">${escapeHtml(t('goal.editTitle'))}</div>
         <input type="text" class="goal-edit-input" value="${escapeHtml(defaultValue)}"
           placeholder="${escapeHtml(t('goal.editPrompt'))}"
-          style="width:100%;padding:8px 12px;border:1px solid var(--border-default);border-radius:6px;font-size:14px;margin:8px 0;box-sizing:border-box;">
+          style="width:100%;padding:8px 12px;border:1px solid var(--border-default);border-radius:6px;font-size:calc(14px * var(--ui-font-scale, 1));margin:8px 0;box-sizing:border-box;">
         <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:12px;">
           <button class="goal-edit-cancel" style="padding:6px 16px;border:1px solid var(--border-default);border-radius:6px;background:var(--bg-surface);color:var(--text-secondary);cursor:pointer;">${escapeHtml(t('common.cancel'))}</button>
           <button class="goal-edit-confirm" style="padding:6px 16px;border:none;border-radius:6px;background:var(--brand-500);color:var(--text-inverse);cursor:pointer;">${escapeHtml(t('common.confirm'))}</button>

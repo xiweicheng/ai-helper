@@ -459,7 +459,7 @@ describe('toggleSpeech 播放状态机', () => {
     expect(chatManagerSrc).toContain('resetSpeakButton(btn, messageEl)');
 
     const indexSrc = readFileSync(path.resolve(process.cwd(), 'src/side_panel/index.js'), 'utf8');
-    const switchStart = indexSrc.indexOf('const { sessionId, previousSessionId } = e.detail || {};');
+    const switchStart = indexSrc.indexOf('const { sessionId, previousSessionId, previousMessageHistory } = e.detail || {};');
     // 只停主会话容器里的朗读：自定义问答窗口的播报不应被切会话打断
     expect(indexSrc.slice(switchStart, switchStart + 800)).toContain('stopSpeechWithin(chatContainerEl);');
   });

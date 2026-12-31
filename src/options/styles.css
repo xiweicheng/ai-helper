@@ -25,14 +25,14 @@ body {
 }
 .header-left h1 {
   color: var(--brand-500);
-  font-size: 24px;
+  font-size: calc(24px * var(--ui-font-scale, 1));
   margin-bottom: 6px;
   text-align: left;
   margin-top: 0;
 }
 .header-left .subtitle {
   color: var(--text-tertiary);
-  font-size: 14px;
+  font-size: calc(14px * var(--ui-font-scale, 1));
   margin-bottom: 0;
   text-align: left;
 }
@@ -79,7 +79,7 @@ label {
 label .hint {
   font-weight: normal;
   color: var(--text-tertiary);
-  font-size: 12px;
+  font-size: calc(12px * var(--ui-font-scale, 1));
 }
 label .info-icon {
   display: inline-block;
@@ -90,7 +90,7 @@ label .info-icon {
   background: var(--brand-gradient);
   color: var(--text-on-brand);
   border-radius: 50%;
-  font-size: 11px;
+  font-size: calc(11px * var(--ui-font-scale, 1));
   cursor: help;
   margin-left: 4px;
   vertical-align: middle;
@@ -104,7 +104,7 @@ textarea {
   padding: 12px;
   border: 1px solid var(--border-default);
   border-radius: 8px;
-  font-size: 14px;
+  font-size: calc(14px * var(--ui-font-scale, 1));
   font-family: 'Consolas', 'Monaco', monospace;
   background-color: var(--bg-surface);
   color: var(--text-primary);
@@ -132,7 +132,7 @@ textarea:focus {
 input[type="number"].input-number-compact {
   width: 58px;
   padding: 3px 6px;
-  font-size: 13px;
+  font-size: calc(13px * var(--ui-font-scale, 1));
   line-height: 1.6;
   font-family: inherit;
   text-align: center;
@@ -143,7 +143,7 @@ select {
   padding: 12px 40px 12px 12px;
   border: 1px solid var(--border-default);
   border-radius: 8px;
-  font-size: 14px;
+  font-size: calc(14px * var(--ui-font-scale, 1));
   font-family: inherit;
   background-color: var(--bg-surface);
   background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='10' height='10' viewBox='0 0 10 10'><polygon points='0,2 10,2 5,8' fill='%23999'/></svg>");
@@ -170,7 +170,7 @@ textarea {
   padding: 12px 30px;
   border: none;
   border-radius: 8px;
-  font-size: 14px;
+  font-size: calc(14px * var(--ui-font-scale, 1));
   font-weight: 500;
   cursor: pointer;
   transition: all 0.2s;
@@ -195,7 +195,7 @@ textarea {
   padding: 14px 0;
   border: none;
   border-radius: 12px;
-  font-size: 15px;
+  font-size: calc(15px * var(--ui-font-scale, 1));
   font-weight: 600;
   cursor: pointer;
   background: var(--brand-gradient);
@@ -286,7 +286,7 @@ textarea {
   margin-top: 20px;
   padding: 12px 16px;
   border-radius: 8px;
-  font-size: 14px;
+  font-size: calc(14px * var(--ui-font-scale, 1));
   display: none;
 }
 .status.success {
@@ -311,10 +311,10 @@ textarea {
 .info-box h3 {
   color: var(--info-strong);
   margin-bottom: 10px;
-  font-size: 14px;
+  font-size: calc(14px * var(--ui-font-scale, 1));
 }
 .info-box p {
-  font-size: 13px;
+  font-size: calc(13px * var(--ui-font-scale, 1));
   color: var(--text-secondary);
   line-height: 1.6;
 }
@@ -323,7 +323,7 @@ textarea {
   padding: 2px 6px;
   border-radius: 4px;
   font-family: 'Consolas', 'Monaco', monospace;
-  font-size: 12px;
+  font-size: calc(12px * var(--ui-font-scale, 1));
 }
 
 /* 代理端安装指引（版本匹配 + 一键复制，常显） */
@@ -338,7 +338,7 @@ textarea {
 .agent-install-guide h3 {
   color: var(--success-strong);
   margin: 0;
-  font-size: 14px;
+  font-size: calc(14px * var(--ui-font-scale, 1));
 }
 .agent-install-guide-header {
   display: flex;
@@ -353,7 +353,7 @@ textarea {
   flex-shrink: 0;
 }
 .agent-install-guide-hint {
-  font-size: 13px;
+  font-size: calc(13px * var(--ui-font-scale, 1));
   color: var(--text-secondary);
   line-height: 1.6;
   margin: 10px 0 14px;
@@ -375,7 +375,7 @@ textarea {
   min-width: 0;
 }
 .agent-install-os-label {
-  font-size: 12px;
+  font-size: calc(12px * var(--ui-font-scale, 1));
   color: var(--text-secondary);
   font-weight: 600;
 }
@@ -384,7 +384,7 @@ textarea {
   border-radius: 4px;
   padding: 8px 10px;
   font-family: 'Consolas', 'Monaco', monospace;
-  font-size: 12px;
+  font-size: calc(12px * var(--ui-font-scale, 1));
   color: var(--text-primary);
   white-space: pre-wrap;
   word-break: break-all;
@@ -407,10 +407,10 @@ textarea {
 .warning-box h3 {
   color: var(--warning-text-soft);
   margin-bottom: 8px;
-  font-size: 14px;
+  font-size: calc(14px * var(--ui-font-scale, 1));
 }
 .warning-box p {
-  font-size: 13px;
+  font-size: calc(13px * var(--ui-font-scale, 1));
   color: var(--warning-text-soft);
   line-height: 1.6;
 }
@@ -427,7 +427,7 @@ textarea {
   opacity: 0.85;
 }
 .collapsible-arrow {
-  font-size: 10px;
+  font-size: calc(10px * var(--ui-font-scale, 1));
   transition: transform 0.2s ease;
   color: inherit;
 }
@@ -454,7 +454,7 @@ textarea {
   color: var(--text-on-brand);
   padding: 12px 24px;
   border-radius: 8px;
-  font-size: 13px;
+  font-size: calc(13px * var(--ui-font-scale, 1));
   box-shadow: 0 4px 12px var(--shadow-lg);
   opacity: 0;
   pointer-events: auto;
@@ -509,7 +509,7 @@ textarea {
   padding: 12px 40px 12px 12px;
   border: 1px solid var(--border-default);
   border-radius: 8px;
-  font-size: 14px;
+  font-size: calc(14px * var(--ui-font-scale, 1));
   font-family: 'Consolas', 'Monaco', monospace;
   transition: border-color 0.2s, box-shadow 0.2s;
   background: var(--bg-surface);
@@ -525,7 +525,7 @@ textarea {
   right: 12px;
   top: 50%;
   transform: translateY(-50%);
-  font-size: 10px;
+  font-size: calc(10px * var(--ui-font-scale, 1));
   color: var(--text-tertiary);
   pointer-events: none;
 }
@@ -551,13 +551,13 @@ textarea {
 /* 过滤无匹配时的空态提示 */
 .model-dropdown-empty {
   padding: 10px 12px;
-  font-size: 13px;
+  font-size: calc(13px * var(--ui-font-scale, 1));
   color: var(--text-tertiary);
   text-align: center;
 }
 .model-option {
   padding: 10px 12px;
-  font-size: 14px;
+  font-size: calc(14px * var(--ui-font-scale, 1));
   font-family: 'Consolas', 'Monaco', monospace;
   color: var(--text-primary);
   cursor: pointer;
@@ -583,7 +583,7 @@ textarea {
   border: none;
   color: var(--danger-500);
   cursor: pointer;
-  font-size: 14px;
+  font-size: calc(14px * var(--ui-font-scale, 1));
   padding: 0 4px;
   line-height: 1;
   opacity: 0.6;
@@ -601,7 +601,7 @@ textarea {
 .model-option .model-ctx-badge {
   background: var(--info-soft-bg);
   color: var(--brand-500);
-  font-size: 11px;
+  font-size: calc(11px * var(--ui-font-scale, 1));
   padding: 1px 6px;
   border-radius: 4px;
   margin-left: 8px;
@@ -673,7 +673,7 @@ textarea {
   text-overflow: ellipsis;
   white-space: nowrap;
   font-family: 'Consolas', 'Monaco', monospace;
-  font-size: 12px;
+  font-size: calc(12px * var(--ui-font-scale, 1));
   color: var(--text-secondary);
 }
 .ctx-popover-auto-btn {
@@ -681,7 +681,7 @@ textarea {
   background: none;
   border: none;
   color: var(--brand-500);
-  font-size: 12px;
+  font-size: calc(12px * var(--ui-font-scale, 1));
   cursor: pointer;
   padding: 2px 6px;
   border-radius: 4px;
@@ -698,7 +698,7 @@ textarea {
 }
 .ctx-popover-value {
   font-family: 'Consolas', 'Monaco', monospace;
-  font-size: 18px;
+  font-size: calc(18px * var(--ui-font-scale, 1));
   font-weight: 600;
   color: var(--brand-500);
 }
@@ -706,7 +706,7 @@ textarea {
   color: var(--text-tertiary);
 }
 .ctx-popover-auto-tag {
-  font-size: 11px;
+  font-size: calc(11px * var(--ui-font-scale, 1));
   color: var(--text-tertiary);
   background: var(--border-subtle);
   border-radius: 4px;
@@ -773,7 +773,7 @@ textarea {
   justify-content: space-between;
   margin-top: 3px;
   font-family: 'Consolas', 'Monaco', monospace;
-  font-size: 10px;
+  font-size: calc(10px * var(--ui-font-scale, 1));
   line-height: 1;
   color: var(--text-tertiary);
   pointer-events: none;
@@ -789,7 +789,7 @@ textarea {
   min-width: 0;
 }
 .api-base-url-hint {
-  font-size: 11px;
+  font-size: calc(11px * var(--ui-font-scale, 1));
   color: var(--text-tertiary);
   font-family: 'Consolas', 'Monaco', monospace;
   white-space: nowrap;
@@ -821,7 +821,7 @@ textarea {
   border: none;
   cursor: pointer;
   font-family: inherit;
-  font-size: 12px;
+  font-size: calc(12px * var(--ui-font-scale, 1));
   color: var(--brand-500);
   text-decoration: underline;
 }
@@ -830,7 +830,7 @@ textarea {
   background: none;
   border: 1px solid var(--border-default);
   color: var(--text-secondary);
-  font-size: 12px;
+  font-size: calc(12px * var(--ui-font-scale, 1));
   padding: 8px 10px;
   border-radius: 6px;
   cursor: pointer;
@@ -850,7 +850,7 @@ textarea {
 }
 .profile-option {
   padding: 10px 12px;
-  font-size: 14px;
+  font-size: calc(14px * var(--ui-font-scale, 1));
   color: var(--text-primary);
   cursor: pointer;
   transition: background 0.2s;
@@ -882,7 +882,7 @@ textarea {
   white-space: nowrap;
 }
 .profile-option-right {
-  font-size: 11px;
+  font-size: calc(11px * var(--ui-font-scale, 1));
   color: var(--text-tertiary);
   font-family: 'Consolas', 'Monaco', monospace;
   white-space: nowrap;
@@ -914,7 +914,7 @@ textarea {
   border-radius: 3px;
 }
 .profile-scope-hint {
-  font-size: 12px;
+  font-size: calc(12px * var(--ui-font-scale, 1));
   color: var(--text-tertiary);
   margin-bottom: 12px;
   user-select: none;
@@ -932,7 +932,7 @@ textarea {
   transform: translateY(-50%);
   background: var(--info-soft-bg);
   color: var(--brand-500);
-  font-size: 11px;
+  font-size: calc(11px * var(--ui-font-scale, 1));
   padding: 2px 6px;
   border-radius: 4px;
   font-family: 'Consolas', 'Monaco', monospace;
@@ -961,7 +961,7 @@ textarea {
   background: none;
   border: 1px dashed var(--brand-500);
   color: var(--brand-500);
-  font-size: 13px;
+  font-size: calc(13px * var(--ui-font-scale, 1));
   padding: 6px 12px;
   border-radius: 6px;
   cursor: pointer;
@@ -987,7 +987,7 @@ textarea {
   padding: 8px 12px;
   border: 1px solid var(--border-default);
   border-radius: 6px;
-  font-size: 13px;
+  font-size: calc(13px * var(--ui-font-scale, 1));
   font-family: 'Consolas', 'Monaco', monospace;
 }
 .add-model-form input:focus {
@@ -1006,7 +1006,7 @@ textarea {
   border: none;
   padding: 6px 16px;
   border-radius: 6px;
-  font-size: 13px;
+  font-size: calc(13px * var(--ui-font-scale, 1));
   cursor: pointer;
   transition: background 0.2s;
 }
@@ -1019,7 +1019,7 @@ textarea {
   border: none;
   padding: 6px 16px;
   border-radius: 6px;
-  font-size: 13px;
+  font-size: calc(13px * var(--ui-font-scale, 1));
   cursor: pointer;
   white-space: nowrap;
   min-width: 56px;
@@ -1038,7 +1038,7 @@ textarea {
   padding: 12px 45px 12px 12px;
   border: 1px solid var(--border-default);
   border-radius: 8px;
-  font-size: 14px;
+  font-size: calc(14px * var(--ui-font-scale, 1));
   font-family: 'Consolas', 'Monaco', monospace;
   transition: border-color 0.2s, box-shadow 0.2s;
 }
@@ -1074,7 +1074,7 @@ textarea {
 .tools-config h2 {
   color: var(--brand-500);
   margin-bottom: 10px;
-  font-size: 18px;
+  font-size: calc(18px * var(--ui-font-scale, 1));
 }
 
 .tools-config .subtitle {
@@ -1115,7 +1115,7 @@ textarea {
 }
 
 .tool-item-desc {
-  font-size: 12px;
+  font-size: calc(12px * var(--ui-font-scale, 1));
   color: var(--text-tertiary);
   line-height: 1.4;
 }
@@ -1125,7 +1125,7 @@ textarea {
   padding: 2px 6px;
   border-radius: 4px;
   font-family: 'Consolas', 'Monaco', monospace;
-  font-size: 12px;
+  font-size: calc(12px * var(--ui-font-scale, 1));
   color: var(--brand-500);
 }
 
@@ -1200,7 +1200,7 @@ textarea {
 }
 
 .ai-writer-label {
-  font-size: 13px;
+  font-size: calc(13px * var(--ui-font-scale, 1));
   color: var(--text-secondary);
 }
 
@@ -1211,7 +1211,7 @@ textarea {
   border-radius: 6px;
   background: var(--bg-surface);
   color: var(--text-primary);
-  font-size: 13px;
+  font-size: calc(13px * var(--ui-font-scale, 1));
   resize: vertical;
 }
 
@@ -1221,7 +1221,7 @@ textarea {
 }
 
 .ai-writer-error {
-  font-size: 12px;
+  font-size: calc(12px * var(--ui-font-scale, 1));
   color: var(--danger-500);
 }
 
@@ -1232,7 +1232,7 @@ textarea {
 }
 
 .ai-writer-preview-label {
-  font-size: 12px;
+  font-size: calc(12px * var(--ui-font-scale, 1));
   color: var(--text-tertiary);
 }
 
@@ -1244,7 +1244,7 @@ textarea {
   border-radius: 6px;
   background: var(--bg-subtle);
   color: var(--text-primary);
-  font-size: 12px;
+  font-size: calc(12px * var(--ui-font-scale, 1));
   line-height: 1.6;
   white-space: pre-wrap;
   word-break: break-word;
@@ -1264,7 +1264,7 @@ textarea {
 .react-config h2 {
   color: var(--brand-500);
   margin-bottom: 10px;
-  font-size: 18px;
+  font-size: calc(18px * var(--ui-font-scale, 1));
 }
 
 .react-config .subtitle {
@@ -1297,7 +1297,7 @@ textarea {
 }
 
 .react-config-item .hint-text {
-  font-size: 12px;
+  font-size: calc(12px * var(--ui-font-scale, 1));
   color: var(--text-tertiary);
   font-weight: normal;
 }
@@ -1307,7 +1307,7 @@ textarea {
   padding: 10px;
   border: 1px solid var(--border-default);
   border-radius: 8px;
-  font-size: 14px;
+  font-size: calc(14px * var(--ui-font-scale, 1));
   font-family: 'Consolas', 'Monaco', monospace;
   transition: border-color 0.2s, box-shadow 0.2s;
 }
@@ -1321,13 +1321,13 @@ textarea {
 .react-config-item .range-labels {
   display: flex;
   justify-content: space-between;
-  font-size: 11px;
+  font-size: calc(11px * var(--ui-font-scale, 1));
   color: var(--text-tertiary);
   margin-top: 3px;
 }
 
 .react-config-item .unit {
-  font-size: 12px;
+  font-size: calc(12px * var(--ui-font-scale, 1));
   color: var(--text-tertiary);
   margin-left: 4px;
 }
@@ -1401,7 +1401,7 @@ textarea {
   text-align: right;
   white-space: nowrap;
   font-family: 'Consolas', 'Monaco', monospace;
-  font-size: 14px;
+  font-size: calc(14px * var(--ui-font-scale, 1));
   font-weight: 600;
   color: var(--brand-500);
   font-variant-numeric: tabular-nums;
@@ -1440,7 +1440,7 @@ textarea {
 .chat-config h2 {
   color: var(--brand-500);
   margin-bottom: 10px;
-  font-size: 18px;
+  font-size: calc(18px * var(--ui-font-scale, 1));
 }
 
 .chat-config .subtitle {
@@ -1459,7 +1459,7 @@ textarea {
 }
 
 .chat-config-item .hint-text {
-  font-size: 12px;
+  font-size: calc(12px * var(--ui-font-scale, 1));
   color: var(--text-tertiary);
   font-weight: normal;
 }
@@ -1469,7 +1469,7 @@ textarea {
   padding: 10px;
   border: 1px solid var(--border-default);
   border-radius: 8px;
-  font-size: 14px;
+  font-size: calc(14px * var(--ui-font-scale, 1));
   font-family: 'Consolas', 'Monaco', monospace;
   transition: border-color 0.2s, box-shadow 0.2s;
 }
@@ -1483,13 +1483,13 @@ textarea {
 .chat-config-item .range-labels {
   display: flex;
   justify-content: space-between;
-  font-size: 11px;
+  font-size: calc(11px * var(--ui-font-scale, 1));
   color: var(--text-tertiary);
   margin-top: 3px;
 }
 
 .chat-config-item .unit {
-  font-size: 12px;
+  font-size: calc(12px * var(--ui-font-scale, 1));
   color: var(--text-tertiary);
   margin-left: 4px;
 }
@@ -1531,7 +1531,7 @@ textarea {
   justify-content: center;
   /* 表单控件伪元素不继承页面字体（UA 默认 Arial），显式指定与 span 滑轨相同的字体栈，确保 ✓ 字形一致 */
   font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
-  font-size: 12px; /* 18px 旋钮配 12px：与 16px 旋钮（11px）的 ✓ 视觉比例一致 */
+  font-size: calc(12px * var(--ui-font-scale, 1)); /* 18px 旋钮配 12px：与 16px 旋钮（11px）的 ✓ 视觉比例一致 */
   font-weight: 700;
   line-height: 1;
   transition: transform 0.3s;
@@ -1571,7 +1571,7 @@ textarea {
 .toolbar-config h2 {
   color: var(--brand-500);
   margin-bottom: 10px;
-  font-size: 18px;
+  font-size: calc(18px * var(--ui-font-scale, 1));
 }
 
 .toolbar-config .subtitle {
@@ -1606,7 +1606,7 @@ textarea {
   align-items: center;
   padding: 2px 4px;
   flex-shrink: 0;
-  font-size: 14px;
+  font-size: calc(14px * var(--ui-font-scale, 1));
   letter-spacing: -2px;
   user-select: none;
 }
@@ -1641,7 +1641,7 @@ textarea {
   display: flex;
   align-items: center;
   justify-content: center;
-  font-size: 10px;
+  font-size: calc(10px * var(--ui-font-scale, 1));
   border-radius: 3px;
   padding: 0;
   line-height: 1;
@@ -1665,12 +1665,12 @@ textarea {
 .tool-item .tool-name {
   font-weight: 500;
   color: var(--text-primary);
-  font-size: 14px;
+  font-size: calc(14px * var(--ui-font-scale, 1));
 }
 
 .tool-item .tool-badge {
   display: inline-block;
-  font-size: 11px;
+  font-size: calc(11px * var(--ui-font-scale, 1));
   padding: 1px 6px;
   border-radius: 4px;
   margin-left: 6px;
@@ -1688,7 +1688,7 @@ textarea {
 }
 
 .tool-item .tool-prompt-preview {
-  font-size: 12px;
+  font-size: calc(12px * var(--ui-font-scale, 1));
   color: var(--text-tertiary);
   margin-top: 2px;
   white-space: nowrap;
@@ -1707,7 +1707,7 @@ textarea {
   padding: 4px 8px;
   border: none;
   border-radius: 4px;
-  font-size: 12px;
+  font-size: calc(12px * var(--ui-font-scale, 1));
   cursor: pointer;
   transition: background 0.15s;
   background: transparent;
@@ -1730,7 +1730,7 @@ textarea {
   border: 1px dashed var(--border-strong);
   padding: 10px 20px;
   border-radius: 8px;
-  font-size: 13px;
+  font-size: calc(13px * var(--ui-font-scale, 1));
   cursor: pointer;
   transition: all 0.2s;
   font-family: inherit;
@@ -1748,7 +1748,7 @@ textarea {
   padding: 10px 20px;
   border: none;
   border-radius: 8px;
-  font-size: 13px;
+  font-size: calc(13px * var(--ui-font-scale, 1));
   cursor: pointer;
   font-family: inherit;
 }
@@ -1764,7 +1764,7 @@ textarea {
 }
 
 .domain-blocklist-title {
-  font-size: 15px;
+  font-size: calc(15px * var(--ui-font-scale, 1));
   color: var(--brand-500);
   margin-bottom: 4px;
 }
@@ -1781,7 +1781,7 @@ textarea {
   padding: 8px 12px;
   border: 1px solid var(--border-strong);
   border-radius: 8px;
-  font-size: 13px;
+  font-size: calc(13px * var(--ui-font-scale, 1));
   font-family: inherit;
   outline: none;
   transition: border-color 0.2s;
@@ -1800,7 +1800,7 @@ textarea {
   padding: 16px;
   text-align: center;
   color: var(--text-tertiary);
-  font-size: 13px;
+  font-size: calc(13px * var(--ui-font-scale, 1));
 }
 
 .domain-blocklist-item {
@@ -1812,7 +1812,7 @@ textarea {
   border-radius: 8px;
   margin-bottom: 6px;
   background: var(--bg-subtle);
-  font-size: 13px;
+  font-size: calc(13px * var(--ui-font-scale, 1));
   color: var(--text-primary);
   transition: border-color 0.2s, background 0.2s;
 }
@@ -1840,7 +1840,7 @@ textarea {
   color: var(--text-disabled);
   cursor: pointer;
   border-radius: 6px;
-  font-size: 12px;
+  font-size: calc(12px * var(--ui-font-scale, 1));
   transition: all 0.15s;
 }
 
@@ -1874,7 +1874,7 @@ textarea {
 .modal-content h3 {
   margin-bottom: 16px;
   color: var(--text-primary);
-  font-size: 16px;
+  font-size: calc(16px * var(--ui-font-scale, 1));
 }
 
 .modal-header {
@@ -1887,7 +1887,7 @@ textarea {
 .modal-header h3 {
   margin-bottom: 0;
   color: var(--text-primary);
-  font-size: 16px;
+  font-size: calc(16px * var(--ui-font-scale, 1));
 }
 
 .modal-close-btn {
@@ -1900,7 +1900,7 @@ textarea {
   border-radius: 6px;
   background: transparent;
   color: var(--text-tertiary);
-  font-size: 16px;
+  font-size: calc(16px * var(--ui-font-scale, 1));
   cursor: pointer;
   transition: all 0.15s;
   padding: 0;
@@ -1982,7 +1982,7 @@ textarea {
   border: none;
   background: transparent;
   color: var(--text-tertiary);
-  font-size: 13px;
+  font-size: calc(13px * var(--ui-font-scale, 1));
   cursor: pointer;
   transition: all 0.2s;
   border-bottom: 2px solid transparent;
@@ -2008,7 +2008,7 @@ textarea {
 }
 /* 导入面板描述 */
 .import-panel-desc {
-  font-size: 13px;
+  font-size: calc(13px * var(--ui-font-scale, 1));
   color: var(--text-tertiary);
   margin-bottom: 16px;
   line-height: 1.5;
@@ -2033,21 +2033,21 @@ textarea {
   background: var(--success-soft-bg);
 }
 .upload-drop-zone .upload-icon {
-  font-size: 32px;
+  font-size: calc(32px * var(--ui-font-scale, 1));
   margin-bottom: 8px;
   display: block;
 }
 .upload-drop-zone .upload-text {
-  font-size: 13px;
+  font-size: calc(13px * var(--ui-font-scale, 1));
   color: var(--text-secondary);
 }
 .upload-drop-zone .upload-hint {
-  font-size: 11px;
+  font-size: calc(11px * var(--ui-font-scale, 1));
   color: var(--text-disabled);
   margin-top: 4px;
 }
 .upload-drop-zone .file-name {
-  font-size: 13px;
+  font-size: calc(13px * var(--ui-font-scale, 1));
   color: var(--success-strong);
   font-weight: 500;
   margin-top: 4px;
@@ -2066,7 +2066,7 @@ textarea {
   gap: 6px;
 }
 .kb-selected-count {
-  font-size: 12px;
+  font-size: calc(12px * var(--ui-font-scale, 1));
   color: var(--text-tertiary);
 }
 .kb-selected-file {
@@ -2081,7 +2081,7 @@ textarea {
 .kb-selected-name {
   flex: 1;
   min-width: 0;
-  font-size: 13px;
+  font-size: calc(13px * var(--ui-font-scale, 1));
   color: var(--text-primary);
   overflow: hidden;
   text-overflow: ellipsis;
@@ -2089,7 +2089,7 @@ textarea {
 }
 .kb-selected-size {
   flex: none;
-  font-size: 11px;
+  font-size: calc(11px * var(--ui-font-scale, 1));
   color: var(--text-tertiary);
 }
 .kb-selected-del {
@@ -2100,7 +2100,7 @@ textarea {
   border-radius: 6px;
   background: transparent;
   color: var(--text-disabled);
-  font-size: 12px;
+  font-size: calc(12px * var(--ui-font-scale, 1));
   cursor: pointer;
   line-height: 1;
   transition: all 0.15s;
@@ -2110,7 +2110,7 @@ textarea {
   color: var(--danger-strong);
 }
 .kb-ingest-fail-item {
-  font-size: 12px;
+  font-size: calc(12px * var(--ui-font-scale, 1));
   line-height: 1.6;
   word-break: break-all;
 }
@@ -2124,7 +2124,7 @@ textarea {
 .url-input-wrapper .url-input-icon {
   position: absolute;
   left: 12px;
-  font-size: 14px;
+  font-size: calc(14px * var(--ui-font-scale, 1));
   z-index: 1;
   pointer-events: none;
 }
@@ -2165,14 +2165,14 @@ textarea {
   background: var(--brand-soft-bg);
   border: 1px solid var(--brand-soft-border);
   border-radius: 4px;
-  font-size: 12px;
+  font-size: calc(12px * var(--ui-font-scale, 1));
   color: var(--text-secondary);
   font-family: monospace;
 }
 
 /* Skill 列表 Section 标题 */
 .skill-section-title {
-  font-size: 13px;
+  font-size: calc(13px * var(--ui-font-scale, 1));
   font-weight: 600;
   color: var(--text-tertiary);
   text-transform: uppercase;
@@ -2186,7 +2186,7 @@ textarea {
   display: inline-block;
   padding: 1px 6px;
   border-radius: 3px;
-  font-size: 11px;
+  font-size: calc(11px * var(--ui-font-scale, 1));
   font-weight: 500;
 }
 .badge-workflow {
@@ -2230,12 +2230,12 @@ textarea {
 /* 参数表单标签 */
 .param-required {
   color: var(--danger-500);
-  font-size: 11px;
+  font-size: calc(11px * var(--ui-font-scale, 1));
   font-weight: 500;
 }
 .param-optional {
   color: var(--text-tertiary);
-  font-size: 11px;
+  font-size: calc(11px * var(--ui-font-scale, 1));
 }
 
 /* Skill 执行结果弹窗 */
@@ -2244,7 +2244,7 @@ textarea {
   margin-bottom: 12px;
   background: var(--bg-subtle);
   border-radius: 6px;
-  font-size: 13px;
+  font-size: calc(13px * var(--ui-font-scale, 1));
   color: var(--text-secondary);
 }
 .skill-run-step {
@@ -2273,7 +2273,7 @@ textarea {
 }
 .skill-run-step .step-status-icon {
   font-weight: bold;
-  font-size: 14px;
+  font-size: calc(14px * var(--ui-font-scale, 1));
   width: 20px;
   text-align: center;
 }
@@ -2282,11 +2282,11 @@ textarea {
 .step-skipped .step-status-icon { color: var(--text-tertiary); }
 .skill-run-step .step-title {
   flex: 1;
-  font-size: 13px;
+  font-size: calc(13px * var(--ui-font-scale, 1));
   font-weight: 500;
 }
 .skill-run-step .step-tool-tag {
-  font-size: 11px;
+  font-size: calc(11px * var(--ui-font-scale, 1));
   background: var(--border-subtle);
   color: var(--text-secondary);
   padding: 1px 6px;
@@ -2296,7 +2296,7 @@ textarea {
 .skill-run-step .step-output {
   margin: 0;
   padding: 10px 12px;
-  font-size: 12px;
+  font-size: calc(12px * var(--ui-font-scale, 1));
   font-family: Consolas, Monaco, monospace;
   line-height: 1.5;
   white-space: pre-wrap;
@@ -2313,7 +2313,7 @@ textarea {
   padding: 10px;
   border: 1px solid var(--border-default);
   border-radius: 8px;
-  font-size: 14px;
+  font-size: calc(14px * var(--ui-font-scale, 1));
   font-family: 'Consolas', 'Monaco', monospace;
   transition: border-color 0.2s, box-shadow 0.2s;
 }
@@ -2342,7 +2342,7 @@ textarea {
   border: none;
   background: transparent;
   color: var(--text-tertiary);
-  font-size: 14px;
+  font-size: calc(14px * var(--ui-font-scale, 1));
   cursor: pointer;
   border-bottom: 2px solid transparent;
   margin-bottom: -2px;
@@ -2373,7 +2373,7 @@ textarea {
 @media (max-width: 640px) {
   .tab-nav-btn {
     padding: 10px 3px;
-    font-size: 13px;
+    font-size: calc(13px * var(--ui-font-scale, 1));
   }
 }
 
@@ -2387,7 +2387,7 @@ textarea {
 .toolbar-title-row h2 {
   margin: 0;
   color: var(--brand-500);
-  font-size: 18px;
+  font-size: calc(18px * var(--ui-font-scale, 1));
 }
 
 /* 工具栏配置关闭状态 */
@@ -2406,7 +2406,7 @@ textarea {
 .agent-config h2 {
   color: var(--brand-500);
   margin-bottom: 10px;
-  font-size: 18px;
+  font-size: calc(18px * var(--ui-font-scale, 1));
 }
 .agent-config .subtitle {
   margin-bottom: 20px;
@@ -2418,7 +2418,7 @@ textarea {
   padding: 12px 16px;
   border-radius: 8px;
   margin-bottom: 20px;
-  font-size: 14px;
+  font-size: calc(14px * var(--ui-font-scale, 1));
   font-weight: 500;
 }
 .agent-status-row {
@@ -2463,7 +2463,7 @@ textarea {
   border: 1px solid var(--brand-soft-border);
   border-radius: 8px;
   margin-bottom: 16px;
-  font-size: 13px;
+  font-size: calc(13px * var(--ui-font-scale, 1));
   color: var(--text-secondary);
 }
 .agent-detail-toggle {
@@ -2473,7 +2473,7 @@ textarea {
   border: 1px dashed var(--border-default);
   border-radius: 6px;
   margin-bottom: 8px;
-  font-size: 13px;
+  font-size: calc(13px * var(--ui-font-scale, 1));
   color: var(--text-secondary);
   cursor: pointer;
   text-align: left;
@@ -2498,7 +2498,7 @@ textarea {
   border-top: none;
   border-radius: 0 0 6px 6px;
   margin-bottom: 16px;
-  font-size: 13px;
+  font-size: calc(13px * var(--ui-font-scale, 1));
   color: var(--text-secondary);
 }
 .detail-row {
@@ -2523,7 +2523,7 @@ textarea {
   background: var(--border-subtle);
   padding: 1px 6px;
   border-radius: 3px;
-  font-size: 12px;
+  font-size: calc(12px * var(--ui-font-scale, 1));
 }
 
 /* ========== 多代理列表样式 ========== */
@@ -2531,7 +2531,7 @@ textarea {
   margin-bottom: 20px;
 }
 .paired-agents-section h3 {
-  font-size: 14px;
+  font-size: calc(14px * var(--ui-font-scale, 1));
   color: var(--brand-500);
   margin-bottom: 10px;
 }
@@ -2575,21 +2575,21 @@ textarea {
 .paired-agent-item.active > #agentDetailArea .agent-status {
   margin-bottom: 0;
   padding: 8px 12px;
-  font-size: 13px;
+  font-size: calc(13px * var(--ui-font-scale, 1));
 }
 .paired-agent-item.active > #agentDetailArea .agent-info {
   margin-bottom: 8px;
   padding: 6px 10px;
-  font-size: 12px;
+  font-size: calc(12px * var(--ui-font-scale, 1));
 }
 .paired-agent-item.active > #agentDetailArea .agent-detail-toggle {
   margin-bottom: 6px;
   padding: 6px 10px;
-  font-size: 12px;
+  font-size: calc(12px * var(--ui-font-scale, 1));
 }
 .paired-agent-item.active > #agentDetailArea .agent-detail-panel {
   margin-bottom: 0;
-  font-size: 12px;
+  font-size: calc(12px * var(--ui-font-scale, 1));
 }
 .paired-agent-dot {
   width: 12px;
@@ -2626,7 +2626,7 @@ textarea {
 }
 .paired-agent-name {
   flex: 1;
-  font-size: 14px;
+  font-size: calc(14px * var(--ui-font-scale, 1));
   font-weight: 500;
   color: var(--text-primary);
   white-space: nowrap;
@@ -2641,7 +2641,7 @@ textarea {
   background: rgba(var(--brand-rgb), 0.08);
 }
 .paired-agent-url {
-  font-size: 11px;
+  font-size: calc(11px * var(--ui-font-scale, 1));
   color: var(--text-tertiary);
   max-width: 200px;
   white-space: nowrap;
@@ -2659,7 +2659,7 @@ textarea {
   border-radius: 4px;
   background: var(--bg-surface);
   color: var(--text-secondary);
-  font-size: 12px;
+  font-size: calc(12px * var(--ui-font-scale, 1));
   cursor: pointer;
   transition: all 0.15s;
 }
@@ -2689,7 +2689,7 @@ textarea {
   border-color: var(--fill-danger);
 }
 .paired-agent-status-text {
-  font-size: 11px;
+  font-size: calc(11px * var(--ui-font-scale, 1));
   flex-shrink: 0;
 }
 .paired-agent-status-text.online {
@@ -2750,7 +2750,7 @@ textarea {
   margin-top: 4px;
 }
 .add-agent-section h3 {
-  font-size: 14px;
+  font-size: calc(14px * var(--ui-font-scale, 1));
   color: var(--brand-500);
   margin-bottom: 12px;
 }
@@ -2763,7 +2763,7 @@ textarea {
   padding: 10px 14px;
   border-radius: 8px;
   margin-bottom: 20px;
-  font-size: 13px;
+  font-size: calc(13px * var(--ui-font-scale, 1));
   font-weight: 500;
 }
 .toolbox-agent-status.connected {
@@ -2803,11 +2803,11 @@ textarea {
 }
 .toolbox-section-title {
   color: var(--brand-500);
-  font-size: 16px;
+  font-size: calc(16px * var(--ui-font-scale, 1));
   margin: 0;
 }
 .toolbox-tool-count {
-  font-size: 12px;
+  font-size: calc(12px * var(--ui-font-scale, 1));
   color: var(--text-tertiary);
   background: var(--brand-soft-bg);
   padding: 2px 8px;
@@ -2816,7 +2816,7 @@ textarea {
   white-space: nowrap;
 }
 .toolbox-section-desc {
-  font-size: 12px;
+  font-size: calc(12px * var(--ui-font-scale, 1));
   color: var(--text-tertiary);
 }
 
@@ -2853,7 +2853,7 @@ textarea {
   display: flex;
   align-items: center;
   justify-content: center;
-  font-size: 12px; /* 18px 旋钮配 12px：与 16px 旋钮（11px）的 ✓ 视觉比例一致 */
+  font-size: calc(12px * var(--ui-font-scale, 1)); /* 18px 旋钮配 12px：与 16px 旋钮（11px）的 ✓ 视觉比例一致 */
   font-weight: 700;
   line-height: 1;
   transition: transform 0.2s;
@@ -2868,7 +2868,7 @@ textarea {
   transform: translateX(18px);
 }
 .global-toggle-label {
-  font-size: 13px;
+  font-size: calc(13px * var(--ui-font-scale, 1));
   color: var(--text-secondary);
   min-width: 48px;
 }
@@ -2887,7 +2887,7 @@ textarea {
   /* 清零全局 label 的 margin-bottom:8px：flex 项带外边距不再拉伸，底部会漏出 8px 轨道底色 */
   margin: 0;
   padding: 7px 16px;
-  font-size: 13px;
+  font-size: calc(13px * var(--ui-font-scale, 1));
   color: var(--text-secondary);
   cursor: pointer;
   user-select: none;
@@ -2926,7 +2926,7 @@ textarea {
   padding: 6px 28px 6px 10px;
   border: 1px solid var(--border-default);
   border-radius: 6px;
-  font-size: 13px;
+  font-size: calc(13px * var(--ui-font-scale, 1));
   outline: none;
   transition: border-color 0.2s;
 }
@@ -2945,7 +2945,7 @@ textarea {
   border: none;
   background: none;
   cursor: pointer;
-  font-size: 12px;
+  font-size: calc(12px * var(--ui-font-scale, 1));
   color: var(--text-tertiary);
   padding: 2px 4px;
   border-radius: 3px;
@@ -2970,7 +2970,7 @@ textarea {
   border-radius: 6px;
   background: var(--bg-surface);
   color: var(--text-secondary);
-  font-size: 12px;
+  font-size: calc(12px * var(--ui-font-scale, 1));
   cursor: pointer;
   transition: all 0.2s;
 }
@@ -3020,17 +3020,17 @@ textarea {
   color: var(--text-tertiary);
 }
 .toolbox-empty-icon {
-  font-size: 36px;
+  font-size: calc(36px * var(--ui-font-scale, 1));
   margin-bottom: 10px;
 }
 .toolbox-empty-title {
-  font-size: 14px;
+  font-size: calc(14px * var(--ui-font-scale, 1));
   font-weight: 500;
   color: var(--text-secondary);
   margin-bottom: 6px;
 }
 .toolbox-empty-desc {
-  font-size: 12px;
+  font-size: calc(12px * var(--ui-font-scale, 1));
   color: var(--text-tertiary);
 }
 
@@ -3073,7 +3073,7 @@ textarea {
   display: flex;
   align-items: center;
   gap: 8px;
-  font-size: 14px;
+  font-size: calc(14px * var(--ui-font-scale, 1));
   font-weight: 500;
 }
 .mcp-server-header-right {
@@ -3082,13 +3082,13 @@ textarea {
   gap: 12px;
 }
 .mcp-server-status {
-  font-size: 12px;
+  font-size: calc(12px * var(--ui-font-scale, 1));
 }
 .mcp-server-name {
   color: var(--text-primary);
 }
 .mcp-server-badge {
-  font-size: 11px;
+  font-size: calc(11px * var(--ui-font-scale, 1));
   background: var(--info-soft-bg);
   color: var(--brand-500);
   padding: 1px 8px;
@@ -3096,14 +3096,14 @@ textarea {
   font-weight: 400;
 }
 .mcp-server-tools-count {
-  font-size: 12px;
+  font-size: calc(12px * var(--ui-font-scale, 1));
   color: var(--text-tertiary);
 }
 .mcp-server-command {
   margin-bottom: 4px;
 }
 .mcp-server-command code {
-  font-size: 12px;
+  font-size: calc(12px * var(--ui-font-scale, 1));
   background: var(--border-subtle);
   padding: 2px 8px;
   border-radius: 4px;
@@ -3111,7 +3111,7 @@ textarea {
   word-break: break-all;
 }
 .mcp-server-meta {
-  font-size: 11px;
+  font-size: calc(11px * var(--ui-font-scale, 1));
   color: var(--text-tertiary);
   margin-bottom: 6px;
 }
@@ -3124,7 +3124,7 @@ textarea {
   background: none;
   border: none;
   color: var(--brand-500);
-  font-size: 12px;
+  font-size: calc(12px * var(--ui-font-scale, 1));
   cursor: pointer;
   padding: 2px 0;
   font-family: inherit;
@@ -3144,13 +3144,13 @@ textarea {
   margin-bottom: 4px;
 }
 .mcp-tool-name {
-  font-size: 13px;
+  font-size: calc(13px * var(--ui-font-scale, 1));
   font-weight: 500;
   color: var(--text-primary);
   font-family: 'Consolas', 'Monaco', monospace;
 }
 .mcp-tool-desc {
-  font-size: 11px;
+  font-size: calc(11px * var(--ui-font-scale, 1));
   color: var(--text-tertiary);
   margin-top: 2px;
 }
@@ -3183,31 +3183,31 @@ textarea {
   display: flex;
   align-items: center;
   gap: 8px;
-  font-size: 14px;
+  font-size: calc(14px * var(--ui-font-scale, 1));
 }
 .skill-card-icon {
-  font-size: 16px;
+  font-size: calc(16px * var(--ui-font-scale, 1));
 }
 .skill-card-name {
   font-weight: 500;
   color: var(--text-primary);
 }
 .skill-card-version {
-  font-size: 11px;
+  font-size: calc(11px * var(--ui-font-scale, 1));
   background: var(--border-subtle);
   color: var(--text-tertiary);
   padding: 1px 6px;
   border-radius: 4px;
 }
 .skill-card-step-count {
-  font-size: 11px;
+  font-size: calc(11px * var(--ui-font-scale, 1));
   background: var(--info-soft-bg);
   color: var(--brand-500);
   padding: 1px 6px;
   border-radius: 4px;
 }
 .skill-card-desc {
-  font-size: 13px;
+  font-size: calc(13px * var(--ui-font-scale, 1));
   color: var(--text-secondary);
   margin-bottom: 8px;
   line-height: 1.5;
@@ -3219,7 +3219,7 @@ textarea {
   margin-bottom: 10px;
 }
 .skill-param-tag {
-  font-size: 11px;
+  font-size: calc(11px * var(--ui-font-scale, 1));
   background: var(--warning-soft-bg);
   color: var(--warning-strong);
   padding: 1px 8px;
@@ -3239,7 +3239,7 @@ textarea {
   background: none;
   border: none;
   color: var(--brand-500);
-  font-size: 12px;
+  font-size: calc(12px * var(--ui-font-scale, 1));
   cursor: pointer;
   padding: 2px 0;
   margin-bottom: 8px;
@@ -3274,7 +3274,7 @@ textarea {
   padding: 4px 12px;
   border: none;
   border-radius: 4px;
-  font-size: 12px;
+  font-size: calc(12px * var(--ui-font-scale, 1));
   cursor: pointer;
   transition: all 0.2s;
   font-family: inherit;
@@ -3330,7 +3330,7 @@ textarea {
   border: 1px dashed var(--border-strong);
   border-radius: 8px;
   color: var(--text-tertiary);
-  font-size: 13px;
+  font-size: calc(13px * var(--ui-font-scale, 1));
   cursor: pointer;
   transition: all 0.2s;
   font-family: inherit;
@@ -3393,7 +3393,7 @@ textarea {
   display: flex;
   align-items: center;
   justify-content: center;
-  font-size: 11px;
+  font-size: calc(11px * var(--ui-font-scale, 1));
   font-weight: 700;
   line-height: 1;
   transition: transform 0.3s;
@@ -3437,7 +3437,7 @@ textarea {
   border: none;
   background: transparent;
   color: var(--text-secondary);
-  font-size: 13px;
+  font-size: calc(13px * var(--ui-font-scale, 1));
   font-family: inherit;
   border-radius: 6px;
   cursor: pointer;
@@ -3470,12 +3470,12 @@ textarea {
   margin-bottom: 6px;
 }
 .mcp-env-title {
-  font-size: 13px;
+  font-size: calc(13px * var(--ui-font-scale, 1));
   font-weight: 500;
   color: var(--text-primary);
 }
 .mcp-env-hint {
-  font-size: 11px;
+  font-size: calc(11px * var(--ui-font-scale, 1));
   color: var(--text-tertiary);
 }
 .mcp-env-rows {
@@ -3490,12 +3490,12 @@ textarea {
   align-items: center;
 }
 .mcp-env-row .mcp-env-key {
-  font-size: 13px;
+  font-size: calc(13px * var(--ui-font-scale, 1));
   padding: 8px 10px;
   border-radius: 6px;
 }
 .mcp-env-row .mcp-env-value {
-  font-size: 13px;
+  font-size: calc(13px * var(--ui-font-scale, 1));
   padding: 8px 40px 8px 10px;
   border-radius: 6px;
   font-family: inherit;
@@ -3508,7 +3508,7 @@ textarea {
   color: var(--brand-500) !important;
   border: 1px dashed var(--brand-500) !important;
   background: transparent !important;
-  font-size: 12px !important;
+  font-size: calc(12px * var(--ui-font-scale, 1)) !important;
   padding: 2px 10px !important;
 }
 .mcp-env-add-row:hover {
@@ -3518,7 +3518,7 @@ textarea {
   padding: 8px 10px;
   border: 1px solid var(--border-default);
   border-radius: 6px;
-  font-size: 13px;
+  font-size: calc(13px * var(--ui-font-scale, 1));
   font-family: inherit;
   flex: 1;
   min-width: 0;
@@ -3546,7 +3546,7 @@ textarea {
 }
 .knowledge-title {
   margin: 0;
-  font-size: 18px;
+  font-size: calc(18px * var(--ui-font-scale, 1));
   color: var(--text-primary);
 }
 .knowledge-list {
@@ -3575,7 +3575,7 @@ textarea {
   align-items: center;
   gap: 8px;
   font-weight: 600;
-  font-size: 15px;
+  font-size: calc(15px * var(--ui-font-scale, 1));
   color: var(--text-primary);
   min-width: 0;
 }
@@ -3585,7 +3585,7 @@ textarea {
   white-space: nowrap;
 }
 .kb-card-desc {
-  font-size: 12px;
+  font-size: calc(12px * var(--ui-font-scale, 1));
   color: var(--text-tertiary);
   line-height: 1.5;
   display: -webkit-box;
@@ -3594,12 +3594,12 @@ textarea {
   overflow: hidden;
 }
 .kb-card-meta {
-  font-size: 12px;
+  font-size: calc(12px * var(--ui-font-scale, 1));
   color: var(--brand-500);
   font-weight: 500;
 }
 .kb-card-model {
-  font-size: 11px;
+  font-size: calc(11px * var(--ui-font-scale, 1));
   color: var(--text-disabled);
   overflow: hidden;
   text-overflow: ellipsis;
@@ -3614,7 +3614,7 @@ textarea {
   color: var(--text-tertiary);
 }
 .kb-card-badge {
-  font-size: 10px;
+  font-size: calc(10px * var(--ui-font-scale, 1));
   font-weight: 500;
   padding: 1px 6px;
   border-radius: 3px;
@@ -3633,7 +3633,7 @@ textarea {
   border-radius: 6px;
   background: var(--bg-surface);
   color: var(--text-secondary);
-  font-size: 12px;
+  font-size: calc(12px * var(--ui-font-scale, 1));
   font-family: inherit;
   cursor: pointer;
   transition: all 0.15s;
@@ -3675,7 +3675,7 @@ textarea {
   border-top: 1px solid var(--border-subtle);
 }
 .kb-chunk-title {
-  font-size: 13px;
+  font-size: calc(13px * var(--ui-font-scale, 1));
   font-weight: 600;
   color: var(--text-secondary);
 }
@@ -3684,7 +3684,7 @@ textarea {
   align-items: center;
   gap: 6px;
   margin-bottom: 0;
-  font-size: 12px;
+  font-size: calc(12px * var(--ui-font-scale, 1));
   font-weight: normal;
   color: var(--text-secondary);
 }
@@ -3693,7 +3693,7 @@ textarea {
   padding: 5px 8px;
   border: 1px solid var(--border-default);
   border-radius: 6px;
-  font-size: 12px;
+  font-size: calc(12px * var(--ui-font-scale, 1));
   font-family: inherit;
 }
 .kb-chunk-inline input[type="number"]:focus {
@@ -3712,7 +3712,7 @@ textarea {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  font-size: 13px;
+  font-size: calc(13px * var(--ui-font-scale, 1));
   color: var(--text-secondary);
   cursor: pointer;
 }
@@ -3722,7 +3722,7 @@ textarea {
 }
 .kb-vec-hint {
   margin-top: 6px;
-  font-size: 12px;
+  font-size: calc(12px * var(--ui-font-scale, 1));
   color: var(--text-tertiary);
   line-height: 1.6;
 }
@@ -3738,7 +3738,7 @@ textarea {
   padding: 5px 8px;
   border: 1px solid var(--border-default);
   border-radius: 6px;
-  font-size: 12px;
+  font-size: calc(12px * var(--ui-font-scale, 1));
   font-family: inherit;
 }
 .kb-vec-test-row input[type="number"]:focus {
@@ -3747,7 +3747,7 @@ textarea {
 }
 .kb-vec-test-result {
   flex: 1 1 100%;
-  font-size: 12px;
+  font-size: calc(12px * var(--ui-font-scale, 1));
   color: var(--success-strong);
   word-break: break-all;
 }
@@ -3759,7 +3759,7 @@ textarea {
   background: var(--brand-soft-bg);
   border: 1px solid var(--brand-soft-border);
   border-radius: 8px;
-  font-size: 12px;
+  font-size: calc(12px * var(--ui-font-scale, 1));
   color: var(--brand-500);
   line-height: 1.6;
 }
@@ -3808,7 +3808,7 @@ textarea {
   min-width: 0;
 }
 .kb-doc-name {
-  font-size: 13px;
+  font-size: calc(13px * var(--ui-font-scale, 1));
   font-weight: 500;
   color: var(--text-primary);
   overflow: hidden;
@@ -3816,7 +3816,7 @@ textarea {
   white-space: nowrap;
 }
 .kb-doc-meta {
-  font-size: 11px;
+  font-size: calc(11px * var(--ui-font-scale, 1));
   color: var(--text-tertiary);
   margin-top: 2px;
   word-break: break-all;
@@ -3828,7 +3828,7 @@ textarea {
   padding: 0 6px;
   border: 1px solid transparent;
   border-radius: 999px;
-  font-size: 10px;
+  font-size: calc(10px * var(--ui-font-scale, 1));
   font-weight: 500;
   line-height: 16px;
   white-space: nowrap;
@@ -3862,7 +3862,7 @@ textarea {
   border-radius: 6px;
   background: var(--bg-surface);
   color: var(--text-secondary);
-  font-size: 11px;
+  font-size: calc(11px * var(--ui-font-scale, 1));
   line-height: 16px;
   cursor: pointer;
   transition: all 0.15s;
@@ -3885,7 +3885,7 @@ textarea {
   border-radius: 6px;
   background: transparent;
   color: var(--text-disabled);
-  font-size: 13px;
+  font-size: calc(13px * var(--ui-font-scale, 1));
   cursor: pointer;
   transition: all 0.15s;
   line-height: 1;
@@ -3910,7 +3910,7 @@ textarea {
   min-width: 0;
 }
 .kb-doc-viewname {
-  font-size: 13px;
+  font-size: calc(13px * var(--ui-font-scale, 1));
   font-weight: 600;
   color: var(--text-primary);
   overflow: hidden;
@@ -3943,7 +3943,7 @@ textarea {
   color: #fff;
 }
 .kb-doc-viewmeta {
-  font-size: 11px;
+  font-size: calc(11px * var(--ui-font-scale, 1));
   color: var(--text-tertiary);
   margin-bottom: 8px;
   word-break: break-all;
@@ -3958,7 +3958,7 @@ textarea {
   border-radius: 6px;
   background: var(--warning-soft-bg);
   color: var(--warning-strong);
-  font-size: 11px;
+  font-size: calc(11px * var(--ui-font-scale, 1));
   line-height: 1.6;
 }
 .kb-doc-textview {
@@ -3971,7 +3971,7 @@ textarea {
   background: var(--bg-subtle);
   color: var(--text-primary);
   font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-  font-size: 12px;
+  font-size: calc(12px * var(--ui-font-scale, 1));
   line-height: 1.6;
   white-space: pre-wrap;
   word-break: break-word;
@@ -3987,7 +3987,7 @@ textarea {
   border-radius: 8px;
   background: var(--bg-subtle);
   color: var(--text-primary);
-  font-size: 13px;
+  font-size: calc(13px * var(--ui-font-scale, 1));
   line-height: 1.7;
   word-break: break-word;
 }
@@ -4004,12 +4004,12 @@ textarea {
   line-height: 1.35;
   color: var(--text-primary);
 }
-.kb-doc-markdown h1 { font-size: 20px; padding-bottom: 6px; border-bottom: 1px solid var(--border-default); }
-.kb-doc-markdown h2 { font-size: 17px; padding-bottom: 5px; border-bottom: 1px solid var(--border-default); }
-.kb-doc-markdown h3 { font-size: 15px; }
-.kb-doc-markdown h4 { font-size: 14px; }
+.kb-doc-markdown h1 { font-size: calc(20px * var(--ui-font-scale, 1)); padding-bottom: 6px; border-bottom: 1px solid var(--border-default); }
+.kb-doc-markdown h2 { font-size: calc(17px * var(--ui-font-scale, 1)); padding-bottom: 5px; border-bottom: 1px solid var(--border-default); }
+.kb-doc-markdown h3 { font-size: calc(15px * var(--ui-font-scale, 1)); }
+.kb-doc-markdown h4 { font-size: calc(14px * var(--ui-font-scale, 1)); }
 .kb-doc-markdown h5,
-.kb-doc-markdown h6 { font-size: 13px; color: var(--text-secondary); }
+.kb-doc-markdown h6 { font-size: calc(13px * var(--ui-font-scale, 1)); color: var(--text-secondary); }
 .kb-doc-markdown p { margin: 8px 0; }
 .kb-doc-markdown ul,
 .kb-doc-markdown ol { margin: 8px 0; padding-left: 22px; }
@@ -4023,7 +4023,7 @@ textarea {
   border-radius: 4px;
   background: var(--bg-sunken);
   font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-  font-size: 12px;
+  font-size: calc(12px * var(--ui-font-scale, 1));
 }
 .kb-doc-markdown pre {
   margin: 10px 0;
@@ -4037,7 +4037,7 @@ textarea {
 .kb-doc-markdown pre code {
   padding: 0;
   background: transparent;
-  font-size: 12px;
+  font-size: calc(12px * var(--ui-font-scale, 1));
   white-space: pre;
 }
 .kb-doc-markdown blockquote {
@@ -4057,7 +4057,7 @@ textarea {
   max-width: none;
   margin: 0;
   border-collapse: collapse;
-  font-size: 12px;
+  font-size: calc(12px * var(--ui-font-scale, 1));
 }
 .kb-doc-markdown th,
 .kb-doc-markdown td {
@@ -4179,7 +4179,7 @@ textarea {
   display: flex;
   align-items: center;
   justify-content: center;
-  font-size: 15px;
+  font-size: calc(15px * var(--ui-font-scale, 1));
   font-weight: bold;
   line-height: 1;
   box-shadow: 0 2px 6px var(--shadow-sm);
@@ -4192,7 +4192,7 @@ textarea {
   border-radius: 6px;
   background: var(--bg-sunken);
   font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-  font-size: 12px;
+  font-size: calc(12px * var(--ui-font-scale, 1));
   line-height: 1.5;
   white-space: pre;
   overflow-x: auto;
@@ -4262,7 +4262,7 @@ textarea {
 .kb-doc-toc-head {
   padding: 8px 12px;
   border-bottom: 1px solid var(--border-subtle);
-  font-size: 12px;
+  font-size: calc(12px * var(--ui-font-scale, 1));
   font-weight: 600;
   color: var(--text-secondary);
   flex: none;
@@ -4279,7 +4279,7 @@ textarea {
   padding: 4px 12px;
   color: var(--text-secondary);
   text-decoration: none;
-  font-size: 12px;
+  font-size: calc(12px * var(--ui-font-scale, 1));
   line-height: 1.5;
   border-left: 2px solid transparent;
   white-space: nowrap;
@@ -4357,7 +4357,7 @@ textarea {
 
 /* 检索测试弹窗 */
 .kb-search-scope {
-  font-size: 12px;
+  font-size: calc(12px * var(--ui-font-scale, 1));
   color: var(--text-tertiary);
   margin-bottom: 10px;
 }
@@ -4377,7 +4377,7 @@ textarea {
 }
 .kb-hit-count {
   margin-top: 14px;
-  font-size: 12px;
+  font-size: calc(12px * var(--ui-font-scale, 1));
   color: var(--text-secondary);
   font-weight: 600;
 }
@@ -4387,7 +4387,7 @@ textarea {
   background: var(--warning-soft-bg);
   border: 1px solid var(--warning-soft-border);
   border-radius: 8px;
-  font-size: 12px;
+  font-size: calc(12px * var(--ui-font-scale, 1));
   color: var(--warning-strong);
   line-height: 1.6;
 }
@@ -4416,19 +4416,19 @@ textarea {
   background: var(--brand-soft-bg);
   color: var(--brand-500);
   border-radius: 999px;
-  font-size: 11px;
+  font-size: calc(11px * var(--ui-font-scale, 1));
   font-weight: 600;
   font-variant-numeric: tabular-nums;
 }
 .kb-hit-doc {
-  font-size: 12px;
+  font-size: calc(12px * var(--ui-font-scale, 1));
   color: var(--text-tertiary);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 .kb-hit-text {
-  font-size: 13px;
+  font-size: calc(13px * var(--ui-font-scale, 1));
   color: var(--text-primary);
   line-height: 1.7;
   word-break: break-word;
@@ -4443,25 +4443,25 @@ textarea {
 
 /* ===== 记忆面板（options.html 记忆标签页）===== */
 /* 状态卡：陈旧用红标强调，指纹用等宽小字（长 modelKey 常见） */
-.memory-status { display: flex; flex-direction: column; gap: 6px; font-size: 13px; color: var(--text-secondary); }
+.memory-status { display: flex; flex-direction: column; gap: 6px; font-size: calc(13px * var(--ui-font-scale, 1)); color: var(--text-secondary); }
 .memory-status-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
-.memory-status-keys { display: flex; flex-direction: column; gap: 2px; font-size: 12px; }
+.memory-status-keys { display: flex; flex-direction: column; gap: 2px; font-size: calc(12px * var(--ui-font-scale, 1)); }
 .memory-status-keys code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; word-break: break-all; }
-.memory-status-badge { padding: 2px 8px; border-radius: 10px; font-size: 12px; }
+.memory-status-badge { padding: 2px 8px; border-radius: 10px; font-size: calc(12px * var(--ui-font-scale, 1)); }
 .memory-status-badge.stale { background: var(--danger-soft-bg); color: var(--danger-strong); }
 .memory-status-badge.fresh { background: var(--info-soft-bg); color: var(--info-strong); }
-.memory-status-hint { color: var(--danger-strong); font-size: 12px; }
-.memory-status-muted { color: var(--text-tertiary); font-size: 12px; }
+.memory-status-hint { color: var(--danger-strong); font-size: calc(12px * var(--ui-font-scale, 1)); }
+.memory-status-muted { color: var(--text-tertiary); font-size: calc(12px * var(--ui-font-scale, 1)); }
 /* 状态读取失败（含代理版本旧没有这个端点）：跟 stale 同色系，但语义是“读不到”而不是“数据旧” */
 .memory-status-badge.fail { background: var(--danger-soft-bg); color: var(--danger-strong); }
 /* 职责说明行：只在代理就绪、配置可见时展示（代理未连接时由面板隐藏，避免与门控卡片叠在一起） */
-.memory-scope-hint { font-size: 12px; color: var(--text-tertiary); line-height: 1.5; margin: -6px 0 12px; }
+.memory-scope-hint { font-size: calc(12px * var(--ui-font-scale, 1)); color: var(--text-tertiary); line-height: 1.5; margin: -6px 0 12px; }
 /* 门控引导区复用知识库同款 .toolbox-empty（图标 + 标题 + 描述 + 跳转按钮），不再用面板专属样式 */
 /* ===== 记忆条目管理区（记忆 Tab 底部，数据源 manage(review)）===== */
 .memory-entries-section { margin-top: 20px; }
 .memory-entries-head { display: flex; align-items: center; gap: 10px; margin-bottom: 8px; }
 .memory-entries-head label { margin-bottom: 0; }
-.memory-entries-count { font-size: 12px; color: var(--text-tertiary); }
+.memory-entries-count { font-size: calc(12px * var(--ui-font-scale, 1)); color: var(--text-tertiary); }
 .memory-entries-head .toolbox-add-btn { margin-left: auto; }
 /* 右侧按钮组整体右对齐：组内按钮各自 margin-left:auto 会把空白均分到按钮之间 */
 .memory-entries-actions { display: flex; align-items: center; gap: 8px; margin-left: auto; }
@@ -4473,10 +4473,10 @@ textarea {
 /* 排序选项文案带箭头与括号，且中英长度差一档（探针实测：固定 168px 会截断 "Created (newest first)"）
    改为按内容自适应 + 下限，配合 .memory-entries-filter select 的 flex-shrink:0 不会挤压搜索框 */
 #memoryEntriesSort { width: auto; min-width: 168px; }
-.memory-entries-candidates { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; background: var(--warning-soft-bg); border: 1px solid var(--warning-soft-border); border-radius: 8px; padding: 8px 12px; margin-bottom: 10px; font-size: 13px; color: var(--warning-text-soft); }
-.memory-entries-candidates .memory-entries-compact-btn { font-family: inherit; font-size: 12px; padding: 4px 14px; border-radius: 6px; border: 1px solid var(--warning-500); background: var(--bg-surface); color: var(--warning-500); cursor: pointer; margin-left: auto; }
+.memory-entries-candidates { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; background: var(--warning-soft-bg); border: 1px solid var(--warning-soft-border); border-radius: 8px; padding: 8px 12px; margin-bottom: 10px; font-size: calc(13px * var(--ui-font-scale, 1)); color: var(--warning-text-soft); }
+.memory-entries-candidates .memory-entries-compact-btn { font-family: inherit; font-size: calc(12px * var(--ui-font-scale, 1)); padding: 4px 14px; border-radius: 6px; border: 1px solid var(--warning-500); background: var(--bg-surface); color: var(--warning-500); cursor: pointer; margin-left: auto; }
 .memory-entries-candidates .memory-entries-compact-btn:hover { background: var(--fill-warning); color: var(--text-inverse); }
-.memory-entries-status { font-size: 12px; color: var(--text-tertiary); margin-bottom: 8px; }
+.memory-entries-status { font-size: calc(12px * var(--ui-font-scale, 1)); color: var(--text-tertiary); margin-bottom: 8px; }
 /* 列表自身限高内滚（同 .toolbox-list 惯例）：条目多时不把整页撑到几屏外。
    min(420px, 50vh) 里的 50vh 是防矮视口：本区上方还有向量配置面板，只定 420px 仍会顶出多屏。
    筛选/排序/候选条故意留在滚动区外，否则翻几条就找不到筛选框。
@@ -4486,25 +4486,25 @@ textarea {
 .memory-entries-list::-webkit-scrollbar-track { background: var(--bg-subtle); border-radius: 3px; }
 .memory-entries-list::-webkit-scrollbar-thumb { background: var(--border-strong); border-radius: 3px; }
 .memory-entries-list::-webkit-scrollbar-thumb:hover { background: var(--text-tertiary); }
-.memory-entries-empty { font-size: 13px; color: var(--text-tertiary); padding: 12px 0; }
-.memory-entry-item { border: 1px solid var(--border-subtle); border-radius: 8px; padding: 10px 12px; font-size: 13px; }
+.memory-entries-empty { font-size: calc(13px * var(--ui-font-scale, 1)); color: var(--text-tertiary); padding: 12px 0; }
+.memory-entry-item { border: 1px solid var(--border-subtle); border-radius: 8px; padding: 10px 12px; font-size: calc(13px * var(--ui-font-scale, 1)); }
 .memory-entry-item:hover { border-color: var(--brand-soft-border); }
 /* 低价值候选条目淡高亮，和淘汰区提示呼应 */
 .memory-entry-item.low-value { background: var(--warning-soft-bg); border-color: var(--warning-soft-border); }
 .memory-entry-top { display: flex; align-items: flex-start; gap: 8px; }
-.memory-entry-badge { flex-shrink: 0; font-size: 11px; padding: 1px 8px; border-radius: 9px; }
+.memory-entry-badge { flex-shrink: 0; font-size: calc(11px * var(--ui-font-scale, 1)); padding: 1px 8px; border-radius: 9px; }
 .memory-entry-badge.fact { background: var(--brand-soft-bg); color: var(--brand-500); }
 .memory-entry-badge.summary { background: var(--success-soft-bg); color: var(--success-strong); }
 /* 默认两行截断，点击展开；min-width:0 + word-break 防止连续宽字符撑爆行 */
 .memory-entry-content { flex: 1; min-width: 0; line-height: 1.6; color: var(--text-primary); cursor: pointer; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; word-break: break-word; }
 .memory-entry-item.expanded .memory-entry-content { display: block; -webkit-line-clamp: unset; overflow: visible; }
 .memory-entry-actions { display: flex; gap: 6px; flex-shrink: 0; }
-.memory-entry-actions button { font-family: inherit; font-size: 12px; padding: 3px 10px; border-radius: 6px; border: 1px solid var(--border-default); background: var(--bg-surface); color: var(--text-secondary); cursor: pointer; }
+.memory-entry-actions button { font-family: inherit; font-size: calc(12px * var(--ui-font-scale, 1)); padding: 3px 10px; border-radius: 6px; border: 1px solid var(--border-default); background: var(--bg-surface); color: var(--text-secondary); cursor: pointer; }
 .memory-entry-actions button:hover { color: var(--brand-500); border-color: var(--brand-500); }
 .memory-entry-actions button.memory-entry-del:hover { color: var(--danger-strong); border-color: var(--danger-strong); }
 .memory-entry-actions button:disabled { opacity: 0.5; cursor: default; }
-.memory-entry-meta { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; margin-top: 6px; font-size: 11px; color: var(--text-tertiary); }
-.memory-entry-tag-chip { display: inline-block; background: var(--border-subtle); color: var(--brand-500); border-radius: 8px; padding: 0 7px; font-size: 11px; margin-right: 3px; }
+.memory-entry-meta { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; margin-top: 6px; font-size: calc(11px * var(--ui-font-scale, 1)); color: var(--text-tertiary); }
+.memory-entry-tag-chip { display: inline-block; background: var(--border-subtle); color: var(--brand-500); border-radius: 8px; padding: 0 7px; font-size: calc(11px * var(--ui-font-scale, 1)); margin-right: 3px; }
 
 /* ==================== 语音输入（ASR）配置区 ==================== */
 .asr-status-card {
@@ -4523,7 +4523,7 @@ textarea {
 }
 .asr-status-title {
   font-weight: 600;
-  font-size: 14px;
+  font-size: calc(14px * var(--ui-font-scale, 1));
 }
 .asr-pills {
   display: flex;
@@ -4531,7 +4531,7 @@ textarea {
   flex-wrap: wrap;
 }
 .asr-pill {
-  font-size: 12px;
+  font-size: calc(12px * var(--ui-font-scale, 1));
   padding: 2px 8px;
   border-radius: 999px;
   border: 1px solid transparent;
@@ -4548,13 +4548,13 @@ textarea {
 }
 .asr-status-desc {
   margin-top: 8px;
-  font-size: 13px;
+  font-size: calc(13px * var(--ui-font-scale, 1));
   line-height: 1.6;
   opacity: 0.85;
 }
 .asr-status-error {
   margin-top: 6px;
-  font-size: 12px;
+  font-size: calc(12px * var(--ui-font-scale, 1));
   color: var(--danger-strong);
   word-break: break-all;
 }
@@ -4563,7 +4563,7 @@ textarea {
   display: flex;
   align-items: center;
   gap: 8px;
-  font-size: 12px;
+  font-size: calc(12px * var(--ui-font-scale, 1));
   opacity: 0.75;
   flex-wrap: wrap;
 }
@@ -4588,7 +4588,7 @@ textarea {
 }
 .asr-install-progress {
   margin-top: 10px;
-  font-size: 12px;
+  font-size: calc(12px * var(--ui-font-scale, 1));
 }
 .asr-log-tail {
   margin: 6px 0 0;
@@ -4597,7 +4597,7 @@ textarea {
   padding: 6px 8px;
   border-radius: 6px;
   background: rgba(var(--overlay-rgb, 0, 0, 0), 0.06);
-  font-size: 11px;
+  font-size: calc(11px * var(--ui-font-scale, 1));
   white-space: pre-wrap;
   word-break: break-all;
 }
@@ -4605,7 +4605,7 @@ textarea {
   margin-bottom: 14px;
 }
 .asr-subsection-title {
-  font-size: 13px;
+  font-size: calc(13px * var(--ui-font-scale, 1));
   font-weight: 600;
   margin-bottom: 6px;
 }
@@ -4615,13 +4615,13 @@ textarea {
   gap: 8px;
   padding: 6px 8px;
   border-radius: 6px;
-  font-size: 12px;
+  font-size: calc(12px * var(--ui-font-scale, 1));
   background: rgba(var(--overlay-rgb, 0, 0, 0), 0.04);
   margin-bottom: 4px;
 }
 .asr-model-kind {
   text-transform: uppercase;
-  font-size: 10px;
+  font-size: calc(10px * var(--ui-font-scale, 1));
   padding: 1px 5px;
   border-radius: 3px;
   background: rgba(var(--brand-rgb, 59, 130, 246), 0.15);
@@ -4641,7 +4641,7 @@ textarea {
   background: transparent;
   cursor: pointer;
   opacity: 0.55;
-  font-size: 12px;
+  font-size: calc(12px * var(--ui-font-scale, 1));
 }
 .asr-model-del:hover {
   opacity: 1;
@@ -4649,18 +4649,18 @@ textarea {
 }
 .asr-model-empty,
 .asr-hint {
-  font-size: 12px;
+  font-size: calc(12px * var(--ui-font-scale, 1));
   opacity: 0.65;
   line-height: 1.6;
 }
 .asr-invalid {
-  font-size: 12px;
+  font-size: calc(12px * var(--ui-font-scale, 1));
   color: var(--danger-strong);
   margin: 4px 0;
 }
 /* 模型固定目录提示（内网无网时用户要照这个路径拷文件） */
 .asr-model-dir {
-  font-size: 12px;
+  font-size: calc(12px * var(--ui-font-scale, 1));
   opacity: 0.75;
   margin-bottom: 6px;
   display: flex;
@@ -4672,7 +4672,7 @@ textarea {
   padding: 1px 6px;
   border-radius: 4px;
   font-family: 'Consolas', 'Monaco', monospace;
-  font-size: 11px;
+  font-size: calc(11px * var(--ui-font-scale, 1));
   background: rgba(var(--overlay-rgb, 0, 0, 0), 0.06);
   word-break: break-all;
 }
@@ -4759,7 +4759,7 @@ textarea {
 }
 .asr-mic-hint {
   margin-top: 6px;
-  font-size: 12px;
+  font-size: calc(12px * var(--ui-font-scale, 1));
   line-height: 1.6;
   opacity: 0.75;
 }
@@ -4803,7 +4803,7 @@ textarea {
 .asr-device-note {
   /* 状态行在左、动作在右：隐藏时由 justify-content 把动作留在右边 */
   margin-right: auto;
-  font-size: 12px;
+  font-size: calc(12px * var(--ui-font-scale, 1));
   line-height: 1.6;
   opacity: 0.7;
 }
@@ -4820,7 +4820,7 @@ textarea {
   background: none;
   color: var(--brand-500);
   font: inherit;
-  font-size: 12px;
+  font-size: calc(12px * var(--ui-font-scale, 1));
   cursor: pointer;
 }
 .asr-device-action:hover {
@@ -4867,17 +4867,17 @@ textarea {
   min-width: 0;
 }
 .asr-shortcut-name {
-  font-size: 13px;
+  font-size: calc(13px * var(--ui-font-scale, 1));
   font-weight: 600;
 }
 .asr-shortcut-hint {
-  font-size: 12px;
+  font-size: calc(12px * var(--ui-font-scale, 1));
   line-height: 1.55;
   opacity: 0.72;
 }
 .asr-shortcut-note {
   margin-top: 10px;
-  font-size: 12px;
+  font-size: calc(12px * var(--ui-font-scale, 1));
   line-height: 1.6;
   opacity: 0.7;
 }
@@ -4912,7 +4912,7 @@ textarea {
   border: 1px solid var(--border-default);
   border-radius: 999px;
   background: var(--bg-surface);
-  font-size: 12px;
+  font-size: calc(12px * var(--ui-font-scale, 1));
   line-height: 1.5;
   transition: background 0.15s, border-color 0.15s, color 0.15s;
 }
@@ -4948,7 +4948,7 @@ textarea {
   height: 12px;
   border: 1px solid var(--border-strong);
   border-radius: 3px;
-  font-size: 9px;
+  font-size: calc(9px * var(--ui-font-scale, 1));
   font-weight: 700;
   line-height: 1;
   color: transparent;
@@ -4986,4 +4986,80 @@ textarea {
   .web-search-custom-grid {
     grid-template-columns: 1fr;
   }
+}
+
+/* 字体大小步进控件：减 / 百分比输入框 / 加 */
+.font-scale-stepper {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px;
+  border: 1px solid var(--border-default);
+  border-radius: 8px;
+  background: var(--bg-subtle);
+}
+.font-scale-step-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 26px;
+  padding: 0;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-primary);
+  font-size: calc(16px * var(--ui-font-scale, 1));
+  line-height: 1;
+  cursor: pointer;
+  transition: background 0.15s, color 0.15s;
+}
+.font-scale-step-btn:hover:not(:disabled) {
+  background: var(--bg-hover);
+}
+.font-scale-step-btn:disabled {
+  opacity: 0.35;
+  cursor: not-allowed;
+}
+.font-scale-value {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  min-width: 52px;
+  height: 26px;
+  padding: 0 6px;
+  border: 1px solid var(--border-default);
+  border-radius: 6px;
+  background: var(--bg-surface);
+  color: var(--text-primary);
+  font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
+  font-size: calc(13px * var(--ui-font-scale, 1));
+  font-variant-numeric: tabular-nums;
+  box-sizing: border-box;
+}
+.font-scale-value:focus-within {
+  border-color: var(--brand-500);
+}
+.font-scale-value input[type="text"] {
+  width: 34px;
+  min-width: 0;
+  height: auto;
+  padding: 0;
+  border: none;
+  border-radius: 0;
+  outline: none;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: right;
+  transition: none;
+}
+.font-scale-value input[type="text"]:focus {
+  border: none;
+  box-shadow: none;
+}
+.font-scale-percent {
+  color: var(--text-secondary);
+  user-select: none;
 }

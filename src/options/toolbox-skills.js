@@ -271,7 +271,7 @@ export function showSkillParamsDialog(skillName, paramsDef) {
           <button class="modal-close-btn" id="skillParamsCancel">×</button>
         </div>
         <div class="modal-body">
-          <p style="margin:0 0 16px;color:var(--text-secondary);font-size:13px;">${t('toolbox.fillParamsHint')}</p>
+          <p style="margin:0 0 16px;color:var(--text-secondary);font-size:calc(13px * var(--ui-font-scale, 1));">${t('toolbox.fillParamsHint')}</p>
           ${requiredFields}
           ${paramsDef.required.length > 0 && paramsDef.optional.length > 0 ? '<div style="border-top:1px dashed var(--border-default);margin:12px 0;"></div>' : ''}
           ${optionalFields}
@@ -641,7 +641,7 @@ export function showImportDialog() {
         </div>
         <div class="form-group">
           <label>${t('toolbox.skillMarkdownLabel')}</label>
-          <textarea id="quickAgentMarkdown" style="min-height: 180px; font-family: 'SF Mono', 'Monaco', 'Menlo', monospace; font-size: 13px; line-height: 1.6;" placeholder="${t('toolbox.skillMarkdownPlaceholderShort')}"></textarea>
+          <textarea id="quickAgentMarkdown" style="min-height: 180px; font-family: 'SF Mono', 'Monaco', 'Menlo', monospace; font-size: calc(13px * var(--ui-font-scale, 1)); line-height: 1.6;" placeholder="${t('toolbox.skillMarkdownPlaceholderShort')}"></textarea>
         </div>
       </div>
 

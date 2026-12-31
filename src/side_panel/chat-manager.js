@@ -742,31 +742,31 @@ export async function saveChatHistoryAsync(options) {
 }
 
 export function clearChatHistory() {
-  if (state.messageHistory && state.messageHistory.length > 0) {
-    archiveCurrentSession().then(() => {
-      state.messageHistory = [];
-      // 清空聊天同时清除上下文压缩记录
-      state.activeCompaction = null;
-      const chatContainer = document.getElementById('chatContainer');
-      if (chatContainer) {
-        chatContainer.innerHTML = '';
-        const welcomeDiv = document.createElement('div');
-        welcomeDiv.className = 'welcome-message';
-        welcomeDiv.innerHTML = `
+  if (!(state.messageHistory && state.messageHistory.length > 0)) return Promise.resolve(false);
+  return archiveCurrentSession().then(() => {
+    state.messageHistory = [];
+    // 清空聊天同时清除上下文压缩记录
+    state.activeCompaction = null;
+    const chatContainer = document.getElementById('chatContainer');
+    if (chatContainer) {
+      chatContainer.innerHTML = '';
+      const welcomeDiv = document.createElement('div');
+      welcomeDiv.className = 'welcome-message';
+      welcomeDiv.innerHTML = `
           <div class="icon-wrapper">
             <div class="icon">💬</div>
           </div>
           <h2>${t('chat.welcomeTitle')}</h2>
           <p>${t('chat.welcomeSubtitle')}</p>
         `;
-        chatContainer.appendChild(welcomeDiv);
-      }
-      chrome.storage.local.remove('scrollPosition_' + (state.activeSessionId || 'default'));
-      renderSessionTabs();
-      // 历史消息已清空、压缩记录已移除，立即重算上下文占用百分比
-      updateContextIndicator();
-    });
-  }
+      chatContainer.appendChild(welcomeDiv);
+    }
+    chrome.storage.local.remove('scrollPosition_' + (state.activeSessionId || 'default'));
+    renderSessionTabs();
+    // 历史消息已清空、压缩记录已移除，立即重算上下文占用百分比
+    updateContextIndicator();
+    return true;
+  });
 }
 
 // ============================================================
@@ -777,20 +777,6 @@ export function clearChatHistory() {
 // 如需修改导出/导入逻辑，请编辑 export-import.js。
 
 const _export_import_separator = null; // placeholder
-
-// ============================================================
-// 模态框
-// ============================================================
-
-export function showModal() {
-  const confirmModal = document.getElementById('confirmModal');
-  confirmModal.classList.add('show');
-}
-
-export function hideModal() {
-  const confirmModal = document.getElementById('confirmModal');
-  confirmModal.classList.remove('show');
-}
 
 // ============================================================
 // 图片预览 → 已提取至 image-preview.js（重导出保持接口不变）

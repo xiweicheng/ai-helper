@@ -213,6 +213,13 @@ export async function archiveCurrentSession() {
 }
 
 /**
+ * 清空指定会话的消息（保留会话本身），供会话右键菜单「清空会话」使用
+ */
+export async function clearSessionMessages(sessionId) {
+  return store.clearSessionMessages(sessionId);
+}
+
+/**
  * 恢复归档会话为活跃会话
  */
 export async function restoreArchivedSession(archivedId) {

@@ -1,6 +1,7 @@
 // options/index.js - 选项页面入口
 
 import { initTheme, getTheme, setTheme, subscribeTheme } from '../shared/theme.js';
+import { initFontScale, getFontScale, setFontScale, subscribeFontScale, FONT_SCALE_MIN, FONT_SCALE_MAX, FONT_SCALE_STEP } from '../shared/font-scale.js';
 import { currentModel, setCurrentModel, PRESET_MODELS, loadConfig, saveConfig, addCustomModelToDropdown, removeCustomModel, saveCustomModels, loadCustomModels, updateModelSelection, updateSelectedCtxBadge, applyModelContextWindow, commitModelContextWindow, filterModelDropdown, showStatus, showToast, syncQueueAutoCarryFields, syncGoalFields, persistGoalSwitch } from './config-manager.js';
 import { openCtxPopover, closeCtxPopover, containsCtxPopoverEl } from './ctx-popover.js';
 import { encodeSecret, decodeSecret } from '../shared/secret.js';
@@ -131,6 +132,8 @@ function focusMicBlock(attempt = 0) {
 
 // 页面加载时获取已保存的配置
 document.addEventListener('DOMContentLoaded', async function() {
+  // 字号缩放先落地（在主题显形前应用，避免刷新时先小字号渲染再跳大）
+  await initFontScale();
   // 主题优先初始化：翻转 <html data-theme>，早于其余渲染（防闪烁镜像已在模块顶层预打）
   await initTheme();
   // 初始化国际化（读取语言偏好 + 跨环境同步监听）
@@ -164,6 +167,8 @@ document.addEventListener('DOMContentLoaded', async function() {
       langInput.value = current ? current.label : '';
     };
     renderLanguageOptions(getLanguage());
+    // 侧边栏菜单切语言后，本页语言选择器同步回显
+    subscribe((lang) => { renderLanguageOptions(lang); });
 
     langInput.addEventListener('click', (e) => {
       e.stopPropagation();
@@ -202,6 +207,34 @@ document.addEventListener('DOMContentLoaded', async function() {
     radio.addEventListener('change', () => { if (radio.checked) setTheme(radio.value); });
   });
   subscribeTheme(syncThemeSegmentUI);
+
+  // 字体大小步进控件：减 / 百分比输入框 / 加（支持 80%~150%，可手动输入）
+  const fontScaleInput = document.getElementById('fontScaleInput');
+  const fontScaleMinusBtn = document.getElementById('fontScaleMinusBtn');
+  const fontScalePlusBtn = document.getElementById('fontScalePlusBtn');
+  const syncFontScaleUI = () => {
+    const cur = getFontScale();
+    if (fontScaleInput && document.activeElement !== fontScaleInput) fontScaleInput.value = String(cur);
+    if (fontScaleMinusBtn) fontScaleMinusBtn.disabled = cur <= FONT_SCALE_MIN;
+    if (fontScalePlusBtn) fontScalePlusBtn.disabled = cur >= FONT_SCALE_MAX;
+  };
+  const commitFontScaleInput = () => {
+    if (!fontScaleInput) return;
+    const digits = fontScaleInput.value.replace(/[^\d]/g, '');
+    if (digits) setFontScale(Number(digits));
+    fontScaleInput.value = String(getFontScale());
+  };
+  if (fontScaleMinusBtn) fontScaleMinusBtn.addEventListener('click', () => setFontScale(getFontScale() - FONT_SCALE_STEP));
+  if (fontScalePlusBtn) fontScalePlusBtn.addEventListener('click', () => setFontScale(getFontScale() + FONT_SCALE_STEP));
+  if (fontScaleInput) {
+    fontScaleInput.addEventListener('change', commitFontScaleInput);
+    fontScaleInput.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') { e.preventDefault(); fontScaleInput.blur(); }
+    });
+    fontScaleInput.addEventListener('focus', () => fontScaleInput.select());
+  }
+  syncFontScaleUI();
+  subscribeFontScale(syncFontScaleUI);
 
   // 使用技巧轮播条开关：变化即时落盘，侧边栏通过 storage.onChanged 立即响应
   const usageTipsEl = document.getElementById('usageTipsEnabled');
@@ -1780,7 +1813,7 @@ function initAgentConfig() {
         input.type = 'text';
         input.value = original;
         input.className = 'paired-agent-name-input';
-        input.style.cssText = 'flex:1;font-size:14px;font-weight:500;border:1px solid var(--brand-500);border-radius:4px;padding:2px 6px;outline:none;color:var(--text-primary);';
+        input.style.cssText = 'flex:1;font-size:calc(14px * var(--ui-font-scale, 1));font-weight:500;border:1px solid var(--brand-500);border-radius:4px;padding:2px 6px;outline:none;color:var(--text-primary);';
         nameEl.innerHTML = '';
         nameEl.appendChild(input);
         input.focus();

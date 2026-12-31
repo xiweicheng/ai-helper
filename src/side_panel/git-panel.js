@@ -1253,6 +1253,20 @@ function renderChangeLabel(label) {
 }
 
 /**
+ * 增删行数标记：仅展示非零项（如 +12、-3），无数据时不展示
+ * @param {number} additions
+ * @param {number} deletions
+ * @param {string} [extraClass] 附加样式类（如分组总计）
+ */
+function renderStatsMarkup(additions, deletions, extraClass = '') {
+  if (additions <= 0 && deletions <= 0) return '';
+  const parts = [];
+  if (additions > 0) parts.push(`<span class="git-change-stat-add">+${additions}</span>`);
+  if (deletions > 0) parts.push(`<span class="git-change-stat-del">-${deletions}</span>`);
+  return `<span class="git-change-stats${extraClass ? ` ${extraClass}` : ''}">${parts.join('')}</span>`;
+}
+
+/**
  * 文件增删行数：仅展示非零项（如 +12、-3），二进制或无法统计时不展示
  * @param {object} change
  * @param {'staged'|'unstaged'} group
@@ -1260,13 +1274,24 @@ function renderChangeLabel(label) {
 function renderChangeStats(change, group) {
   const stat = change.stats && change.stats[group];
   if (!stat) return '';
-  const additions = Number(stat.additions) || 0;
-  const deletions = Number(stat.deletions) || 0;
-  if (additions <= 0 && deletions <= 0) return '';
-  const parts = [];
-  if (additions > 0) parts.push(`<span class="git-change-stat-add">+${additions}</span>`);
-  if (deletions > 0) parts.push(`<span class="git-change-stat-del">-${deletions}</span>`);
-  return `<span class="git-change-stats">${parts.join('')}</span>`;
+  return renderStatsMarkup(Number(stat.additions) || 0, Number(stat.deletions) || 0);
+}
+
+/**
+ * 分组内所有文件的增删行数合计（用于在分组标题展示总变更行数）
+ * @param {Array<object>} changes
+ * @param {'staged'|'unstaged'} group
+ */
+function sumGroupStats(changes, group) {
+  let additions = 0;
+  let deletions = 0;
+  for (const change of changes) {
+    const stat = change.stats && change.stats[group];
+    if (!stat) continue;
+    additions += Math.max(0, Number(stat.additions) || 0);
+    deletions += Math.max(0, Number(stat.deletions) || 0);
+  }
+  return { additions, deletions };
 }
 
 function renderChangeRow(change, group, options = {}) {
@@ -1309,6 +1334,8 @@ function renderGroup(group, title, changes, extraHtml = '') {
   const allAction = group === 'staged'
     ? `<button class="git-group-btn" data-action="unstage-all" title="${t('gitView.unstageAll')}">−</button>`
     : `<button class="git-group-btn" data-action="stage-all" title="${t('gitView.stageAll')}">+</button>`;
+  const totals = sumGroupStats(changes, group);
+  const totalStats = renderStatsMarkup(totals.additions, totals.deletions, 'git-group-stats');
   const rows = state.changesView === 'tree'
     ? renderTreeNodes(buildChangeTree(changes), group, 0, '')
     : changes.map(change => renderChangeRow(change, group)).join('');
@@ -1317,6 +1344,7 @@ function renderGroup(group, title, changes, extraHtml = '') {
       <div class="git-group-header">
         <span class="git-group-title">${escapeHtml(title)}</span>
         <span class="git-group-count">${changes.length}</span>
+        ${totalStats}
         <span class="git-group-actions">${allAction}</span>
         ${extraHtml ? `<span class="git-group-extra">${extraHtml}</span>` : ''}
       </div>
@@ -2880,7 +2908,7 @@ export function confirmModal({ title, message, confirmText, danger = false, onCo
   overlay.innerHTML = `
     <div class="modal-container" style="max-width:360px;width:90%;box-sizing:border-box;">
       <div class="modal-title">${escapeHtml(title)}</div>
-      <div style="font-size:13px;color:var(--text-secondary);line-height:1.6;margin:8px 0 16px;">
+      <div style="font-size:calc(13px * var(--ui-font-scale, 1));color:var(--text-secondary);line-height:1.6;margin:8px 0 16px;">
         ${escapeHtml(message)}
       </div>
       <div class="modal-actions" style="display:flex;justify-content:flex-end;gap:8px;">

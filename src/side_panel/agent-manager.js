@@ -1288,7 +1288,7 @@ function renderAgentSkillListFromCache() {
   const cache = agentSkillRenderCache;
 
   if (cache.skills.length === 0) {
-    container.innerHTML = `<div style="color:var(--text-tertiary);font-size:12px;padding:8px;text-align:center;">${t('agentMgr.noSkillsHint')}</div>`;
+    container.innerHTML = `<div style="color:var(--text-tertiary);font-size:calc(12px * var(--ui-font-scale, 1));padding:8px;text-align:center;">${t('agentMgr.noSkillsHint')}</div>`;
   } else {
     const entries = cache.skills.map(skill => ({ id: skill.name, name: skill.name, description: skill.description || '' }));
     const visible = filterAgentToolEntries({

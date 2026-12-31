@@ -22,7 +22,8 @@ const DB_NAME = 'ai-helper-db';
 // v8：新增 sessionIndex（会话摘要），会话列表只读摘要，不再随「全部会话的消息总量」线性变慢
 // v9：新增 customQaSessions / customQaIndex（划词自定义问答留存），列表只读摘要
 // v10：摘要补「最近一次用户提问」字段，会话列表无需回读历史即可展示最近话题
-const DB_VERSION = 10;
+// v11：新增 queueAttachments（排队附件），合并原先独立建的 ai-helper-queue-attachments 库
+const DB_VERSION = 11;
 
 // ReAct Checkpoint TTL：7 天
 export const REACT_CHECKPOINT_TTL_MS = 7 * 24 * 60 * 60 * 1000;
@@ -215,6 +216,12 @@ function openDB() {
       // 与 sessions 用同一个事务双写，摘要永远和正文同源，不会各自漂移。
       if (!db.objectStoreNames.contains('sessionIndex')) {
         db.createObjectStore('sessionIndex', { keyPath: 'id' });
+      }
+
+      // 排队条目的重附件（keyPath: id）—— 原独立库 ai-helper-queue-attachments 已合入主库
+      if (!db.objectStoreNames.contains('queueAttachments')) {
+        const queueAttachmentsStore = db.createObjectStore('queueAttachments', { keyPath: 'id' });
+        queueAttachmentsStore.createIndex('sessionId', 'sessionId', { unique: false });
       }
 
       // 自定义问答留存（keyPath: id）—— 划词浮层关闭后仍可找回并继续问答

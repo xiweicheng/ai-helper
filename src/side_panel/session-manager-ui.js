@@ -30,6 +30,7 @@ import {
   clearSessionCompleted,
   hydrateSessionWorkdir,
   archiveSession,
+  clearSessionMessages,
   isSessionArchivable,
   loadArchivedSessions,
   restoreSession,
@@ -128,6 +129,11 @@ registerTranslations('zh', {
     trashCleared: '已清空回收站',
     archiveBusyRunning: '该会话任务还在执行，完成后再归档',
     archiveBusyQueued: '该会话还有排队任务，先清空队列再归档',
+    clearSession: '清空会话',
+    confirmClearSessionTitle: '清空会话',
+    confirmClearSessionMessage: '确定要清空会话「{title}」的消息吗？\n会话本身会保留，但会话内的历史消息将被清除。',
+    clearBusyRunning: '该会话任务还在执行，完成后再清空',
+    clearedSession: '已清空会话「{title}」',
     archived: '已归档到归档区',
     archivedRestored: '已恢复会话「{title}」',
     archivedAt: '归档于 {time}',
@@ -226,6 +232,11 @@ registerTranslations('en', {
     trashCleared: 'Trash emptied',
     archiveBusyRunning: 'This session is still running. Archive it when it finishes',
     archiveBusyQueued: 'This session still has queued tasks. Clear the queue first',
+    clearSession: 'Clear session',
+    confirmClearSessionTitle: 'Clear session',
+    confirmClearSessionMessage: 'Clear messages in session "{title}"?\nThe session itself will be kept, but its history will be removed.',
+    clearBusyRunning: 'This session is still running. Clear it when it finishes',
+    clearedSession: 'Session "{title}" cleared',
     archived: 'Moved to archive',
     archivedRestored: 'Session "{title}" restored',
     archivedAt: 'Archived {time}',
@@ -548,6 +559,7 @@ function bindMoreButton() {
 /** 新建会话（高层：保存当前 → 创建 → 切换 → 刷新 Tab） */
 export async function newSession() {
   const previousSessionId = state.activeSessionId;
+  const previousMessageHistory = state.messageHistory;
   await saveCurrentSession();
   const newSession = await createSession();
   state.activeSessionId = newSession.id;
@@ -557,7 +569,7 @@ export async function newSession() {
   // 新会话未绑定目录：必须显式清空，否则会把上一个会话的绑定带进新会话
   hydrateSessionWorkdir(newSession);
   document.dispatchEvent(new CustomEvent('session-switched', {
-    detail: { sessionId: newSession.id, previousSessionId }
+    detail: { sessionId: newSession.id, previousSessionId, previousMessageHistory }
   }));
   renderSessionTabs();
 }
@@ -1175,6 +1187,7 @@ const ROW_MENU_ICONS = {
   rename: '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/><path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"/></svg>',
   duplicate: '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="6" cy="6" r="2.5"/><circle cx="6" cy="18" r="2.5"/><circle cx="18" cy="6" r="2.5"/><path d="M6 8.5v7"/><path d="M18 8.5c0 4-6 3.5-6 3.5"/></svg>',
   archive: '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 8v13H3V8"/><rect x="1" y="3" width="22" height="5"/><line x1="10" y1="12" x2="14" y2="12"/></svg>',
+  clear: '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m7 21-4.3-4.3c-1-1-1-2.5 0-3.4l9.6-9.6c1-1 2.5-1 3.4 0l5.6 5.6c1 1 1 2.5 0 3.4L13 21"/><path d="M22 21H7"/><path d="m5 11 9 9"/></svg>',
   project: '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg>',
   delete: '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg>',
 };
@@ -1265,6 +1278,14 @@ function sessionRowMenuItems(session) {
       run: async () => {
         await archiveSessionFlow(session.id);
         refreshSessionLists();
+      },
+    },
+    {
+      label: t('session.clearSession'),
+      icon: ROW_MENU_ICONS.clear,
+      className: 'session-row-menu-clear',
+      run: async () => {
+        await clearSessionFlow(session.id, session);
       },
     },
   ];
@@ -2283,7 +2304,7 @@ async function openArtifactsInSession(sessionId) {
 
 // ==================== 自定义确认弹窗 ====================
 
-function showCustomConfirm(message, title) {
+function showCustomConfirm(message, title, confirmText) {
   return new Promise((resolve) => {
     const modal = document.getElementById('sessionDeleteModal');
     const titleEl = document.getElementById('sessionDeleteTitle');
@@ -2297,9 +2318,11 @@ function showCustomConfirm(message, title) {
       return;
     }
 
-    // 弹窗被多种确认复用（删除 / 清空回收站 / 彻底删除），标题必须跟着调用方走
+    // 弹窗被多种确认复用（删除 / 清空回收站 / 彻底删除 / 清空会话），标题与按钮文案必须跟着调用方走
     if (titleEl && title) titleEl.textContent = title;
     messageEl.textContent = message;
+    // 未指定时恢复默认文案，避免上一次调用改过的按钮文案残留
+    if (confirmBtn) confirmBtn.textContent = confirmText || t('session.delete');
 
     const cleanup = () => {
       modal.classList.remove('show');
@@ -2323,6 +2346,8 @@ function showCustomConfirm(message, title) {
     closeBtn.addEventListener('click', onCancel);
 
     modal.classList.add('show');
+    // 自动聚焦确认按钮，支持 Enter 键直接确认
+    requestAnimationFrame(() => confirmBtn.focus());
   });
 }
 
@@ -2383,6 +2408,66 @@ export async function archiveSessionFlow(sessionId) {
 
   await refreshArchiveEntryCount();
   showToast(t('session.archived'), 'info');
+}
+
+/**
+ * 清空会话（唯一入口：标签右键菜单、会话列表行「更多」菜单）。
+ * 只清消息、保留会话本身；当前会话需要同步清空 DOM 与内存态，非当前会话只清库并刷新列表。
+ */
+export async function clearSessionFlow(sessionId, session = null) {
+  const sid = sessionId || session?.id;
+  if (!sid) return;
+  const target = session || (state.sessions || []).find((s) => s.id === sid) || { id: sid };
+  if (await isSessionEmpty(target)) return;
+  // 任务执行中消息还会持续写回，清空会与之冲突
+  if (state.generatingSessionIds.has(sid) || state.pendingCallApiSessionIds.has(sid)) {
+    showToast(t('session.clearBusyRunning'), 'warning');
+    return;
+  }
+  const title = target.title || t('session.newSession');
+  const ok = await showCustomConfirm(
+    t('session.confirmClearSessionMessage', { title }),
+    t('session.confirmClearSessionTitle'),
+    t('common.clear')
+  );
+  if (!ok) return;
+
+  if (sid === state.activeSessionId) {
+    if (Array.isArray(state.messageHistory) && state.messageHistory.length > 0) {
+      const { clearChatHistory } = await import('./chat-manager.js');
+      const cleared = await clearChatHistory();
+      if (!cleared) {
+        showToast(t('session.operationFailed', { message: 'not cleared' }), 'error');
+        return;
+      }
+    } else {
+      // 内存历史为空但库里仍有消息的极端状态：按库清理，避免提示“已清空”却实际未清
+      const res = await clearSessionMessages(sid);
+      if (!res?.ok) {
+        showToast(t('session.operationFailed', { message: res?.reason || 'unknown' }), 'error');
+        return;
+      }
+      const sessionsData = await loadSessions();
+      state.sessions = sessionsData.list;
+      renderSessionTabs(sessionsData);
+      refreshSessionLists();
+    }
+    showToast(t('session.clearedSession', { title }), 'info');
+    return;
+  }
+
+  const res = await clearSessionMessages(sid);
+  if (!res?.ok) {
+    if (res?.reason !== 'empty') {
+      showToast(t('session.operationFailed', { message: res?.reason || 'unknown' }), 'error');
+    }
+    return;
+  }
+  const sessionsData = await loadSessions();
+  state.sessions = sessionsData.list;
+  renderSessionTabs(sessionsData);
+  refreshSessionLists();
+  showToast(t('session.clearedSession', { title }), 'info');
 }
 
 /**
@@ -3207,6 +3292,9 @@ function scheduleMessageFocus(sessionId, messageId) {
 export async function handleSessionSwitch(sessionId, { focusMessageId = null } = {}) {
   // saveCurrentSession() 已在 switchToSession 内部调用，此处无需重复
   const previousSessionId = state.activeSessionId;
+  // 切换前的历史引用：供 session-switched 给「离开的会话」写 DOM 缓存时取历史指纹
+  // （switchToSession 之后 state.messageHistory 已属于目标会话，不能再拿来判断离开会话）
+  const previousMessageHistory = state.messageHistory;
   const result = await switchToSession(sessionId);
   if (!result) return;
 
@@ -3274,6 +3362,7 @@ export async function handleSessionSwitch(sessionId, { focusMessageId = null } =
     detail: {
       sessionId,
       previousSessionId,
+      previousMessageHistory,
       ...(focusMessageId ? { skipScrollRestore: true } : {}),
     }
   }));
@@ -3622,6 +3711,13 @@ function showTabContextMenu(event, session) {
   });
   menu.appendChild(archiveItem);
 
+  // 清空会话（只清消息、保留会话本身）
+  const clearItem = createMenuItem(t('session.clearSession'), ROW_MENU_ICONS.clear, async () => {
+    menu.remove();
+    await clearSessionFlow(session.id, session);
+  });
+  menu.appendChild(clearItem);
+
   // 删除会话（有内容进回收站保留 30 天；空会话无回收价值，直接物理删除）
   const deleteItem = createMenuItem(t('session.closeSession'), '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg>', async () => {
     menu.remove();
@@ -3667,6 +3763,7 @@ function createMenuItem(label, iconSvg = '', onClick, className = '') {
  */
 async function reloadAfterDelete() {
   const previousSessionId = state.activeSessionId;
+  const previousMessageHistory = state.messageHistory;
   let sessionsData = await loadSessions();
   // 如果没有活跃会话了，自动创建一个新会话
   if (!sessionsData.activeSessionId) {
@@ -3696,7 +3793,7 @@ async function reloadAfterDelete() {
   }
 
   document.dispatchEvent(new CustomEvent('session-switched', {
-    detail: { sessionId: state.activeSessionId, previousSessionId }
+    detail: { sessionId: state.activeSessionId, previousSessionId, previousMessageHistory }
   }));
   renderSessionTabs();
   await renderAgentSelector();

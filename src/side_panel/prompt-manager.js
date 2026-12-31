@@ -215,7 +215,7 @@ export function addPromptManageButton() {
   const manageBtn = document.createElement('button');
   manageBtn.className = 'prompt-manage-btn';
   manageBtn.title = t('promptManager.title');
-  manageBtn.style.fontSize = '13px';
+  manageBtn.style.fontSize = 'calc(13px * var(--ui-font-scale, 1))';
   manageBtn.innerHTML = '✚';
   manageBtn.addEventListener('click', (e) => {
     e.stopPropagation();

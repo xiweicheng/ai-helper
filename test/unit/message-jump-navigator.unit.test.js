@@ -235,7 +235,7 @@ describe('renderQuestionListHtml：列表结构（Header 固定 + 条目独立�
 
     const headerAt = html.indexOf('chat-nav-question-header');
     const listStart = html.indexOf('<div class="chat-nav-question-list">');
-    const listEnd = html.indexOf('</div>', listStart);
+    const listEnd = html.lastIndexOf('</div>');
     expect(headerAt).toBeGreaterThanOrEqual(0);
     expect(listStart).toBeGreaterThan(headerAt);
     // 两个条目都必须在滚动区内部
@@ -295,6 +295,32 @@ describe('renderQuestionListHtml：列表结构（Header 固定 + 条目独立�
     expect(html).toMatch(/<span class="idx">1<\/span><span class="chat-nav-question-text">/);
     // 序号不得再出现在 clamp 文本节点内部
     expect(html).not.toMatch(/chat-nav-question-text"><span class="idx"/);
+  });
+
+  it('条目悬停操作：主会话问题列表含复制/带入输入框/分叉/删除，fork 指向该轮 AI 回答', () => {
+    const userEl = anchor('u1', '第一个问题');
+    const assistantEl = msgEl('message assistant');
+    assistantEl.dataset = { messageId: 'a1' };
+    const groupNoAnswer = { start: anchor('u2', '未完成的问题'), userElement: null, elements: [] };
+    groupNoAnswer.userElement = groupNoAnswer.start;
+    const groups = [
+      { start: userEl, userElement: userEl, elements: [userEl, assistantEl] },
+      groupNoAnswer,
+    ];
+    const html = renderQuestionListHtml(groups, 0, false);
+    expect(html).toContain('class="chat-nav-question-item current" data-message-id="u1"');
+    expect(html).toContain('data-fork-message-id="a1"');
+    expect(html).toContain('chat-nav-question-actions');
+    expect(html).toContain('data-nav-action="copy"');
+    expect(html).toContain('data-nav-action="insert"');
+    expect(html).toContain('data-nav-action="fork"');
+    expect(html).toContain('data-nav-action="del"');
+    expect(html).not.toContain('data-nav-action="edit"');
+    // 无 AI 回答的条目不高亮 fork 按钮（避免停在用户提问本身）
+    expect(html).toContain('data-fork-message-id=""');
+    const noForkIdx = html.indexOf('data-message-id="u2"');
+    const noForkItemHtml = html.slice(noForkIdx, html.indexOf('</div>', noForkIdx));
+    expect(noForkItemHtml).not.toContain('data-nav-action="fork"');
   });
 });
 
@@ -387,6 +413,22 @@ describe('message-jump-nav.js 接线：箭头与问题列表共用同一分组�
     expect(navModule).toMatch(/suppressFocusExpand = true;[\s\S]*?chatNavHotzone\.focus\([\s\S]*?suppressFocusExpand = false;/);
     // 把手 focus 监听要先判断抑制位
     expect(navModule).toMatch(/addEventListener\('focus', \(\) => \{\s*if \(suppressFocusExpand\) return;/);
+  });
+
+  it('问题列表条目操作复用主会话能力：复制/带入输入框/分叉/删除', () => {
+    expect(navModule).toMatch(/async function handleQuestionAction/);
+    expect(navModule).toMatch(/import\('\.\/chat-copy\.js'\)/);
+    expect(navModule).toContain('copyMessage(anchor, btn)');
+    expect(navModule).toMatch(/import\('\.\/chat-manager\.js'\)/);
+    expect(navModule).toContain('editAndResendMessage(anchor)');
+    expect(navModule).toMatch(/import\('\.\/session-manager-ui\.js'\)/);
+    expect(navModule).toContain('handleDuplicateSession(state.activeSessionId, forkMessageId)');
+    expect(navModule).toContain('deleteMessage(el, true)');
+    // 分叉使用条目上的 fork messageId（该问题下方的 AI 回答），不是用户问题本身
+    expect(navModule).toContain('item.dataset.forkMessageId');
+    // 点击操作按钮优先于条目定位
+    expect(navSection).toMatch(/closest\('\.chat-nav-question-action'\)/);
+    expect(navSection).toContain('handleQuestionAction(actionBtn.dataset.navAction, item, actionBtn)');
   });
 });
 

@@ -23,7 +23,7 @@ import { getCurrentAgentPrompt } from './agent-manager.js';
 import { loadMermaid } from './libs-loader.js';
 import { generateFollowups } from './followup-generator.js';
 import { isFullscreenActive, closeMessageFullscreen } from './message-fullscreen.js';
-import { escapeHtml, escapeAttr, showToast, getApiParams, formatTokenCount, showTokenPopup, getSystemPrompt, copyToClipboard, buildNavDensityBuckets } from './utils.js';
+import { escapeHtml, escapeAttr, showToast, getApiParams, formatTokenCount, showTokenPopup, getSystemPrompt, copyToClipboard, buildNavDensityBuckets, QUESTION_ACTION_ICONS } from './utils.js';
 import { isEphemeralSessionId } from '../shared/session-id.js';
 import { getUiPref, setUiPref } from '../shared/ui-prefs.js';
 import { addToInputHistory } from './input-history.js';
@@ -79,6 +79,7 @@ import {
 } from './skill-selector.js';
 import { PROMPT_ICON_SVG } from './prompt-manager.js';
 import { createSpeakButton, stopSpeechWithin } from './message-speech.js';
+import { buildArtifactsForMessage, showArtifactsModal, preFilterDeletedArtifacts, validateArtifactsAsync } from './artifacts-manager.js';
 
 // 浮层自有文案：模块自注册，保证独立可测（不依赖 index.js 的注册时机）
 registerTranslations('zh', {
@@ -103,7 +104,8 @@ registerTranslations('zh', {
     popupExportImage: '导出图片',
     popupExportMarkdown: '导出 Markdown',
     popupExportFailed: '导出失败，请重试',
-    popupClose: '关闭',
+    popupClose: '关闭（Ctrl/Cmd+点击直接销毁，不留存）',
+    popupDestroyed: '自定义问答已销毁，不留存到收纳箱',
     popupMinimize: '最小化',
     popupRestore: '展开',
     popupStatusRunning: '执行中',
@@ -187,6 +189,8 @@ registerTranslations('zh', {
     popupNavUnpinLabel: '取消钉住',
     popupNavPosition: '{current}/{total}',
     popupNavNoText: '（无标题）',
+    popupNavInsert: '带入输入框',
+    popupNavFork: '基于该问答分叉会话（含此轮 AI 回答）',
     popupFork: '从此处分叉会话（仅复制到此条消息）',
     popupForkSuffix: '分叉',
     popupForked: '已分叉为新窗口「{title}」',
@@ -223,7 +227,8 @@ registerTranslations('en', {
     popupExportImage: 'Export image',
     popupExportMarkdown: 'Export Markdown',
     popupExportFailed: 'Export failed, please try again',
-    popupClose: 'Close',
+    popupClose: 'Close (Ctrl/Cmd+click to destroy without saving)',
+    popupDestroyed: 'Custom Q&A destroyed and not saved',
     popupMinimize: 'Minimize',
     popupRestore: 'Expand',
     popupStatusRunning: 'Running',
@@ -307,6 +312,8 @@ registerTranslations('en', {
     popupNavUnpinLabel: 'Unpin',
     popupNavPosition: '{current}/{total}',
     popupNavNoText: '(Untitled)',
+    popupNavInsert: 'Fill input box',
+    popupNavFork: 'Fork session from this Q&A (including this answer)',
     popupFork: 'Fork session from here (copy up to this message only)',
     popupForkSuffix: 'Fork',
     popupForked: 'Forked into a new window "{title}"',
@@ -659,6 +666,8 @@ function createPopupInstance() {
   let forkMetadata = null;
   // 本次打开期间是否有新的完成轮次：没有新轮次时关闭不重写记录，避免无意义写盘
   let recordDirty = false;
+  // 在途落库任务：销毁记录前需等它们结束，避免旧写盘晚于删除完成把记录“复活”
+  const pendingPersistPromises = new Set();
 
   // ==================== 浮层附件与 $ 工作目录文件选择器 ====================
   // 浮层自有图片/文件附件（不复用主输入框 state，避免污染主输入区）
@@ -806,8 +815,10 @@ function createPopupInstance() {
     // 执行中状态条的中断按钮：始终固定在窗口上方，不随内容区滚动
     popupEl.querySelector('.sap-status-stop')?.addEventListener('click', stopPopupTask);
 
-    // 关闭（叉号）
-    popupEl.querySelector('.sap-close').addEventListener('click', closePopup);
+    // 关闭（叉号）：按住 Ctrl/Cmd 点击直接销毁，不留存到收纳箱
+    popupEl.querySelector('.sap-close').addEventListener('click', (e) => {
+      closePopup(e.ctrlKey || e.metaKey ? { destroy: true } : undefined);
+    });
     // 最小化：收起为右上角胶囊，任务照常执行；胶囊内再点一次恢复
     popupEl.querySelector('.sap-min-btn').addEventListener('click', (e) => {
       e.stopPropagation();
@@ -1180,6 +1191,43 @@ function createPopupInstance() {
     updatePopupNavPosition();
   }
 
+  // 问题列表单条操作按钮：复制 / 带入输入框（回填问题与附件） / 分叉（含该轮 AI 回答）/ 删除
+  function buildPopupNavActionsHtml(turn) {
+    const canFork = !!(turn?.completed && turn.answer);
+    const defs = [
+      { key: 'copy', title: t('sidePanel.popupUserCopy') },
+      { key: 'insert', title: t('sidePanel.popupNavInsert') },
+      ...(canFork ? [{ key: 'fork', title: t('sidePanel.popupNavFork') }] : []),
+      { key: 'del', title: t('sidePanel.popupUserDelete'), danger: true },
+    ];
+    return defs.map((def) => {
+      const cls = `sap-nav-action sap-nav-action-${def.key}${def.danger ? ' sap-nav-action-del' : ''}`;
+      return `<button type="button" class="${cls}" data-nav-action="${def.key}" title="${escapeAttr(def.title)}" aria-label="${escapeAttr(def.title)}">${QUESTION_ACTION_ICONS[def.key] || ''}</button>`;
+    }).join('');
+  }
+
+  /** 执行问题列表条目上的操作（不触发条目定位滚动） */
+  function handlePopupNavAction(action, turnData, btn) {
+    if (!turnData) return false;
+    if (action === 'copy') {
+      copyTurnQuestion(turnData, btn);
+      return true;
+    }
+    if (action === 'insert') {
+      handleEditQuestion(turnData);
+      return true;
+    }
+    if (action === 'fork') {
+      void handleForkTurn(turnData);
+      return true;
+    }
+    if (action === 'del') {
+      void handleDeleteTurn(turnData);
+      return true;
+    }
+    return false;
+  }
+
   /** 重建问题列表与把手圆点：仅在轮次数量/内容变化时调用，滚动时只更新高亮 */
   function renderPopupQuestionNav() {
     if (!popupEl) return;
@@ -1223,7 +1271,7 @@ function createPopupInstance() {
     if (list) {
       list.innerHTML = popupTurns.map((turn, index) => {
         const preview = getPopupNavPreview(turn);
-        return `<button type="button" class="sap-nav-item" data-turn-index="${index}" aria-current="false" title="${escapeAttr(preview)}"><span class="sap-nav-item-idx">${index + 1}</span><span class="sap-nav-item-text">${escapeHtml(preview)}</span></button>`;
+        return `<div class="sap-nav-item" role="button" tabindex="0" data-turn-index="${index}" aria-current="false" title="${escapeAttr(preview)}"><span class="sap-nav-item-idx">${index + 1}</span><span class="sap-nav-item-text">${escapeHtml(preview)}</span><span class="sap-nav-item-actions">${buildPopupNavActionsHtml(turn)}</span></div>`;
       }).join('');
     }
     updatePopupNavActive();
@@ -1333,8 +1381,29 @@ function createPopupInstance() {
       setPopupNavPinned(!popupNavPinned);
     });
     panel?.addEventListener('click', (e) => {
+      const actionBtn = e.target.closest?.('.sap-nav-action');
+      if (actionBtn) {
+        e.stopPropagation();
+        const item = actionBtn.closest?.('.sap-nav-item');
+        const index = Number(item?.dataset.turnIndex);
+        if (!Number.isInteger(index)) return;
+        if (handlePopupNavAction(actionBtn.dataset.navAction, popupTurns[index], actionBtn) && !popupNavPinned) {
+          popupNavPointerInPanel = false;
+          hidePopupNavPanel(true);
+        }
+        return;
+      }
       const item = e.target.closest?.('.sap-nav-item');
       if (!item) return;
+      const index = Number(item.dataset.turnIndex);
+      if (Number.isInteger(index)) scrollPopupToTurn(index);
+    });
+    panel?.addEventListener('keydown', (e) => {
+      if (e.key !== 'Enter' && e.key !== ' ') return;
+      if (e.target.closest?.('.sap-nav-action')) return;
+      const item = e.target.closest?.('.sap-nav-item');
+      if (!item) return;
+      e.preventDefault();
       const index = Number(item.dataset.turnIndex);
       if (Number.isInteger(index)) scrollPopupToTurn(index);
     });
@@ -4166,9 +4235,7 @@ function createPopupInstance() {
       recordTitle = '';
       forkMetadata = null;
       recordDirty = false;
-      deleteCustomQaSession(staleId).catch((err) => {
-        logger.debug('[SelectionPopup] delete empty custom qa record failed:', err?.message || err);
-      });
+      deletePersistedRecord(staleId);
     }
     schedulePersistOpenPopupStates();
     updateSendState();
@@ -4222,7 +4289,11 @@ function createPopupInstance() {
         });
       }
     });
-    actions.appendChild(tokenTag);
+    // 右侧操作区：文件产物按钮与 Token 消耗标签固定在工具条右侧展示
+    const rightGroup = document.createElement('div');
+    rightGroup.className = 'sap-turn-actions-right';
+    rightGroup.appendChild(tokenTag);
+    actions.appendChild(rightGroup);
     turnData.tokenTagEl = tokenTag;
     return actions;
   }
@@ -4239,6 +4310,45 @@ function createPopupInstance() {
       if (regenBtn) regenBtn.style.display = (isLatest && turn.completed && !hasToolSteps) ? '' : 'none';
     });
     renderPopupQuestionNav();
+  }
+
+  /**
+   * 为已完成轮次补挂文件产物按钮（与主会话一致：文件图标 + 数量角标，点击弹出产物列表）。
+   * 无产物时不创建按钮；已挂过则复用，避免重复挂载。
+   */
+  function ensureTurnArtifactsButton(turnData) {
+    if (!turnData?.actionsEl || !turnData.completed) return;
+    if (turnData.actionsEl.querySelector('.sap-turn-artifacts')) return;
+    const artifacts = Array.isArray(turnData.artifacts) ? turnData.artifacts : [];
+    if (artifacts.length === 0) return;
+    preFilterDeletedArtifacts(artifacts);
+    if (artifacts.length === 0) return;
+    turnData.artifacts = artifacts;
+
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'artifacts-btn sap-turn-action sap-turn-artifacts';
+    btn.title = t('artifacts.btnTitle', { count: artifacts.length });
+    btn.setAttribute('aria-label', t('artifacts.btnTitle', { count: artifacts.length }));
+    btn.innerHTML = `
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" width="14" height="14">
+        <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/>
+        <polyline points="14 2 14 8 20 8"/>
+        <line x1="12" y1="18" x2="12" y2="12"/>
+        <line x1="9" y1="15" x2="15" y2="15"/>
+      </svg>
+      <span class="artifacts-btn-count">${artifacts.length}</span>
+    `;
+    btn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      showArtifactsModal(artifacts, btn, { abovePopup: true });
+    });
+    // 放在工具条右侧操作区（位于 Token 标签右侧），不再占据左侧主操作按钮首位
+    const rightGroup = turnData.actionsEl.querySelector('.sap-turn-actions-right');
+    if (rightGroup) rightGroup.appendChild(btn);
+    else turnData.actionsEl.appendChild(btn);
+    // 异步过滤工作目录外/不存在的文件并同步角标，全部失效时隐藏按钮
+    validateArtifactsAsync(artifacts, btn);
   }
 
   /**
@@ -4945,6 +5055,7 @@ function createPopupInstance() {
   let closeConfirmPending = false;
 
   function closePopup(options = {}) {
+    const destroy = options?.destroy === true;
     // 任务执行中关闭浮层：先二次确认。浮层是一次性窗口，误关后拿不到结果，确认后再中断并关闭。
     if (isStreaming && !options?.skipConfirm) {
       if (closeConfirmPending) return;
@@ -4958,17 +5069,24 @@ function createPopupInstance() {
         );
       Promise.resolve(showConfirm(message, title)).then((confirmed) => {
         closeConfirmPending = false;
-        if (confirmed) closePopup({ skipConfirm: true });
+        if (confirmed) closePopup({ ...options, skipConfirm: true });
       }).catch(() => {
         closeConfirmPending = false;
       });
       return;
     }
-    // 关闭前落库：把已完成的问答留存到「收纳箱 → 自定义问答」（无新轮次时不重复写盘）
-    persistCustomQaRecord();
+    // 关闭前落库：把已完成的问答留存到「收纳箱 → 自定义问答」（无新轮次时不重复写盘）。
+    // 按住 Ctrl/Cmd 点击关闭 = 直接销毁：不落库，并清理已留存的同条记录（含从收纳箱恢复的记录）。
+    if (destroy) {
+      recordDirty = false;
+      if (recordId) deletePersistedRecord(recordId);
+    } else {
+      persistCustomQaRecord();
+    }
     // 浮层会话（自定义问答、预置指令首轮、分叉窗口）有完整问答即已留存并提示。
     // 转入对话等复合操作传 skipArchiveHint，避免与该操作的 Toast 抢提示。
-    const showArchiveHint = !options?.skipArchiveHint && hasPersistableTurns();
+    const showArchiveHint = !destroy && !options?.skipArchiveHint && hasPersistableTurns();
+    const showDestroyHint = destroy && hasPersistableTurns();
     if (isStreaming && currentSessionId) {
       // 中断在途请求
       chrome.runtime.sendMessage({ type: 'CANCEL_REACT', sessionId: currentSessionId }).catch(() => {});
@@ -5035,6 +5153,8 @@ function createPopupInstance() {
     // 收尾完成后再提示：全屏浮层已退出，Toast 不会被覆盖层遮住
     if (showArchiveHint) {
       showToast(t('sidePanel.popupSavedToArchive'), 'info');
+    } else if (showDestroyHint) {
+      showToast(t('sidePanel.popupDestroyed'), 'info');
     }
     // 窗口已销毁：从持久化列表里摘掉（实例已注销，收集时自然不含它）
     schedulePersistOpenPopupStates();
@@ -5403,6 +5523,21 @@ function createPopupInstance() {
       providerProfileId: turn.providerProfileId || '',
       providerName: turn.providerName || '',
       tokenUsage: turn.tokenUsage || null,
+      // 文件产物只留存展示所需字段（不含执行明细），用于恢复历史时还原产物按钮
+      artifacts: Array.isArray(turn.artifacts)
+        ? turn.artifacts.map((a) => ({
+          path: a.path || '',
+          fileName: a.fileName || '',
+          toolName: a.toolName || '',
+          action: a.action || 'typeCreate',
+          size: a.size || 0,
+          timestamp: a.timestamp || null,
+          status: a.status || 'unknown',
+          type: a.type || 'file',
+          source: a.source || '',
+          note: a.note || '',
+        }))
+        : [],
       // 只留存本轮操作数量（明细不入库，避免长任务记录膨胀）
       toolStepCount: turn.toolStepCount || 0,
       createdAt: turn.createdAt || null,
@@ -5444,9 +5579,27 @@ function createPopupInstance() {
     const record = buildCustomQaRecord();
     if (!record) return;
     recordDirty = false;
-    saveCustomQaSession(record).catch((err) => {
+    const pending = saveCustomQaSession(record).catch((err) => {
       logger.debug('[SelectionPopup] persist custom qa failed:', err?.message || err);
+    }).finally(() => {
+      pendingPersistPromises.delete(pending);
     });
+    pendingPersistPromises.add(pending);
+  }
+
+  /** 删除已留存记录；若仍有在途落库，先等其结束再删，避免写盘晚于删除导致记录复活 */
+  function deletePersistedRecord(id) {
+    if (!id) return;
+    const remove = () => {
+      deleteCustomQaSession(id).catch((err) => {
+        logger.debug('[SelectionPopup] delete custom qa record failed:', err?.message || err);
+      });
+    };
+    if (pendingPersistPromises.size > 0) {
+      Promise.allSettled(Array.from(pendingPersistPromises)).then(remove);
+    } else {
+      remove();
+    }
   }
 
   /** 是否已有可留存的完整问答轮次（决定关闭时是否提示「已移入收纳箱」） */
@@ -6033,8 +6186,11 @@ function createPopupInstance() {
           currentTurnData.completed = !!currentResult;
           if (currentTurnData.completed) {
             renderTurnTokenUsage(currentTurnData, message.usage);
+            // 与主会话同口径提取本轮文件产物：静态分析工具写文件记录 + AI 声明标记
+            currentTurnData.artifacts = buildArtifactsForMessage(message.executionLog || null, currentResult);
             rebuildPopupHistory();
             showTurnActions();
+            ensureTurnArtifactsButton(currentTurnData);
             renderPopupFollowups(currentTurnData);
             // 每轮完成即留存：关闭窗口/面板刷新后仍可在收纳箱找回
             recordDirty = true;
@@ -6137,10 +6293,14 @@ function createPopupInstance() {
     turnData.isActive = false;
     turnData.createdAt = turn.createdAt || null;
     turnData.toolStepCount = turn.toolStepCount || 0;
+    // 优先用留存的产物；旧记录没有该字段时退化为从回答文本里的声明标记解析
+    const storedArtifacts = Array.isArray(turn.artifacts) ? turn.artifacts.map((a) => ({ ...a })) : [];
+    turnData.artifacts = storedArtifacts.length ? storedArtifacts : buildArtifactsForMessage(null, turn.answer || '');
     renderTurnSteps(turnData);
     turnData.answerEl.classList.remove('is-pending');
     currentTurnAnswerEl = turnData.answerEl;
     updatePopupContent(formatMessageContent(turn.answer || ''), false);
+    ensureTurnArtifactsButton(turnData);
     ensureTurnSpeakButton(turnData);
     if (turn.tokenUsage) renderTurnTokenUsage(turnData, turn.tokenUsage);
   }

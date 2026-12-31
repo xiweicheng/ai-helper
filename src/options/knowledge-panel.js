@@ -266,10 +266,10 @@ function renderGate(kind) {
 
   gateEl.innerHTML = `
     <div class="toolbox-empty" style="text-align:left; padding:24px 20px;">
-      <div style="display:flex; align-items:center; gap:10px; font-size:15px; font-weight:600; color:var(--text-secondary);">
-        <span style="font-size:22px;">${cfg.icon}</span><span>${escapeHtml(cfg.title)}</span>
+      <div style="display:flex; align-items:center; gap:10px; font-size:calc(15px * var(--ui-font-scale, 1)); font-weight:600; color:var(--text-secondary);">
+        <span style="font-size:calc(22px * var(--ui-font-scale, 1));">${cfg.icon}</span><span>${escapeHtml(cfg.title)}</span>
       </div>
-      <div style="margin-top:8px; line-height:1.7; color:var(--text-tertiary); font-size:13px;">${escapeHtml(cfg.desc)}</div>
+      <div style="margin-top:8px; line-height:1.7; color:var(--text-tertiary); font-size:calc(13px * var(--ui-font-scale, 1));">${escapeHtml(cfg.desc)}</div>
       ${btnHtml}
     </div>`;
 }
@@ -888,8 +888,8 @@ function showIngestDialog(c) {
     <div class="import-panel active" data-panel="file">
       <div class="upload-drop-zone" id="kbDropzone">
         <div class="upload-icon">📄</div>
-        <div style="margin-top:8px; color:var(--text-secondary); font-size:13px;">${escapeHtml(t('knowledge.dropHint'))}</div>
-        <div style="margin-top:6px; font-size:12px; color:var(--text-tertiary);">${escapeHtml(t('knowledge.dropSupported'))}</div>
+        <div style="margin-top:8px; color:var(--text-secondary); font-size:calc(13px * var(--ui-font-scale, 1));">${escapeHtml(t('knowledge.dropHint'))}</div>
+        <div style="margin-top:6px; font-size:calc(12px * var(--ui-font-scale, 1)); color:var(--text-tertiary);">${escapeHtml(t('knowledge.dropSupported'))}</div>
       </div>
       <div id="kbSelectedFiles" class="kb-selected-files" style="display:none;"></div>
       <input type="file" id="kbFileInput" multiple style="display:none" accept="${ACCEPT_EXTS}">

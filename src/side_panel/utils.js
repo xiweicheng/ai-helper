@@ -1793,6 +1793,16 @@ export function filterJumpGroups(groups, query) {
 const TEXT_NODE_TYPE = 3;
 
 /**
+ * 问题列表悬停操作按钮图标（主会话与自定义问答浮层共用，保证同一功能图标一致）
+ */
+export const QUESTION_ACTION_ICONS = {
+  copy: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg>',
+  insert: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="9 10 4 15 9 20"/><path d="M20 4v7a4 4 0 0 1-4 4H4"/></svg>',
+  fork: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="6" cy="6" r="2.5"/><circle cx="6" cy="18" r="2.5"/><path d="M6 8.5v7"/><path d="M6 12h8a4 4 0 0 0 4-4V6"/></svg>',
+  del: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="3 6 5 6 21 6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg>',
+};
+
+/**
  * 渲染问题列表 HTML：Header 与搜索框作为固定区，条目放进独立的滚动区，
  * 保证列表垂直滚动时 Header 始终可见。
  * @param {Array} groups - buildMessageJumpGroups 的结果（全量，未过滤）
@@ -1810,6 +1820,21 @@ export function renderQuestionListHtml(groups, activeIndex, isPinned, query = ''
     const title = time ? `${displayText} · ${time}` : displayText;
     const isCurrent = index === activeIndex;
     const cls = `chat-nav-question-item${isCurrent ? ' current' : ''}`;
+    // 分叉点取该问题下方的 AI 回答消息（含该回答），而不是停在用户提问本身
+    const forkAnchor = [...(group.elements || [])].reverse().find(
+      (el) => el && el.classList && el.classList.contains('assistant') && el.dataset && el.dataset.messageId
+    );
+    const forkMessageId = (forkAnchor && forkAnchor.dataset && forkAnchor.dataset.messageId) || '';
+    const actionDefs = [
+      { key: 'copy', label: t('chat.navActionCopy') },
+      { key: 'insert', label: t('chat.navActionInsert') },
+      ...(forkMessageId ? [{ key: 'fork', label: t('chat.navActionFork') }] : []),
+      { key: 'del', label: t('chat.navActionDelete'), danger: true },
+    ];
+    const actionsHtml = `<span class="chat-nav-question-actions">${actionDefs.map((def) => {
+      const actionCls = `chat-nav-question-action chat-nav-question-action-${def.key}${def.danger ? ' chat-nav-question-action-del' : ''}`;
+      return `<button type="button" class="${actionCls}" data-nav-action="${def.key}" title="${escapeAttr(def.label)}" aria-label="${escapeAttr(def.label)}">${QUESTION_ACTION_ICONS[def.key] || ''}</button>`;
+    }).join('')}</span>`;
     // 序号、正文、时间各是条目 flex 行的独立列：序号单独成列，正文折行的第二行
     // 才会与第一行文字左对齐（inline 序号会让折行回退到 x=0、顶到序号下方）。
     // 两行省略号的渲染前提见 styles.css 的 .chat-nav-question-text 注释（text-overflow 驱动）。
@@ -1817,7 +1842,7 @@ export function renderQuestionListHtml(groups, activeIndex, isPinned, query = ''
     const idxHtml = `<span class="idx">${index + 1}</span>`;
     const textHtml = `<span class="chat-nav-question-text">${escapeAttr(displayText)}</span>`;
     const timeHtml = time ? `<span class="chat-nav-question-time">${escapeAttr(time)}</span>` : '';
-    return `<button class="${cls}" data-message-id="${escapeAttr(messageId)}" data-group-index="${index}" aria-current="${isCurrent ? 'true' : 'false'}" title="${escapeAttr(title)}">${idxHtml}${textHtml}${timeHtml}</button>`;
+    return `<div class="${cls}" data-message-id="${escapeAttr(messageId)}" role="button" tabindex="0" data-group-index="${index}" data-fork-message-id="${escapeAttr(forkMessageId)}" aria-current="${isCurrent ? 'true' : 'false'}" title="${escapeAttr(title)}">${idxHtml}${textHtml}${timeHtml}${actionsHtml}</div>`;
   }).join('');
 
   const pinLabel = t(isPinned ? 'chat.navUnpinLabel' : 'chat.navPinLabel');

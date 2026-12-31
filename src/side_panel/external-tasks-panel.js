@@ -94,6 +94,9 @@ registerTranslations('zh', {
     modelLabel: '执行模型',
     modelEmpty: '该厂商未配置模型',
     modelLoading: '加载中…',
+    extraPromptLabel: '附加指令（可选）',
+    extraPromptPlaceholder: '例如：只做只读分析，不要修改文件；结果用中文分点输出…',
+    extraPromptDesc: '追加给模型，用于引导本次执行的方向与行为，不会修改任务原文。',
     toolsLabel: '允许使用工具',
     toolsDesc: '外部任务默认关闭工具，避免未经确认的文件读写与命令执行。',
     start: '开始执行',
@@ -209,6 +212,9 @@ registerTranslations('en', {
     modelLabel: 'Model',
     modelEmpty: 'No models configured for this vendor',
     modelLoading: 'Loading…',
+    extraPromptLabel: 'Additional instructions (optional)',
+    extraPromptPlaceholder: 'e.g. Read-only analysis, do not modify files; answer in bullet points…',
+    extraPromptDesc: 'Appended to the prompt to guide how this run behaves; the original task text is unchanged.',
     toolsLabel: 'Allow tools',
     toolsDesc: 'Tools are off by default for external tasks to avoid unconfirmed file or command operations.',
     start: 'Start',
@@ -361,109 +367,111 @@ export function initExternalTasksPanel() {
       .ext-panel-toggle.running { animation: ext-glow 1.4s ease-in-out infinite; }
       @keyframes ext-spin { to { transform: rotate(360deg); } }
       @keyframes ext-glow { 0%,100% { box-shadow: -2px 2px 8px rgba(var(--brand-rgb), 0.25); } 50% { box-shadow: -2px 2px 16px rgba(var(--brand-rgb), 0.7); } }
-      .ext-panel-badge { position: absolute; top: -4px; right: 0; min-width: 14px; height: 14px; padding: 0 3px; border-radius: 7px; background: var(--danger-500); color: #fff; font-size: 9px; line-height: 14px; font-weight: 700; text-align: center; display: none; box-shadow: 0 1px 3px var(--shadow-md); }
+      .ext-panel-badge { position: absolute; top: -4px; right: 0; min-width: 14px; height: 14px; padding: 0 3px; border-radius: 7px; background: var(--danger-500); color: #fff; font-size: calc(9px * var(--ui-font-scale, 1)); line-height: 14px; font-weight: 700; text-align: center; display: none; box-shadow: 0 1px 3px var(--shadow-md); }
       .ext-panel-badge.show { display: block; }
       .ext-panel { position: absolute; right: 26px; bottom: -40px; width: min(372px, calc(100vw - 36px)); box-sizing: border-box; max-height: 72vh; background: rgba(var(--surface-rgb), 1); backdrop-filter: blur(20px); -webkit-backdrop-filter: blur(20px); border: 1px solid var(--border-strong); border-radius: 12px; box-shadow: 0 8px 32px rgba(var(--overlay-rgb), 0.18); display: none; flex-direction: column; overflow: visible; transform: translateY(var(--clamp-y, 0px)); }
       .ext-panel.open { display: flex; }
       .ext-panel-header { display: flex; align-items: center; gap: 6px; padding: 10px 12px; border-bottom: 1px solid var(--border-subtle); flex-shrink: 0; }
       .ext-panel-header .title-wrap { display: flex; flex-direction: column; min-width: 0; flex: 1; }
-      .ext-panel-header .title { display: flex; align-items: center; gap: 5px; font-weight: 600; font-size: 13px; color: var(--text-primary); }
-      .ext-panel-header .subtitle { font-size: 10px; color: var(--text-tertiary); margin-top: 1px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-      .ext-panel-count { font-weight: normal; font-size: 11px; color: var(--text-tertiary); }
-      .ext-panel-header button { border: none; background: transparent; cursor: pointer; font-size: 12px; padding: 4px 7px; border-radius: 6px; color: var(--text-secondary); display: inline-flex; align-items: center; gap: 3px; }
+      .ext-panel-header .title { display: flex; align-items: center; gap: 5px; font-weight: 600; font-size: calc(13px * var(--ui-font-scale, 1)); color: var(--text-primary); }
+      .ext-panel-header .subtitle { font-size: calc(10px * var(--ui-font-scale, 1)); color: var(--text-tertiary); margin-top: 1px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+      .ext-panel-count { font-weight: normal; font-size: calc(11px * var(--ui-font-scale, 1)); color: var(--text-tertiary); }
+      .ext-panel-header button { border: none; background: transparent; cursor: pointer; font-size: calc(12px * var(--ui-font-scale, 1)); padding: 4px 7px; border-radius: 6px; color: var(--text-secondary); display: inline-flex; align-items: center; gap: 3px; }
       .ext-panel-header button:hover { background: var(--bg-subtle); color: var(--text-primary); }
       .ext-panel-header .key-btn { color: var(--info-500); }
       .ext-refresh-btn.refreshing svg { animation: ext-spin 0.9s linear infinite; }
       .ext-refresh-btn.refreshing { background: var(--bg-subtle); color: var(--info-500); }
       .ext-refresh-btn:disabled { opacity: 0.6; cursor: default; }
       .ext-toolbar { display: flex; align-items: center; gap: 4px; padding: 7px 10px; border-bottom: 1px solid var(--border-subtle); flex-shrink: 0; flex-wrap: wrap; }
-      .ext-filter { border: none; background: transparent; color: var(--text-secondary); font-size: 11px; padding: 3px 7px; border-radius: 5px; cursor: pointer; white-space: nowrap; }
+      .ext-filter { border: none; background: transparent; color: var(--text-secondary); font-size: calc(11px * var(--ui-font-scale, 1)); padding: 3px 7px; border-radius: 5px; cursor: pointer; white-space: nowrap; }
       .ext-filter:hover { color: var(--text-primary); }
       .ext-filter.active { background: var(--bg-subtle); color: var(--text-primary); font-weight: 600; }
       .ext-filter .n { color: var(--text-tertiary); font-weight: 400; }
       .ext-list-tools { display: flex; align-items: center; gap: 6px; flex: 1 1 100%; margin-top: 2px; }
-      .ext-list-tools input { flex: 1; min-width: 0; box-sizing: border-box; border: 1px solid var(--border-default); border-radius: 6px; padding: 4px 7px; font-size: 11px; background: var(--bg-surface); color: var(--text-primary); }
+      .ext-list-tools input { flex: 1; min-width: 0; box-sizing: border-box; border: 1px solid var(--border-default); border-radius: 6px; padding: 4px 7px; font-size: calc(11px * var(--ui-font-scale, 1)); background: var(--bg-surface); color: var(--text-primary); }
       .ext-list-tools input:focus { outline: none; border-color: var(--info-500); }
-      .ext-list-tools select { flex: 0 0 auto; max-width: 132px; border: 1px solid var(--border-default); border-radius: 6px; padding: 4px 4px; font-size: 11px; background: var(--bg-surface); color: var(--text-secondary); }
+      .ext-list-tools select { flex: 0 0 auto; max-width: 132px; border: 1px solid var(--border-default); border-radius: 6px; padding: 4px 4px; font-size: calc(11px * var(--ui-font-scale, 1)); background: var(--bg-surface); color: var(--text-secondary); }
       .ext-list { flex: 1; min-height: 0; overflow-y: auto; padding: 8px; display: flex; flex-direction: column; gap: 7px; }
       .ext-item { border: 1px solid var(--border-subtle); border-radius: 9px; padding: 9px 10px; cursor: pointer; transition: border-color 0.15s ease, background 0.15s ease; }
       .ext-item:hover { border-color: var(--border-strong); background: var(--bg-subtle); }
       .ext-item .row1 { display: flex; align-items: center; gap: 6px; }
-      .ext-item .name { font-weight: 600; font-size: 13px; flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-      .ext-item .preview { font-size: 11px; color: var(--text-tertiary); margin-top: 3px; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
-      .ext-item .meta { display: flex; align-items: center; gap: 6px; font-size: 10px; color: var(--text-tertiary); margin-top: 5px; flex-wrap: wrap; }
+      .ext-item .name { font-weight: 600; font-size: calc(13px * var(--ui-font-scale, 1)); flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+      .ext-item .preview { font-size: calc(11px * var(--ui-font-scale, 1)); color: var(--text-tertiary); margin-top: 3px; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+      .ext-item .meta { display: flex; align-items: center; gap: 6px; font-size: calc(10px * var(--ui-font-scale, 1)); color: var(--text-tertiary); margin-top: 5px; flex-wrap: wrap; }
       .ext-item .actions { display: flex; gap: 6px; margin-top: 7px; }
-      .ext-item .actions button { border: 1px solid var(--border-default); background: var(--bg-surface); border-radius: 6px; padding: 3px 8px; font-size: 11px; cursor: pointer; color: var(--text-secondary); }
+      .ext-item .actions button { border: 1px solid var(--border-default); background: var(--bg-surface); border-radius: 6px; padding: 3px 8px; font-size: calc(11px * var(--ui-font-scale, 1)); cursor: pointer; color: var(--text-secondary); }
       .ext-item .actions button:hover { background: var(--bg-subtle); color: var(--text-primary); }
       .ext-item .actions button.primary { background: var(--info-500); border-color: var(--info-500); color: #fff; }
-      .ext-badge { font-size: 10px; padding: 1px 6px; border-radius: 4px; flex-shrink: 0; }
+      .ext-badge { font-size: calc(10px * var(--ui-font-scale, 1)); padding: 1px 6px; border-radius: 4px; flex-shrink: 0; }
       .ext-badge.pending { background: var(--warning-soft-bg, rgba(245,158,11,0.15)); color: var(--warning-strong, #b45309); }
       .ext-badge.running { background: var(--brand-soft-bg); color: var(--info-500); }
       .ext-badge.success { background: var(--success-soft-bg); color: var(--success-strong); }
       .ext-badge.failed { background: var(--danger-soft-bg); color: var(--danger-strong); }
       .ext-badge.canceled { background: var(--border-subtle); color: var(--text-tertiary); }
-      .ext-empty { text-align: center; color: var(--text-tertiary); font-size: 12px; padding: 26px 0; }
-      .ext-guide-link { border: none; background: transparent; padding: 0; font-size: 11px; color: var(--brand-500); cursor: pointer; }
+      .ext-empty { text-align: center; color: var(--text-tertiary); font-size: calc(12px * var(--ui-font-scale, 1)); padding: 26px 0; }
+      .ext-guide-link { border: none; background: transparent; padding: 0; font-size: calc(11px * var(--ui-font-scale, 1)); color: var(--brand-500); cursor: pointer; }
       .ext-guide-link:hover, .ext-guide-link:focus-visible { text-decoration: underline; }
       .ext-empty .ext-guide-link { display: block; margin: 8px auto 0; }
       .ext-detail { flex: 1; min-height: 0; overflow-y: auto; padding: 10px 12px 12px; }
-      .ext-detail .kv { display: grid; grid-template-columns: 76px 1fr; gap: 4px 8px; font-size: 11px; margin: 0 0 10px; }
+      .ext-detail .kv { display: grid; grid-template-columns: 76px 1fr; gap: 4px 8px; font-size: calc(11px * var(--ui-font-scale, 1)); margin: 0 0 10px; }
       .ext-detail .kv dt { color: var(--text-tertiary); }
       .ext-detail .kv dd { margin: 0; color: var(--text-secondary); word-break: break-all; }
-      .ext-section-h { font-size: 11px; font-weight: 600; color: var(--text-secondary); margin: 10px 0 5px; display: flex; align-items: center; gap: 6px; }
-      .ext-block { font-size: 12px; line-height: 1.6; color: var(--text-primary); background: var(--bg-subtle); border-radius: 8px; padding: 8px 10px; white-space: pre-wrap; word-break: break-word; max-height: 220px; overflow-y: auto; }
+      .ext-section-h { font-size: calc(11px * var(--ui-font-scale, 1)); font-weight: 600; color: var(--text-secondary); margin: 10px 0 5px; display: flex; align-items: center; gap: 6px; }
+      .ext-block { font-size: calc(12px * var(--ui-font-scale, 1)); line-height: 1.6; color: var(--text-primary); background: var(--bg-subtle); border-radius: 8px; padding: 8px 10px; white-space: pre-wrap; word-break: break-word; max-height: 220px; overflow-y: auto; }
       .ext-block.error { color: var(--danger-strong); background: var(--danger-soft-bg); }
-      .ext-progress { display: flex; flex-direction: column; gap: 4px; font-size: 11px; color: var(--text-secondary); }
+      .ext-progress { display: flex; flex-direction: column; gap: 4px; font-size: calc(11px * var(--ui-font-scale, 1)); color: var(--text-secondary); }
       .ext-progress .item { display: flex; gap: 6px; align-items: baseline; }
       .ext-progress .dot { width: 5px; height: 5px; border-radius: 50%; background: var(--info-500); flex-shrink: 0; margin-top: 5px; }
       .ext-progress .time { color: var(--text-tertiary); flex-shrink: 0; }
       .ext-detail-actions { display: flex; gap: 6px; margin-top: 12px; flex-wrap: wrap; }
-      .ext-detail-actions button { border: 1px solid var(--border-default); background: var(--bg-surface); border-radius: 6px; padding: 5px 10px; font-size: 12px; cursor: pointer; color: var(--text-secondary); }
+      .ext-detail-actions button { border: 1px solid var(--border-default); background: var(--bg-surface); border-radius: 6px; padding: 5px 10px; font-size: calc(12px * var(--ui-font-scale, 1)); cursor: pointer; color: var(--text-secondary); }
       .ext-detail-actions button:hover { background: var(--bg-subtle); color: var(--text-primary); }
       .ext-detail-actions button.primary { background: var(--info-500); border-color: var(--info-500); color: #fff; }
       .ext-detail-actions button.danger { color: var(--danger-500); }
       .ext-identity { border: 1px solid var(--border-subtle); border-radius: 9px; padding: 9px 10px; margin-bottom: 8px; }
-      .ext-identity .row { display: flex; align-items: center; gap: 6px; font-size: 11px; color: var(--text-secondary); }
-      .ext-identity .id { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 10px; color: var(--text-tertiary); margin-top: 4px; word-break: break-all; }
+      .ext-identity .row { display: flex; align-items: center; gap: 6px; font-size: calc(11px * var(--ui-font-scale, 1)); color: var(--text-secondary); }
+      .ext-identity .id { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: calc(10px * var(--ui-font-scale, 1)); color: var(--text-tertiary); margin-top: 4px; word-break: break-all; }
       .ext-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--success-500); }
       .ext-dot.off { background: var(--text-tertiary); }
       .ext-key { border: 1px solid var(--border-subtle); border-radius: 9px; padding: 9px 10px; margin-bottom: 7px; }
       .ext-key .row1 { display: flex; align-items: center; gap: 6px; }
-      .ext-key .name { font-weight: 600; font-size: 12px; flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-      .ext-key .masked { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 10px; color: var(--text-tertiary); margin-top: 3px; }
+      .ext-key .name { font-weight: 600; font-size: calc(12px * var(--ui-font-scale, 1)); flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+      .ext-key .masked { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: calc(10px * var(--ui-font-scale, 1)); color: var(--text-tertiary); margin-top: 3px; }
       .ext-key .actions { display: flex; gap: 6px; margin-top: 6px; }
-      .ext-key .actions button { border: 1px solid var(--border-default); background: var(--bg-surface); border-radius: 6px; padding: 3px 8px; font-size: 11px; cursor: pointer; color: var(--text-secondary); }
+      .ext-key .actions button { border: 1px solid var(--border-default); background: var(--bg-surface); border-radius: 6px; padding: 3px 8px; font-size: calc(11px * var(--ui-font-scale, 1)); cursor: pointer; color: var(--text-secondary); }
       .ext-key .actions button.danger { color: var(--danger-500); }
       .ext-modal-overlay { position: fixed; inset: 0; padding: 12px; box-sizing: border-box; background: var(--scrim); display: none; align-items: center; justify-content: center; z-index: 10020; }
       .ext-modal-overlay.open { display: flex; }
       .ext-modal { width: 400px; max-width: 100%; background: var(--elev-surface); border-radius: 12px; max-height: 82vh; display: flex; flex-direction: column; overflow: hidden; box-shadow: var(--elev-float); }
       .ext-modal-header { display: flex; align-items: center; justify-content: space-between; padding: 14px 16px 10px; border-bottom: 1px solid var(--border-subtle); flex-shrink: 0; }
-      .ext-modal-header h3 { margin: 0; font-size: 14px; }
-      .ext-modal-close { border: none; background: transparent; cursor: pointer; font-size: 13px; color: var(--text-tertiary); padding: 2px 4px; border-radius: 4px; line-height: 1; }
+      .ext-modal-header h3 { margin: 0; font-size: calc(14px * var(--ui-font-scale, 1)); }
+      .ext-modal-close { border: none; background: transparent; cursor: pointer; font-size: calc(13px * var(--ui-font-scale, 1)); color: var(--text-tertiary); padding: 2px 4px; border-radius: 4px; line-height: 1; }
       .ext-modal-close:hover { background: var(--border-subtle); color: var(--text-secondary); }
       .ext-modal-body { padding: 12px 16px 4px; overflow-y: auto; flex: 1; min-height: 0; }
       .ext-modal .field { margin-bottom: 10px; }
-      .ext-modal label { display: block; font-size: 12px; color: var(--text-secondary); margin-bottom: 4px; }
-      .ext-modal input[type="text"], .ext-modal select { width: 100%; box-sizing: border-box; border: 1px solid var(--border-default); border-radius: 6px; padding: 7px 9px; font-size: 13px; }
+      .ext-modal label { display: block; font-size: calc(12px * var(--ui-font-scale, 1)); color: var(--text-secondary); margin-bottom: 4px; }
+      .ext-modal input[type="text"], .ext-modal textarea, .ext-modal select { width: 100%; box-sizing: border-box; border: 1px solid var(--border-default); border-radius: 6px; padding: 7px 9px; font-size: calc(13px * var(--ui-font-scale, 1)); font-family: inherit; }
+      .ext-modal textarea { resize: vertical; min-height: 44px; line-height: 1.4; }
+      .ext-field-hint { font-size: calc(11px * var(--ui-font-scale, 1)); color: var(--text-tertiary); margin-top: 4px; line-height: 1.5; }
       .ext-modal .modal-actions { display: flex; justify-content: flex-end; gap: 8px; padding: 10px 16px 14px; border-top: 1px solid var(--border-subtle); flex-shrink: 0; }
-      .ext-modal .modal-actions button { border: 1px solid var(--border-default); background: var(--bg-surface); border-radius: 6px; padding: 6px 12px; font-size: 12px; cursor: pointer; }
+      .ext-modal .modal-actions button { border: 1px solid var(--border-default); background: var(--bg-surface); border-radius: 6px; padding: 6px 12px; font-size: calc(12px * var(--ui-font-scale, 1)); cursor: pointer; }
       .ext-modal .modal-actions .primary { background: var(--info-500); color: #fff; border-color: var(--info-500); }
       .ext-modal .modal-actions .danger { background: var(--danger-500); color: #fff; border-color: var(--danger-500); }
       .ext-mode { display: flex; gap: 8px; align-items: flex-start; border: 1px solid var(--border-subtle); border-radius: 8px; padding: 9px 10px; margin-bottom: 7px; cursor: pointer; }
       .ext-mode.selected { border-color: var(--info-500); background: var(--brand-soft-bg); }
       .ext-mode.disabled { opacity: 0.55; cursor: not-allowed; }
-      .ext-mode .rt { font-size: 12px; font-weight: 600; color: var(--text-primary); }
-      .ext-mode .rd { font-size: 11px; color: var(--text-tertiary); margin-top: 2px; line-height: 1.5; }
+      .ext-mode .rt { font-size: calc(12px * var(--ui-font-scale, 1)); font-weight: 600; color: var(--text-primary); }
+      .ext-mode .rd { font-size: calc(11px * var(--ui-font-scale, 1)); color: var(--text-tertiary); margin-top: 2px; line-height: 1.5; }
       .ext-switch-row { display: flex; align-items: center; gap: 8px; border: 1px solid var(--border-subtle); border-radius: 8px; padding: 9px 10px; }
       .ext-switch-row .grow { flex: 1; }
-      .ext-switch-row .st { font-size: 12px; font-weight: 600; color: var(--text-primary); }
-      .ext-switch-row .sd { font-size: 11px; color: var(--text-tertiary); margin-top: 2px; line-height: 1.5; }
+      .ext-switch-row .st { font-size: calc(12px * var(--ui-font-scale, 1)); font-weight: 600; color: var(--text-primary); }
+      .ext-switch-row .sd { font-size: calc(11px * var(--ui-font-scale, 1)); color: var(--text-tertiary); margin-top: 2px; line-height: 1.5; }
       .ext-switch { position: relative; width: 34px; height: 18px; border-radius: 9px; background: var(--border-strong); cursor: pointer; transition: background 0.15s ease; flex-shrink: 0; }
       .ext-switch::after { content: ''; position: absolute; top: 2px; left: 2px; width: 14px; height: 14px; border-radius: 50%; background: #fff; transition: transform 0.15s ease; }
       .ext-switch.on { background: var(--info-500); }
       .ext-switch.on::after { transform: translateX(16px); }
-      .ext-token { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11px; background: var(--bg-subtle); border-radius: 8px; padding: 8px 10px; word-break: break-all; color: var(--text-primary); }
-      .ext-hint { font-size: 11px; color: var(--text-tertiary); line-height: 1.6; }
+      .ext-token { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: calc(11px * var(--ui-font-scale, 1)); background: var(--bg-subtle); border-radius: 8px; padding: 8px 10px; word-break: break-all; color: var(--text-primary); }
+      .ext-hint { font-size: calc(11px * var(--ui-font-scale, 1)); color: var(--text-tertiary); line-height: 1.6; }
     </style>
     <button class="ext-panel-toggle" id="extPanelToggle" title="${t('extTaskPanel.toggleTitle')}">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
@@ -520,6 +528,11 @@ export function initExternalTasksPanel() {
           </div>
         </div>
         <div class="field"><label>${t('extTaskPanel.modelLabel')}</label><select id="extExecuteModel"></select></div>
+        <div class="field">
+          <label for="extExecuteExtraPrompt">${t('extTaskPanel.extraPromptLabel')}</label>
+          <textarea id="extExecuteExtraPrompt" rows="2" maxlength="4000" placeholder="${escapeHtml(t('extTaskPanel.extraPromptPlaceholder'))}"></textarea>
+          <div class="ext-field-hint">${t('extTaskPanel.extraPromptDesc')}</div>
+        </div>
         <div class="ext-switch-row">
           <div class="grow">
             <div class="st">${t('extTaskPanel.toolsLabel')}</div>
@@ -797,8 +810,8 @@ export function initExternalTasksPanel() {
     listEl.innerHTML = `
       <div class="ext-detail">
         <div class="row1" style="display:flex;align-items:center;gap:6px;margin-bottom:8px;">
-          <button type="button" data-act="back" style="border:none;background:transparent;cursor:pointer;color:var(--text-secondary);font-size:12px;padding:2px 4px;">← ${t('extTaskPanel.back')}</button>
-          <span style="flex:1;font-size:13px;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escapeHtml(taskTitle(task))}</span>
+          <button type="button" data-act="back" style="border:none;background:transparent;cursor:pointer;color:var(--text-secondary);font-size:calc(12px * var(--ui-font-scale, 1));padding:2px 4px;">← ${t('extTaskPanel.back')}</button>
+          <span style="flex:1;font-size:calc(13px * var(--ui-font-scale, 1));font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escapeHtml(taskTitle(task))}</span>
           ${stateBadge(task.state)}
         </div>
         <dl class="kv">
@@ -840,16 +853,16 @@ export function initExternalTasksPanel() {
     listEl.innerHTML = `
       <div class="ext-detail">
         <div style="display:flex;align-items:center;gap:6px;margin-bottom:8px;">
-          <button type="button" data-act="back" style="border:none;background:transparent;cursor:pointer;color:var(--text-secondary);font-size:12px;padding:2px 4px;">← ${t('extTaskPanel.back')}</button>
+          <button type="button" data-act="back" style="border:none;background:transparent;cursor:pointer;color:var(--text-secondary);font-size:calc(12px * var(--ui-font-scale, 1));padding:2px 4px;">← ${t('extTaskPanel.back')}</button>
           <span style="flex:1"></span>
           <button type="button" class="ext-guide-link" data-act="guide" title="${escapeHtml(t('extTaskPanel.guideTitle'))}">${t('extTaskPanel.guide')} ↗</button>
         </div>
         <div class="ext-identity">
           <div class="row">
-            <span style="font-size:11px;font-weight:600;">${t('extTaskPanel.identityLabel')}</span>
+            <span style="font-size:calc(11px * var(--ui-font-scale, 1));font-weight:600;">${t('extTaskPanel.identityLabel')}</span>
             <span style="flex:1"></span>
             <span class="ext-dot ${info.identityId ? '' : 'off'}"></span>
-            <span style="font-size:10px;color:var(--text-tertiary);">${info.identityId ? t('extTaskPanel.connected') : t('extTaskPanel.disconnected')}</span>
+            <span style="font-size:calc(10px * var(--ui-font-scale, 1));color:var(--text-tertiary);">${info.identityId ? t('extTaskPanel.connected') : t('extTaskPanel.disconnected')}</span>
           </div>
           <div class="id">${escapeHtml(info.identityId || '—')}</div>
         </div>
@@ -860,7 +873,7 @@ export function initExternalTasksPanel() {
               <span class="ext-badge ${key.status === 'active' ? 'success' : 'canceled'}">${key.status === 'active' ? t('extTaskPanel.keyActive') : t('extTaskPanel.keyRevoked')}</span>
             </div>
             <div class="masked">${escapeHtml(key.masked || '')}</div>
-            <div class="meta" style="font-size:10px;color:var(--text-tertiary);margin-top:3px;">${fmtTime(key.createdAt)}</div>
+            <div class="meta" style="font-size:calc(10px * var(--ui-font-scale, 1));color:var(--text-tertiary);margin-top:3px;">${fmtTime(key.createdAt)}</div>
             <div class="actions">
               <button data-act="copy-prefix" data-prefix="${escapeHtml(key.prefix || '')}" ${key.status === 'active' ? '' : 'disabled'}>${t('extTaskPanel.copyPrefix')}</button>
               <button class="danger" data-act="revoke-key" data-id="${escapeHtml(key.id)}" ${key.status === 'active' ? '' : 'disabled'}>${t('extTaskPanel.revoke')}</button>
@@ -971,6 +984,9 @@ export function initExternalTasksPanel() {
     const sel = document.getElementById('extExecuteModel');
     sel.innerHTML = `<option value="">${t('extTaskPanel.modelLoading')}</option>`;
     fillModelOptions(sel).catch(() => {});
+    // 附加指令按任务填写，每次打开都清空，避免把上一个任务的指令错带到新任务
+    const extraInput = document.getElementById('extExecuteExtraPrompt');
+    if (extraInput) extraInput.value = '';
     document.getElementById('extExecuteTools').classList.toggle('on', execUseTools);
     overlayExecute.classList.add('open');
   }
@@ -1042,6 +1058,7 @@ export function initExternalTasksPanel() {
     const sep = raw.indexOf('||');
     const providerProfileId = sep >= 0 ? (raw.slice(0, sep) || undefined) : undefined;
     const model = (sep >= 0 ? raw.slice(sep + 2) : raw) || undefined;
+    const extraPrompt = (document.getElementById('extExecuteExtraPrompt')?.value || '').trim();
     const res = await send({
       type: 'EXTERNAL_TASK_EXECUTE',
       taskId: pendingExecuteTask.task_id,
@@ -1051,6 +1068,7 @@ export function initExternalTasksPanel() {
       model,
       providerProfileId,
       useTools: execUseTools,
+      extraPrompt: extraPrompt || undefined,
       // 失败/过期任务走重试通道（代理端只放开 failed/expired → running）
       retry: pendingExecuteTask.state === 'failed' || pendingExecuteTask.state === 'expired',
     });

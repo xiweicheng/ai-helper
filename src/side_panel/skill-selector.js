@@ -493,7 +493,7 @@ export function addSkillManageButton() {
   manageBtn.className = 'skill-manage-btn';
   manageBtn.title = t('promptSelector.skillManageTitle');
   manageBtn.style.display = 'none'; // 默认隐藏，仅技能 Tab 显示
-  manageBtn.style.fontSize = '13px';
+  manageBtn.style.fontSize = 'calc(13px * var(--ui-font-scale, 1))';
   manageBtn.innerHTML = '✚';
   manageBtn.addEventListener('click', (e) => {
     e.stopPropagation();
@@ -874,7 +874,7 @@ export function addMcpManageButton() {
   manageBtn.className = 'mcp-manage-btn';
   manageBtn.title = t('promptSelector.mcpManageTitle');
   manageBtn.style.display = 'none';
-  manageBtn.style.fontSize = '13px';
+  manageBtn.style.fontSize = 'calc(13px * var(--ui-font-scale, 1))';
   manageBtn.innerHTML = '✚';
   manageBtn.addEventListener('click', (e) => {
     e.stopPropagation();

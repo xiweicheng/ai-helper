@@ -244,10 +244,12 @@ describe('单轮 Token 消耗展示', () => {
     expect(actionsBody).toContain('showTokenPopup(turnData.tokenUsage, tokenTag,');
     expect(actionsBody).toContain('providerProfileId: turnData.providerProfileId || \'\'');
     expect(actionsBody).toContain('model: turnData.modelName || \'\'');
-    // Token 标签靠工具条右侧展示
-    const tokenCssAt = cssSrc.indexOf('.selection-answer-popup .sap-turn-token {');
-    expect(tokenCssAt).toBeGreaterThan(-1);
-    expect(cssSrc.slice(tokenCssAt, tokenCssAt + 220)).toContain('margin-left: auto;');
+    // Token 标签与文件产物按钮固定在工具条右侧：右侧操作区整体 margin-left:auto，文件产物按钮位于 Token 右侧
+    const rightCssAt = cssSrc.indexOf('.selection-answer-popup .sap-turn-actions-right {');
+    expect(rightCssAt).toBeGreaterThan(-1);
+    expect(cssSrc.slice(rightCssAt, rightCssAt + 240)).toContain('margin-left: auto;');
+    const artifactsBody = fnBody(modSrc, 'function ensureTurnArtifactsButton');
+    expect(artifactsBody).toContain('rightGroup.appendChild(btn)');
     const doneIdx = modSrc.indexOf("message.type === 'SIDEPANEL_POPUP_STREAM_DONE'");
     expect(doneIdx).toBeGreaterThan(-1);
     expect(modSrc.slice(doneIdx, doneIdx + 900)).toContain('renderTurnTokenUsage(currentTurnData, message.usage)');
@@ -757,7 +759,7 @@ describe('自定义问答：允许使用工具（接线守卫）', () => {
   it('浮层不随点击外部自动关闭，仅由叉号或 Esc 主动关闭', () => {
     expect(modSrc).not.toContain('handleOutsidePointerDown');
     expect(modSrc).not.toContain("addEventListener('mousedown', handleOutsidePointerDown)");
-    expect(modSrc).toContain("popupEl.querySelector('.sap-close').addEventListener('click', closePopup)");
+    expect(modSrc).toContain("popupEl.querySelector('.sap-close').addEventListener('click'");
   });
 
   it('与澄清/确认弹窗交互时 Esc 不关闭浮层，避免连带取消后台任务', () => {
@@ -808,7 +810,7 @@ describe('自定义问答：多轮上下文记忆（接线守卫）', () => {
     expect(closeBody).toContain('window.showCustomConfirm');
     expect(closeBody).toContain("t('sidePanel.popupCloseRunningTitle')");
     expect(closeBody).toContain("t('sidePanel.popupCloseRunningMessage')");
-    expect(closeBody).toContain('closePopup({ skipConfirm: true })');
+    expect(closeBody).toContain('closePopup({ ...options, skipConfirm: true })');
     expect(closeBody).toContain("type: 'CANCEL_REACT'");
     expect(modSrc).toContain("popupCloseRunningTitle: '任务执行中'");
     expect(modSrc).toContain("popupCloseRunningTitle: 'Task in progress'");
@@ -1183,12 +1185,29 @@ describe('自定义问答留存、滚到底部与跳转主会话', () => {
   it('关闭浮层提示「已移入收纳箱」：有完整问答即提示（含预置指令首轮），转入对话不重复提示', () => {
     const closeBody = fnBody(modSrc, 'function closePopup');
     // 浮层会话（自定义问答、预置指令首轮、分叉窗口）+ 存在完整问答轮次时提示
-    expect(closeBody).toContain('const showArchiveHint = !options?.skipArchiveHint && hasPersistableTurns();');
+    expect(closeBody).toContain('const showArchiveHint = !destroy && !options?.skipArchiveHint && hasPersistableTurns();');
     expect(closeBody).toContain("showToast(t('sidePanel.popupSavedToArchive'), 'info')");
     expect(fnBody(modSrc, 'function hasPersistableTurns')).toContain('turn.completed && turn.answer');
     // 转入对话自身已有 Toast，关闭时不再叠加留存提示
     expect(fnBody(modSrc, 'function handleTransferToChat')).toContain('closePopup({ skipArchiveHint: true })');
     expect(modSrc).toContain("popupSavedToArchive: '自定义问答已留存到「收纳箱 → 自定义问答」'");
+  });
+
+  it('按住 Ctrl/Cmd 点击关闭直接销毁：不落库并删除已留存记录，关闭按钮 title 带提示', () => {
+    const ensureBody = fnBody(modSrc, 'function ensurePopupEl');
+    expect(ensureBody).toContain('e.ctrlKey || e.metaKey ? { destroy: true } : undefined');
+    const closeBody = fnBody(modSrc, 'function closePopup');
+    expect(closeBody).toContain('const destroy = options?.destroy === true;');
+    expect(closeBody).toContain('deletePersistedRecord(recordId)');
+    const deleteBody = fnBody(modSrc, 'function deletePersistedRecord');
+    expect(deleteBody).toContain('deleteCustomQaSession(id)');
+    expect(deleteBody).toContain('pendingPersistPromises');
+    expect(closeBody).toContain('const showDestroyHint = destroy && hasPersistableTurns();');
+    expect(closeBody).toContain("t('sidePanel.popupDestroyed')");
+    // 关闭按钮 title 提示快捷键销毁
+    expect(modSrc).toContain("popupEl.querySelector('.sap-close').title = t('sidePanel.popupClose');");
+    expect(modSrc).toContain("popupClose: '关闭（Ctrl/Cmd+点击直接销毁，不留存）'");
+    expect(modSrc).toContain("popupClose: 'Close (Ctrl/Cmd+click to destroy without saving)'");
   });
 
   it('预置指令与分叉会话均参与留存：首轮回答完成或中断保留内容后即落库', () => {
@@ -1479,5 +1498,40 @@ describe('自定义问答：左侧问题列表定位（参考主会话）', () =
     expect(cssSrc).toContain('.selection-answer-popup .sap-nav-panel');
     expect(cssSrc).toContain('.selection-answer-popup .sap-nav-item.current');
     expect(cssSrc).toContain('.selection-answer-popup.sap-minimized .sap-nav');
+  });
+
+  it('问题列表条目悬停显示操作按钮：复制/带入输入框/分叉/删除，fork 基于该轮 AI 回答分叉', () => {
+    const renderBody = fnBody(modSrc, 'function renderPopupQuestionNav');
+    expect(renderBody).toContain('buildPopupNavActionsHtml(turn)');
+    expect(renderBody).toContain('sap-nav-item-actions');
+    const actionsBody = fnBody(modSrc, 'function buildPopupNavActionsHtml');
+    expect(actionsBody).toContain("key: 'copy'");
+    expect(actionsBody).not.toContain("key: 'edit'");
+    expect(actionsBody).toContain("key: 'insert'");
+    expect(actionsBody).toContain("key: 'fork'");
+    expect(actionsBody).toContain("key: 'del'");
+    expect(actionsBody).toContain('turn?.completed && turn.answer');
+    expect(actionsBody).toContain('sidePanel.popupNavInsert');
+    expect(actionsBody).toContain('sidePanel.popupNavFork');
+    const handleBody = fnBody(modSrc, 'function handlePopupNavAction');
+    expect(handleBody).toContain('copyTurnQuestion(turnData, btn)');
+    expect(handleBody).toContain('handleEditQuestion(turnData)');
+    expect(handleBody).toContain('handleForkTurn(turnData)');
+    expect(handleBody).toContain('handleDeleteTurn(turnData)');
+    // 分叉包含当前轮问答（含 AI 回答），而非只复制用户问题
+    const forkBody = fnBody(modSrc, 'async function handleForkTurn');
+    expect(forkBody).toContain('popupTurns.slice(0, index + 1)');
+    expect(fnBody(modSrc, 'function serializeTurnForRecord')).toContain('if (!turn?.completed || !turn.answer) return null;');
+    const initBody = fnBody(modSrc, 'function initPopupQuestionNav');
+    expect(initBody).toContain("e.target.closest?.('.sap-nav-action')");
+    expect(initBody).toContain("handlePopupNavAction(actionBtn.dataset.navAction, popupTurns[index], actionBtn)");
+    expect(initBody).toContain("e.key !== 'Enter' && e.key !== ' '");
+    expect(cssSrc).toContain('.selection-answer-popup .sap-nav-item-actions');
+    expect(cssSrc).toContain('.selection-answer-popup .sap-nav-item:hover .sap-nav-item-actions');
+    expect(cssSrc).toContain('.selection-answer-popup .sap-nav-item:focus-visible .sap-nav-item-actions');
+    expect(cssSrc).toContain('.selection-answer-popup .sap-nav-item:has(.sap-nav-action:focus-visible) .sap-nav-item-actions');
+    expect(cssSrc).toContain('.selection-answer-popup .sap-nav-action-del:hover');
+    expect(modSrc).toContain("popupNavInsert: '带入输入框'");
+    expect(modSrc).toContain("popupNavFork: '基于该问答分叉会话（含此轮 AI 回答）'");
   });
 });

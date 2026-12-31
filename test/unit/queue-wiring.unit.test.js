@@ -317,11 +317,14 @@ describe('上下文（图片/文件/引用）不能丢', () => {
     expect(runnerSrc()).toContain('attachmentStore.pruneOrphans');
   });
 
-  test('附件存储不得读写 chrome.storage.local', () => {
+  test('附件存储不得读写 chrome.storage.local，且已合并进主库统一管理', () => {
     const src = read('src/side_panel/queue-attachment-store.js');
     expect(src).not.toContain('chrome.storage.local.set');
     expect(src).not.toContain('chrome.storage.local.get');
-    expect(src).toContain('indexedDB.open');
+    // 附件 store 归主库 ai-helper-db 管理，不再单独建库
+    expect(src).not.toContain("indexedDB.open('ai-helper-queue-attachments'");
+    expect(src).toContain("withMainStore(STORE");
+    expect(read('src/storage/db.js')).toContain("'queueAttachments'");
   });
 
   test('文件未解析完不得入队（否则正文写回孤儿对象，内容真丢）', () => {

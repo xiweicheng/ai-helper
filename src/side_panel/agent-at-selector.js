@@ -867,7 +867,7 @@ async function renderMergedAtList(filterText = '') {
     const url = tab.url || '';
     const favIcon = tab.favIconUrl
       ? `<img src="${escapeHtml(tab.favIconUrl)}" width="16" height="16" style="flex-shrink:0;" class="favicon-img">`
-      : '<span style="font-size:14px;flex-shrink:0;">🌐</span>';
+      : '<span style="font-size:calc(14px * var(--ui-font-scale, 1));flex-shrink:0;">🌐</span>';
     const isPageSelected = tab.id === currentSelectedPageId;
 
     html += `

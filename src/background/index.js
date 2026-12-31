@@ -2442,13 +2442,15 @@ chrome.runtime?.onMessage?.addListener?.((message, sender, sendResponse) => {
       const popupApiParams = { ...(apiParams || {}) };
       if (imageApiBase) popupApiParams.imageApiBase = imageApiBase;
       if (imageApiKey) popupApiParams.imageApiKey = imageApiKey;
-      const sendDone = (content, usage = null, reasoningContent = null) => {
+      const sendDone = (content, usage = null, reasoningContent = null, executionLog = null) => {
         chrome.runtime.sendMessage({
           type: 'SIDEPANEL_POPUP_STREAM_DONE',
           sessionId,
           finalContent: content,
           usage,
-          reasoningContent
+          reasoningContent,
+          // 仅用于浮层提取文件产物（与主会话同口径），不带执行日志明细 UI
+          executionLog
         }).catch(() => {});
       };
 
@@ -2525,7 +2527,8 @@ chrome.runtime?.onMessage?.addListener?.((message, sender, sendResponse) => {
         sendDone(
           result && result.content !== undefined ? result.content : result,
           summarizeExecutionLogTokenUsage(result?.executionLog),
-          result?.reasoningContent || null
+          result?.reasoningContent || null,
+          truncateLogForMessage(result?.executionLog || [])
         );
       } catch (error) {
         // 用户关闭浮层/重新生成的主动取消不需要报错

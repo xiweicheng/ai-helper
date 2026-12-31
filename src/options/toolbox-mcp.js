@@ -97,7 +97,7 @@ export function renderMcpServers(servers) {
               <div class="mcp-env-rows" id="mcpEditEnvRows">
                 ${renderEnvVarRows(s.env || {})}
               </div>
-              <button type="button" class="toolbox-btn mcp-env-add-row" data-action="add-env-row" data-target="mcpEditEnvRows" style="font-size: 12px; padding: 2px 10px;">${t('toolbox.mcpAddVar')}</button>
+              <button type="button" class="toolbox-btn mcp-env-add-row" data-action="add-env-row" data-target="mcpEditEnvRows" style="font-size: calc(12px * var(--ui-font-scale, 1)); padding: 2px 10px;">${t('toolbox.mcpAddVar')}</button>
             </div>
             ${renderHeadersSection('mcpEdit', s.headers || {}, transport)}
             <div class="mcp-add-form-actions">
@@ -275,7 +275,7 @@ export function renderHeadersSection(idPrefix, headers = {}, transport = 'stdio'
       <div class="mcp-env-rows" id="${idPrefix}HeaderRows">
         ${renderHeaderRows(headers)}
       </div>
-      <button type="button" class="toolbox-btn mcp-env-add-row" data-action="add-env-row" data-target="${idPrefix}HeaderRows" style="font-size: 12px; padding: 2px 10px;">${t('toolbox.mcpAddHeader')}</button>
+      <button type="button" class="toolbox-btn mcp-env-add-row" data-action="add-env-row" data-target="${idPrefix}HeaderRows" style="font-size: calc(12px * var(--ui-font-scale, 1)); padding: 2px 10px;">${t('toolbox.mcpAddHeader')}</button>
     </div>`;
 }
 
@@ -486,7 +486,7 @@ export function showAddMcpForm() {
         <div class="mcp-env-rows" id="mcpAddEnvRows">
           ${renderEnvVarRows()}
         </div>
-        <button type="button" class="toolbox-btn mcp-env-add-row" data-action="add-env-row" data-target="mcpAddEnvRows" style="font-size: 12px; padding: 2px 10px;">${t('toolbox.mcpAddVar')}</button>
+        <button type="button" class="toolbox-btn mcp-env-add-row" data-action="add-env-row" data-target="mcpAddEnvRows" style="font-size: calc(12px * var(--ui-font-scale, 1)); padding: 2px 10px;">${t('toolbox.mcpAddVar')}</button>
       </div>
       ${renderHeadersSection('mcpAdd', {}, 'stdio')}
       <div class="mcp-add-form-actions">

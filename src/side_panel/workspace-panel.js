@@ -3987,7 +3987,7 @@ async function previewMedia(arrayBuffer, fileName, previewType, previewContent, 
   } else {
     previewContent.innerHTML = `
       <div class="media-preview-wrap" style="display:flex;flex-direction:column;align-items:center;justify-content:center;height:100%;padding:12px;gap:16px;">
-        <div style="font-size:14px;color:var(--text-secondary);">🎵 ${escapeHtml(fileName)}</div>
+        <div style="font-size:calc(14px * var(--ui-font-scale, 1));color:var(--text-secondary);">🎵 ${escapeHtml(fileName)}</div>
         <audio controls autoplay style="width:100%;max-width:560px;">
           <source src="${url}" type="${escapeHtml(mimeType)}">
         </audio>
@@ -6932,7 +6932,7 @@ async function showFileInfo(filePath, fileName, type) {
   overlay.className = 'modal-overlay show';
   overlay.innerHTML = `
     <div class="modal-container file-info-modal">
-      <button class="file-info-close" title="${t('workspace.close')}" style="position:absolute;top:10px;right:12px;background:none;border:none;font-size:20px;color:var(--text-tertiary);cursor:pointer;padding:4px 8px;line-height:1;transition:color 0.15s ease;">×</button>
+      <button class="file-info-close" title="${t('workspace.close')}" style="position:absolute;top:10px;right:12px;background:none;border:none;font-size:calc(20px * var(--ui-font-scale, 1));color:var(--text-tertiary);cursor:pointer;padding:4px 8px;line-height:1;transition:color 0.15s ease;">×</button>
       <div class="modal-title">${escapeHtml(fileName)} - ${t('workspace.fileDetailsLabel')}</div>
       <div class="file-info-loading">${t('workspace.loadingLabel')}</div>
       <div class="modal-actions" style="display:flex;justify-content:flex-end;gap:8px;margin-top:12px;">
@@ -7088,21 +7088,21 @@ export async function showSwitchWorkdirDialog(options = {}) {
     overlay.className = 'modal-overlay show';
     overlay.innerHTML = `
       <div class="modal-container switch-workdir-dialog" style="max-width:480px;width:90%;box-sizing:border-box;position:relative;">
-        <button class="switch-workdir-close" title="${t('workspace.close')}" style="position:absolute;top:10px;right:12px;width:28px;height:28px;border:none;background:transparent;color:var(--text-tertiary);border-radius:6px;font-size:18px;cursor:pointer;display:flex;align-items:center;justify-content:center;line-height:1;padding:0;transition:all 0.2s;">✕</button>
+        <button class="switch-workdir-close" title="${t('workspace.close')}" style="position:absolute;top:10px;right:12px;width:28px;height:28px;border:none;background:transparent;color:var(--text-tertiary);border-radius:6px;font-size:calc(18px * var(--ui-font-scale, 1));cursor:pointer;display:flex;align-items:center;justify-content:center;line-height:1;padding:0;transition:all 0.2s;">✕</button>
         <div class="modal-title">${sessionSupported ? t('workdirTag.switchTitle') : t('workspace.switchWorkdirTitle')}</div>
-        <div style="display:flex;align-items:flex-start;gap:8px;font-size:12px;color:var(--text-tertiary);margin-bottom:10px;word-break:break-all;">
+        <div style="display:flex;align-items:flex-start;gap:8px;font-size:calc(12px * var(--ui-font-scale, 1));color:var(--text-tertiary);margin-bottom:10px;word-break:break-all;">
           <span style="flex:1;min-width:0;">${t('workspace.currentLabel')}<span style="color:var(--info-500);" title="${escapeHtml(currentWorkdir)}">${escapeHtml(currentWorkdir) || t('workspace.notSet')}</span><span>${scopeSuffix}</span></span>
-          ${isBound ? `<button class="switch-workdir-restore" style="flex-shrink:0;padding:4px 10px;border:1px solid var(--border-default);border-radius:6px;background:var(--bg-surface);color:var(--text-primary);font-size:12px;cursor:pointer;white-space:nowrap;">${t('workdirTag.restoreDefault')}</button>` : ''}
+          ${isBound ? `<button class="switch-workdir-restore" style="flex-shrink:0;padding:4px 10px;border:1px solid var(--border-default);border-radius:6px;background:var(--bg-surface);color:var(--text-primary);font-size:calc(12px * var(--ui-font-scale, 1));cursor:pointer;white-space:nowrap;">${t('workdirTag.restoreDefault')}</button>` : ''}
         </div>
-        <div class="switch-workdir-list-label" style="font-size:12px;color:var(--text-tertiary);margin:6px 0;">${t('workspace.selectFromAllowed')}</div>
+        <div class="switch-workdir-list-label" style="font-size:calc(12px * var(--ui-font-scale, 1));color:var(--text-tertiary);margin:6px 0;">${t('workspace.selectFromAllowed')}</div>
         <div class="switch-workdir-list" id="switchWorkdirList" style="max-height:180px;overflow-y:auto;border:1px solid var(--border-subtle);border-radius:8px;margin-bottom:10px;"></div>
         <div class="switch-workdir-browser" hidden></div>
-        <div style="font-size:12px;color:var(--text-tertiary);margin:6px 0;">${t('workspace.orInputPath')}</div>
+        <div style="font-size:calc(12px * var(--ui-font-scale, 1));color:var(--text-tertiary);margin:6px 0;">${t('workspace.orInputPath')}</div>
         <div style="display:flex;gap:8px;margin-bottom:12px;">
-          <input type="text" class="switch-workdir-manual" placeholder="${t('workspace.manualPathPlaceholder')}" style="flex:1;min-width:0;padding:8px 12px;border:1px solid var(--border-default);border-radius:6px;font-size:13px;box-sizing:border-box;" autofocus>
-          <button class="switch-workdir-browse" title="${t('workspace.browseBtn')}" style="flex-shrink:0;padding:6px 14px;border:1px solid var(--border-default);border-radius:6px;background:var(--bg-surface);color:var(--text-primary);font-size:13px;cursor:pointer;white-space:nowrap;">${t('workspace.browseBtn')}</button>
+          <input type="text" class="switch-workdir-manual" placeholder="${t('workspace.manualPathPlaceholder')}" style="flex:1;min-width:0;padding:8px 12px;border:1px solid var(--border-default);border-radius:6px;font-size:calc(13px * var(--ui-font-scale, 1));box-sizing:border-box;" autofocus>
+          <button class="switch-workdir-browse" title="${t('workspace.browseBtn')}" style="flex-shrink:0;padding:6px 14px;border:1px solid var(--border-default);border-radius:6px;background:var(--bg-surface);color:var(--text-primary);font-size:calc(13px * var(--ui-font-scale, 1));cursor:pointer;white-space:nowrap;">${t('workspace.browseBtn')}</button>
         </div>
-        ${sessionSupported ? `<label title="${t('workdirTag.setAsAgentDefaultHint')}" style="display:flex;align-items:flex-start;gap:6px;margin-bottom:10px;font-size:12px;color:var(--text-tertiary);cursor:pointer;"><input type="checkbox" class="switch-workdir-set-default" style="margin-top:1px;flex-shrink:0;"><span>${t('workdirTag.setAsAgentDefault')}</span></label>` : ''}
+        ${sessionSupported ? `<label title="${t('workdirTag.setAsAgentDefaultHint')}" style="display:flex;align-items:flex-start;gap:6px;margin-bottom:10px;font-size:calc(12px * var(--ui-font-scale, 1));color:var(--text-tertiary);cursor:pointer;"><input type="checkbox" class="switch-workdir-set-default" style="margin-top:1px;flex-shrink:0;"><span>${t('workdirTag.setAsAgentDefault')}</span></label>` : ''}
         <div style="display:flex;justify-content:flex-end;gap:8px;">
           <button class="switch-workdir-cancel" style="padding:6px 16px;border:1px solid var(--border-default);border-radius:6px;background:var(--bg-surface);cursor:pointer;">${t('workspace.cancel')}</button>
           <button class="switch-workdir-confirm" style="padding:6px 16px;border:none;border-radius:6px;background:var(--info-500);color:var(--text-inverse);cursor:pointer;">${t('workspace.switchBtn')}</button>
@@ -7232,7 +7232,7 @@ export async function showSwitchWorkdirDialog(options = {}) {
     function renderList() {
       const displayPaths = computeDisplayPaths();
       if (!displayPaths.length) {
-        listEl.innerHTML = '<div style="padding:16px;text-align:center;color:var(--text-disabled);font-size:13px;">' + t('workspace.noAllowedPaths') + '</div>';
+        listEl.innerHTML = '<div style="padding:16px;text-align:center;color:var(--text-disabled);font-size:calc(13px * var(--ui-font-scale, 1));">' + t('workspace.noAllowedPaths') + '</div>';
         return;
       }
       listEl.innerHTML = displayPaths.map(p => {
@@ -7244,14 +7244,14 @@ export async function showSwitchWorkdirDialog(options = {}) {
         // 徽标负责解释「删了为什么还能用」：当前目录与默认目录在 checkPath 里本来就无条件放行，
         // 移出列表只是去掉「附加授权」身份。移除按钮对所有项都保留 —— 之前当前项没有按钮、
         // 默认项有按钮却会被代理端 400 拒绝，两者都是死路。
-        const currentBadge = '<span style="flex-shrink:0;font-size:11px;color:var(--info-500);border:1px solid var(--info-500);border-radius:4px;padding:0 6px;">' + t('workspace.currentTag') + '</span>';
-        const defaultBadge = '<span style="flex-shrink:0;font-size:11px;color:var(--text-tertiary);border:1px solid var(--border-default);border-radius:4px;padding:0 6px;">' + t('workspace.defaultTag') + '</span>';
+        const currentBadge = '<span style="flex-shrink:0;font-size:calc(11px * var(--ui-font-scale, 1));color:var(--info-500);border:1px solid var(--info-500);border-radius:4px;padding:0 6px;">' + t('workspace.currentTag') + '</span>';
+        const defaultBadge = '<span style="flex-shrink:0;font-size:calc(11px * var(--ui-font-scale, 1));color:var(--text-tertiary);border:1px solid var(--border-default);border-radius:4px;padding:0 6px;">' + t('workspace.defaultTag') + '</span>';
         return `
-            <div class="switch-workdir-item${isCurrent ? ' current' : ''}" data-path="${escapeHtml(p)}" title="${escapeHtml(p)}" style="display:flex;align-items:center;gap:8px;padding:8px 12px;cursor:${isCurrent ? 'default' : 'pointer'};font-size:13px;color:${isCurrent ? 'var(--text-tertiary)' : 'var(--text-primary)'};word-break:break-all;border-bottom:1px solid var(--bg-subtle);${isCurrent ? 'background:var(--bg-subtle);' : ''}">
+            <div class="switch-workdir-item${isCurrent ? ' current' : ''}" data-path="${escapeHtml(p)}" title="${escapeHtml(p)}" style="display:flex;align-items:center;gap:8px;padding:8px 12px;cursor:${isCurrent ? 'default' : 'pointer'};font-size:calc(13px * var(--ui-font-scale, 1));color:${isCurrent ? 'var(--text-tertiary)' : 'var(--text-primary)'};word-break:break-all;border-bottom:1px solid var(--bg-subtle);${isCurrent ? 'background:var(--bg-subtle);' : ''}">
               <span style="flex-shrink:0;">📁</span>
               <span style="flex:1;">${escapeHtml(p)}</span>
               ${isCurrent ? currentBadge : ''}${isDefault ? defaultBadge : ''}
-              ${removable ? `<button class="switch-workdir-remove" data-remove-path="${escapeHtml(p)}" title="${t('workspace.removeFromAllowed')}" style="flex-shrink:0;background:none;border:none;color:var(--danger-500);cursor:pointer;font-size:16px;line-height:1;padding:2px 6px;border-radius:4px;">×</button>` : ''}
+              ${removable ? `<button class="switch-workdir-remove" data-remove-path="${escapeHtml(p)}" title="${t('workspace.removeFromAllowed')}" style="flex-shrink:0;background:none;border:none;color:var(--danger-500);cursor:pointer;font-size:calc(16px * var(--ui-font-scale, 1));line-height:1;padding:2px 6px;border-radius:4px;">×</button>` : ''}
             </div>`;
       }).join('');
     }

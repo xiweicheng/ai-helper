@@ -47,6 +47,7 @@ registerTranslations('zh', {
     progressStarted: '开始执行（模型：{model}，工具{tools}）',
     progressToolsOn: '已启用',
     progressToolsOff: '已关闭',
+    extraPromptBlock: '\n\n用户附加指令（请优先遵循）：\n{instruction}',
     noToolsLine: '\n\n本次执行未启用任何工具：你无法读写文件、执行命令或访问网络。请直接用文字完成任务，不要输出任何工具调用语法（例如 invoke / parameter 之类的标记）。',
     toolCallBlocked: '（模型尝试调用工具，但本次执行未启用工具，因此没有产出文本结果。如需读写文件或执行命令，请重试并勾选「允许使用工具」。）',
   },
@@ -75,6 +76,7 @@ registerTranslations('en', {
     progressStarted: 'Started (model: {model}, tools {tools})',
     progressToolsOn: 'enabled',
     progressToolsOff: 'disabled',
+    extraPromptBlock: '\n\nThe user\'s additional instructions (follow them while completing the task):\n{instruction}',
     noToolsLine: '\n\nNo tools are enabled for this run: you cannot read or write files, run commands, or access the network. Answer directly in text and do not emit any tool-call markup (such as invoke / parameter tags).',
     toolCallBlocked: '(The model tried to call a tool, but tools are disabled for this run, so no textual result was produced. If file or command access is needed, retry with "Allow tools" enabled.)',
   },
@@ -355,7 +357,7 @@ function stripToolCallMarkup(text) {
 }
 
 /** 构造本轮执行的消息体 */
-async function buildMessages(task, sessionId, useTools = false) {
+async function buildMessages(task, sessionId, useTools = false, extraPrompt = '') {
   let workdir = '';
   try {
     workdir = (await getEffectiveWorkdir(sessionId)) || '';
@@ -378,7 +380,10 @@ async function buildMessages(task, sessionId, useTools = false) {
         .join(', ')}`
       : '',
   ].filter(Boolean).join('\n');
-  const userContent = `【${t('extTask.userMsgPrefix')}】\n${meta}\n\n${task.text || ''}`;
+  // 用户触发执行时填写的附加指令：放进用户消息里，既约束模型行为也留在会话中可回看
+  const extra = typeof extraPrompt === 'string' ? extraPrompt.trim() : '';
+  const extraBlock = extra ? t('extTask.extraPromptBlock', { instruction: extra }) : '';
+  const userContent = `【${t('extTask.userMsgPrefix')}】\n${meta}\n\n${task.text || ''}${extraBlock}`;
   return [
     { role: 'system', content: system },
     { role: 'user', content: userContent },
@@ -408,7 +413,7 @@ async function queryResultViewSnapshot(sessionId) {
 }
 
 /** 真正跑一轮对话并把结果写回代理端（后台独立执行，不关心面板是否还在） */
-async function runTask({ agent, task, sessionId, model, useTools, providerProfileId, messages }) {
+async function runTask({ agent, task, sessionId, model, useTools, providerProfileId, messages, extraPrompt = '' }) {
   const taskId = task.task_id;
   const callId = `et_${taskId}_${Date.now().toString(36)}`;
   const startedAt = Date.now();
@@ -426,7 +431,7 @@ async function runTask({ agent, task, sessionId, model, useTools, providerProfil
     // 执行时可按任务临时指定厂商：请求级生效，不改当前激活配置（与「临时模型」同一机制）
     if (providerProfileId && useModel) apiParams.providerProfileId = providerProfileId;
     // 用户问题已由 executeExternalTask 先行落库（保证面板切到会话时就能看到提问）
-    const msgs = messages || await buildMessages(task, sessionId, useTools);
+    const msgs = messages || await buildMessages(task, sessionId, useTools, extraPrompt);
 
     const tools = useTools ? await getTools(null, null, null) : [];
     const reattachOptions = { reattachable: true };
@@ -537,10 +542,12 @@ async function runTask({ agent, task, sessionId, model, useTools, providerProfil
 /**
  * 用户手动触发执行
  * @param {{taskId: string, agentId?: string, mode?: 'new'|'current', sessionId?: string,
- *          model?: string, providerOverrideId?: string, useTools?: boolean, retry?: boolean}} options
+ *          model?: string, providerOverrideId?: string, useTools?: boolean, retry?: boolean,
+ *          extraPrompt?: string}} options
  *        retry=true 表示对「失败任务」主动重试（代理端只允许 failed → running）
+ *        extraPrompt 为用户在触发时追加的执行指令，附加到本次任务消息中引导模型行为
  */
-export async function executeExternalTask({ taskId, agentId, mode = 'new', sessionId, model, providerProfileId, useTools = false, retry = false }) {
+export async function executeExternalTask({ taskId, agentId, mode = 'new', sessionId, model, providerProfileId, useTools = false, retry = false, extraPrompt = '' }) {
   if (RUNNING.has(taskId)) return { success: false, error: t('extTask.alreadyRunning') };
   const task = await findCachedTask(agentId, taskId);
   if (!task) return { success: false, error: t('extTask.taskMissing') };
@@ -584,7 +591,7 @@ export async function executeExternalTask({ taskId, agentId, mode = 'new', sessi
   // 若落库晚于切换，就会出现「只有结果、没有提问」的会话（上下文串不起来）
   let preparedMessages = null;
   try {
-    preparedMessages = await buildMessages(task, targetSessionId, useTools);
+    preparedMessages = await buildMessages(task, targetSessionId, useTools, extraPrompt);
     await appendMessageToSession(targetSessionId, {
       role: 'user',
       content: preparedMessages[1].content,
@@ -610,6 +617,7 @@ export async function executeExternalTask({ taskId, agentId, mode = 'new', sessi
     providerProfileId,
     useTools,
     messages: preparedMessages,
+    extraPrompt,
   }).catch((err) => {
     logger.error('[ExternalTask] unexpected run error:', err);
   });
@@ -681,6 +689,7 @@ export function handleExternalTaskCommand(message, sendResponse) {
           providerProfileId: message.providerProfileId,
           useTools: message.useTools === true,
           retry: message.retry === true,
+          extraPrompt: typeof message.extraPrompt === 'string' ? message.extraPrompt : '',
         }));
       } catch (err) {
         sendResponse({ success: false, error: err?.message || String(err) });

@@ -237,7 +237,7 @@ export function initSchedulePanel() {
   container.innerHTML = `
     <style>
       .schedule-panel-container { position: relative; display: flex; justify-content: flex-end; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; width: 100%; background: transparent; }
-      .schedule-panel-toggle { background: rgba(var(--brand-rgb), 0.12); color: rgba(var(--brand-rgb), 0.8); border: none; border-radius: 6px 0 0 6px; padding: 8px 4px; cursor: pointer; font-size: 14px; box-shadow: -1px 1px 4px rgba(var(--overlay-rgb), 0.06); transition: all 0.3s ease; display: flex; align-items: center; justify-content: center; }
+      .schedule-panel-toggle { background: rgba(var(--brand-rgb), 0.12); color: rgba(var(--brand-rgb), 0.8); border: none; border-radius: 6px 0 0 6px; padding: 8px 4px; cursor: pointer; font-size: calc(14px * var(--ui-font-scale, 1)); box-shadow: -1px 1px 4px rgba(var(--overlay-rgb), 0.06); transition: all 0.3s ease; display: flex; align-items: center; justify-content: center; }
       .schedule-panel-toggle:hover { background: rgba(var(--brand-rgb), 0.22); color: var(--brand-600); box-shadow: -2px 2px 8px rgba(var(--brand-rgb), 0.18); }
       .schedule-panel-toggle svg { width: 16px; height: 16px; }
       .schedule-panel-toggle.running svg { animation: sched-icon-spin 1.4s linear infinite; transform-origin: center; transform-box: fill-box; }
@@ -247,44 +247,44 @@ export function initSchedulePanel() {
       .schedule-panel { position: absolute; right: 26px; bottom: -40px; width: min(360px, calc(100vw - 36px)); box-sizing: border-box; max-height: 70vh; background: rgba(var(--surface-rgb), 1); backdrop-filter: blur(20px); -webkit-backdrop-filter: blur(20px); border: 1px solid var(--border-strong); border-radius: 12px; box-shadow: 0 8px 32px rgba(var(--overlay-rgb), 0.18); display: none; flex-direction: column; overflow: visible; transform: translateY(var(--clamp-y, 0px)); }
       .schedule-panel.open { display: flex; }
       .schedule-panel-header { display: flex; align-items: center; gap: 6px; padding: 10px 14px; border-bottom: 1px solid var(--border-subtle); flex-shrink: 0; }
-      .schedule-panel-header .title { display: flex; align-items: center; gap: 4px; font-weight: 600; font-size: 13px; color: var(--text-primary); flex: 1; }
+      .schedule-panel-header .title { display: flex; align-items: center; gap: 4px; font-weight: 600; font-size: calc(13px * var(--ui-font-scale, 1)); color: var(--text-primary); flex: 1; }
       /* 标题右侧的 AI 对话提示：只做悬停说明，不占交互 */
       .sched-hint { position: relative; display: inline-flex; align-items: center; flex: none; color: var(--text-tertiary); cursor: help; }
       .sched-hint:hover { color: var(--success-strong); }
       .sched-hint svg { display: block; width: 14px; height: 14px; }
-      .sched-hint-tip { position: absolute; left: -10px; top: calc(100% + 6px); z-index: 30; width: max-content; max-width: 210px; padding: 8px 10px; border-radius: 8px; background: var(--tooltip-bg); color: #fff; font-size: 12px; font-weight: 400; line-height: 1.55; text-align: left; white-space: normal; box-shadow: 0 6px 20px rgba(0, 0, 0, 0.22); opacity: 0; visibility: hidden; transform: translateY(-2px); transition: opacity 0.15s ease, transform 0.15s ease, visibility 0s linear; pointer-events: none; }
+      .sched-hint-tip { position: absolute; left: -10px; top: calc(100% + 6px); z-index: 30; width: max-content; max-width: 210px; padding: 8px 10px; border-radius: 8px; background: var(--tooltip-bg); color: #fff; font-size: calc(12px * var(--ui-font-scale, 1)); font-weight: 400; line-height: 1.55; text-align: left; white-space: normal; box-shadow: 0 6px 20px rgba(0, 0, 0, 0.22); opacity: 0; visibility: hidden; transform: translateY(-2px); transition: opacity 0.15s ease, transform 0.15s ease, visibility 0s linear; pointer-events: none; }
       .sched-hint:hover .sched-hint-tip { opacity: 1; visibility: visible; transform: none; transition-delay: 0.35s; }
-      .schedule-panel-count { font-weight: normal; font-size: 11px; color: var(--text-tertiary); }
-      .schedule-panel-header button { border: none; background: transparent; cursor: pointer; font-size: 13px; padding: 4px 8px; border-radius: 6px; }
+      .schedule-panel-count { font-weight: normal; font-size: calc(11px * var(--ui-font-scale, 1)); color: var(--text-tertiary); }
+      .schedule-panel-header button { border: none; background: transparent; cursor: pointer; font-size: calc(13px * var(--ui-font-scale, 1)); padding: 4px 8px; border-radius: 6px; }
       .schedule-panel-header .new-btn { color: var(--text-inverse); background: var(--info-500); }
       .schedule-panel-header .close-btn { color: var(--text-tertiary); }
       .sched-toolbar { display: flex; align-items: center; gap: 6px; row-gap: 6px; flex-wrap: wrap; padding: 8px 12px; border-bottom: 1px solid var(--border-subtle); flex-shrink: 0; }
       .sched-filter-group { display: flex; gap: 2px; background: var(--bg-subtle); border-radius: 6px; padding: 2px; }
-      .sched-filter-btn { border: none; background: transparent; color: var(--text-secondary); font-size: 11px; padding: 3px 8px; border-radius: 4px; cursor: pointer; white-space: nowrap; }
+      .sched-filter-btn { border: none; background: transparent; color: var(--text-secondary); font-size: calc(11px * var(--ui-font-scale, 1)); padding: 3px 8px; border-radius: 4px; cursor: pointer; white-space: nowrap; }
       .sched-filter-btn:hover { color: var(--text-primary); }
       .sched-filter-btn.active { background: var(--bg-surface); color: var(--text-primary); font-weight: 600; box-shadow: 0 1px 2px rgba(var(--overlay-rgb), 0.12); }
       .sched-sort-wrap { margin-left: auto; display: flex; align-items: center; gap: 4px; }
-      .sched-sort-wrap label { font-size: 11px; color: var(--text-tertiary); }
-      .sched-sort { border: 1px solid var(--border-default); background: var(--bg-surface); color: var(--text-secondary); font-size: 11px; border-radius: 6px; padding: 3px 4px; cursor: pointer; }
+      .sched-sort-wrap label { font-size: calc(11px * var(--ui-font-scale, 1)); color: var(--text-tertiary); }
+      .sched-sort { border: 1px solid var(--border-default); background: var(--bg-surface); color: var(--text-secondary); font-size: calc(11px * var(--ui-font-scale, 1)); border-radius: 6px; padding: 3px 4px; cursor: pointer; }
       .schedule-panel-list { flex: 1; min-height: 0; overflow-y: auto; padding: 8px; display: flex; flex-direction: column; gap: 8px; }
       .sched-item { border: 1px solid var(--border-subtle); border-radius: 10px; padding: 10px 12px; }
       .sched-item .row1 { display: flex; align-items: center; gap: 8px; }
-      .sched-item .name { font-weight: 600; font-size: 14px; flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-      .sched-item .desc { font-size: 12px; color: var(--text-tertiary); margin-top: 2px; }
-      .sched-item .meta { font-size: 12px; color: var(--text-secondary); margin-top: 4px; }
+      .sched-item .name { font-weight: 600; font-size: calc(14px * var(--ui-font-scale, 1)); flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+      .sched-item .desc { font-size: calc(12px * var(--ui-font-scale, 1)); color: var(--text-tertiary); margin-top: 2px; }
+      .sched-item .meta { font-size: calc(12px * var(--ui-font-scale, 1)); color: var(--text-secondary); margin-top: 4px; }
       .sched-item .actions { display: flex; gap: 6px; margin-top: 8px; }
-      .sched-item .actions button { border: 1px solid var(--border-default); background: var(--bg-surface); border-radius: 6px; padding: 4px 8px; font-size: 12px; cursor: pointer; }
+      .sched-item .actions button { border: 1px solid var(--border-default); background: var(--bg-surface); border-radius: 6px; padding: 4px 8px; font-size: calc(12px * var(--ui-font-scale, 1)); cursor: pointer; }
       .sched-item .actions button:hover { background: var(--bg-subtle); }
       .sched-item .actions button.danger { color: var(--danger-500); }
       .sched-item .actions button.primary { color: var(--info-500); }
-      .sched-badge { font-size: 11px; padding: 2px 6px; border-radius: 4px; }
+      .sched-badge { font-size: calc(11px * var(--ui-font-scale, 1)); padding: 2px 6px; border-radius: 4px; }
       .sched-badge.success { background: var(--success-soft-bg); color: var(--success-strong); }
       .sched-badge.failed { background: var(--danger-soft-bg); color: var(--danger-strong); }
       .sched-badge.running { background: var(--brand-soft-bg); color: var(--info-500); }
       .sched-badge.muted { background: var(--border-subtle); color: var(--text-tertiary); }
-      .sched-empty { text-align: center; color: var(--text-tertiary); font-size: 13px; padding: 24px 0; }
+      .sched-empty { text-align: center; color: var(--text-tertiary); font-size: calc(13px * var(--ui-font-scale, 1)); padding: 24px 0; }
       .sched-history { margin-top: 8px; border-top: 1px dashed var(--border-subtle); padding-top: 6px; }
-      .sched-run { display: flex; align-items: center; gap: 6px; font-size: 11px; color: var(--text-secondary); padding: 3px 0; }
+      .sched-run { display: flex; align-items: center; gap: 6px; font-size: calc(11px * var(--ui-font-scale, 1)); color: var(--text-secondary); padding: 3px 0; }
       .sched-run .time { color: var(--text-tertiary); }
       .sched-run .dur { color: var(--text-tertiary); }
       .sched-run .err { display: block; color: var(--danger-strong); margin-left: 4px; flex-basis: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -292,27 +292,27 @@ export function initSchedulePanel() {
       .sched-run .dot.success { background: var(--success-500); }
       .sched-run .dot.failed { background: var(--danger-strong); }
       .sched-run .dot.running { background: var(--info-500); }
-      .sched-history-btn { border: none; background: transparent; color: var(--text-tertiary); font-size: 11px; cursor: pointer; padding: 0; }
+      .sched-history-btn { border: none; background: transparent; color: var(--text-tertiary); font-size: calc(11px * var(--ui-font-scale, 1)); cursor: pointer; padding: 0; }
       .sched-modal-overlay { position: fixed; inset: 0; padding: 12px; box-sizing: border-box; background: var(--shadow-lg); display: none; align-items: center; justify-content: center; z-index: 10020; }
       .sched-modal-overlay.open { display: flex; }
       .sched-modal { width: 400px; max-width: 100%; background: var(--bg-surface); border-radius: 12px; max-height: 80vh; display: flex; flex-direction: column; overflow: hidden; }
       .sched-modal-header { display: flex; align-items: center; justify-content: space-between; padding: 16px 16px 12px; border-bottom: 1px solid var(--border-subtle); flex-shrink: 0; }
-      .sched-modal-header h3 { margin: 0; font-size: 15px; }
-      .sched-modal-close { border: none; background: transparent; cursor: pointer; font-size: 14px; color: var(--text-tertiary); padding: 2px 4px; border-radius: 4px; line-height: 1; }
+      .sched-modal-header h3 { margin: 0; font-size: calc(15px * var(--ui-font-scale, 1)); }
+      .sched-modal-close { border: none; background: transparent; cursor: pointer; font-size: calc(14px * var(--ui-font-scale, 1)); color: var(--text-tertiary); padding: 2px 4px; border-radius: 4px; line-height: 1; }
       .sched-modal-close:hover { background: var(--border-subtle); color: var(--text-secondary); }
       .sched-modal-body { padding: 12px 16px 4px; overflow-y: auto; flex: 1; min-height: 0; }
       .sched-modal .field { margin-bottom: 10px; }
-      .sched-modal label { display: block; font-size: 12px; color: var(--text-secondary); margin-bottom: 4px; }
-      .sched-modal input, .sched-modal textarea, .sched-modal select { width: 100%; box-sizing: border-box; border: 1px solid var(--border-default); border-radius: 6px; padding: 7px 9px; font-size: 13px; }
+      .sched-modal label { display: block; font-size: calc(12px * var(--ui-font-scale, 1)); color: var(--text-secondary); margin-bottom: 4px; }
+      .sched-modal input, .sched-modal textarea, .sched-modal select { width: 100%; box-sizing: border-box; border: 1px solid var(--border-default); border-radius: 6px; padding: 7px 9px; font-size: calc(13px * var(--ui-font-scale, 1)); }
       .sched-url-row { display: flex; gap: 6px; align-items: center; }
       .sched-url-row input { flex: 1; }
-      .sched-use-current { white-space: nowrap; border: 1px solid var(--border-default); background: var(--bg-subtle); border-radius: 6px; padding: 7px 10px; font-size: 12px; cursor: pointer; color: var(--info-500); }
+      .sched-use-current { white-space: nowrap; border: 1px solid var(--border-default); background: var(--bg-subtle); border-radius: 6px; padding: 7px 10px; font-size: calc(12px * var(--ui-font-scale, 1)); cursor: pointer; color: var(--info-500); }
       .sched-use-current:hover { background: var(--brand-soft-bg); }
       .sched-modal textarea { resize: vertical; min-height: 64px; }
       .sched-modal .row { display: flex; gap: 8px; }
       .sched-modal .row .field { flex: 1; }
       .sched-modal .modal-actions { display: flex; justify-content: flex-end; gap: 8px; padding: 12px 16px 16px; border-top: 1px solid var(--border-subtle); flex-shrink: 0; }
-      .sched-modal .modal-actions button { border: 1px solid var(--border-default); background: var(--bg-surface); border-radius: 6px; padding: 7px 14px; font-size: 13px; cursor: pointer; }
+      .sched-modal .modal-actions button { border: 1px solid var(--border-default); background: var(--bg-surface); border-radius: 6px; padding: 7px 14px; font-size: calc(13px * var(--ui-font-scale, 1)); cursor: pointer; }
       .sched-modal .modal-actions .primary { background: var(--info-500); color: var(--text-inverse); border-color: var(--info-500); }
     </style>
     <button class="schedule-panel-toggle" id="schedulePanelToggle" title="${t('schedPanel.toggleTitle')}">

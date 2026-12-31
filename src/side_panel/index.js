@@ -1,6 +1,7 @@
 // side_panel/index.js - Side Panel 入口文件
 
 import { initTheme, subscribeTheme, getTheme, setTheme } from '../shared/theme.js';
+import { initFontScale, getFontScale, setFontScale, subscribeFontScale, FONT_SCALE_MIN, FONT_SCALE_MAX, FONT_SCALE_STEP } from '../shared/font-scale.js';
 import state from './state.js';
 import { BUILTIN_TOOLS, PRESET_MODES } from './constants.js';
 import { showToast, loadChatConfig, getApiParams, ensureChatConfigLoaded, getCurrentActiveTabId, getSystemPrompt, escapeHtml, formatDuration, updateDropdownPosition, copyToClipboard, syncDropdownTabsHeight, initModalFullscreen } from './utils.js';
@@ -40,7 +41,7 @@ import { initVersionInfo } from './version-info.js';
 import { initPanelContext } from './panel-context.js';
 import { initWorkdirBranchTag, updateWorkdirBranchTag, hideWorkdirBranchTag } from './workdir-git-tag.js';
 import logger from '../shared/logger.js';
-import { initI18n, applyI18n, subscribe, t, registerTranslations, getLanguage } from '../shared/i18n.js';
+import { initI18n, applyI18n, subscribe, t, registerTranslations, getLanguage, setLanguage, SUPPORTED_LANGUAGES } from '../shared/i18n.js';
 import { getDefaultPrompts } from '../shared/default-prompts.js';
 import { playCompletionFeedback, playFailureFeedback } from './completion-feedback.js';
 import { initProviderSelector } from './provider-selector.js';
@@ -312,9 +313,9 @@ import { initPrototypeEvents, showPrototypeLibrary } from './ui-prototype.js';
 import { renderMermaidCharts, renderMessageMermaid, addCodeCopyButtons, rerenderMermaidForTheme } from './markdown-render.js';
 import { initAgentManager } from './agent-manager.js';
 import {
-  sendMessage, clearChatHistory, showExportDialog, hideExportDialog, performExport,
+  sendMessage, showExportDialog, hideExportDialog, performExport,
   initExportDialogEvents, triggerImportDialog, handleImportFile,
-  showModal, hideModal, loadChatHistory, saveChatHistory,
+  loadChatHistory, saveChatHistory,
   addMessage, addContextBubble, addLoadingMessage, removeLoadingMessage,
   callApi, clearSelectedContext, triggerSelectionSearch, fillSidePanelInput, directSend,
   restorePendingSessionsFromStorage, restoreMessageFromHtmlLite, finalizeRestoredHistory,
@@ -2512,7 +2513,9 @@ async function initAgentDropdown() {
 }
 
 // 会话 DOM 缓存：切会话时缓存静态 DOM，避免全量重建
-// key: sessionId, value: innerHTML 字符串
+// key: sessionId, value: { html, sig }
+// sig 是该份 DOM 对应的会话历史指纹（条数 + 末条 messageId）：命中前与当前 state.messageHistory
+// 比对，不一致视为过期直接丢弃（回退全量重建），避免把旧快照当成最新历史渲染导致「最近消息不见了」。
 // 除 LRU 条数外还用总字符数 / 单条字符数 / 节点数三重护栏：
 // 重会话（几十轮 + 大量工具日志）的 innerHTML 可达数 MB，缓存多份 + 切换时重建
 // DOM 会让扩展渲染进程内存峰值过高，被 Chrome 判定崩溃（图标消失需重新加载）。
@@ -2524,42 +2527,54 @@ const SESSION_DOM_CACHE_MAX_ENTRY_CHARS = 3 * 1024 * 1024;
 const SESSION_DOM_CACHE_MAX_NODES = 12000;
 let sessionDOMCacheChars = 0;
 
+/** 会话历史指纹（只用于判断 DOM 缓存是否仍对应当前历史，O(1) 取值） */
+function historyCacheSignature(history) {
+  const list = Array.isArray(history) ? history : [];
+  const last = list[list.length - 1];
+  const lastId = last ? (last.messageId || last.id || '') : '';
+  return `${list.length}:${lastId}`;
+}
+
 /** 写入缓存（已存在视为最新；超大条目不缓存；超限淘汰最旧） */
-function cacheSessionDOM(sessionId, html) {
+function cacheSessionDOM(sessionId, html, sig) {
   const prev = sessionDOMCache.get(sessionId);
   if (prev !== undefined) {
-    sessionDOMCacheChars -= prev.length;
+    sessionDOMCacheChars -= prev.html.length;
     sessionDOMCache.delete(sessionId);
   }
   if (typeof html !== 'string' || html.length > SESSION_DOM_CACHE_MAX_ENTRY_CHARS) return;
-  sessionDOMCache.set(sessionId, html);
+  sessionDOMCache.set(sessionId, { html, sig: sig || '' });
   sessionDOMCacheChars += html.length;
   while (
     sessionDOMCache.size > SESSION_DOM_CACHE_MAX ||
     sessionDOMCacheChars > SESSION_DOM_CACHE_MAX_TOTAL_CHARS
   ) {
     const oldestKey = sessionDOMCache.keys().next().value;
-    const oldestHtml = sessionDOMCache.get(oldestKey);
+    const oldestEntry = sessionDOMCache.get(oldestKey);
     sessionDOMCache.delete(oldestKey);
-    sessionDOMCacheChars -= oldestHtml.length;
+    sessionDOMCacheChars -= oldestEntry.html.length;
     if (sessionDOMCache.size === 0) break;
   }
 }
 
-/** 读取缓存（命中时刷新为最新，实现真 LRU） */
-function getCachedSessionDOM(sessionId) {
-  const html = sessionDOMCache.get(sessionId);
-  if (html === undefined) return undefined;
+/** 读取缓存（命中时刷新为最新，实现真 LRU）；历史指纹对不上（缓存过期）则丢弃并视为未命中 */
+function getCachedSessionDOM(sessionId, expectedSig) {
+  const entry = sessionDOMCache.get(sessionId);
+  if (!entry) return undefined;
+  if (!expectedSig || entry.sig !== expectedSig) {
+    invalidateSessionDOM(sessionId);
+    return undefined;
+  }
   sessionDOMCache.delete(sessionId);
-  sessionDOMCache.set(sessionId, html);
-  return html;
+  sessionDOMCache.set(sessionId, entry);
+  return entry.html;
 }
 
 /** 失效缓存（后台任务写入新消息后必须删除，避免命中旧内容） */
 function invalidateSessionDOM(sessionId) {
-  const html = sessionDOMCache.get(sessionId);
-  if (html !== undefined) {
-    sessionDOMCacheChars -= html.length;
+  const entry = sessionDOMCache.get(sessionId);
+  if (entry !== undefined) {
+    sessionDOMCacheChars -= entry.html.length;
     sessionDOMCache.delete(sessionId);
   }
 }
@@ -2577,6 +2592,8 @@ function takeSessionDOMSnapshot(container) {
 }
 
 document.addEventListener('DOMContentLoaded', async () => {
+  // 字号缩放先落地（在主题显形前应用，避免刷新时先小字号渲染再跳大）
+  await initFontScale();
   // 主题优先初始化：翻转 <html data-theme>（防闪烁镜像已在模块顶层预打，此处读正式存储覆盖）
   await initTheme();
   // 主题切换时联动重渲染已渲染的 mermaid 图表（markdown 覆盖走纯 CSS 变量无需 JS）
@@ -2864,7 +2881,6 @@ document.addEventListener('DOMContentLoaded', async () => {
 
   const userInput = document.getElementById('userInput');
   const sendBtn = document.getElementById('sendBtn');
-  const clearChatBtn = document.getElementById('clearChatBtn');
   const exportChatBtn = document.getElementById('exportChatBtn');
   const chatContainerEl = document.getElementById('chatContainer');
 
@@ -3323,7 +3339,7 @@ document.addEventListener('DOMContentLoaded', async () => {
 
   // 监听会话切换事件（由 session-manager-ui.js 触发）
   document.addEventListener('session-switched', (e) => {
-    const { sessionId, previousSessionId } = e.detail || {};
+    const { sessionId, previousSessionId, previousMessageHistory } = e.detail || {};
     const chatContainerEl = document.getElementById('chatContainer');
     const userInput = document.getElementById('userInput');
     if (!chatContainerEl) return;
@@ -3332,12 +3348,27 @@ document.addEventListener('DOMContentLoaded', async () => {
     // 只清主会话里的朗读，自定义问答窗口各自独立，不应被会话切换打断
     stopSpeechWithin(chatContainerEl);
 
-    // 缓存离开的会话 DOM（无流式任务时缓存，流式元素已被 detach 不在 DOM 中）
-    // 如果当前会话有 resumable 消息（恢复卡片），不缓存（避免缓存中包含不完整的恢复卡片）
-    const hasResumable = previousSessionId && state.messageHistory?.some(msg => msg.resumable);
-    if (previousSessionId && !state.pendingCallApiSessionIds.has(previousSessionId) && !hasResumable) {
-      const _prevDomSnap = takeSessionDOMSnapshot(chatContainerEl);
-      if (_prevDomSnap) cacheSessionDOM(previousSessionId, _prevDomSnap);
+    // 缓存离开的会话 DOM：此时 chatContainerEl 里还是离开会话的 DOM，判定与抓取都必须基于它。
+    // 1) 有流式任务不缓存（流式元素已被 detach，缓存不完整）
+    // 2) 有 resumable 恢复卡片不缓存（避免缓存里留下没有按钮的恢复卡片）
+    //    注意不能读 state.messageHistory：它在 switchToSession 之后已经是目标会话的历史了
+    // 3) 历史指纹取切换前传入的 previousMessageHistory；拿不到就一律放弃缓存走全量重建
+    // 任何「跳过写入」的分支都必须清掉旧条目：停留期间 DOM 是原地增长的，旧缓存必然落后于当前 DOM
+    if (previousSessionId) {
+      const hasResumable = !!chatContainerEl.querySelector(
+        '.resume-task-btn, .message[data-resumable]:not([data-resumable="false"])'
+      ) || (Array.isArray(previousMessageHistory) && previousMessageHistory.some((msg) => msg && msg.resumable));
+      const skipCache = state.pendingCallApiSessionIds.has(previousSessionId)
+        || hasResumable
+        || !Array.isArray(previousMessageHistory);
+      if (!skipCache) {
+        const prevSig = historyCacheSignature(previousMessageHistory);
+        const _prevDomSnap = takeSessionDOMSnapshot(chatContainerEl);
+        if (_prevDomSnap && prevSig) cacheSessionDOM(previousSessionId, _prevDomSnap, prevSig);
+        else invalidateSessionDOM(previousSessionId);
+      } else {
+        invalidateSessionDOM(previousSessionId);
+      }
     }
 
     // 如果图片已被上一会话消费（预览栏已隐藏），切换会话时清空图片附件
@@ -3357,11 +3388,15 @@ document.addEventListener('DOMContentLoaded', async () => {
     if (userInput) userInput.focus();
 
     const hasPendingTask = state.pendingCallApiSessionIds.has(sessionId) && !!state.pendingCancelApi;
-    const cachedHTML = getCachedSessionDOM(sessionId);
+    // reattach 镜像没有 cancelApi 闭包（pendingCancelApi 为空），但同样在跑：
+    // 只要 pendingCallApiSessionIds 里有它就不能拿缓存顶替实时历史
+    const hasRunningTask = state.pendingCallApiSessionIds.has(sessionId);
     const hasMessages = state.messageHistory && state.messageHistory.length > 0;
+    const expectedSig = historyCacheSignature(state.messageHistory);
+    const cachedHTML = getCachedSessionDOM(sessionId, expectedSig);
 
-    // 缓存命中：无流式任务且有消息 → 直接从缓存恢复（跳过全量 DOM 重建）
-    if (cachedHTML && !hasPendingTask && hasMessages) {
+    // 缓存命中：无运行中任务、消息指纹与缓存一致且有消息 → 直接从缓存恢复（跳过全量 DOM 重建）
+    if (cachedHTML && !hasRunningTask && hasMessages) {
       chatContainerEl.innerHTML = cachedHTML;
       rebindAllMessages(chatContainerEl);
       renderMermaidCharts();
@@ -3419,11 +3454,14 @@ document.addEventListener('DOMContentLoaded', async () => {
       renderMermaidCharts();
       addCodeCopyButtons();
 
-      // 初次构建后缓存当前会话 DOM
+      // 初次构建后缓存当前会话 DOM（带当前历史指纹）；拿不到快照时清掉可能残留的旧条目
       const isStreamingSession = state.pendingCallApiSessionIds.has(sessionId);
       if (!isStreamingSession) {
         const _curDomSnap = takeSessionDOMSnapshot(chatContainerEl);
-        if (_curDomSnap) cacheSessionDOM(sessionId, _curDomSnap);
+        if (_curDomSnap) cacheSessionDOM(sessionId, _curDomSnap, expectedSig);
+        else invalidateSessionDOM(sessionId);
+      } else {
+        invalidateSessionDOM(sessionId);
       }
 
       // 检查被遗弃的 checkpoint（页面关闭/刷新导致任务中断）
@@ -4535,6 +4573,8 @@ document.addEventListener('DOMContentLoaded', async () => {
     headerMoreBtn.addEventListener('click', (e) => {
       e.stopPropagation();
       headerMoreDropdown.classList.toggle('show');
+      // 关闭/重开主菜单时一并收起二级子菜单，避免残留展开态
+      closeSubmenus();
     });
     // 点击外部关闭下拉菜单（连同主题子菜单与 aria-expanded 一并收）
     document.addEventListener('click', (e) => {
@@ -4544,7 +4584,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     });
   }
 
-  // 主题二级菜单：点父项展开/收起，点子项直接切到对应主题（当前项打勾）
+  // 主题二级菜单：点父项展开/收起，横向三选一按钮切换主题（选中项高亮）
   const themeToggleBtn = document.getElementById('themeToggleBtn');
   const themeToggleLabel = document.getElementById('themeToggleLabel');
   const themeSubmenu = document.getElementById('themeSubmenu');
@@ -4553,25 +4593,35 @@ document.addEventListener('DOMContentLoaded', async () => {
     const cur = getTheme();
     if (themeToggleLabel) themeToggleLabel.textContent = t('header.themeToggle', { theme: themeStateLabel(cur) });
     if (themeSubmenu) {
-      themeSubmenu.querySelectorAll('.theme-submenu-item').forEach((it) => {
+      themeSubmenu.querySelectorAll('.theme-option-btn').forEach((it) => {
         it.classList.toggle('active', it.dataset.themeValue === cur);
       });
     }
     if (themeToggleBtn) themeToggleBtn.setAttribute('aria-expanded', String(!!(themeSubmenu && themeSubmenu.classList.contains('show'))));
   };
-  // 统一收起：子菜单 + 更多下拉 + aria-expanded 同步（三条关闭路径共用，防状态残留/箭头卡死）
-  function closeAllMenus() {
+  // 统一收起所有二级子菜单（不动更多下拉本身）
+  function closeSubmenus() {
     if (themeSubmenu) themeSubmenu.classList.remove('show');
-    if (headerMoreDropdown) headerMoreDropdown.classList.remove('show');
+    if (languageSubmenu) languageSubmenu.classList.remove('show');
+    if (fontScaleSubmenu) fontScaleSubmenu.classList.remove('show');
     if (themeToggleBtn) themeToggleBtn.setAttribute('aria-expanded', 'false');
+    if (languageToggleBtn) languageToggleBtn.setAttribute('aria-expanded', 'false');
+    if (fontScaleToggleBtn) fontScaleToggleBtn.setAttribute('aria-expanded', 'false');
+  }
+  // 统一收起：子菜单 + 更多下拉 + aria-expanded 同步（所有关闭路径共用，防状态残留/箭头卡死）
+  function closeAllMenus() {
+    closeSubmenus();
+    if (headerMoreDropdown) headerMoreDropdown.classList.remove('show');
   }
   if (themeToggleBtn && themeSubmenu) {
     themeToggleBtn.addEventListener('click', (e) => {
       e.stopPropagation();
-      themeSubmenu.classList.toggle('show');
+      const willOpen = !themeSubmenu.classList.contains('show');
+      closeSubmenus();
+      if (willOpen) themeSubmenu.classList.add('show');
       renderThemeMenu();
     });
-    themeSubmenu.querySelectorAll('.theme-submenu-item').forEach((it) => {
+    themeSubmenu.querySelectorAll('.theme-option-btn').forEach((it) => {
       it.addEventListener('click', (e) => {
         e.stopPropagation();
         setTheme(it.dataset.themeValue);
@@ -4583,12 +4633,81 @@ document.addEventListener('DOMContentLoaded', async () => {
   subscribeTheme(renderThemeMenu);
   subscribe(renderThemeMenu);
 
-  // 清除对话历史按钮
-  clearChatBtn.addEventListener('click', (e) => {
-    e.stopPropagation();
-    closeAllMenus();
-    showModal();
-  });
+  // 语言二级菜单：横向按钮切换界面语言（交互参考主题菜单）
+  const languageToggleBtn = document.getElementById('languageToggleBtn');
+  const languageToggleLabel = document.getElementById('languageToggleLabel');
+  const languageSubmenu = document.getElementById('languageSubmenu');
+  const renderLanguageMenu = () => {
+    const cur = getLanguage();
+    const curLabel = (SUPPORTED_LANGUAGES.find((x) => x.code === cur) || {}).label || cur;
+    if (languageToggleLabel) languageToggleLabel.textContent = t('header.languageToggle', { language: curLabel });
+    if (languageSubmenu) {
+      languageSubmenu.querySelectorAll('.theme-option-btn').forEach((it) => {
+        it.classList.toggle('active', it.dataset.languageCode === cur);
+      });
+    }
+    if (languageToggleBtn) languageToggleBtn.setAttribute('aria-expanded', String(!!(languageSubmenu && languageSubmenu.classList.contains('show'))));
+  };
+  if (languageToggleBtn && languageSubmenu) {
+    languageToggleBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const willOpen = !languageSubmenu.classList.contains('show');
+      closeSubmenus();
+      if (willOpen) languageSubmenu.classList.add('show');
+      renderLanguageMenu();
+    });
+    languageSubmenu.querySelectorAll('.theme-option-btn').forEach((it) => {
+      it.addEventListener('click', (e) => {
+        e.stopPropagation();
+        setLanguage(it.dataset.languageCode);
+        closeAllMenus();
+      });
+    });
+  }
+  renderLanguageMenu();
+  subscribe(renderLanguageMenu);
+
+  // 字体大小二级菜单：点父项展开/收起，点子项切到对应档位（当前项打勾）
+  const fontScaleToggleBtn = document.getElementById('fontScaleToggleBtn');
+  const fontScaleLabel = document.getElementById('fontScaleLabel');
+  const fontScaleSubmenu = document.getElementById('fontScaleSubmenu');
+  const fontScaleInput = document.getElementById('fontScaleInput');
+  const fontScaleMinusBtn = document.getElementById('fontScaleMinusBtn');
+  const fontScalePlusBtn = document.getElementById('fontScalePlusBtn');
+  const renderFontScaleMenu = () => {
+    const cur = getFontScale();
+    if (fontScaleLabel) fontScaleLabel.textContent = t('header.fontSizeToggle', { size: `${cur}%` });
+    if (fontScaleInput && document.activeElement !== fontScaleInput) fontScaleInput.value = String(cur);
+    if (fontScaleMinusBtn) fontScaleMinusBtn.disabled = cur <= FONT_SCALE_MIN;
+    if (fontScalePlusBtn) fontScalePlusBtn.disabled = cur >= FONT_SCALE_MAX;
+    if (fontScaleToggleBtn) fontScaleToggleBtn.setAttribute('aria-expanded', String(!!(fontScaleSubmenu && fontScaleSubmenu.classList.contains('show'))));
+  };
+  const commitFontScaleInput = () => {
+    if (!fontScaleInput) return;
+    const digits = fontScaleInput.value.replace(/[^\d]/g, '');
+    if (digits) setFontScale(Number(digits));
+    fontScaleInput.value = String(getFontScale());
+  };
+  if (fontScaleToggleBtn && fontScaleSubmenu) {
+    fontScaleToggleBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const willOpen = !fontScaleSubmenu.classList.contains('show');
+      closeSubmenus();
+      if (willOpen) fontScaleSubmenu.classList.add('show');
+      renderFontScaleMenu();
+    });
+  }
+  if (fontScaleMinusBtn) fontScaleMinusBtn.addEventListener('click', (e) => { e.stopPropagation(); setFontScale(getFontScale() - FONT_SCALE_STEP); });
+  if (fontScalePlusBtn) fontScalePlusBtn.addEventListener('click', (e) => { e.stopPropagation(); setFontScale(getFontScale() + FONT_SCALE_STEP); });
+  if (fontScaleInput) {
+    fontScaleInput.addEventListener('click', (e) => e.stopPropagation());
+    fontScaleInput.addEventListener('change', commitFontScaleInput);
+    fontScaleInput.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); fontScaleInput.blur(); } });
+    fontScaleInput.addEventListener('focus', () => fontScaleInput.select());
+  }
+  renderFontScaleMenu();
+  subscribeFontScale(renderFontScaleMenu);
+  subscribe(renderFontScaleMenu);
 
   // 导出对话历史按钮
   if (exportChatBtn) {
@@ -5218,10 +5337,6 @@ document.addEventListener('DOMContentLoaded', async () => {
     });
   }
 
-  // 模态框按钮事件
-  const modalCancelBtn = document.getElementById('modalCancelBtn');
-  const modalConfirmBtn = document.getElementById('modalConfirmBtn');
-
   // ==================== 工具使用统计子弹窗 ====================
 
   const toolStatsOverlay = document.getElementById('toolStatsOverlay');
@@ -5488,7 +5603,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     ];
     if (unusedSection && unusedList && unusedItems.length > 0) {
       unusedList.innerHTML = unusedItems.map(item => (
-        `<code title="${escapeHtml(item.tip)}" style="padding: 3px 10px; background: var(--bg-subtle); color: var(--text-disabled); border: 1px solid var(--border-subtle); border-radius: 4px; font-size: 11px;">${escapeHtml(item.label)}</code>`
+        `<code title="${escapeHtml(item.tip)}" style="padding: 3px 10px; background: var(--bg-subtle); color: var(--text-disabled); border: 1px solid var(--border-subtle); border-radius: 4px; font-size: calc(11px * var(--ui-font-scale, 1));">${escapeHtml(item.label)}</code>`
       )).join('');
       unusedSection.style.display = '';
     }
@@ -5531,7 +5646,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     if (unusedSection && unusedList && unusedCount > 0) {
       unusedList.innerHTML = unusedToolIds.sort((a, b) => a.toLowerCase().localeCompare(b.toLowerCase())).map(id => {
         const desc = toolDescMap[id] || id;
-        return `<code title="${escapeHtml(desc)}" style="padding: 3px 10px; background: var(--bg-subtle); color: var(--text-disabled); border: 1px solid var(--border-subtle); border-radius: 4px; font-size: 11px;">${id}</code>`;
+        return `<code title="${escapeHtml(desc)}" style="padding: 3px 10px; background: var(--bg-subtle); color: var(--text-disabled); border: 1px solid var(--border-subtle); border-radius: 4px; font-size: calc(11px * var(--ui-font-scale, 1));">${id}</code>`;
       }).join('');
       unusedSection.style.display = '';
     }
@@ -5597,10 +5712,10 @@ document.addEventListener('DOMContentLoaded', async () => {
           <span style="display: inline-block; width: 50px; height: 5px; border-radius: 3px; background: var(--border-default); vertical-align: middle; margin-right: 6px;">
             <span style="display: inline-block; width: ${successRate * 0.5}px; height: 5px; border-radius: 3px; background: ${rateColor}; vertical-align: top;"></span>
           </span>
-          <span style="font-size: 12px; color: ${rateColor}; font-weight: 500;">${successRate.toFixed(0)}%</span>
+          <span style="font-size: calc(12px * var(--ui-font-scale, 1)); color: ${rateColor}; font-weight: 500;">${successRate.toFixed(0)}%</span>
         </td>
-        <td style="padding: 6px 10px; text-align: right; border-bottom: 1px solid var(--border-subtle); color: var(--text-tertiary); font-size: 12px;">${avgTimeStr}</td>
-        <td style="padding: 6px 8px; text-align: right; border-bottom: 1px solid var(--border-subtle); color: var(--text-tertiary); font-size: 12px; white-space: nowrap;"${lastUsedTitle ? ` title="${escapeHtml(lastUsedTitle)}"` : ''}>${escapeHtml(lastUsedStr)}</td>
+        <td style="padding: 6px 10px; text-align: right; border-bottom: 1px solid var(--border-subtle); color: var(--text-tertiary); font-size: calc(12px * var(--ui-font-scale, 1));">${avgTimeStr}</td>
+        <td style="padding: 6px 8px; text-align: right; border-bottom: 1px solid var(--border-subtle); color: var(--text-tertiary); font-size: calc(12px * var(--ui-font-scale, 1)); white-space: nowrap;"${lastUsedTitle ? ` title="${escapeHtml(lastUsedTitle)}"` : ''}>${escapeHtml(lastUsedStr)}</td>
       </tr>`;
     }).join('');
 
@@ -5640,23 +5755,6 @@ document.addEventListener('DOMContentLoaded', async () => {
       // 重新渲染（需要从 storage 重新读取数据）
       loadToolStats();
     });
-  });
-
-  modalCancelBtn.addEventListener('click', () => {
-    hideModal();
-  });
-
-  modalConfirmBtn.addEventListener('click', () => {
-    hideModal();
-    clearChatHistory();
-  });
-
-  // 点击模态框外部关闭
-  const confirmModal = document.getElementById('confirmModal');
-  confirmModal.addEventListener('click', (e) => {
-    if (e.target === confirmModal) {
-      hideModal();
-    }
   });
 
   // 关闭选中内容提示条

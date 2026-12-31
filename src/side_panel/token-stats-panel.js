@@ -375,16 +375,16 @@ export function initTokenStatsPanel(getActiveSessionId, showCustomConfirm) {
     topCards.innerHTML = `
       <div style="display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 8px;">
         <div style="background: var(--brand-soft-bg); border-radius: 8px; padding: 10px; text-align: center;" title="${formatFullNumber(s.totalTokens)}">
-          <div style="font-size: 10px; color: var(--text-tertiary); margin-bottom: 4px;">${t('tokenStats.topCardSessionTokens')}</div>
-          <div style="font-size: 18px; font-weight: 700; color: var(--text-primary);">${formatNumber(s.totalTokens)}</div>
+          <div style="font-size: calc(10px * var(--ui-font-scale, 1)); color: var(--text-tertiary); margin-bottom: 4px;">${t('tokenStats.topCardSessionTokens')}</div>
+          <div style="font-size: calc(18px * var(--ui-font-scale, 1)); font-weight: 700; color: var(--text-primary);">${formatNumber(s.totalTokens)}</div>
         </div>
         <div style="background: var(--success-soft-bg); border-radius: 8px; padding: 10px; text-align: center;" title="${formatFullNumber(s.apiCallCount)}">
-          <div style="font-size: 10px; color: var(--text-tertiary); margin-bottom: 4px;">${t('tokenStats.topCardSessionCalls')}</div>
-          <div style="font-size: 18px; font-weight: 700; color: var(--text-primary);">${formatFullNumber(s.apiCallCount)}</div>
+          <div style="font-size: calc(10px * var(--ui-font-scale, 1)); color: var(--text-tertiary); margin-bottom: 4px;">${t('tokenStats.topCardSessionCalls')}</div>
+          <div style="font-size: calc(18px * var(--ui-font-scale, 1)); font-weight: 700; color: var(--text-primary);">${formatFullNumber(s.apiCallCount)}</div>
         </div>
         <div style="background: ${peakColor}15; border-radius: 8px; padding: 10px; text-align: center;" title="${t('tokenStats.contextUsageRate')}">
-          <div style="font-size: 10px; color: var(--text-tertiary); margin-bottom: 4px;">${t('tokenStats.topCardContextPeak')}</div>
-          <div style="font-size: 18px; font-weight: 700; color: ${peakColor};">${(peakRate * 100).toFixed(1)}%</div>
+          <div style="font-size: calc(10px * var(--ui-font-scale, 1)); color: var(--text-tertiary); margin-bottom: 4px;">${t('tokenStats.topCardContextPeak')}</div>
+          <div style="font-size: calc(18px * var(--ui-font-scale, 1)); font-weight: 700; color: ${peakColor};">${(peakRate * 100).toFixed(1)}%</div>
         </div>
       </div>`;
   }
@@ -404,16 +404,16 @@ export function initTokenStatsPanel(getActiveSessionId, showCustomConfirm) {
     el.innerHTML = `
       <div style="margin-bottom: 12px;">
         <div style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 6px;">
-          <span style="font-size: 11px; color: var(--text-tertiary);">${t('tokenStats.sparklineTitle')}</span>
-          <span id="tokenSessionSparklinePeak" style="font-size: 10px; color: var(--text-tertiary);"></span>
+          <span style="font-size: calc(11px * var(--ui-font-scale, 1)); color: var(--text-tertiary);">${t('tokenStats.sparklineTitle')}</span>
+          <span id="tokenSessionSparklinePeak" style="font-size: calc(10px * var(--ui-font-scale, 1)); color: var(--text-tertiary);"></span>
         </div>
         <div id="tokenSessionSparkline"></div>
       </div>
       <div style="margin-bottom: 12px;">
-        <div style="font-size: 11px; color: var(--text-tertiary); margin-bottom: 8px;">${t('tokenStats.contextUsageRate')}</div>
+        <div style="font-size: calc(11px * var(--ui-font-scale, 1)); color: var(--text-tertiary); margin-bottom: 8px;">${t('tokenStats.contextUsageRate')}</div>
         ${renderRangeBar(s.minContextUsageRate, s.avgContextUsageRate, s.maxContextUsageRate)}
       </div>
-      <div style="display: flex; gap: 12px; font-size: 11px; color: var(--text-secondary);">
+      <div style="display: flex; gap: 12px; font-size: calc(11px * var(--ui-font-scale, 1)); color: var(--text-secondary);">
         <span title="${formatFullNumber(s.totalPromptTokens)}">Prompt: ${formatNumber(s.totalPromptTokens)} (${promptPct}%)</span>
         <span title="${formatFullNumber(s.totalCompletionTokens)}">Completion: ${formatNumber(s.totalCompletionTokens)} (${completionPct}%)</span>
       </div>`;
@@ -487,7 +487,7 @@ export function initTokenStatsPanel(getActiveSessionId, showCustomConfirm) {
         ${dot(avgPct, 'var(--warning-500)', `${t('tokenStats.avg')} ${labelPct(avgPct)}%`)}
         ${dot(maxPct, color, `${t('tokenStats.max')} ${labelPct(maxPct)}%`)}
       </div>
-      <div style="display: flex; justify-content: space-between; margin-top: 6px; font-size: 10px; color: var(--text-tertiary);">
+      <div style="display: flex; justify-content: space-between; margin-top: 6px; font-size: calc(10px * var(--ui-font-scale, 1)); color: var(--text-tertiary);">
         <span style="display: inline-flex; align-items: center; gap: 4px;">${legendDot('var(--success-500)')}${t('tokenStats.min')} ${labelPct(minPct)}%</span>
         <span style="display: inline-flex; align-items: center; gap: 4px;">${legendDot('var(--warning-500)')}${t('tokenStats.avg')} ${labelPct(avgPct)}%</span>
         <span style="display: inline-flex; align-items: center; gap: 4px;">${legendDot(color)}${t('tokenStats.max')} ${labelPct(maxPct)}%</span>
@@ -543,15 +543,15 @@ export function initTokenStatsPanel(getActiveSessionId, showCustomConfirm) {
 
       el.innerHTML = `
         <div style="margin-bottom:16px;">
-          <div style="font-size:12px;font-weight:600;color:var(--text-secondary);margin-bottom:8px;">${t('tokenStats.distPromptVsCompletion')}</div>
+          <div style="font-size:calc(12px * var(--ui-font-scale, 1));font-weight:600;color:var(--text-secondary);margin-bottom:8px;">${t('tokenStats.distPromptVsCompletion')}</div>
           ${renderStackedBar(totalPrompt, totalCompletion)}
         </div>
         <div style="margin-bottom:16px;">
-          <div style="font-size:12px;font-weight:600;color:var(--text-secondary);margin-bottom:8px;">${t('tokenStats.distByModel')}</div>
+          <div style="font-size:calc(12px * var(--ui-font-scale, 1));font-weight:600;color:var(--text-secondary);margin-bottom:8px;">${t('tokenStats.distByModel')}</div>
           ${renderHorizontalBars(byModel.map(m => ({ label: m.model, value: m.totalTokens, percentage: m.percentage })), '#667eea')}
         </div>
         <div>
-          <div style="font-size:12px;font-weight:600;color:var(--text-secondary);margin-bottom:8px;">${t('tokenStats.distByCallType')}</div>
+          <div style="font-size:calc(12px * var(--ui-font-scale, 1));font-weight:600;color:var(--text-secondary);margin-bottom:8px;">${t('tokenStats.distByCallType')}</div>
           ${renderHorizontalBars(byCallType.map(c => ({ label: getCallTypeLabel(c.callType), value: c.totalTokens, percentage: c.percentage })), '#10b981')}
         </div>`;
     } catch (err) {
@@ -564,7 +564,7 @@ export function initTokenStatsPanel(getActiveSessionId, showCustomConfirm) {
   function renderStackedBar(prompt, completion) {
     const total = prompt + completion;
     if (total === 0) {
-      return `<div style="text-align:center;color:var(--text-tertiary);font-size:11px;padding:8px;">${t('tokenStats.distNoData')}</div>`;
+      return `<div style="text-align:center;color:var(--text-tertiary);font-size:calc(11px * var(--ui-font-scale, 1));padding:8px;">${t('tokenStats.distNoData')}</div>`;
     }
     const promptPct = (prompt / total) * 100;
     const completionPct = (completion / total) * 100;
@@ -574,7 +574,7 @@ export function initTokenStatsPanel(getActiveSessionId, showCustomConfirm) {
         <div style="width:${promptPct}%;background:var(--brand-500);" title="Prompt: ${formatNumber(prompt)}"></div>
         <div style="width:${completionPct}%;background:var(--warning-500);" title="Completion: ${formatNumber(completion)}"></div>
       </div>
-      <div style="display:flex;justify-content:space-between;margin-top:6px;font-size:11px;">
+      <div style="display:flex;justify-content:space-between;margin-top:6px;font-size:calc(11px * var(--ui-font-scale, 1));">
         <span style="display:flex;align-items:center;gap:4px;color:var(--text-secondary);">
           <span style="width:8px;height:8px;border-radius:2px;background:var(--brand-500);display:inline-block;"></span>
           ${t('tokenStats.distPrompt')} ${formatNumber(prompt)} (${promptPct.toFixed(1)}%)
@@ -589,14 +589,14 @@ export function initTokenStatsPanel(getActiveSessionId, showCustomConfirm) {
   // 水平条形图（按占比降序）
   function renderHorizontalBars(items, color) {
     if (!items || items.length === 0) {
-      return `<div style="text-align:center;color:var(--text-tertiary);font-size:11px;padding:8px;">${t('tokenStats.distNoData')}</div>`;
+      return `<div style="text-align:center;color:var(--text-tertiary);font-size:calc(11px * var(--ui-font-scale, 1));padding:8px;">${t('tokenStats.distNoData')}</div>`;
     }
     const maxVal = Math.max(...items.map(i => i.value || 0), 1);
 
     return items.map(item => {
       const barWidth = (item.value / maxVal) * 100;
       return `<div style="margin-bottom:8px;">
-        <div style="display:flex;justify-content:space-between;font-size:11px;color:var(--text-secondary);margin-bottom:3px;">
+        <div style="display:flex;justify-content:space-between;font-size:calc(11px * var(--ui-font-scale, 1));color:var(--text-secondary);margin-bottom:3px;">
           <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:60%;">${escapeHtml(item.label)}</span>
           <span style="color:var(--text-tertiary);">${formatNumber(item.value)} · ${(item.percentage || 0).toFixed(1)}%</span>
         </div>
@@ -678,21 +678,21 @@ export function initTokenStatsPanel(getActiveSessionId, showCustomConfirm) {
       statsEl.innerHTML = `
         <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px;">
           <div style="background:var(--warning-soft-bg);border-radius:8px;padding:10px;text-align:center;" title="${formatFullNumber(rangeSummary.totalTokens)}">
-            <div style="font-size:10px;color:var(--text-tertiary);">${t('tokenStats.globalTotalTokens')}</div>
-            <div style="font-size:16px;font-weight:700;color:var(--text-primary);">${formatNumber(rangeSummary.totalTokens)}</div>
+            <div style="font-size:calc(10px * var(--ui-font-scale, 1));color:var(--text-tertiary);">${t('tokenStats.globalTotalTokens')}</div>
+            <div style="font-size:calc(16px * var(--ui-font-scale, 1));font-weight:700;color:var(--text-primary);">${formatNumber(rangeSummary.totalTokens)}</div>
           </div>
           <div style="background:var(--info-soft-bg);border-radius:8px;padding:10px;text-align:center;" title="${formatFullNumber(rangeSummary.totalSessions)}">
-            <div style="font-size:10px;color:var(--text-tertiary);">${t('tokenStats.globalTotalSessions')}</div>
-            <div style="font-size:16px;font-weight:700;color:var(--text-primary);">${formatFullNumber(rangeSummary.totalSessions)}</div>
+            <div style="font-size:calc(10px * var(--ui-font-scale, 1));color:var(--text-tertiary);">${t('tokenStats.globalTotalSessions')}</div>
+            <div style="font-size:calc(16px * var(--ui-font-scale, 1));font-weight:700;color:var(--text-primary);">${formatFullNumber(rangeSummary.totalSessions)}</div>
           </div>
           <div style="background:var(--danger-soft-bg);border-radius:8px;padding:10px;text-align:center;" title="${formatFullNumber(rangeSummary.totalApiCalls)}">
-            <div style="font-size:10px;color:var(--text-tertiary);">${t('tokenStats.globalTotalApiCalls')}</div>
-            <div style="font-size:16px;font-weight:700;color:var(--text-primary);">${formatFullNumber(rangeSummary.totalApiCalls)}</div>
+            <div style="font-size:calc(10px * var(--ui-font-scale, 1));color:var(--text-tertiary);">${t('tokenStats.globalTotalApiCalls')}</div>
+            <div style="font-size:calc(16px * var(--ui-font-scale, 1));font-weight:700;color:var(--text-primary);">${formatFullNumber(rangeSummary.totalApiCalls)}</div>
           </div>
         </div>`;
     } catch (err) {
       logger.error('[TokenStats] render global failed:', err);
-      statsEl.innerHTML = `<div style="text-align:center;color:var(--text-tertiary);padding:16px;font-size:12px;">${t('tokenStats.loadFailed')}</div>`;
+      statsEl.innerHTML = `<div style="text-align:center;color:var(--text-tertiary);padding:16px;font-size:calc(12px * var(--ui-font-scale, 1));">${t('tokenStats.loadFailed')}</div>`;
     }
   }
 
@@ -703,7 +703,7 @@ export function initTokenStatsPanel(getActiveSessionId, showCustomConfirm) {
     const peakEl = document.getElementById('tokenGlobalSparklinePeak');
     if (!daily || daily.length === 0) {
       if (peakEl) peakEl.textContent = '';
-      el.innerHTML = `<div style="height:100%;min-height:80px;background:var(--bg-subtle);border-radius:4px;display:flex;align-items:center;justify-content:center;color:var(--text-tertiary);font-size:11px;">${t('tokenStats.globalNoDailyData')}</div>`;
+      el.innerHTML = `<div style="height:100%;min-height:80px;background:var(--bg-subtle);border-radius:4px;display:flex;align-items:center;justify-content:center;color:var(--text-tertiary);font-size:calc(11px * var(--ui-font-scale, 1));">${t('tokenStats.globalNoDailyData')}</div>`;
       return;
     }
     const w = Math.round(el.clientWidth || 0);
@@ -739,7 +739,7 @@ export function initTokenStatsPanel(getActiveSessionId, showCustomConfirm) {
     }
 
     // 横轴日期标注：首 / 中 / 尾
-    const labelStyle = 'fill: var(--text-tertiary); font-size: 10px;';
+    const labelStyle = 'fill: var(--text-tertiary); font-size: calc(10px * var(--ui-font-scale, 1));';
     const labels = [];
     if (n === 1) {
       labels.push(`<text x="${(w / 2).toFixed(1)}" y="${h - 4}" text-anchor="middle" style="${labelStyle}">${dateLabel(daily[0].date)}</text>`);
@@ -784,7 +784,7 @@ export function initTokenStatsPanel(getActiveSessionId, showCustomConfirm) {
     // 计算最大值用于微型柱条
     const maxTokens = Math.max(...visible.map(r => r.totalTokens || 0), 1);
 
-    const headHtml = `<div style="display:flex;align-items:center;gap:6px;padding:0 0 4px;font-size:10px;color:var(--text-tertiary);border-bottom:1px solid var(--border-subtle);">
+    const headHtml = `<div style="display:flex;align-items:center;gap:6px;padding:0 0 4px;font-size:calc(10px * var(--ui-font-scale, 1));color:var(--text-tertiary);border-bottom:1px solid var(--border-subtle);">
       <span style="width:20px;">#</span>
       <span style="width:40px;flex-shrink:0;"></span>
       <span style="width:68px;">${t('tokenStats.recentColTime')}</span>
@@ -809,20 +809,20 @@ export function initTokenStatsPanel(getActiveSessionId, showCustomConfirm) {
         ? 'background:var(--bg-subtle);color:var(--text-tertiary);'
         : 'background:var(--brand-soft-bg);color:var(--brand-500);';
 
-      return `<div style="display:flex;align-items:center;gap:6px;padding:5px 0;border-bottom:1px solid var(--bg-subtle);font-size:11px;">
+      return `<div style="display:flex;align-items:center;gap:6px;padding:5px 0;border-bottom:1px solid var(--bg-subtle);font-size:calc(11px * var(--ui-font-scale, 1));">
         <span style="color:var(--text-tertiary);width:20px;">#${i + 1}</span>
         <div style="width:40px;height:12px;background:var(--border-subtle);border-radius:2px;overflow:hidden;flex-shrink:0;">
           <div style="height:100%;width:${barWidth}%;background:${barColor};"></div>
         </div>
-        <span style="color:var(--text-secondary);width:68px;font-size:10px;white-space:nowrap;">${time}</span>
-        <span title="${escapeHtml(typeLabel)}" style="${badgeStyle}flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;padding:1px 5px;border-radius:3px;font-size:10px;">${escapeHtml(typeLabel)}</span>
+        <span style="color:var(--text-secondary);width:68px;font-size:calc(10px * var(--ui-font-scale, 1));white-space:nowrap;">${time}</span>
+        <span title="${escapeHtml(typeLabel)}" style="${badgeStyle}flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;padding:1px 5px;border-radius:3px;font-size:calc(10px * var(--ui-font-scale, 1));">${escapeHtml(typeLabel)}</span>
         <span style="font-weight:500;color:var(--text-primary);" title="${formatFullNumber(r.totalTokens)}">${formatNumber(r.totalTokens)}</span>
-        <span style="color:${rateColor};font-size:10px;font-weight:500;width:38px;text-align:right;" title="${t('tokenStats.contextRateHint')}">${isAux ? '—' : (rate * 100).toFixed(1) + '%'}</span>
+        <span style="color:${rateColor};font-size:calc(10px * var(--ui-font-scale, 1));font-weight:500;width:38px;text-align:right;" title="${t('tokenStats.contextRateHint')}">${isAux ? '—' : (rate * 100).toFixed(1) + '%'}</span>
       </div>`;
     }).join('');
 
     const toggleHtml = records.length > 10
-      ? `<button type="button" class="token-recent-toggle" style="margin-top:8px;width:100%;padding:4px 0;border:none;border-radius:4px;background:var(--bg-subtle);color:var(--text-secondary);font-size:11px;cursor:pointer;">${recentExpanded ? t('tokenStats.collapse') : `${t('tokenStats.showMore')} (${records.length})`}</button>`
+      ? `<button type="button" class="token-recent-toggle" style="margin-top:8px;width:100%;padding:4px 0;border:none;border-radius:4px;background:var(--bg-subtle);color:var(--text-secondary);font-size:calc(11px * var(--ui-font-scale, 1));cursor:pointer;">${recentExpanded ? t('tokenStats.collapse') : `${t('tokenStats.showMore')} (${records.length})`}</button>`
       : '';
 
     el.innerHTML = headHtml + rowsHtml + toggleHtml;
