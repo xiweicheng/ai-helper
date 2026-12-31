@@ -28038,6 +28038,14 @@ mark.session-find-match.is-current {
   opacity: 0.72;
 }
 
+/* 收纳箱检索命中高亮：标题 / 最近提问中的关键词 */
+.session-archive-item .session-search-hit {
+  background: rgba(var(--info-rgb), 0.25);
+  color: inherit;
+  border-radius: 2px;
+  padding: 0 1px;
+}
+
 /* 面板头部的 26px 图标按钮：新建 + 收起（收起与标签栏左端的展开图标互斥显示） */
 .session-sidebar-add,
 .session-sidebar-collapse {

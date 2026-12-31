@@ -2367,6 +2367,9 @@ let trashedListCache = [];
 let favoriteListCache = [];
 /** 收纳箱搜索词（各 Tab 共用输入框） */
 let archiveSearchText = '';
+/** 收纳箱搜索防抖：逐键重读摘要并全量重渲染太频繁，停止输入后再过滤 */
+const ARCHIVE_SEARCH_DEBOUNCE_MS = 180;
+let archiveSearchTimer = null;
 /** 收纳箱面板与入口是否已绑事件（renderSessionTabs 反复调用，只能绑一次） */
 let archivePanelInited = false;
 
@@ -2526,6 +2529,7 @@ async function openArchivePanel() {
   if (!panel) return;
   initArchivePanel();
   archiveSearchText = '';
+  cancelArchiveSearchRender();
   const searchInput = document.getElementById('sessionArchiveSearch');
   if (searchInput) searchInput.value = '';
   updateArchiveSearchClear();
@@ -2580,6 +2584,7 @@ function setStorageTab(tab) {
 
 function closeArchivePanel() {
   closeSessionRowMenu();
+  cancelArchiveSearchRender();
   const panel = document.getElementById('sessionArchivePanel');
   if (panel) panel.classList.remove('show');
 }
@@ -2589,8 +2594,75 @@ function updateArchiveSearchClear() {
   if (clearBtn) clearBtn.style.display = archiveSearchText ? 'flex' : 'none';
 }
 
+/** 输入防抖后再过滤渲染，避免逐键读库与重渲染 */
+function scheduleArchiveSearchRender() {
+  if (archiveSearchTimer) clearTimeout(archiveSearchTimer);
+  archiveSearchTimer = setTimeout(() => {
+    archiveSearchTimer = null;
+    void renderArchiveList();
+  }, ARCHIVE_SEARCH_DEBOUNCE_MS);
+}
+
+/** 取消待执行的搜索渲染（直接重渲染前调用，避免同一轮输入被渲染两次） */
+function cancelArchiveSearchRender() {
+  if (archiveSearchTimer) {
+    clearTimeout(archiveSearchTimer);
+    archiveSearchTimer = null;
+  }
+}
+
+/**
+ * 会话（收藏 / 归档 / 回收站）检索匹配：标题 + 最近一次用户提问。
+ * 两个字段都在会话摘要里，不用读消息正文。
+ */
+function matchSessionKeyword(session, keyword) {
+  if (!keyword) return true;
+  return `${session.title || ''}\n${session.lastUserMessage || ''}`.toLowerCase().includes(keyword);
+}
+
+/** 自定义问答检索匹配：标题 + 来源会话标题 + 最近提问 */
+function matchCustomQaKeyword(record, keyword) {
+  if (!keyword) return true;
+  return `${record.title || ''}\n${record.parentSessionTitle || ''}\n${record.lastQuestion || ''}`
+    .toLowerCase()
+    .includes(keyword);
+}
+
+/**
+ * 把命中关键词的片段包进 <mark>（用文本节点构建，避免 innerHTML 注入）。
+ * keyword 需已转小写；没有命中时退化为纯文本。
+ */
+function setSessionSearchHighlight(el, text, keyword) {
+  el.textContent = '';
+  const source = typeof text === 'string' ? text : '';
+  const needle = (keyword || '').trim().toLowerCase();
+  if (!needle) {
+    el.textContent = source;
+    return;
+  }
+  const lower = source.toLowerCase();
+  let from = 0;
+  let idx = lower.indexOf(needle, from);
+  if (idx === -1) {
+    el.textContent = source;
+    return;
+  }
+  while (idx !== -1) {
+    if (idx > from) el.appendChild(document.createTextNode(source.slice(from, idx)));
+    const mark = document.createElement('mark');
+    mark.className = 'session-search-hit';
+    mark.textContent = source.slice(idx, idx + needle.length);
+    el.appendChild(mark);
+    from = idx + needle.length;
+    idx = lower.indexOf(needle, from);
+  }
+  if (from < source.length) el.appendChild(document.createTextNode(source.slice(from)));
+}
+
 /** 按当前 Tab 渲染收纳箱列表（输入框搜索各 Tab 共用） */
 async function renderArchiveList() {
+  // 直接重渲染（Tab 切换 / 外部事件刷新）会覆盖待执行的防抖渲染，先取消避免重复渲染
+  cancelArchiveSearchRender();
   const listIds = {
     favorite: 'sessionFavoritesList',
     archive: 'sessionArchiveList',
@@ -2619,7 +2691,7 @@ async function renderFavoriteList() {
 
   const keyword = archiveSearchText.trim().toLowerCase();
   const filtered = keyword
-    ? all.filter((s) => (s.title || '').toLowerCase().includes(keyword))
+    ? all.filter((s) => matchSessionKeyword(s, keyword))
     : all;
 
   listEl.innerHTML = '';
@@ -2632,7 +2704,7 @@ async function renderFavoriteList() {
     return;
   }
 
-  filtered.forEach((session) => listEl.appendChild(createFavoriteItem(session)));
+  filtered.forEach((session) => listEl.appendChild(createFavoriteItem(session, keyword)));
 }
 
 /**
@@ -2640,7 +2712,7 @@ async function renderFavoriteList() {
  * 数据来自摘要字段（会话 lastUserMessage / 自定义问答 lastQuestion），不读正文；
  * 没有最近提问时保持单行标题，布局与改造前一致。
  */
-function appendTitleWithLastQuestion(item, titleSpan, rawQuestion) {
+function appendTitleWithLastQuestion(item, titleSpan, rawQuestion, keyword = '') {
   const question = typeof rawQuestion === 'string' ? rawQuestion.trim() : '';
   if (!question) {
     item.appendChild(titleSpan);
@@ -2651,7 +2723,7 @@ function appendTitleWithLastQuestion(item, titleSpan, rawQuestion) {
   main.appendChild(titleSpan);
   const subtitle = document.createElement('span');
   subtitle.className = 'session-dropdown-item-subtitle';
-  subtitle.textContent = question;
+  setSessionSearchHighlight(subtitle, question, keyword);
   subtitle.title = question;
   main.appendChild(subtitle);
   item.appendChild(main);
@@ -2660,7 +2732,7 @@ function appendTitleWithLastQuestion(item, titleSpan, rawQuestion) {
 }
 
 /** 收藏行：点行 = 进入会话；右侧两个按钮 = 取消收藏 / 更多（归档、删除） */
-function createFavoriteItem(session) {
+function createFavoriteItem(session, keyword = '') {
   const item = document.createElement('div');
   item.className = 'session-dropdown-item session-archive-item';
   item.dataset.sessionId = session.id;
@@ -2673,8 +2745,8 @@ function createFavoriteItem(session) {
 
   const titleSpan = document.createElement('span');
   titleSpan.className = 'session-dropdown-item-title';
-  titleSpan.textContent = session.title || t('session.newSession');
-  appendTitleWithLastQuestion(item, titleSpan, session.lastUserMessage);
+  setSessionSearchHighlight(titleSpan, session.title || t('session.newSession'), keyword);
+  appendTitleWithLastQuestion(item, titleSpan, session.lastUserMessage, keyword);
 
   const timeSpan = document.createElement('span');
   timeSpan.className = 'session-dropdown-item-time';
@@ -2740,7 +2812,7 @@ async function renderCustomQaList() {
 
   const keyword = archiveSearchText.trim().toLowerCase();
   const filtered = keyword
-    ? all.filter((s) => `${s.title || ''} ${s.parentSessionTitle || ''}`.toLowerCase().includes(keyword))
+    ? all.filter((s) => matchCustomQaKeyword(s, keyword))
     : all;
 
   listEl.innerHTML = '';
@@ -2753,11 +2825,11 @@ async function renderCustomQaList() {
     return;
   }
 
-  filtered.forEach((record) => listEl.appendChild(createCustomQaItem(record)));
+  filtered.forEach((record) => listEl.appendChild(createCustomQaItem(record, keyword)));
 }
 
 /** 自定义问答行：点行 = 重新打开浮层继续问答；右侧按钮 = 删除记录 */
-function createCustomQaItem(record) {
+function createCustomQaItem(record, keyword = '') {
   const item = document.createElement('div');
   item.className = 'session-dropdown-item session-archive-item session-customqa-item';
   item.dataset.customQaId = record.id;
@@ -2773,8 +2845,8 @@ function createCustomQaItem(record) {
 
   const titleSpan = document.createElement('span');
   titleSpan.className = 'session-dropdown-item-title';
-  titleSpan.textContent = record.title || t('session.newSession');
-  appendTitleWithLastQuestion(item, titleSpan, record.lastQuestion);
+  setSessionSearchHighlight(titleSpan, record.title || t('session.newSession'), keyword);
+  appendTitleWithLastQuestion(item, titleSpan, record.lastQuestion, keyword);
 
   const timeSpan = document.createElement('span');
   timeSpan.className = 'session-dropdown-item-time';
@@ -2837,7 +2909,7 @@ async function renderArchivedList() {
 
   const keyword = archiveSearchText.trim().toLowerCase();
   const filtered = keyword
-    ? all.filter((s) => (s.title || '').toLowerCase().includes(keyword))
+    ? all.filter((s) => matchSessionKeyword(s, keyword))
     : all;
 
   listEl.innerHTML = '';
@@ -2869,12 +2941,12 @@ async function renderArchivedList() {
       header.appendChild(label);
       listEl.appendChild(header);
     }
-    listEl.appendChild(createArchivedItem(session));
+    listEl.appendChild(createArchivedItem(session, keyword));
   });
 }
 
 /** 归档行：点行 = 恢复并进入会话；右侧两个按钮 = 恢复 / 彻底删除 */
-function createArchivedItem(session) {
+function createArchivedItem(session, keyword = '') {
   const item = document.createElement('div');
   item.className = 'session-dropdown-item session-archive-item';
   item.dataset.sessionId = session.id;
@@ -2887,8 +2959,8 @@ function createArchivedItem(session) {
 
   const titleSpan = document.createElement('span');
   titleSpan.className = 'session-dropdown-item-title';
-  titleSpan.textContent = session.title || t('session.newSession');
-  appendTitleWithLastQuestion(item, titleSpan, session.lastUserMessage);
+  setSessionSearchHighlight(titleSpan, session.title || t('session.newSession'), keyword);
+  appendTitleWithLastQuestion(item, titleSpan, session.lastUserMessage, keyword);
 
   const timeSpan = document.createElement('span');
   timeSpan.className = 'session-dropdown-item-time';
@@ -2943,7 +3015,7 @@ async function renderTrashList() {
 
   const keyword = archiveSearchText.trim().toLowerCase();
   const filtered = keyword
-    ? all.filter((s) => (s.title || '').toLowerCase().includes(keyword))
+    ? all.filter((s) => matchSessionKeyword(s, keyword))
     : all;
 
   listEl.innerHTML = '';
@@ -2962,11 +3034,11 @@ async function renderTrashList() {
     return;
   }
 
-  filtered.forEach((session) => listEl.appendChild(createTrashedItem(session)));
+  filtered.forEach((session) => listEl.appendChild(createTrashedItem(session, keyword)));
 }
 
 /** 回收站行：点行 = 恢复并进入会话；右侧两个按钮 = 恢复 / 彻底删除 */
-function createTrashedItem(session) {
+function createTrashedItem(session, keyword = '') {
   const item = document.createElement('div');
   item.className = 'session-dropdown-item session-archive-item';
   item.dataset.sessionId = session.id;
@@ -2979,8 +3051,8 @@ function createTrashedItem(session) {
 
   const titleSpan = document.createElement('span');
   titleSpan.className = 'session-dropdown-item-title';
-  titleSpan.textContent = session.title || t('session.newSession');
-  appendTitleWithLastQuestion(item, titleSpan, session.lastUserMessage);
+  setSessionSearchHighlight(titleSpan, session.title || t('session.newSession'), keyword);
+  appendTitleWithLastQuestion(item, titleSpan, session.lastUserMessage, keyword);
 
   const days = trashRemainingDays(session.deletedAt);
   const timeSpan = document.createElement('span');
@@ -3149,13 +3221,10 @@ function initArchivePanel() {
   const favoriteTabBtn = document.getElementById('sessionStorageTabFavorite');
   const archiveTabBtn = document.getElementById('sessionStorageTabArchive');
   const trashTabBtn = document.getElementById('sessionStorageTabTrash');
+  // 切换 Tab 时保留搜索词：方便同一个关键词依次在四个列表里查看命中的条目
   if (favoriteTabBtn) {
     favoriteTabBtn.addEventListener('click', () => {
       if (storageTab === 'favorite') return;
-      archiveSearchText = '';
-      const input = document.getElementById('sessionArchiveSearch');
-      if (input) input.value = '';
-      updateArchiveSearchClear();
       setStorageTab('favorite');
       void renderArchiveList();
     });
@@ -3163,10 +3232,6 @@ function initArchivePanel() {
   if (archiveTabBtn) {
     archiveTabBtn.addEventListener('click', () => {
       if (storageTab === 'archive') return;
-      archiveSearchText = '';
-      const input = document.getElementById('sessionArchiveSearch');
-      if (input) input.value = '';
-      updateArchiveSearchClear();
       setStorageTab('archive');
       void renderArchiveList();
     });
@@ -3174,10 +3239,6 @@ function initArchivePanel() {
   if (trashTabBtn) {
     trashTabBtn.addEventListener('click', () => {
       if (storageTab === 'trash') return;
-      archiveSearchText = '';
-      const input = document.getElementById('sessionArchiveSearch');
-      if (input) input.value = '';
-      updateArchiveSearchClear();
       setStorageTab('trash');
       void purgeExpiredTrash()
         .catch(() => {})
@@ -3196,7 +3257,7 @@ function initArchivePanel() {
     searchInput.addEventListener('input', () => {
       archiveSearchText = searchInput.value;
       updateArchiveSearchClear();
-      void renderArchiveList();
+      scheduleArchiveSearchRender();
     });
     searchInput.addEventListener('keydown', (e) => {
       if (e.key === 'Escape') {
@@ -3212,6 +3273,7 @@ function initArchivePanel() {
       searchInput.value = '';
       archiveSearchText = '';
       updateArchiveSearchClear();
+      cancelArchiveSearchRender();
       void renderArchiveList();
       searchInput.focus();
     });
@@ -3237,10 +3299,6 @@ function initArchivePanel() {
   if (customQaTabBtn) {
     customQaTabBtn.addEventListener('click', () => {
       if (storageTab === 'customqa') return;
-      archiveSearchText = '';
-      const input = document.getElementById('sessionArchiveSearch');
-      if (input) input.value = '';
-      updateArchiveSearchClear();
       setStorageTab('customqa');
       void renderArchiveList();
     });
