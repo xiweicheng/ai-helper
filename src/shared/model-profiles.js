@@ -272,8 +272,8 @@ function parseGeminiVersion(name) {
 /** 推理强度档位（固定值，不接受任意字符串，避免下发上游不认的枚举） */
 export const REASONING_EFFORT_LEVELS = ['low', 'medium', 'high'];
 
-/** DeepSeek 专属档位：思考模式默认开启（effort 默认 high），支持关闭 / low / high / max */
-export const DEEPSEEK_REASONING_LEVELS = ['off', 'low', 'high', 'max'];
+/** DeepSeek 专属档位：思考模式默认开启（effort 默认 high），统一要求选择档位（low / high / max），不提供关闭 */
+export const DEEPSEEK_REASONING_LEVELS = ['low', 'high', 'max'];
 
 /**
  * 是否为 DeepSeek 模型（deepseek-* / provider/deepseek-* 等命名）
@@ -416,8 +416,9 @@ function parseHunyuanVersion(modelName) {
 
 /**
  * 腾讯混元 Hy3/Hy4 是否支持 reasoning_effort：
- * - Hy4 / Hy4-Flash：high / no_think（no_think 即关闭思考）
- * - Hy3：low / high / no_think
+ * - Hy4 / Hy4-Flash：high
+ * - Hy3：low / high
+ * （统一按推理档位控制，不再提供关闭思考）
  */
 function isHunyuanReasoningModel(modelName) {
   const hv = parseHunyuanVersion(modelName);
@@ -426,12 +427,14 @@ function isHunyuanReasoningModel(modelName) {
 
 /**
  * 按模型返回可选推理档位（UI 渲染与请求体校验共用同一份定义）
- * - DeepSeek：关/轻/高/极高
- * - Kimi K3：轻/高/极高，始终思考不可关闭，默认 max
- * - GLM-5.3/5.4：轻/高/极高（强制思考，官方不再支持关闭）
- * - GLM-5.2：关/高/极高（low/medium 官方映射为 high，无独立「轻」档）
- * - Qwen4：关/轻/高/极高（默认高；极高对应 xhigh）
- * - Qwen3.8 / qwen3.6-flash：关/轻/中/极高（默认极高；高与极高官方均映射为 xhigh，无独立高档）
+ * 说明：只要模型支持推理强度，就必须在档位中选择一个，不再提供「关」。
+ * - DeepSeek：轻/高/极高
+ * - Kimi K3：轻/高/极高，默认 max
+ * - GLM-5.3/5.4：轻/高/极高（强制思考，官方不支持关闭）
+ * - GLM-5.2：高/极高（强制思考，低/中官方映射为 high，无独立「轻」档）
+ * - Qwen4：轻/高/极高（默认高；极高对应 xhigh）
+ * - Qwen3.8 / qwen3.6-flash：轻/中/极高（默认极高；高与极高官方均映射为 xhigh，无独立高档）
+ * - 混元 Hy4：高；Hy3：轻/高
  * - 其他（GPT/Gemini/Claude/Grok 等）：轻/中/高
  * @param {string} modelName
  * @returns {string[]}
@@ -442,11 +445,11 @@ export function getReasoningEffortLevels(modelName) {
   if (isKimiK3Model(name)) return ['low', 'high', 'max'];
   if (isGlmReasoningModel(name)) {
     const gv = parseGlmVersion(name);
-    return gv >= 5.3 ? ['low', 'high', 'max'] : ['off', 'high', 'max'];
+    return gv >= 5.3 ? ['low', 'high', 'max'] : ['high', 'max'];
   }
   if (isQwenReasoningModel(name)) {
     const qv = parseQwenVersion(name);
-    return qv.version >= 4 ? ['off', 'low', 'high', 'max'] : ['off', 'low', 'medium', 'max'];
+    return qv.version >= 4 ? ['low', 'high', 'max'] : ['low', 'medium', 'max'];
   }
   if (isStepFunReasoningModel(name)) {
     const sv = parseStepFunVersion(name);
@@ -457,7 +460,7 @@ export function getReasoningEffortLevels(modelName) {
   }
   if (isMiniMaxReasoningModel(name)) return ['low', 'medium', 'high', 'max'];
   if (isHunyuanReasoningModel(name)) {
-    return parseHunyuanVersion(name).version >= 4 ? ['off', 'high'] : ['off', 'low', 'high'];
+    return parseHunyuanVersion(name).version >= 4 ? ['high'] : ['low', 'high'];
   }
   return REASONING_EFFORT_LEVELS;
 }
@@ -485,6 +488,28 @@ export function getDefaultReasoningEffort(modelName) {
   if (isMiniMaxReasoningModel(name)) return 'max';
   if (isHunyuanReasoningModel(name)) return 'high';
   return '';
+}
+
+/**
+ * 解析当前模型实际生效的推理档位（UI 高亮与展示统一入口）：
+ * 1. 请求值在当前模型可选档位内 → 直接使用；
+ * 2. 否则回落到该模型固定默认档位（DeepSeek high / Kimi、GLM、MiniMax max 等）；
+ * 3. 其余模型（GPT/Gemini/Claude/Grok 等无固定默认记录）兜底取「中」，没有「中」取「高」，再取首个档位，
+ *    避免切换模型或历史遗留值（如旧 DeepSeek 的 off）导致推理档位无任何选中项。
+ * @param {string} modelName
+ * @param {string} [requested] 当前保存的档位值
+ * @returns {string} 不支持推理强度的模型返回空串
+ */
+export function resolveReasoningLevel(modelName, requested) {
+  if (!supportsReasoningEffort(modelName)) return '';
+  const levels = getReasoningEffortLevels(modelName);
+  const current = String(requested || '').trim().toLowerCase();
+  if (levels.includes(current)) return current;
+  const def = getDefaultReasoningEffort(modelName);
+  if (def && levels.includes(def)) return def;
+  if (levels.includes('medium')) return 'medium';
+  if (levels.includes('high')) return 'high';
+  return levels[0] || '';
 }
 
 /**
@@ -564,7 +589,7 @@ export function supportsReasoningEffort(modelName) {
   if (isDeepSeekModel(name)) return true;
   // Kimi K3 系列：始终思考（不支持 thinking 字段），顶层 reasoning_effort（low/high/max，默认 max）
   if (isKimiK3Model(name)) return true;
-  // GLM-5.2 及以上：thinking 开关 + reasoning_effort（5.2 可关闭，5.3/5.4 强制思考且仅 low/high/max）
+  // GLM-5.2 及以上：thinking 开关 + reasoning_effort（统一强制思考，5.3/5.4 仅 low/high/max，5.2 为 high/max）
   if (isGlmReasoningModel(name)) return true;
   // Qwen4 / Qwen3.8 / qwen3.6-flash：enable_thinking 开关 + reasoning_effort（默认 high 或 xhigh）
   if (isQwenReasoningModel(name)) return true;
@@ -572,7 +597,7 @@ export function supportsReasoningEffort(modelName) {
   if (isStepFunReasoningModel(name)) return true;
   // MiniMax M4 / M4-Highspeed / M3.1-Flash：始终思考不可关闭，顶层 reasoning_effort（默认 max）
   if (isMiniMaxReasoningModel(name)) return true;
-  // 腾讯混元 Hy3/Hy4：reasoning_effort（Hy4 为 high/no_think，Hy3 为 low/high/no_think）
+  // 腾讯混元 Hy3/Hy4：reasoning_effort（Hy4 为 high，Hy3 为 low/high）
   if (isHunyuanReasoningModel(name)) return true;
   return false;
 }
@@ -605,16 +630,17 @@ export function markReasoningRejected(modelName) {
  * 主循环与辅助调用（chat-client 收口）所有 /chat/completions 请求体发出前都过一遍：
  *   1. 强制默认温度的模型：剔除 temperature/top_p；
  *   2. 同上模型不接受 max_tokens，同语义字段迁移为 max_completion_tokens；
- *   3. 支持档位的模型：注入 reasoning_effort（调用方不传则不下发，跟随模型默认）；
+ *   3. 支持档位的模型：注入 reasoning_effort（调用方不传则不下发，跟随模型默认；
+ *      传了但不在当前模型档位内时按 resolveReasoningLevel 取兜底档位，避免界面显示与实际请求不一致）；
  *   4. DeepSeek：思考模式默认开启，按档位下发 thinking 开关 + reasoning_effort
- *      （off → disabled；其余 → enabled；medium 按官方映射归并为 high）。
+ *      （enabled；medium 按官方映射归并为 high），不再支持关闭思考；
  *      思考开启时 temperature/top_p 不生效（官方不报错但不落地），直接不下发。
  *   5. Kimi K3：始终思考、不支持 thinking 字段，仅按档位下发顶层 reasoning_effort（默认 max）；
  *      温度/top_p 固定已在第 1 步剔除，且不改写 max_tokens。
- *   6. GLM-5.2+：thinking 开关 + reasoning_effort；5.3/5.4 强制思考（绝不传 disabled），
- *      5.2 允许 off → disabled；不适用档位不下发，跟随默认 max。
+ *   6. GLM-5.2+：thinking 开关 + reasoning_effort；统一强制思考（绝不传 disabled）；
+ *      不适用档位不下发，跟随默认 max。
  *   7. Qwen4 / Qwen3.8 / qwen3.6-flash：enable_thinking 开关 + reasoning_effort，
- *      与 thinking_budget 互斥（只下发 effort）；极高档映射为官方 xhigh，off → enable_thinking:false。
+ *      与 thinking_budget 互斥（只下发 effort）；极高档映射为官方 xhigh，不再支持关闭思考。
  * @param {Object} body 请求体（需含 model）
  * @param {{reasoningEffort?: string}} [opts]
  * @returns {Object} 同一个 body
@@ -639,29 +665,24 @@ export function finalizeModelBody(body, { reasoningEffort } = {}) {
       // 按官方档位映射表归并：minimal→low、medium/xhigh→high、ultra→max；其余非法值视为未设置（跟随默认）
       const DEEPSEEK_EFFORT_ALIAS = { minimal: 'low', medium: 'high', xhigh: 'high', ultra: 'max' };
       const effort = !raw ? null : (DEEPSEEK_EFFORT_ALIAS[raw] || (DEEPSEEK_REASONING_LEVELS.includes(raw) ? raw : null));
-      if (effort === 'off') {
-        body.thinking = { type: 'disabled' };
-        delete body.reasoning_effort;
+      // 仅显式选中档位时才注入 thinking/reasoning_effort；未设置时不下发新参数，
+      // 沿用官方默认（思考模式默认开启，不支持关闭），辅助调用等未传档位的场景保持原请求形态
+      if (effort) {
+        body.thinking = { type: 'enabled' };
+        body.reasoning_effort = effort;
       } else {
-        // 仅显式选中档位时才注入 thinking/reasoning_effort；未设置时不下发新参数，
-        // 沿用官方默认（思考模式默认开启），辅助调用等未传档位的场景保持原请求形态
-        if (effort) {
-          body.thinking = { type: 'enabled' };
-          body.reasoning_effort = effort;
-        } else {
-          delete body.reasoning_effort;
-        }
-        // 思考模式不支持 temperature / top_p（v4-pro 忽略 top_p，flash 仅 0.95–1.0 生效），不下发避免误导
-        delete body.temperature;
-        delete body.top_p;
-        // 带 tools 的请求必须回传「所有」历史 assistant 的 reasoning_content（含未调用工具的轮次），
-        // 否则官方直接 400；官方示例对未产生思考的轮次回传空字符串，这里为缺字段的历史/合成消息
-        // 补齐空字符串（不回删已有的空串：删掉字段等于缺字段，同样会被判非法）
-        if (Array.isArray(body.tools) && body.tools.length > 0 && Array.isArray(body.messages)) {
-          for (const msg of body.messages) {
-            if (msg && msg.role === 'assistant' && msg.reasoning_content == null) {
-              msg.reasoning_content = '';
-            }
+        delete body.reasoning_effort;
+      }
+      // 思考模式不支持 temperature / top_p（v4-pro 忽略 top_p，flash 仅 0.95–1.0 生效），不下发避免误导
+      delete body.temperature;
+      delete body.top_p;
+      // 带 tools 的请求必须回传「所有」历史 assistant 的 reasoning_content（含未调用工具的轮次），
+      // 否则官方直接 400；官方示例对未产生思考的轮次回传空字符串，这里为缺字段的历史/合成消息
+      // 补齐空字符串（不回删已有的空串：删掉字段等于缺字段，同样会被判非法）
+      if (Array.isArray(body.tools) && body.tools.length > 0 && Array.isArray(body.messages)) {
+        for (const msg of body.messages) {
+          if (msg && msg.role === 'assistant' && msg.reasoning_content == null) {
+            msg.reasoning_content = '';
           }
         }
       }
@@ -672,15 +693,12 @@ export function finalizeModelBody(body, { reasoningEffort } = {}) {
       if (getReasoningEffortLevels(name).includes(raw)) body.reasoning_effort = raw;
       else delete body.reasoning_effort;
     } else if (isGlmReasoningModel(name)) {
-      // GLM-5.2+：thinking 控制开关，reasoning_effort 控制强度。
-      // GLM-5.3/5.4 强制思考（传 disabled 会报错），仅 GLM-5.2 允许关闭；
+      // GLM-5.2+：thinking 控制开关，reasoning_effort 控制强度；
+      // 统一强制思考（GLM-5.3/5.4 传 disabled 会报错，且不再提供关闭思考）；
       // 只有显式选中合法档位才注入参数；未选/不适用时完全不下发（服务端默认已开启思考且默认 max）
       const levels = getReasoningEffortLevels(name);
       const raw = String(reasoningEffort || '').trim().toLowerCase();
-      if (raw === 'off' && levels.includes('off')) {
-        body.thinking = { type: 'disabled' };
-        delete body.reasoning_effort;
-      } else if (levels.includes(raw)) {
+      if (levels.includes(raw)) {
         body.thinking = { type: 'enabled' };
         body.reasoning_effort = raw;
       } else {
@@ -692,15 +710,12 @@ export function finalizeModelBody(body, { reasoningEffort } = {}) {
       // - reasoning_effort 控制强度，且与 thinking_budget 互斥（同时传会报错），这里只下发 effort
       // - 官方档位映射：Qwen4 low→low / high→high / max→xhigh（默认 high）；
       //   Qwen3.8 low→low / medium→medium / max→xhigh（high 与 xhigh 均映射 xhigh，默认 xhigh）
-      // - 不适用/未选档位时不下发任何思考参数，跟随服务端默认行为
+      // - 统一按推理档位控制思考（不再关闭思考）；不适用/未选档位时不下发任何思考参数，跟随服务端默认行为
       const qv = parseQwenVersion(name);
       const levels = getReasoningEffortLevels(name);
       const raw = String(reasoningEffort || '').trim().toLowerCase();
       delete body.thinking_budget;
-      if (raw === 'off' && levels.includes('off')) {
-        body.enable_thinking = false;
-        delete body.reasoning_effort;
-      } else if (levels.includes(raw) && raw !== 'off') {
+      if (levels.includes(raw)) {
         body.enable_thinking = true;
         const QWEN_EFFORT_MAP = qv.version >= 4
           ? { low: 'low', high: 'high', max: 'xhigh' }
@@ -714,18 +729,20 @@ export function finalizeModelBody(body, { reasoningEffort } = {}) {
       // 仅显式选中该模型支持档位时才下发，未选/不适用时不下发，跟随服务端默认
       const levels = getReasoningEffortLevels(name);
       const raw = String(reasoningEffort || '').trim().toLowerCase();
-      if (levels.includes(raw) && raw !== 'off') body.reasoning_effort = raw;
+      if (levels.includes(raw)) body.reasoning_effort = raw;
       else delete body.reasoning_effort;
     } else if (isHunyuanReasoningModel(name)) {
-      // 腾讯混元：关闭思考用官方 reasoning_effort="no_think"（不是禁用字段，也不是 disabled）；
+      // 腾讯混元：仅标准顶层 reasoning_effort；统一按档位控制思考（不再下发 no_think 关闭思考）；
       // 不适用/未选时不下发，跟随默认 high
       const levels = getReasoningEffortLevels(name);
       const raw = String(reasoningEffort || '').trim().toLowerCase();
-      if (raw === 'off' && levels.includes('off')) body.reasoning_effort = 'no_think';
-      else if (levels.includes(raw) && raw !== 'off') body.reasoning_effort = raw;
+      if (levels.includes(raw)) body.reasoning_effort = raw;
       else delete body.reasoning_effort;
     } else {
-      const effort = normalizeReasoningEffort(reasoningEffort);
+      // GPT / Gemini / Claude / Grok 等通用模型：调用方未传则不注入、也不改写 body 已有字段（跟随服务端默认）；
+      // 传了合法档位直接用，传了跨模型遗留的非法档位（off/max 等）则下发界面同样的兜底档位（通常为 medium）
+      const raw = String(reasoningEffort || '').trim();
+      const effort = normalizeReasoningEffort(raw) || (raw ? resolveReasoningLevel(name, raw) : '');
       if (effort) body.reasoning_effort = effort;
     }
   }

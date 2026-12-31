@@ -11,6 +11,7 @@ import {
   isKimiK3Model,
   getReasoningEffortLevels,
   getDefaultReasoningEffort,
+  resolveReasoningLevel,
   requiresReasoningContentHistory,
   finalizeModelBody,
   isReasoningParamRejection,
@@ -501,19 +502,35 @@ describe('模型能力识别（家族 + 版本号，不写死具体型号）', (
     expect(supportsReasoningEffort('gemini-2.0-flash')).toBe(false);
   });
 
-  test('DeepSeek 纳入推理强度识别并使用专属四档', () => {
+  test('resolveReasoningLevel：非法/跨模型遗留档位回落到模型默认档位，保证始终有选中项', () => {
+    // 请求值合法：原样使用
+    expect(resolveReasoningLevel('gpt-5', 'high')).toBe('high');
+    // 无固定默认记录的模型（GPT/Gemini/Claude/Grok）：跨模型遗留 max / 旧 off 兜底取「中」
+    expect(resolveReasoningLevel('gpt-5', 'max')).toBe('medium');
+    expect(resolveReasoningLevel('gemini-2.5-pro', 'off')).toBe('medium');
+    expect(resolveReasoningLevel('grok-4', '')).toBe('medium');
+    // 有固定默认的模型：回落到各自默认档位
+    expect(resolveReasoningLevel('deepseek-v4-pro', 'off')).toBe('high');
+    expect(resolveReasoningLevel('kimi-k3.1-pro', 'medium')).toBe('max');
+    expect(resolveReasoningLevel('glm-5.2', 'low')).toBe('max');
+    // 不支持推理强度的模型返回空串
+    expect(resolveReasoningLevel('gpt-4o', 'high')).toBe('');
+    expect(resolveReasoningLevel('', 'medium')).toBe('');
+  });
+
+  test('DeepSeek 纳入推理强度识别并使用专属三档（不提供关闭思考）', () => {
     for (const name of ['deepseek-v4-pro', 'deepseek-flash', 'DeepSeek-V3.2', 'deepseek/deepseek-v4-pro']) {
       expect(isDeepSeekModel(name), name).toBe(true);
       expect(supportsReasoningEffort(name), name).toBe(true);
       expect(isFixedSamplingModel(name), name).toBe(false);
-      expect(getReasoningEffortLevels(name)).toEqual(['off', 'low', 'high', 'max']);
+      expect(getReasoningEffortLevels(name)).toEqual(['low', 'high', 'max']);
     }
     expect(isDeepSeekModel('qwen-max')).toBe(false);
     expect(isDeepSeekModel('deepseek')).toBe(false);
     expect(getReasoningEffortLevels('gpt-5')).toEqual(['low', 'medium', 'high']);
   });
 
-  test('DeepSeek 请求体：未设置不下发新参数，off 关闭，medium 归并为 high，思考时剔除温度', () => {
+  test('DeepSeek 请求体：未设置不下发新参数，medium 归并为 high，off 不再关闭思考，思考时剔除温度', () => {
     const base = () => ({ model: 'deepseek-flash', temperature: 0.6, top_p: 0.9, messages: [] });
 
     // 未设置档位：不下发 thinking/reasoning_effort（默认即思考），温度不生效仍剔除，避免辅助调用新增不兼容参数
@@ -537,19 +554,22 @@ describe('模型能力识别（家族 + 版本号，不写死具体型号）', (
     expect(body.thinking).toEqual({ type: 'enabled' });
     expect(body.reasoning_effort).toBe('high');
 
-    // 选 off：关闭思考，不下发 reasoning_effort，温度保留
+    // 历史遗留 off：视为未设置，不再下发 disabled（思考模式始终开启），温度仍剔除
     body = finalizeModelBody(base(), { reasoningEffort: 'off' });
-    expect(body.thinking).toEqual({ type: 'disabled' });
+    expect(body.thinking).toBeUndefined();
     expect(body.reasoning_effort).toBeUndefined();
-    expect(body.temperature).toBe(0.6);
-    expect(body.top_p).toBe(0.9);
+    expect(body.temperature).toBeUndefined();
+    expect(body.top_p).toBeUndefined();
 
-    // 非 DeepSeek 模型不受影响，非法档位（off/max）不注入
+    // 非 DeepSeek 模型不受影响；通用模型非法/跨模型遗留档位下发与界面一致的兜底档位
     body = finalizeModelBody({ model: 'grok-4', temperature: 0.6, messages: [] }, { reasoningEffort: 'high' });
     expect(body.reasoning_effort).toBe('high');
     expect(body.thinking).toBeUndefined();
     expect(body.temperature).toBe(0.6);
     body = finalizeModelBody({ model: 'grok-4', messages: [] }, { reasoningEffort: 'max' });
+    expect(body.reasoning_effort).toBe('medium');
+    // 调用方未传档位（辅助调用）时不下发，跟随服务端默认
+    body = finalizeModelBody({ model: 'grok-4', messages: [] }, {});
     expect(body.reasoning_effort).toBeUndefined();
   });
 
@@ -592,8 +612,8 @@ describe('模型能力识别（家族 + 版本号，不写死具体型号）', (
     delete noTools.tools;
     expect(finalizeModelBody(noTools, { reasoningEffort: 'high' }).messages[1].reasoning_content).toBeUndefined();
 
-    // 关闭思考（off）：不注入思考参数，也不回填 reasoning_content
-    expect(finalizeModelBody(mk(), { reasoningEffort: 'off' }).messages[1].reasoning_content).toBeUndefined();
+    // 历史遗留 off：视为未设置，思考仍默认开启，带 tools 仍需回填 reasoning_content
+    expect(finalizeModelBody(mk(), { reasoningEffort: 'off' }).messages[1].reasoning_content).toBe('');
   });
 
   test('历史 reasoning_content 回填：仅映射 assistant 且不覆盖已有字段', () => {
@@ -649,7 +669,7 @@ describe('模型能力识别（家族 + 版本号，不写死具体型号）', (
     expect(body.thinking).toBeUndefined();
   });
 
-  test('GLM-5.2+：按版本区分可关闭与强制思考，档位白名单下发', () => {
+  test('GLM-5.2+：统一强制思考，档位白名单下发', () => {
     // GLM-5.3/5.4 强制思考，仅 low/high/max，默认 max
     for (const name of ['glm-5.4', 'glm-5.3', 'zhipu/glm-5.3-flash', 'glm-5.3-flashx']) {
       expect(supportsReasoningEffort(name), name).toBe(true);
@@ -657,8 +677,8 @@ describe('模型能力识别（家族 + 版本号，不写死具体型号）', (
       expect(getReasoningEffortLevels(name), name).toEqual(['low', 'high', 'max']);
       expect(getDefaultReasoningEffort(name), name).toBe('max');
     }
-    // GLM-5.2 允许关闭，低/中映射为 high，无独立轻档
-    expect(getReasoningEffortLevels('glm-5.2')).toEqual(['off', 'high', 'max']);
+    // GLM-5.2 统一强制思考（不提供关闭），低/中映射为 high，无独立轻档
+    expect(getReasoningEffortLevels('glm-5.2')).toEqual(['high', 'max']);
     // 5.2 以下不支持 reasoning_effort
     expect(supportsReasoningEffort('glm-5.1')).toBe(false);
     expect(supportsReasoningEffort('glm-5')).toBe(false);
@@ -678,9 +698,9 @@ describe('模型能力识别（家族 + 版本号，不写死具体型号）', (
     expect(body.reasoning_effort).toBeUndefined();
     expect(body.temperature).toBe(0.8);
 
-    // 5.2：off → disabled，不传 effort；high/max 正常下发
+    // 5.2：历史遗留 off 不再下发 disabled（统一强制思考），也不注入任何参数；high/max 正常下发
     body = finalizeModelBody(mk('glm-5.2'), { reasoningEffort: 'off' });
-    expect(body.thinking).toEqual({ type: 'disabled' });
+    expect(body.thinking).toBeUndefined();
     expect(body.reasoning_effort).toBeUndefined();
     body = finalizeModelBody(mk('glm-5.2'), { reasoningEffort: 'high' });
     expect(body.thinking).toEqual({ type: 'enabled' });
@@ -706,13 +726,13 @@ describe('模型能力识别（家族 + 版本号，不写死具体型号）', (
     for (const name of ['qwen4-max', 'qwen4-35b-a3b', 'alibaba/qwen4-max']) {
       expect(supportsReasoningEffort(name), name).toBe(true);
       expect(isFixedSamplingModel(name), name).toBe(false);
-      expect(getReasoningEffortLevels(name), name).toEqual(['off', 'low', 'high', 'max']);
+      expect(getReasoningEffortLevels(name), name).toEqual(['low', 'high', 'max']);
       expect(getDefaultReasoningEffort(name), name).toBe('high');
       expect(requiresReasoningContentHistory(name), name).toBe(true);
     }
     for (const name of ['qwen3.8-max', 'qwen3.8-flash', 'qwen3.8-27b', 'qwen3.8-2.4t-a95b', 'qwen3.8-omni-flash', 'qwen3.6-flash']) {
       expect(supportsReasoningEffort(name), name).toBe(true);
-      expect(getReasoningEffortLevels(name), name).toEqual(['off', 'low', 'medium', 'max']);
+      expect(getReasoningEffortLevels(name), name).toEqual(['low', 'medium', 'max']);
       expect(getDefaultReasoningEffort(name), name).toBe('max');
     }
     expect(requiresReasoningContentHistory('qwen3.8-max')).toBe(true);
@@ -726,7 +746,7 @@ describe('模型能力识别（家族 + 版本号，不写死具体型号）', (
 
     const mk = (model) => ({ model, temperature: 0.7, top_p: 0.8, messages: [], thinking_budget: 4096 });
 
-    // Qwen4：高 → high，极高 → xhigh，关闭 → enable_thinking:false；温度保留
+    // Qwen4：高 → high，极高 → xhigh；温度保留
     let body = finalizeModelBody(mk('qwen4-max'), { reasoningEffort: 'high' });
     expect(body.enable_thinking).toBe(true);
     expect(body.reasoning_effort).toBe('high');
@@ -736,8 +756,9 @@ describe('模型能力识别（家族 + 版本号，不写死具体型号）', (
 
     body = finalizeModelBody(mk('qwen4-max'), { reasoningEffort: 'max' });
     expect(body.reasoning_effort).toBe('xhigh');
+    // 历史遗留 off：不再关闭思考，不下发任何思考开关
     body = finalizeModelBody(mk('qwen4-max'), { reasoningEffort: 'off' });
-    expect(body.enable_thinking).toBe(false);
+    expect(body.enable_thinking).toBeUndefined();
     expect(body.reasoning_effort).toBeUndefined();
 
     // Qwen4 不适用档位（如全局遗留 medium）→ 不下发思考参数，跟随默认 high
@@ -754,7 +775,7 @@ describe('模型能力识别（家族 + 版本号，不写死具体型号）', (
     body = finalizeModelBody(mk('qwen3.8-max'), { reasoningEffort: 'max' });
     expect(body.reasoning_effort).toBe('xhigh');
     body = finalizeModelBody(mk('qwen3.8-max'), { reasoningEffort: 'off' });
-    expect(body.enable_thinking).toBe(false);
+    expect(body.enable_thinking).toBeUndefined();
     expect(body.reasoning_effort).toBeUndefined();
   });
 
@@ -811,27 +832,28 @@ describe('模型能力识别（家族 + 版本号，不写死具体型号）', (
     expect(body.reasoning_effort).toBeUndefined();
     expect(body.temperature).toBe(0.7);
 
-    // 腾讯混元：Hy4 只有 关/高（关→no_think），Hy3 为 关/轻/高；默认高
+    // 腾讯混元：统一按档位控制、不再提供关闭思考；Hy4 只有高，Hy3 为轻/高；默认高
     for (const name of ['hy4', 'hy4-flash', 'tencent/hy4']) {
       expect(supportsReasoningEffort(name), name).toBe(true);
-      expect(getReasoningEffortLevels(name), name).toEqual(['off', 'high']);
+      expect(getReasoningEffortLevels(name), name).toEqual(['high']);
       expect(getDefaultReasoningEffort(name), name).toBe('high');
       expect(requiresReasoningContentHistory(name), name).toBe(true);
     }
-    expect(getReasoningEffortLevels('hy3')).toEqual(['off', 'low', 'high']);
+    expect(getReasoningEffortLevels('hy3')).toEqual(['low', 'high']);
     expect(requiresReasoningContentHistory('hy3')).toBe(true);
     expect(supportsReasoningEffort('hy2')).toBe(false);
-    body = finalizeModelBody(mk('hy4'), { reasoningEffort: 'off' });
-    expect(body.reasoning_effort).toBe('no_think');
     body = finalizeModelBody(mk('hy4'), { reasoningEffort: 'high' });
     expect(body.reasoning_effort).toBe('high');
+    // 历史遗留 off：不再下发 no_think，不下发任何档位
+    body = finalizeModelBody(mk('hy4'), { reasoningEffort: 'off' });
+    expect(body.reasoning_effort).toBeUndefined();
     // Hy4 不支持 low/medium → 不下发
     body = finalizeModelBody(mk('hy4'), { reasoningEffort: 'low' });
     expect(body.reasoning_effort).toBeUndefined();
     body = finalizeModelBody(mk('hy3'), { reasoningEffort: 'low' });
     expect(body.reasoning_effort).toBe('low');
     body = finalizeModelBody(mk('hy3'), { reasoningEffort: 'off' });
-    expect(body.reasoning_effort).toBe('no_think');
+    expect(body.reasoning_effort).toBeUndefined();
     // 未传档位（全局默认 medium 对混元不适用）→ 完全不下发
     body = finalizeModelBody(mk('hy4'), { reasoningEffort: 'medium' });
     expect(body.reasoning_effort).toBeUndefined();

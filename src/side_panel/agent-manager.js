@@ -14,7 +14,7 @@ import { openAgentBuilder, initAgentBuilder } from './agent-builder.js';
 import { EMOJI_DATA } from './emoji-data.js';
 import logger from '../shared/logger.js';
 import { t, registerTranslations, getLanguage } from '../shared/i18n.js';
-import { supportsReasoningEffort, getReasoningEffortLevels } from '../shared/model-profiles.js';
+import { supportsReasoningEffort, getReasoningEffortLevels, isFixedSamplingModel } from '../shared/model-profiles.js';
 
 registerTranslations('zh', {
   agentMgr: {
@@ -1412,7 +1412,6 @@ function getAgentEditModelName() {
 
 // 推理档位文案（与侧栏主设置同一套 i18n 键）
 const AGENT_REASONING_LEVEL_META = {
-  off: { key: 'model.reasoningOff', tipKey: 'model.reasoningOffTip' },
   low: { key: 'model.reasoningLow', tipKey: 'model.reasoningLowTip' },
   medium: { key: 'model.reasoningMedium', tipKey: 'model.reasoningMediumTip' },
   high: { key: 'model.reasoningHigh', tipKey: 'model.reasoningHighTip' },
@@ -1421,7 +1420,8 @@ const AGENT_REASONING_LEVEL_META = {
 
 /**
  * 助手编辑器内按当前模型能力动态重建档位按钮（含「跟随全局」），
- * 不同模型档位集合不同（DeepSeek 四档 / Kimi K3、GLM 三档 / 其他三档）
+ * 不同模型档位集合不同（DeepSeek 三档 / Kimi K3、GLM 三档 / 其他三档）；
+ * 支持推理强度的模型必须在档位中选择一个，不提供「关」
  */
 function renderAgentReasoningSegments(model) {
   const container = document.getElementById('agentEditReasoningSegments');
@@ -1445,14 +1445,16 @@ function renderAgentReasoningSegments(model) {
 
 /**
  * 推理强度行仅在「该助手生效的模型支持 reasoning_effort」时显示；
- * 不支持的模型整行隐藏，避免用户调了却不生效
+ * 温度预设仅在不支持推理强度且非固定采样的模型上显示（与主输入区 isTemperatureEditable 规则一致）
  */
 function updateAgentReasoningVisibility() {
   const row = document.getElementById('agentEditReasoningRow');
-  if (!row) return;
+  const tempWrap = document.getElementById('agentEditTempPresetWrap');
   const model = getAgentEditModelName() || state.currentModel || '';
   const supported = supportsReasoningEffort(model);
-  row.style.display = supported ? 'flex' : 'none';
+  const tempEditable = !supported && !isFixedSamplingModel(model);
+  if (tempWrap) tempWrap.style.display = tempEditable ? '' : 'none';
+  if (row) row.style.display = supported ? 'flex' : 'none';
   // 若切换到不支持档位的模型，清空已选档位，避免保存一个不会生效的配置
   if (!supported) {
     setAgentReasoningValue('');
@@ -1465,9 +1467,12 @@ function updateAgentReasoningVisibility() {
 function setAgentReasoningValue(level) {
   const container = document.getElementById('agentEditReasoningSegments');
   if (!container) return;
+  const btns = Array.from(container.querySelectorAll('.reasoning-seg'));
   const current = level || '';
-  container.querySelectorAll('.reasoning-seg').forEach((btn) => {
-    const active = (btn.dataset.level || '') === current;
+  // 历史数据里可能存有已下线的档位（如 off），不在当前模型可选档位内时回落到「跟随全局」
+  const target = btns.some((btn) => (btn.dataset.level || '') === current) ? current : '';
+  btns.forEach((btn) => {
+    const active = (btn.dataset.level || '') === target;
     btn.classList.toggle('selected', active);
     btn.setAttribute('aria-pressed', active ? 'true' : 'false');
   });

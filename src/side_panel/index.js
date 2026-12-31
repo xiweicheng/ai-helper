@@ -56,7 +56,7 @@ import { initOnboardingWizard, maybeShowOnboardingWizard } from './onboarding-wi
 import { resolveHistoryNav } from './input-history-nav.js';
 import { resolveActiveTrigger } from './input-trigger.js';
 import { collectCompletionCandidates, initInputCompletion } from './input-completion.js';
-import { ensureProfilesMigrated, updateActiveProfileModelName, compareByName, isFixedSamplingModel, supportsReasoningEffort, getReasoningEffortLevels, getDefaultReasoningEffort, isDeepSeekModel, requiresReasoningContentHistory, attachReasoningContentToHistory } from '../shared/model-profiles.js';
+import { ensureProfilesMigrated, updateActiveProfileModelName, compareByName, isFixedSamplingModel, supportsReasoningEffort, getReasoningEffortLevels, resolveReasoningLevel, requiresReasoningContentHistory, attachReasoningContentToHistory, getState as getModelProfilesState } from '../shared/model-profiles.js';
 import { decodeSecret } from '../shared/secret.js';
 import { debounce, isExtensionPageUrl } from '../shared/utils.js';
 import { initQueuePanel, refreshQueueUI, editQueueTail } from './queue-panel.js';
@@ -551,9 +551,14 @@ function initMemoryLimitDropdown() {
 async function saveModelToAgentOrGlobal(modelName) {
   if (state.activeAgentId && state.activeAgentId !== 'default') {
     // 自定义助手：仅保存到 Agent 配置，不污染全局默认值
+    // 模型列表来自当前激活厂商，需同时绑定厂商，否则刷新后按旧厂商恢复导致厂商与模型错配
     try {
       const { updateAgent } = await import('./agent-store.js');
-      await updateAgent(state.activeAgentId, { model: modelName });
+      const profilesState = await getModelProfilesState().catch(() => null);
+      const activeProfileId = profilesState?.activeProfileId || '';
+      await updateAgent(state.activeAgentId, activeProfileId
+        ? { model: modelName, providerProfileId: activeProfileId }
+        : { model: modelName });
     } catch { /* ignore */ }
   } else {
     // 默认助手：保存到全局 storage，并同步为该厂商配置的选中模型
@@ -664,21 +669,16 @@ async function saveReasoningEffortToAgentOrGlobal(reasoningEffort) {
 
 // 推理档位文案（按档位取 i18n 键与提示）
 const REASONING_LEVEL_META = {
-  off: { key: 'model.reasoningOff', tipKey: 'model.reasoningOffTip' },
   low: { key: 'model.reasoningLow', tipKey: 'model.reasoningLowTip' },
   medium: { key: 'model.reasoningMedium', tipKey: 'model.reasoningMediumTip' },
   high: { key: 'model.reasoningHigh', tipKey: 'model.reasoningHighTip' },
   max: { key: 'model.reasoningMax', tipKey: 'model.reasoningMaxTip' },
 };
 
-// 当前模型实际生效的推理档位：显式值合法则用；未设置/不适用时回落到该模型的服务端默认档位
-// （DeepSeek 默认 high；Kimi K3 / GLM-5.2+ 默认 max）；其余模型返回空串不展示
+// 当前模型实际生效的推理档位：显式值合法则用；未设置/不适用时回落到模型默认档位，
+// 兜底保证支持推理强度的模型始终有一个选中的档位（不会出现全部未选中的情况）
 function resolveEffectiveReasoningLevel(model) {
-  if (!supportsReasoningEffort(model)) return '';
-  const levels = getReasoningEffortLevels(model);
-  const current = state.reasoningEffort;
-  if (levels.includes(current)) return current;
-  return getDefaultReasoningEffort(model);
+  return resolveReasoningLevel(model, state.reasoningEffort);
 }
 
 /** 输入区右下角：刷新当前模型名展示（点击可打开模型设置浮层）；存在临时模型时展示临时标记 */
@@ -691,16 +691,16 @@ function updateCurrentModelTag() {
     el.style.display = 'none';
     return;
   }
-  // 参数后缀：开启推理时展示档位；推理关闭（DeepSeek 的 off 档不展示「关」字）或模型无推理强度时，
-  // 温度可调则展示当前温度（如 0.70）；固定采样模型两者都不展示。临时模型按其自身能力判定
+  // 参数后缀：支持推理强度的模型展示档位；无推理强度时温度可调则展示当前温度（如 0.70）；
+  // 固定采样模型两者都不展示。临时模型按其自身能力判定
   const overrideModel = normalizeModelOverride(state.turnOverrides && state.turnOverrides.model);
   const targetModel = overrideModel ? overrideModel.name : name;
   const level = resolveEffectiveReasoningLevel(targetModel);
-  const showLevel = Boolean(level) && level !== 'off';
+  const showLevel = Boolean(level);
   const levelMeta = showLevel ? REASONING_LEVEL_META[level] : null;
   let paramLabel = levelMeta ? t(levelMeta.key) : '';
   let paramTip = levelMeta ? t(levelMeta.tipKey) : '';
-  if (!paramLabel && targetModel && !isTemperatureIneffective(targetModel)) {
+  if (!paramLabel && targetModel && isTemperatureEditable(targetModel)) {
     const tempValue = state.temperature.toFixed(2);
     paramLabel = tempValue;
     paramTip = `${t('model.temperature')} ${tempValue}`;
@@ -1047,27 +1047,28 @@ function updateModelSelection(selectedValue) {
   updateModelParamPanels();
 }
 
-// 温度是否实际不可调：强制默认温度的模型，或 DeepSeek 处于思考模式（默认开启，含未显式关闭）
-function isTemperatureIneffective(model) {
-  if (isFixedSamplingModel(model)) return true;
-  return isDeepSeekModel(model) && state.reasoningEffort !== 'off';
+// 温度控件是否可见：支持推理强度的模型统一由推理强度控制，隐藏温度；
+// 不支持推理强度的模型，固定采样模型仍隐藏，其余展示温度
+function isTemperatureEditable(model) {
+  return !supportsReasoningEffort(model) && !isFixedSamplingModel(model);
 }
 
 // 温度值展示：温度不可调时图标数值改为占位符，避免「调了却不生效」的误导
 function updateTempIconValue() {
   const el = document.getElementById('tempIconValue');
   if (el) {
-    const fixed = isTemperatureIneffective(state.currentModel);
-    el.textContent = fixed ? '—' : state.temperature.toFixed(2);
-    el.title = fixed
-      ? t(isDeepSeekModel(state.currentModel) ? 'model.tempThinkingTip' : 'model.tempFixedTip')
-      : '';
+    const model = state.currentModel;
+    const editable = isTemperatureEditable(model);
+    el.textContent = editable ? state.temperature.toFixed(2) : '—';
+    el.title = editable
+      ? ''
+      : t(isFixedSamplingModel(model) ? 'model.tempFixedTip' : 'model.reasoningEffort');
   }
   // 无推理强度但温度可调的模型，模型名后缀会展示当前温度，温度变化时同步刷新
   updateCurrentModelTag();
 }
 
-// 推理档位选择器：按模型能力渲染档位（DeepSeek 关/轻/高/极高；Kimi K3、GLM 按模型族取档位子集）并高亮当前档位
+// 推理档位选择器：按模型能力渲染档位（DeepSeek 轻/高/极高；Kimi K3、GLM 按模型族取档位子集），统一必选不提供关闭
 function renderReasoningSegments() {
   const container = document.getElementById('reasoningSegments');
   if (!container) return;
@@ -1091,13 +1092,13 @@ function renderReasoningSegments() {
   });
 }
 
-// 按当前模型能力显示/隐藏参数控件：不支持推理强度的不给开关，温度不可调的不给温度
+// 按当前模型能力显示/隐藏参数控件：支持推理强度的只给推理强度（隐藏温度），不支持推理强度且温度可调的才给温度
 function updateModelParamPanels() {
   const model = state.currentModel || '';
   const reasoningSection = document.getElementById('reasoningSection');
   const temperatureSection = document.getElementById('temperatureSection');
   if (reasoningSection) reasoningSection.style.display = supportsReasoningEffort(model) ? '' : 'none';
-  if (temperatureSection) temperatureSection.style.display = isTemperatureIneffective(model) ? 'none' : '';
+  if (temperatureSection) temperatureSection.style.display = isTemperatureEditable(model) ? '' : 'none';
   updateTempIconValue();
   renderReasoningSegments();
   // 模型名后的推理强度展示需跟随模型 / 档位变化同步刷新
@@ -2899,7 +2900,7 @@ document.addEventListener('DOMContentLoaded', async () => {
       if (!btn) return;
       e.stopPropagation();   // 保持浮层打开，与温度滑杆一致
       state.reasoningEffort = btn.dataset.level;
-      // 同步刷新高亮与温度区可见性（DeepSeek 关闭思考后温度恢复可调）
+      // 同步刷新档位高亮与模型名后缀展示
       updateModelParamPanels();
       // 与温度同归属：默认助手写全局，自定义助手写自身配置；当前会话由 saveCurrentSession 落盘
       saveReasoningEffortToAgentOrGlobal(state.reasoningEffort);
@@ -3193,7 +3194,7 @@ document.addEventListener('DOMContentLoaded', async () => {
    */
   async function syncModelAfterProviderSwitch() {
     try {
-      const result = await chrome.storage.local.get('modelName');
+      const result = await chrome.storage.local.get(['modelName', 'activeProfileId']);
       const newModelName = result.modelName;
       if (!newModelName) return;
       const isDefaultAgent = !state.activeAgentId || state.activeAgentId === 'default';
@@ -3202,7 +3203,10 @@ document.addEventListener('DOMContentLoaded', async () => {
       updateContextIndicator();
       if (!isDefaultAgent) {
         const { updateAgent } = await import('./agent-store.js');
-        await updateAgent(state.activeAgentId, { model: newModelName });
+        const activeProfileId = result.activeProfileId || '';
+        await updateAgent(state.activeAgentId, activeProfileId
+          ? { model: newModelName, providerProfileId: activeProfileId }
+          : { model: newModelName });
       }
     } catch (err) {
       logger.debug('[SidePanel] sync model after provider switch failed:', err && err.message);
